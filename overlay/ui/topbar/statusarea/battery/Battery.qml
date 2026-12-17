@@ -18,37 +18,37 @@ RowLayout {
     readonly property real batPercentage: UPower.displayDevice.isLaptopBattery ? UPower.displayDevice.percentage : 1
     readonly property bool charging:      onBattery ? (UPower.displayDevice.state === 1) : true
     readonly property string batIcon: {
-        var level = (batPercentage > 0.95) ? "100" :
-                    (batPercentage > 0.85) ? "090" :
-                    (batPercentage > 0.75) ? "080" :
-                    (batPercentage > 0.65) ? "070" :
-                    (batPercentage > 0.55) ? "060" :
-                    (batPercentage > 0.45) ? "050" :
-                    (batPercentage > 0.35) ? "040" :
-                    (batPercentage > 0.25) ? "030" :
-                    (batPercentage > 0.15) ? "020" :
-                    (batPercentage > 0.05) ? "010" : "000"
-        return "battery-" + level + (charging ? "-charging.svg" : ".svg")
+        if (charging) return "battery-charging.png"
+        if (batPercentage >= 0.88) return "battery-100.png"
+        if (batPercentage >= 0.63) return "battery-75.png"
+        if (batPercentage >= 0.38) return "battery-50.png"
+        if (batPercentage >= 0.13) return "battery-25.png"
+        return "battery-0.png"
     }
 
     Item {
         id: _batBtn
-        width:  16
-        height: 16
+        width:  24
+        height: 18
         Layout.alignment: Qt.AlignVCenter
         visible: ShellConfig.options.topbar.batteryIconVisible
 
-        VectorImage {
-        // Keep icon textures above physical resolution without reducing the existing 64px budget.
-        layer.smooth: true
-        layer.mipmap: true
-        layer.textureSize: Qt.size(Math.max(64,Math.ceil(width*Screen.devicePixelRatio*3)), Math.max(64,Math.ceil(height*Screen.devicePixelRatio*3)))
-
-            source: "../../../../assets/icons/battery/" + root.batIcon
+        Image {
             anchors.fill: parent
-            preferredRendererType: VectorImage.CurveRenderer
-            layer.enabled:true
-            layer.effect:ShaderEffect {property var source;property color tint:TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null,"right");fragmentShader:Quickshell.shellDir+"/components/bar-tint.frag.qsb"}
+            source: Qt.url("file://" + Quickshell.env("HOME") + "/.local/share/quickintosh/apple-icons/" + root.batIcon)
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            sourceSize: Qt.size(128, 96)
+            layer.enabled: true
+            layer.smooth: true
+            layer.mipmap: true
+            layer.textureSize: Qt.size(Math.max(64, Math.ceil(width * Screen.devicePixelRatio * 3)), Math.max(48, Math.ceil(height * Screen.devicePixelRatio * 3)))
+            layer.effect: ShaderEffect {
+                property var source
+                property color tint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+                fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
+            }
         }
 
         MouseArea {

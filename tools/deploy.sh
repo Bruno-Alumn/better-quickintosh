@@ -82,16 +82,16 @@ deploy_sounds() {
             echo "sound: $n"
         fi
     done
-    local icon_dir="$HOME/.local/share/quickintosh/lock-icons"
-    if [ -d "$REPO/assets/lock-icons" ]; then
-        for f in "$REPO"/assets/lock-icons/*; do
+    local icon_dir="$HOME/.local/share/quickintosh/apple-icons"
+    if [ -d "$REPO/assets/apple-icons" ]; then
+        for f in "$REPO"/assets/apple-icons/*; do
             [ -f "$f" ] || continue
             local n
             n="$(basename "$f")"
             if ! cmp -s "$f" "$icon_dir/$n"; then
-                backup "$icon_dir/$n" "lock-icons/$n"
+                backup "$icon_dir/$n" "apple-icons/$n"
                 install -Dm644 "$f" "$icon_dir/$n"
-                echo "lock-icon: $n"
+                echo "apple-icon: $n"
             fi
         done
     fi

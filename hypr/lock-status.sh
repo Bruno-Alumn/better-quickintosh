@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Authentic macOS Lock Screen top-right status helpers (Apple icons + SF Pro labels)
+# Authentic macOS Lock Screen top-right status helpers (Official Apple SF Symbols + SF Pro labels)
 # Usage: lock-status.sh [kb|pct|wifi-icon|bat-icon]
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 [ -x "$HYPRCTL" ] || HYPRCTL="$(command -v hyprctl || echo hyprctl)"
-ICON_DIR="$HOME/.local/share/quickintosh/lock-icons"
+ICON_DIR="$HOME/.local/share/quickintosh/apple-icons"
 MODE="${1:-kb}"
 
 case "$MODE" in
@@ -43,22 +43,13 @@ case "$MODE" in
         cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "100")
         st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo "")
         ac=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null || echo "0")
-        if   [ "$cap" -ge 95 ]; then lvl="100"
-        elif [ "$cap" -ge 85 ]; then lvl="090"
-        elif [ "$cap" -ge 75 ]; then lvl="080"
-        elif [ "$cap" -ge 65 ]; then lvl="070"
-        elif [ "$cap" -ge 55 ]; then lvl="060"
-        elif [ "$cap" -ge 45 ]; then lvl="050"
-        elif [ "$cap" -ge 35 ]; then lvl="040"
-        elif [ "$cap" -ge 25 ]; then lvl="030"
-        elif [ "$cap" -ge 15 ]; then lvl="020"
-        elif [ "$cap" -ge 5 ];  then lvl="010"
-        else                         lvl="000"
-        fi
         if [ "$st" = "Charging" ] || [ "$ac" = "1" ]; then
-            printf '%s/battery-%s-charging.png\n' "$ICON_DIR" "$lvl"
-        else
-            printf '%s/battery-%s.png\n' "$ICON_DIR" "$lvl"
+            printf '%s/battery-charging.png\n' "$ICON_DIR"
+        elif [ "$cap" -ge 88 ]; then printf '%s/battery-100.png\n' "$ICON_DIR"
+        elif [ "$cap" -ge 63 ]; then printf '%s/battery-75.png\n' "$ICON_DIR"
+        elif [ "$cap" -ge 38 ]; then printf '%s/battery-50.png\n' "$ICON_DIR"
+        elif [ "$cap" -ge 13 ]; then printf '%s/battery-25.png\n' "$ICON_DIR"
+        else                         printf '%s/battery-0.png\n' "$ICON_DIR"
         fi
         ;;
 esac
