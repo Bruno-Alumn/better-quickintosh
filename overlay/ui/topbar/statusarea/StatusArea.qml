@@ -1,0 +1,330 @@
+import QtQuick.Window
+import QtQuick
+import "../../../island-shelf"
+import QtQuick.Layouts
+import QtQuick.VectorImage
+import QtQuick.Effects
+import Quickshell
+import qs.components
+import qs.services
+import qs.ui.topbar.statusarea.systemtray
+import qs.ui.topbar.statusarea.volume
+import qs.ui.topbar.statusarea.battery
+import qs.ui.topbar.statusarea.bluetooth
+import qs.ui.topbar.statusarea.wifi
+import qs.ui.topbar.statusarea.clock
+
+RowLayout {
+    id: root
+    spacing: MenuBarMetrics.controlGap
+    signal toggleCC()
+    signal toggleSpotlight()
+    signal toggleAI()
+    signal toggleNotifCenter()
+    signal toggleWifi(int xPos)
+    signal toggleEthernet(int xPos)
+    signal toggleBluetooth(int xPos)
+    signal toggleBattery(int xPos)
+    signal toggleVolume(int xPos)
+
+    property var hostWindow: null
+    property int notifUnreadCount: 0
+    property real barWidth: 0
+    readonly property string appleIconsDir: "file://" + Quickshell.env("HOME") + "/.local/share/quickintosh/apple-icons/"
+
+    Item {
+        id: systemTrayItem
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth:  systemTray.implicitWidth
+        implicitHeight: systemTray.implicitHeight
+        visible: ShellConfig.options.topbar.showSystemTray && systemTray.implicitWidth > 0
+
+        SystemTray {
+            id: systemTray
+            anchors.fill: parent
+            hostWindow: root.hostWindow
+            maxWidth: Math.max(60, root.barWidth / 2 - otherControlsRowItem.implicitWidth - root.spacing)
+        }
+    }
+
+    Item {
+        id: otherControlsRowItem
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth:  otherControlsRow.implicitWidth
+        implicitHeight: otherControlsRow.implicitHeight
+
+        RowLayout {
+        id: otherControlsRow
+        anchors.fill: parent
+        spacing: MenuBarMetrics.controlGap
+
+        BTDeviceTray {
+            Layout.alignment: Qt.AlignVCenter
+            visible: implicitWidth > 0
+        }
+
+        ScreenSharingIndicator {
+            Layout.alignment: Qt.AlignVCenter
+            hostWindow: root.hostWindow
+        }
+
+        ShelfStatsReadout { Layout.alignment:Qt.AlignVCenter }
+
+        Item {
+            objectName:"menubar-target-volumeOpened"
+            implicitWidth:volumeIcon.implicitWidth+2*MenuBarMetrics.controlPadding
+            implicitHeight:MenuBarMetrics.controlHeight
+            Layout.alignment:Qt.AlignVCenter
+            visible:ShellConfig.options.topbar.volumeVisible
+            MouseArea{anchors.fill:parent;onClicked:root.toggleVolume(parent.mapToItem(null,parent.width/2,0).x)}
+            BarMenuHighlight{active:StatusMenuState.openedPanels.volumeOpened===true}
+        Volume {
+            id: volumeIcon
+            z:1;anchors.centerIn:parent
+            onToggleVolume: (x) => root.toggleVolume(x)
+        }
+        }
+
+        Item {
+            objectName:"menubar-target-batteryOpened"
+            implicitWidth:batteryIcon.implicitWidth+2*MenuBarMetrics.controlPadding
+            implicitHeight:MenuBarMetrics.controlHeight
+            Layout.alignment:Qt.AlignVCenter
+            visible:ShellConfig.options.topbar.batteryVisible
+            MouseArea{anchors.fill:parent;onClicked:root.toggleBattery(parent.mapToItem(null,parent.width/2,0).x)}
+            BarMenuHighlight{active:StatusMenuState.openedPanels.batteryOpened===true}
+        Battery {
+            id: batteryIcon
+            z:1;anchors.centerIn:parent
+            onToggleBattery: (x) => root.toggleBattery(x)
+        }
+        }
+
+        Item {
+            objectName:"menubar-target-bluetoothOpened"
+            implicitWidth:btIcon.implicitWidth+2*MenuBarMetrics.controlPadding
+            implicitHeight:MenuBarMetrics.controlHeight
+            Layout.alignment:Qt.AlignVCenter
+            visible:ShellConfig.options.topbar.showBluetooth
+            MouseArea{anchors.fill:parent;onClicked:root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)}
+            BarMenuHighlight{active:StatusMenuState.openedPanels.bluetoothOpened===true}
+        Bluetooth {
+            id: btIcon
+            z:1;anchors.centerIn:parent
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.toggleBluetooth(btIcon.mapToItem(null, btIcon.width, 0).x)
+            }
+        }
+        }
+
+        Item {
+            objectName:"menubar-target-wifiOpened"
+            implicitWidth:wifiIcon.implicitWidth+2*MenuBarMetrics.controlPadding
+            implicitHeight:MenuBarMetrics.controlHeight
+            Layout.alignment:Qt.AlignVCenter
+            visible:ShellConfig.options.topbar.showWifi || NetworkManager.simulating
+            MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleWifi(parent.mapToItem(null,parent.width/2,0).x)}
+            BarMenuHighlight{active:StatusMenuState.openedPanels.wifiOpened===true}
+
+            Item {
+                id: wifiIcon
+                z: 1
+                anchors.centerIn: parent
+                implicitWidth: 16
+                implicitHeight: 16
+
+                readonly property bool warning: NetworkManager.wifiEnabled && !NetworkManager.simulating && Wired.wifiError
+                readonly property bool online: !!NetworkManager.active && (NetworkManager.simulating || !Wired.wifi || Wired.wifi.connected)
+                readonly property bool wifiOff: !NetworkManager.wifiEnabled && !NetworkManager.simulating
+                readonly property color iconTint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 18
+                    height: 18
+                    source: Qt.url(root.appleIconsDir + (wifiIcon.wifiOff ? "wifi-off.png" : "wifi-on.png"))
+                    sourceSize: Qt.size(96, 96)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    opacity: wifiIcon.wifiOff ? 0.55 : ((wifiIcon.online || wifiIcon.warning) ? 1.0 : 0.4)
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.mipmap: true
+                    layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                    layer.effect: ShaderEffect {
+                        property var source
+                        property color tint: wifiIcon.iconTint
+                        fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
+                    }
+                }
+
+                ConnectionIcon {
+                    visible: wifiIcon.warning
+                    anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: 5
+                    anchors.verticalCenterOffset: 4
+                    icon: "link-error.png"
+                    size: 8
+                    color: wifiIcon.iconTint
+                }
+            }
+        }
+
+        Item {
+            id: ethernetButton
+            objectName: "menubar-target-ethernetOpened"
+            implicitWidth: 16 + 2 * MenuBarMetrics.controlPadding
+            implicitHeight: MenuBarMetrics.controlHeight
+            Layout.alignment: Qt.AlignVCenter
+            visible: ShellConfig.options.topbar.showEthernet && !!Wired.first
+            Accessible.role: Accessible.Button
+            Accessible.name: "Ethernet · " + Wired.status(Wired.first)
+            BarMenuHighlight { active: StatusMenuState.openedPanels.ethernetOpened === true }
+            ConnectionIcon {
+                anchors.centerIn: parent
+                icon: "ethernet.png"
+                size: 14
+                color: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null,"right")
+                opacity: Wired.first?.connected || Wired.cableError ? 1 : 0.4
+                anchors.horizontalCenterOffset: Wired.cableError ? -2 : 0
+            }
+            ConnectionIcon {
+                visible: Wired.cableError
+                anchors.centerIn: parent
+                anchors.horizontalCenterOffset: 5
+                anchors.verticalCenterOffset: 4
+                icon: "link-error.png"
+                size: 8
+                color: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null,"right")
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.toggleEthernet(parent.mapToItem(null,parent.width/2,0).x)
+            }
+        }
+
+        Item {
+            id: spotlightBtn
+            width:16 + 2 * MenuBarMetrics.controlPadding
+            height:MenuBarMetrics.controlHeight
+            Layout.alignment: Qt.AlignVCenter
+            visible: ShellConfig.options.topbar.showSpotlight
+
+            property bool hovered: false
+
+            Image {
+                layer.mipmap: true
+                anchors.centerIn: parent
+                width: 15
+                height: 15
+                source: Qt.url(root.appleIconsDir + "search.png")
+                sourceSize: Qt.size(96, 96)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                layer.enabled: true
+                layer.smooth: true
+                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                layer.effect: ShaderEffect {
+                    property var source
+                    property color tint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+                    fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: spotlightBtn.hovered = true
+                onExited:  spotlightBtn.hovered = false
+                onClicked: root.toggleSpotlight()
+            }
+        }
+
+        MouseArea {
+            id: controlCenterButton
+            objectName: "menubar-target-ccOpened"
+            width: 16 + 2 * MenuBarMetrics.controlPadding
+            height: MenuBarMetrics.controlHeight
+            BarMenuHighlight { active: StatusMenuState.openedPanels.ccOpened === true }
+            Layout.alignment: Qt.AlignVCenter
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            visible: ShellConfig.options.topbar.showControlCenter
+            onClicked: root.toggleCC()
+
+            Image {
+                layer.mipmap: true
+                anchors.centerIn: parent
+                width: 16
+                height: 16
+                source: Qt.url(root.appleIconsDir + "controlcenter.png")
+                sourceSize: Qt.size(96, 96)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                layer.enabled: true
+                layer.smooth: true
+                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                layer.effect: ShaderEffect {
+                    property var source
+                    property color tint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+                    fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
+                }
+            }
+        }
+
+        Item {
+            id: aiBtn
+            width:16 + 2 * MenuBarMetrics.controlPadding
+            height:MenuBarMetrics.controlHeight
+            Layout.alignment: Qt.AlignVCenter
+            visible: ShellConfig.options.topbar.showAI
+
+            property bool hovered: false
+
+            Image {
+                anchors.centerIn:parent;width:16;height:16
+                source: Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/settings-png/assistant-menubar.png")
+                sourceSize: Qt.size(256,256); fillMode:Image.PreserveAspectFit; smooth: true; mipmap: true
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: aiBtn.hovered = true
+                onExited:  aiBtn.hovered = false
+                onClicked: root.toggleAI()
+            }
+        }
+
+        Item {
+            id: _clockWrap
+            Layout.alignment: Qt.AlignVCenter
+            visible: ShellConfig.options.topbar.clockVisible
+            implicitWidth: _clock.implicitWidth
+            implicitHeight: 24
+
+            Clock {
+                id: _clock
+                anchors.verticalCenter:parent.verticalCenter
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape:  Qt.PointingHandCursor
+                onClicked:    root.toggleNotifCenter()
+                onEntered: _clock.opacity=0.7
+                onExited: _clock.opacity=1
+            }
+        }
+        }
+    }
+}
