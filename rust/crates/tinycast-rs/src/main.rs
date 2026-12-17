@@ -11,7 +11,7 @@ mod engine;
 mod icons;
 mod render;
 
-use engine::{copy_to_clipboard, read_clipboard, run_byok_ai, Engine};
+use engine::{copy_to_clipboard, read_clipboard, run_background_job, run_byok_ai, Engine, ExecOutcome};
 use icons::IconCache;
 use libc::{
     flock, ftruncate, inotify_add_watch, inotify_init1, memfd_create, mmap, munmap,
@@ -149,6 +149,8 @@ struct App {
     pending_cmd: Arc<Mutex<Option<CmdPayload>>>,
     ai_result: Arc<Mutex<Option<AiReply>>>,
     tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
+    job_result: Arc<Mutex<Option<(u64, ExecOutcome)>>>,
+    job_seq: u64,
     wake_write: i32,
 }
 
@@ -185,6 +187,7 @@ impl App {
         self.ui.mode_menu_open = false;
         self.ui.menu_selected = 0;
         self.ui.shell_output.clear();
+        self.job_seq += 1; // a still-running job must not write into the reopened palette
         self.ui.qr_title.clear();
         self.ui.qr_payload.clear();
 
@@ -379,7 +382,20 @@ impl App {
         let Some(item) = self.ui.rows.get(self.ui.selected).cloned() else {
             return;
         };
-        let out = self.engine.execute(&item.id, extra);
+        let mut out = self.engine.execute(&item.id, extra);
+        if let Some(job) = out.background.take() {
+            // Latest job wins: a result from an older one is dropped.
+            self.job_seq += 1;
+            let seq = self.job_seq;
+            let slot = Arc::clone(&self.job_result);
+            let wake = self.wake_write;
+            thread::spawn(move || {
+                let res = run_background_job(job);
+                *slot.lock().unwrap() = Some((seq, res));
+                let b: u8 = 1;
+                unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+            });
+        }
         if item.id.starts_with("timer_cancel:") || (item.id.starts_with("win:") && extra == "close_win") {
             self.refresh_search();
         } else if item.id.starts_with("kill:") {
@@ -624,6 +640,18 @@ impl App {
             self.ui.ai_provider = reply.provider;
             self.ui.ai_answer = reply.answer;
             self.dirty = true;
+        }
+        let maybe_job = self.job_result.lock().unwrap().take();
+        if let Some((seq, out)) = maybe_job {
+            if seq == self.job_seq && self.win.is_some() {
+                if let Some(sh) = out.shell_output {
+                    self.ui.shell_output = sh;
+                }
+                if let Some(t) = out.toast {
+                    self.show_toast(t);
+                }
+                self.dirty = true;
+            }
         }
         let maybe_clip = self.tailclip_result.lock().unwrap().take();
         if let Some(items) = maybe_clip {
@@ -1506,6 +1534,8 @@ fn main() {
         pending_cmd: Arc::clone(&pending_cmd),
         ai_result: Arc::clone(&ai_result),
         tailclip_result: Arc::clone(&tailclip_result),
+        job_result: Arc::new(Mutex::new(None)),
+        job_seq: 0,
         wake_write,
     };
 

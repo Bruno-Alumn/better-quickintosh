@@ -99,6 +99,10 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   and `.desktop` files through `PATH` instead of pinned `/nix/store` hashes.
 - **Hangups:** the snap overlay exits when the compositor goes away instead of
   spinning on a dead socket.
+- **Launcher stays responsive:** `> command` / `$ command` and dictionary
+  lookups run on a worker thread (shows "Running…"), with no stdin and a 30 s
+  limit that kills the whole process group. Before, `> cat` froze the launcher
+  for good.
 
 ### Known issues / not done yet
 
@@ -115,6 +119,8 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.
+- Launcher file search (`fd`) still runs on the UI thread on each keystroke;
+  fine on an SSD, but a slow disk will make typing lag.
 
 ## License
 

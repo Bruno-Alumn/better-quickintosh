@@ -167,6 +167,102 @@ pub struct ExecOutcome {
     pub toast: Option<String>,
     pub shell_output: Option<String>,
     pub qr_display: Option<(String, String)>, // (title, payload)
+    /// Slow work the UI thread must not wait for; main.rs runs it on a worker
+    /// thread and shows the resulting outcome when it finishes.
+    pub background: Option<BackgroundJob>,
+}
+
+#[derive(Debug, Clone)]
+pub enum BackgroundJob {
+    Shell(String),
+    Define(String),
+}
+
+const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Run a typed shell command with no stdin and a 30 s limit.
+fn run_shell_bounded(cmd_str: &str) -> String {
+    let child = Command::new("/bin/sh")
+        .args(["-c", cmd_str])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => return e.to_string(),
+    };
+    // Drain the pipes on helper threads so a chatty command can't fill them and stall.
+    let mut so = child.stdout.take();
+    let mut se = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(ref mut r) = so {
+            let _ = std::io::Read::read_to_end(r, &mut v);
+        }
+        v
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(ref mut r) = se {
+            let _ = std::io::Read::read_to_end(r, &mut v);
+        }
+        v
+    });
+    let started = Instant::now();
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() >= SHELL_TIMEOUT => {
+                // Kill the whole process group (the shell and anything it started).
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                timed_out = true;
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return e.to_string(),
+        }
+    }
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
+    let s = String::from_utf8_lossy(&stdout).trim().to_string();
+    let mut out = if s.is_empty() {
+        let e = String::from_utf8_lossy(&stderr).trim().to_string();
+        if e.is_empty() { "(no output)".into() } else { e }
+    } else {
+        s
+    };
+    if timed_out {
+        out.push_str("\n(stopped after 30 s)");
+    }
+    out
+}
+
+/// Runs on a worker thread (see main.rs).
+pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
+    match job {
+        BackgroundJob::Shell(cmd) => {
+            let out = run_shell_bounded(&cmd);
+            copy_to_clipboard(&out);
+            ExecOutcome {
+                shell_output: Some(out.chars().take(4000).collect()),
+                toast: Some("Output copied to clipboard".into()),
+                ..Default::default()
+            }
+        }
+        BackgroundJob::Define(word) => {
+            let def = lookup_definition(&word);
+            copy_to_clipboard(&def);
+            ExecOutcome {
+                shell_output: Some(def),
+                toast: Some("Definition copied".into()),
+                ..Default::default()
+            }
+        }
+    }
 }
 
 impl Default for ExecOutcome {
@@ -177,6 +273,7 @@ impl Default for ExecOutcome {
             toast: None,
             shell_output: None,
             qr_display: None,
+            background: None,
         }
     }
 }
@@ -1335,23 +1432,9 @@ impl Engine {
             if cmd_str.is_empty() {
                 return ExecOutcome::default();
             }
-            let out = match Command::new("/bin/sh").args(["-c", cmd_str]).output() {
-                Ok(o) => {
-                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                    if s.is_empty() {
-                        let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                        if e.is_empty() { "(no output)".into() } else { e }
-                    } else {
-                        s
-                    }
-                }
-                Err(e) => e.to_string(),
-            };
-            copy_to_clipboard(&out);
             return ExecOutcome {
-                close: false,
-                shell_output: Some(out.chars().take(4000).collect()),
-                toast: Some("Output copied to clipboard".into()),
+                shell_output: Some(format!("$ {cmd_str}\nRunning\u{2026}")),
+                background: Some(BackgroundJob::Shell(cmd_str.to_string())),
                 ..Default::default()
             };
         }
@@ -1420,12 +1503,9 @@ impl Engine {
         }
 
         if let Some(word) = item_id.strip_prefix("define:") {
-            let def = lookup_definition(word);
-            copy_to_clipboard(&def);
             return ExecOutcome {
-                close: false,
-                shell_output: Some(def),
-                toast: Some("Definition copied".into()),
+                shell_output: Some(format!("Looking up \u{201c}{word}\u{201d}\u{2026}")),
+                background: Some(BackgroundJob::Define(word.to_string())),
                 ..Default::default()
             };
         }
