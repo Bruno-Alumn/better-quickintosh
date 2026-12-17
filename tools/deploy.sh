@@ -193,9 +193,27 @@ deploy_scripts() {
 
 # Quickshell hot-reloads on file change, but on this config the reload leaves
 # duplicate panels (two menu bars / hot corners). A full restart is clean.
+# IMPORTANT: When invoked over SSH (no active local seat0), dispatch through
+# Hyprland (`hl.exec_cmd`) so Quickshell runs inside the local graphical
+# `session-*.scope` (preserving seat0 Polkit/logind access for brightness, etc.).
 restart_shell() {
     if [ "${QUICKINTOSH_SESSION:-}" = 1 ]; then
-        "$HOME/.local/share/quickintosh/bin/rice-shell" restart && echo "shell: restarted"
+        if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
+            local old_pid cur_pid qs
+            old_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
+            hyprctl eval "hl.exec_cmd(\"$HOME/.local/share/quickintosh/bin/rice-shell restart\")" >/dev/null
+            qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+                sleep 0.5
+                cur_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
+                if [ -n "$cur_pid" ] && [ "$cur_pid" != "$old_pid" ] && [ -x "$qs" ] && "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
+                    break
+                fi
+            done
+            echo "shell: restarted (in-session via hyprctl)"
+        else
+            "$HOME/.local/share/quickintosh/bin/rice-shell" restart && echo "shell: restarted"
+        fi
         # Dismiss any stale Quickshell crash-reporter dialog (.quickshell-wrapped with no -p arg)
         # that can be spawned during teardown when restarting a running shell.
         for pid in $(pgrep -f '/\.quickshell-wrapped$' 2>/dev/null || true); do

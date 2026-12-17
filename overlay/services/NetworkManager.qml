@@ -321,7 +321,8 @@ Singleton {
     Process {
         id: _monitor
         running: true
-        command: ["nmcli", "monitor"]
+        // PR_SET_PDEATHSIG ensures nmcli monitor terminates cleanly whenever Quickshell restarts.
+        command: ["python3", "-c", "import ctypes,os,signal; ctypes.CDLL(None).prctl(1, signal.SIGTERM); os.execvp('nmcli', ['nmcli', 'monitor'])"]
         stdout: SplitParser {
             onRead: {
                 networkEventBatch.restart()

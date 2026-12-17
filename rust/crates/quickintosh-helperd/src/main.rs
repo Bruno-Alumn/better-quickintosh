@@ -216,6 +216,10 @@ fn run_nightshift_loop() {
     }
 }
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static RESUME_GEN: AtomicU64 = AtomicU64::new(0);
+
 // ============================================================================
 // 2. Suspend-Lock (logind PrepareForSleep delay inhibitor via zbus)
 // ============================================================================
@@ -286,7 +290,17 @@ fn run_suspend_lock_loop() {
                 }
                 drop(inhibitor_slot.take());
             } else {
+                // System just resumed (e.g. lid opened): bump resume generation so
+                // the Touch ID watchdog re-arms fprintd cleanly after USB resume,
+                // and ensure eDP-1 DPMS is enabled both immediately and after settle.
+                RESUME_GEN.fetch_add(1, Ordering::SeqCst);
                 inhibitor_slot = acquire_sleep_inhibitor(&conn);
+                let _ = Command::new(hyprctl_path())
+                    .args(["eval", r#"hl.dispatch(hl.dsp.dpms({ action = "enable" }))"#])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                thread::sleep(Duration::from_millis(350));
                 let _ = Command::new(hyprctl_path())
                     .args(["eval", r#"hl.dispatch(hl.dsp.dpms({ action = "enable" }))"#])
                     .stdout(Stdio::null())
@@ -379,21 +393,8 @@ fn parse_brightness_delta(cmd: &str) -> Option<f64> {
 }
 
 fn resolve_login1_session_path(conn: &Connection) -> OwnedObjectPath {
-    // 1. Try active session owning this daemon PID
-    if let Ok(reply) = conn.call_method(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1",
-        Some("org.freedesktop.login1.Manager"),
-        "GetSessionByPID",
-        &(std::process::id(),),
-    ) {
-        if let Ok(path) = reply.body().deserialize::<OwnedObjectPath>() {
-            if path.as_str() != "/" {
-                return path;
-            }
-        }
-    }
-    // 2. Fallback to user's primary graphical Display session (works even when restarted out-of-session)
+    // 1. Prefer user's primary local graphical Display session (always owns seat0,
+    // even if the daemon was ever restarted from an SSH or systemd --user context).
     if let Ok(reply) = conn.call_method(
         Some("org.freedesktop.login1"),
         "/org/freedesktop/login1/user/self",
@@ -406,6 +407,20 @@ fn resolve_login1_session_path(conn: &Connection) -> OwnedObjectPath {
                 if path.as_str() != "/" {
                     return path;
                 }
+            }
+        }
+    }
+    // 2. Fallback to session owning this daemon PID
+    if let Ok(reply) = conn.call_method(
+        Some("org.freedesktop.login1"),
+        "/org/freedesktop/login1",
+        Some("org.freedesktop.login1.Manager"),
+        "GetSessionByPID",
+        &(std::process::id(),),
+    ) {
+        if let Ok(path) = reply.body().deserialize::<OwnedObjectPath>() {
+            if path.as_str() != "/" {
+                return path;
             }
         }
     }
@@ -1298,6 +1313,8 @@ fn run_touchid_lock_watchdog() {
         // attempts bypass PAM (and so pam_faillock) entirely.
         const MAX_FP_FAILURES: u32 = 5;
         let mut fp_failures: u32 = 0;
+        let mut seen_resume = RESUME_GEN.load(Ordering::SeqCst);
+        let mut quick_exits: u32 = 0;
         while pgrep_exact("hyprlock") {
             if fp_failures >= MAX_FP_FAILURES {
                 set_touchid_status(r#"<span weight="medium">Enter Password to Unlock</span>"#);
@@ -1306,6 +1323,7 @@ fn run_touchid_lock_watchdog() {
                 }
                 break;
             }
+            let spawned_at = std::time::Instant::now();
             let Ok(mut child) = spawn_fprintd_verify(&user) else {
                 thread::sleep(Duration::from_secs(1));
                 continue;
@@ -1376,6 +1394,18 @@ fn run_touchid_lock_watchdog() {
                     break;
                 }
 
+                // If system just resumed from suspend (lid opened), re-arm fprintd cleanly
+                // so a pre-suspend verification handle can never stay wedged.
+                let cur_resume = RESUME_GEN.load(Ordering::SeqCst);
+                if cur_resume != seen_resume {
+                    seen_resume = cur_resume;
+                    quick_exits = 0;
+                    terminate_child_gracefully(&mut child);
+                    set_touchid_status(r#"<span weight="medium">Touch ID or Enter Password</span>"#);
+                    thread::sleep(Duration::from_millis(350));
+                    break;
+                }
+
                 match child.try_wait() {
                     Ok(Some(_)) => {
                         // Drain any trailing lines emitted right at process exit
@@ -1422,7 +1452,13 @@ fn run_touchid_lock_watchdog() {
                             }
                         } else {
                             // Silent auto-recovery from 60s Synaptics USB timeout / wake hiccup!
-                            for _ in 0..4 {
+                            if spawned_at.elapsed() < Duration::from_millis(800) {
+                                quick_exits = quick_exits.saturating_add(1);
+                            } else {
+                                quick_exits = 0;
+                            }
+                            let ticks = if quick_exits >= 3 { 15 } else { 4 };
+                            for _ in 0..ticks {
                                 if !pgrep_exact("hyprlock") {
                                     unlocked = true;
                                     break;
