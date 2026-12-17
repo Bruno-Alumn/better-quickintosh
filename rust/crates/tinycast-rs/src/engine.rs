@@ -1111,6 +1111,17 @@ impl Engine {
 
         if let Some(pid_s) = item_id.strip_prefix("kill:") {
             if let Ok(pid) = pid_s.parse::<u32>() {
+                // Killing the compositor or the shell ends the whole session.
+                let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+                let comm = comm.trim();
+                if matches!(comm, "Hyprland" | ".Hyprland-wrapp" | "quickshell" | ".quickshell-wra" | "systemd")
+                    || pid == std::process::id()
+                {
+                    return ExecOutcome {
+                        toast: Some(format!("{} is part of the desktop and can't be force quit", comm)),
+                        ..Default::default()
+                    };
+                }
                 let pname = self
                     .processes
                     .iter()
@@ -2103,7 +2114,8 @@ fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
             "--max-depth", "5",
             "--max-results", &limit.to_string(),
             "-E", "node_modules", "-E", ".git", "-E", ".cache", "-E", ".nix-profile",
-            query, &home_str,
+            // "--": a query like "-xrm" must stay a pattern, not become --exec.
+            "--", query, &home_str,
         ])
         .output()
     {

@@ -289,11 +289,16 @@ impl App {
     }
 
     fn refresh_search(&mut self) {
+        // Keep the selection on the same item (e.g. the same PID in Force
+        // Quit, whose list re-sorts by CPU every second), not the same index.
+        let prev_id = self.ui.rows.get(self.ui.selected).map(|r| r.id.clone());
         let (calc, rows) = self.engine.search(&self.ui.query, &self.ui.mode);
         self.ui.calc_focused = calc.is_some();
         self.ui.calc = calc;
         self.ui.rows = rows;
-        if self.ui.rows.is_empty() {
+        if let Some(idx) = prev_id.and_then(|id| self.ui.rows.iter().position(|r| r.id == id)) {
+            self.ui.selected = idx;
+        } else if self.ui.rows.is_empty() {
             self.ui.selected = 0;
         } else if self.ui.selected >= self.ui.rows.len() {
             self.ui.selected = self.ui.rows.len() - 1;
