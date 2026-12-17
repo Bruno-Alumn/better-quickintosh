@@ -420,11 +420,9 @@ Singleton {
 
     Process {
         id: _disconnect
-        stdout: SplitParser {
-            onRead: {
-                _getNetworks.running = true
-                root.refreshKnownNetworks()
-            }
+        onExited: {
+            _getNetworks.running = true
+            root.refreshKnownNetworks()
         }
     }
 
@@ -473,6 +471,8 @@ Singleton {
                     }
                     if (!found) {
                         var removedObj = current[k]
+                        var ki = root.realKnown.indexOf(removedObj)
+                        if (ki !== -1) root.realKnown.splice(ki, 1)
                         current.splice(k, 1)
                         removedObj.destroy()
                     }
@@ -514,11 +514,12 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 var known = []
+                var PLACEHOLDER = "STRWHICHHOPEFULLYWONTBEUSED"
                 var lines = text.trim().split("\n")
                 for (var i = 0; i < lines.length; i++) {
-                    var p = lines[i].split(":")
+                    var p = lines[i].replace(/\\:/g, PLACEHOLDER).split(":")
                     if (p.length >= 2 && p[1].indexOf("wireless") !== -1 && p[0]) {
-                        known.push(p[0])
+                        known.push(p[0].replace(new RegExp(PLACEHOLDER, "g"), ":"))
                     }
                 }
 

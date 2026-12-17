@@ -163,7 +163,7 @@ Singleton {
 
     Timer {
         interval: 30000
-        running: !root.available
+        running: !root.available && root.configuredPlace !== ""
         repeat: true
         onTriggered: root.reload()
     }

@@ -68,7 +68,7 @@ Singleton {
         root.firingAlarmId = ""
         var now = new Date()
         now.setMinutes(now.getMinutes() + (minutes || 9))
-        root.addAlarm(now.getHours(), now.getMinutes(), "Rappel", [])
+        root.addAlarm(now.getHours(), now.getMinutes(), I18n.tr("Snooze"), [])
     }
 
     function _checkAlarms() {
