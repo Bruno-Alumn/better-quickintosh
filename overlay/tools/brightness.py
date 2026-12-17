@@ -8,7 +8,7 @@ def run(args):
  return p.stdout.strip()
 def read():
  if list(Path('/sys/class/backlight').glob('*')):
-  value=run(['brightnessctl','-c','backlight','-m','info']).split(',')[3].rstrip('%')
+  value=run(['brightnessctl','-c','backlight','-m','info']).splitlines()[0].split(',')[3].rstrip('%')
   return {'available':True,'value':int(value),'backend':'backlight'}
  fields=run(['ddcutil','getvcp','10','--brief']).split()
  if fields[:3]!=['VCP','10','C']:raise ValueError('Monitor does not expose brightness')
@@ -29,7 +29,9 @@ def main():
    else:run(['brightnessctl','-c','backlight','set',str(value)+'%'])
    current['value']=value
   if not cached or op in ('set','change'):current['at']=time.time()
-  tmp=state/'value.tmp';tmp.write_text(json.dumps(current));tmp.replace(cache)
+  # Write in-place (under flock) to preserve inode for Quickshell FileView watchChanges.
+  payload=json.dumps(current)+'\n'
+  with cache.open('w') as f:f.write(payload)
   print(json.dumps(current))
 if __name__=='__main__':
  try:main()

@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.UPower
 import qs.services
 
 Singleton {
@@ -114,27 +115,10 @@ Singleton {
     }
 
     property string lowPowerRule: "never"
-    property bool   onBattery: false
+    readonly property bool onBattery: UPower.onBattery
 
-    Process {
-        id: _acStateProc
-        command: ["sh", "-c", "LC_ALL=C upower -i '" + root.batteryDevicePath.replace(/'/g, "'\\''") + "' 2>/dev/null | grep -i 'state:' | head -1"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var isDischarging = text.toLowerCase().indexOf("discharging") !== -1
-                if (isDischarging !== root.onBattery) {
-                    root.onBattery = isDischarging
-                    if (root.lowPowerRule !== "never") root._applyLowPowerRule()
-                }
-            }
-        }
-    }
-
-    Timer {
-        interval: 5000
-        running: root.batteryDevicePath !== ""
-        repeat: true
-        onTriggered: _acStateProc.running = true
+    onOnBatteryChanged: {
+        if (root.lowPowerRule !== "never") root._applyLowPowerRule()
     }
 
     function setLowPowerRule(rule) {

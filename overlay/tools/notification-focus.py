@@ -77,6 +77,19 @@ def focus_window(address):
     # Every special workspace has a negative id, so `wid < 0` would also pull
     # windows out of scratchpads (special:public/left/right).
     if name.startswith('special:minimized') or name.startswith('special:hidden_') or (wid < 0 and not name.startswith('special:')):
+        def has_hidden_tag(c):
+            return any(t in ('quickintosh-hidden', 'quickintosh-hidden*') for t in (c.get('tags') or []))
+        if has_hidden_tag(client):
+            cls = client.get('class') or client.get('initialClass') or ''
+            if cls:
+                for other in clients:
+                    oaddr = normalize_address(other.get('address', '')) if other.get('address') else ''
+                    if oaddr and oaddr != address and (other.get('class') or other.get('initialClass') or '') == cls and has_hidden_tag(other):
+                        ows = int((other.get('workspace') or {}).get('id') or 0)
+                        if ows < 0:
+                            dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + oaddr)},silent=true}})')
+                        dispatch(f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window={json.dumps("address:" + oaddr)}}})')
+        dispatch(f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window={json.dumps("address:" + address)}}})')
         dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + address)},follow=false}})')
         wid = active_ws
     elif name.startswith('special:'):
