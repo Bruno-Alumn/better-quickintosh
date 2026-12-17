@@ -389,6 +389,7 @@ local function onDragTick()
             state.startWw, state.startWh = tw, th
         else
             state.pendingTearOff = { w = tw, h = th }
+            state.startWw, state.startWh = tw, th
         end
         return
     end
@@ -547,7 +548,9 @@ hl.bind("mouse:272", function()
     end
 
     if snapAddr and snapZone and snapRect then
-        applySnap(snapAddr, snapZone, snapRect, startW, startH)
+        local origW = (pendingTearOff and pendingTearOff.w) or startW
+        local origH = (pendingTearOff and pendingTearOff.h) or startH
+        applySnap(snapAddr, snapZone, snapRect, origW, origH)
     elseif snapAddr and (wasDragging or wasResizing) then
         local w = hl.get_active_window()
         local m = hl.get_monitor_at_cursor() or hl.get_active_monitor()

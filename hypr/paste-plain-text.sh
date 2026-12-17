@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# macOS Cmd+Shift+V: strip rich/HTML formatting from clipboard and paste plain UTF-8 text (terminal-aware!).
+# macOS Cmd+Shift+V ("Paste and Match Style"): paste clipboard text as plain UTF-8
+# without destroying copied images or permanently stripping rich clipboard formatting.
 set -euo pipefail
 WL_PASTE="$(command -v wl-paste || echo wl-paste)"
 WL_COPY="$(command -v wl-copy || echo wl-copy)"
 WTYPE="$(command -v wtype || echo "$HOME/.nix-profile/bin/wtype")"
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 
-TXT="$("$WL_PASTE" --no-newline --type text/plain 2>/dev/null || "$WL_PASTE" --no-newline 2>/dev/null || true)"
+TYPES="$("$WL_PASTE" --list-types 2>/dev/null || true)"
+# Never fall back to untyped wl-paste (that would turn a copied PNG screenshot into binary garbage!).
+if ! printf '%s\n' "$TYPES" | grep -qE '^(text/plain|UTF8_STRING|STRING|TEXT)'; then
+    exit 0
+fi
+
+TXT="$("$WL_PASTE" --no-newline --type "text/plain;charset=utf-8" 2>/dev/null || "$WL_PASTE" --no-newline --type text/plain 2>/dev/null || true)"
 [ -z "$TXT" ] && exit 0
 
 printf '%s' "$TXT" | "$WL_COPY" --type "text/plain;charset=utf-8"

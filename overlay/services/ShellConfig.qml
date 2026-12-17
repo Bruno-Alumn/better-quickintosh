@@ -431,6 +431,21 @@ Singleton {
         }
     }
 
+    FileView {
+        id: _powerModeFile
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickintosh-power-mode"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            var val = text().trim()
+            if (val === "eco") val = "power-saver"
+            if ((val === "power-saver" || val === "balanced" || val === "performance")
+                && val !== root.options.battery.powerProfile) {
+                root.options.battery.powerProfile = val
+            }
+        }
+    }
+
     property var energyObservers: ({})
     readonly property bool energyVisible: Object.keys(root.energyObservers).length > 0
     function watchEnergy(id, active) {

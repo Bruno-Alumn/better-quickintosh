@@ -1,23 +1,42 @@
 #!/usr/bin/env bash
-# Instant Wayland Screen Recorder Toggle (Cmd+Shift+6): Intel VA-API hardware-encoded MP4.
-# First press: select region (or fullscreen via "full" arg) and start recording.
-# Second press: stop recording cleanly, copy MP4 to clipboard, and notify.
+# Instant Wayland Screen Recorder Toggle (Cmd+Shift+6).
+# Uses Quickintosh's unified CaptureState recorder (menu-bar Stop pill + timer + Focus sync)
+# when the shell is running, and coordinates via the shared wf-recorder.pid fallback otherwise.
 set -euo pipefail
+
+MODE="${1:-}"
+QUICKINTOSH_BIN="$HOME/.local/share/quickintosh/bin/quickintosh"
+PID_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/nixos-rice/wf-recorder.pid"
+STATE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-rec-file"
+
+# Primary path: delegate default toggle to Quickintosh's unified CaptureState recorder so
+# Cmd+Shift+5 and Cmd+Shift+6 share one wf-recorder instance, stop button, and timer.
+if [ -z "$MODE" ] && [ -x "$QUICKINTOSH_BIN" ]; then
+    if "$QUICKINTOSH_BIN" ipc call capture record >/dev/null 2>&1; then
+        exit 0
+    fi
+fi
 
 WFREC="$(command -v wf-recorder || echo wf-recorder)"
 SLURP="$(command -v slurp || echo slurp)"
 WL_COPY="$(command -v wl-copy || echo wl-copy)"
 PAPLAY="$(command -v paplay || echo paplay)"
 OUT_DIR="$HOME/Videos/Screencasts"
-STATE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-rec-file"
 
-# If already recording -> stop cleanly (remove $STATE BEFORE SIGINT so fallback branch never re-fires!)
-if pgrep -x wf-recorder >/dev/null 2>&1; then
+live_pid() {
+    [ -r "$PID_FILE" ] || return 1
+    local p
+    p="$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null || true)"
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && printf '%s\n' "$p"
+}
+
+# Stop an active recording by its tracked PID (never blindly pkill another recorder's process)
+if REC_PID="$(live_pid)"; then
     FILE="$(cat "$STATE" 2>/dev/null || true)"
-    rm -f "$STATE"
-    pkill -INT -x wf-recorder 2>/dev/null || true
+    rm -f "$STATE" "$PID_FILE"
+    kill -INT "$REC_PID" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-        pgrep -x wf-recorder >/dev/null 2>&1 || break
+        kill -0 "$REC_PID" 2>/dev/null || break
         sleep 0.1
     done
     [ -x "$PAPLAY" ] && [ -r /usr/share/sounds/freedesktop/stereo/complete.oga ] && "$PAPLAY" /usr/share/sounds/freedesktop/stereo/complete.oga >/dev/null 2>&1 &
@@ -30,23 +49,32 @@ if pgrep -x wf-recorder >/dev/null 2>&1; then
     exit 0
 fi
 
-mkdir -p "$OUT_DIR"
+# Guard against starting a second encoder if an untracked wf-recorder is already running
+if pgrep -x wf-recorder >/dev/null 2>&1; then
+    notify-send -a "Screen Recorder" -t 2500 "Recording Already Active" "Stop the current recording before starting a new one." >/dev/null 2>&1 || true
+    exit 0
+fi
+
+mkdir -p "$OUT_DIR" "$(dirname "$PID_FILE")"
 FILE="$OUT_DIR/Screencast_$(date +%Y%m%d_%H%M%S).mp4"
-MODE="${1:-region}"
 
 GEOM_ARGS=()
-if [ "$MODE" = "region" ]; then
+if [ "${MODE:-region}" = "region" ]; then
     GEOM="$("$SLURP" -b '#0e131188' -c '#ff453aff' -w 2 2>/dev/null || true)"
     [ -z "$GEOM" ] && exit 0
     GEOM_ARGS=(-g "$GEOM")
 fi
 
 echo "$FILE" > "$STATE"
-notify-send -a "Screen Recorder" -t 2200 "Recording Started" "Press Cmd+Shift+6 again to stop." >/dev/null 2>&1 || true
-
-# Prefer Intel VA-API hardware encoder (zero CPU lag); ONLY fall back to libx264 if VA-API failed to start (not on user stop!)
-"$WFREC" "${GEOM_ARGS[@]}" -c h264_vaapi -d /dev/dri/renderD128 -f "$FILE" >/dev/null 2>&1 || true
+# Prefer Intel VA-API hardware encoder; fall back to libx264 only if VA-API failed to start.
+"$WFREC" "${GEOM_ARGS[@]}" -c h264_vaapi -d /dev/dri/renderD128 -f "$FILE" >/dev/null 2>&1 &
+WPID=$!
+printf '%s\n' "$WPID" > "$PID_FILE"
+wait "$WPID" || true
 if [ -f "$STATE" ] && [ ! -s "$FILE" ]; then
-    "$WFREC" "${GEOM_ARGS[@]}" -c libx264 -p preset=ultrafast -f "$FILE" >/dev/null 2>&1 || true
+    "$WFREC" "${GEOM_ARGS[@]}" -c libx264 -p preset=ultrafast -f "$FILE" >/dev/null 2>&1 &
+    WPID=$!
+    printf '%s\n' "$WPID" > "$PID_FILE"
+    wait "$WPID" || true
 fi
-rm -f "$STATE"
+rm -f "$STATE" "$PID_FILE"

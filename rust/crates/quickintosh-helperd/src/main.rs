@@ -561,17 +561,11 @@ fn run_power_and_battery_loop() {
             .map(|s| s.trim() == "1")
             .unwrap_or(true);
 
-        // Auto-adapt display refresh & power profile on AC plug/unplug
-        if last_ac != Some(on_ac) {
-            if let Some(was_on_ac) = last_ac {
-                if !was_on_ac && on_ac {
-                    play_ac_plug_chime();
-                }
-                spawn_detached(
-                    "~/.config/quickintosh/hypr/power-profile.sh",
-                    &[if on_ac { "performance" } else { "eco" }],
-                );
-            }
+        // Play macOS-style chime when power adapter is plugged in.
+        // Do NOT force-override the user's chosen Energy Mode / refresh rate on
+        // AC plug/unplug (RAPL limits already adapt automatically in run_fan_curve_loop).
+        if last_ac == Some(false) && on_ac {
+            play_ac_plug_chime();
         }
         last_ac = Some(on_ac);
 

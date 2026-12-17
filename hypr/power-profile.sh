@@ -13,6 +13,8 @@ current_profile() {
     local v="balanced"
     if [ -r "$STATE_FILE" ]; then
         v="$(tr -d '[:space:]' < "$STATE_FILE" 2>/dev/null || echo balanced)"
+    else
+        echo "balanced" > "$STATE_FILE" 2>/dev/null || true
     fi
     case "$v" in
         eco|power-saver) echo "power-saver" ;;
