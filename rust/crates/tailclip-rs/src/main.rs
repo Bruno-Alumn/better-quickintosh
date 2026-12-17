@@ -27,7 +27,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -40,7 +40,20 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-const APP_DIR: &str = "/home/hotpe/.gemini/antigravity/scratch/tailclip";
+fn app_dir() -> PathBuf {
+    if let Ok(v) = env::var("TAILCLIP_APP_DIR") {
+        if !v.is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    if Path::new("web/index.html").is_file() {
+        return PathBuf::from(".");
+    }
+    if Path::new("../web/index.html").is_file() {
+        return PathBuf::from("..");
+    }
+    PathBuf::from("/home/hotpe/.gemini/antigravity/scratch/tailclip")
+}
 const WL_PASTE_FALLBACK: &str =
     "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste";
 const WL_COPY_FALLBACK: &str =
@@ -107,8 +120,17 @@ fn ensure_token() -> String {
         }
     }
     let tok = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    let _ = fs::write(&tfile, format!("{}\n", tok));
-    let _ = fs::set_permissions(&tfile, fs::Permissions::from_mode(0o600));
+    let _ = fs::set_permissions(&cfg, fs::Permissions::from_mode(0o700));
+    // Create with 0600 from the start: no window where the token is world-readable.
+    if let Ok(mut f) = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tfile)
+    {
+        let _ = writeln!(f, "{}", tok);
+    }
     tok
 }
 
@@ -228,6 +250,10 @@ impl AppState {
         let files_dir = ddir.join("files");
         let history_file = ddir.join("history.json");
         let _ = fs::create_dir_all(&files_dir);
+        // Clipboard history can hold anything that was ever copied: keep it private.
+        let _ = fs::set_permissions(&ddir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&files_dir, fs::Permissions::from_mode(0o700));
+        let _ = fs::set_permissions(&history_file, fs::Permissions::from_mode(0o600));
 
         let mut items = Vec::new();
         if let Ok(raw) = fs::read_to_string(&history_file) {
@@ -266,7 +292,14 @@ impl AppState {
     fn save_locked(&self, items: &[ClipItem]) {
         let tmp = self.history_file.with_extension("json.tmp");
         if let Ok(s) = serde_json::to_string_pretty(items) {
-            if fs::write(&tmp, s).is_ok() {
+            let written = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)
+                .and_then(|mut f| f.write_all(s.as_bytes()));
+            if written.is_ok() {
                 let _ = fs::rename(&tmp, &self.history_file);
             }
         }
@@ -413,7 +446,7 @@ fn unauthorized() -> Response {
 // HTTP Routes
 // ============================================================================
 async fn handle_manifest() -> Response {
-    let p = Path::new(APP_DIR).join("web/manifest.json");
+    let p = app_dir().join("web/manifest.json");
     match tokio::fs::read(&p).await {
         Ok(data) => ([(header::CONTENT_TYPE, "application/manifest+json")], data).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
@@ -441,7 +474,7 @@ async fn handle_index(
                 .into_response();
         }
     }
-    let p = Path::new(APP_DIR).join("web/index.html");
+    let p = app_dir().join("web/index.html");
     match tokio::fs::read(&p).await {
         Ok(data) => (
             [
@@ -653,11 +686,16 @@ async fn handle_get_file(
         .mime
         .unwrap_or_else(|| "application/octet-stream".into());
     let fname = safe_filename(item.filename.as_deref().unwrap_or("file.bin"));
-    let disp = if qs.get("inline").map(|s| s.as_str()) == Some("1") {
+    // The uploader picks `mime`. Serving e.g. text/html inline on the hub's
+    // origin would run script with the hub cookie (stored XSS), so only
+    // raster images may be shown inline; everything else downloads.
+    let inline_ok = mime.starts_with("image/") && !mime.contains("svg");
+    let disp = if inline_ok && qs.get("inline").map(|s| s.as_str()) == Some("1") {
         "inline"
     } else {
         "attachment"
     };
+    let mime = if inline_ok { mime } else { "application/octet-stream".to_string() };
 
     let stream = ReaderStream::with_capacity(file, 256 * 1024);
     Response::builder()
@@ -669,6 +707,8 @@ async fn handle_get_file(
             format!("{}; filename=\"{}\"", disp, fname),
         )
         .header(header::CACHE_CONTROL, "private, max-age=3600")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'")
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -682,7 +722,7 @@ async fn handle_install_script(
     if !is_authed(&state, &headers, &qs) {
         return unauthorized();
     }
-    let clients_dir = Path::new(APP_DIR).join("clients");
+    let clients_dir = app_dir().join("clients");
     let (fname, ctype, substitute) = match name.as_str() {
         "macos.sh" => ("install_macos.sh", "text/plain; charset=utf-8", true),
         "macos_agent.py" => ("macos_agent.py", "text/x-python; charset=utf-8", false),
@@ -1015,6 +1055,98 @@ fn send_notify(notify_bin: &str, title: &str, body: &str) {
     }
 }
 
+/// Waits for the next `clip` event. If this receiver fell behind and the channel
+/// dropped messages (`Lagged`), it resumes from the hub's current head item instead
+/// of giving up, so a burst of events can never end the subscriber loop.
+/// Returns `None` only when the channel is closed.
+async fn next_clip(
+    rx: &mut broadcast::Receiver<SseBroadcast>,
+    head: &impl Fn() -> Option<ClipItem>,
+) -> Option<ClipItem> {
+    loop {
+        match rx.recv().await {
+            Ok(msg) => {
+                if msg.event != "clip" {
+                    continue;
+                }
+                if let Ok(item) = serde_json::from_str::<ClipItem>(&msg.data) {
+                    return Some(item);
+                }
+            }
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                eprintln!("[TailClip-RS] Agent lagged, skipped {skipped} events; resyncing to latest");
+                if let Some(item) = head() {
+                    return Some(item);
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
+/// Writes a remote item to the local Wayland clipboard (and ~/Downloads/TailClip for files).
+/// Blocking: call from `spawn_blocking`.
+fn apply_remote_item(
+    state: &AppState,
+    sync: &Mutex<AgentSyncState>,
+    wl_copy: &str,
+    notify_bin: &str,
+    dl_dir: &Path,
+    item: ClipItem,
+) {
+    {
+        let mut g = sync.lock().unwrap();
+        if !item.sha256.is_empty() && g.last_sha == item.sha256 {
+            return;
+        }
+        g.last_sha = item.sha256.clone();
+        g.suppress_until = Instant::now() + Duration::from_millis(1800);
+    }
+    if item.kind == "text" {
+        if let Some(txt) = item.text {
+            wl_set(sync, wl_copy, "text/plain;charset=utf-8", txt.as_bytes());
+        }
+        return;
+    }
+    let Some(fid) = item.file_id else {
+        return;
+    };
+    let Ok(data) = fs::read(state.files_dir.join(&fid)) else {
+        return;
+    };
+    let fname = item
+        .filename
+        .unwrap_or_else(|| format!("clip-{}.bin", item.id));
+    let fname = safe_filename(&fname);
+    let dest = dl_dir.join(&fname);
+    let _ = fs::write(&dest, &data);
+    {
+        let mut g = sync.lock().unwrap();
+        g.suppress_until = Instant::now() + Duration::from_millis(2000);
+    }
+    let is_png = item.kind == "image"
+        && (item.mime.as_deref() == Some("image/png") || fname.to_lowercase().ends_with(".png"));
+    if is_png {
+        wl_set(sync, wl_copy, "image/png", &data);
+        send_notify(
+            notify_bin,
+            "TailClip · Image Ready",
+            &format!("From {} — press Cmd+V to paste ({})", item.device, fname),
+        );
+    } else {
+        let uri = format!(
+            "file://{}\r\n",
+            urlencoding::encode(&dest.to_string_lossy()).replace("%2F", "/")
+        );
+        wl_set(sync, wl_copy, "text/uri-list", uri.as_bytes());
+        send_notify(
+            notify_bin,
+            "TailClip · File Ready",
+            &format!("{} from {} — press Cmd+V or check ~/Downloads/TailClip", fname, item.device),
+        );
+    }
+}
+
 fn start_embedded_agent(state: Arc<AppState>) {
     let device = env::var("TAILCLIP_DEVICE").unwrap_or_else(|_| hostname_str());
     let wl_paste = which_or("wl-paste", WL_PASTE_FALLBACK);
@@ -1051,63 +1183,23 @@ fn start_embedded_agent(state: Arc<AppState>) {
     let dl_rx = dl_dir.clone();
     tokio::spawn(async move {
         let mut rx = st_rx.tx.subscribe();
-        while let Ok(msg) = rx.recv().await {
-            if msg.event != "clip" {
-                continue;
-            }
-            let Ok(item) = serde_json::from_str::<ClipItem>(&msg.data) else {
-                continue;
-            };
+        let head_state = Arc::clone(&st_rx);
+        let head = move || head_state.inner.lock().unwrap().items.first().cloned();
+        // Only returns None once the hub's broadcast channel is closed (shutdown).
+        while let Some(item) = next_clip(&mut rx, &head).await {
             if item.device == dev_rx {
                 continue;
             }
-            {
-                let mut g = sync_rx.lock().unwrap();
-                if !item.sha256.is_empty() && g.last_sha == item.sha256 {
-                    continue;
-                }
-                g.last_sha = item.sha256.clone();
-                g.suppress_until = Instant::now() + Duration::from_millis(1800);
-            }
-            if item.kind == "text" {
-                if let Some(txt) = item.text {
-                    wl_set(&sync_rx, &wl_copy_rx, "text/plain;charset=utf-8", txt.as_bytes());
-                }
-                continue;
-            }
-            if let Some(fid) = item.file_id {
-                let src_file = st_rx.files_dir.join(&fid);
-                if let Ok(data) = fs::read(&src_file) {
-                    let fname = item
-                        .filename
-                        .unwrap_or_else(|| format!("clip-{}.bin", item.id));
-                    let dest = dl_rx.join(&fname);
-                    let _ = fs::write(&dest, &data);
-                    {
-                        let mut g = sync_rx.lock().unwrap();
-                        g.suppress_until = Instant::now() + Duration::from_millis(2000);
-                    }
-                    let is_png = item.kind == "image"
-                        && (item.mime.as_deref() == Some("image/png")
-                            || fname.to_lowercase().ends_with(".png"));
-                    if is_png {
-                        wl_set(&sync_rx, &wl_copy_rx, "image/png", &data);
-                        send_notify(
-                            &notify_rx,
-                            "TailClip · Image Ready",
-                            &format!("From {} — press Cmd+V to paste ({})", item.device, fname),
-                        );
-                    } else {
-                        let uri = format!("file://{}\r\n", urlencoding::encode(&dest.to_string_lossy()).replace("%2F", "/"));
-                        wl_set(&sync_rx, &wl_copy_rx, "text/uri-list", uri.as_bytes());
-                        send_notify(
-                            &notify_rx,
-                            "TailClip · File Ready",
-                            &format!("{} from {} — press Cmd+V or check ~/Downloads/TailClip", fname, item.device),
-                        );
-                    }
-                }
-            }
+            let st = Arc::clone(&st_rx);
+            let sync = Arc::clone(&sync_rx);
+            let wl_copy = wl_copy_rx.clone();
+            let notify = notify_rx.clone();
+            let dl = dl_rx.clone();
+            // Disk I/O and wl-copy writes block, so keep them off the async workers.
+            let _ = tokio::task::spawn_blocking(move || {
+                apply_remote_item(&st, &sync, &wl_copy, &notify, &dl, item);
+            })
+            .await;
         }
     });
 
@@ -1183,6 +1275,11 @@ fn ingest_local_clipboard(
 ) {
     let types = wl_list_types(wl_paste);
     if types.is_empty() {
+        return;
+    }
+    // Password managers (KeePassXC, Bitwarden, 1Password, tinycast's generator)
+    // mark secrets with this hint; never store or sync them.
+    if types.iter().any(|t| t == "x-kde-passwordManagerHint") {
         return;
     }
 
@@ -1411,12 +1508,9 @@ async fn async_main() {
         "[TailClip-RS] Unified Hub + Wayland Agent on http://{}:{} (and 127.0.0.1:{})",
         ts_ip, port, port
     );
-    println!(
-        "[TailClip-RS] Pair URL: http://{}:{}/?token={}",
-        ts_ip,
-        port,
-        urlencoding::encode(&token)
-    );
+    // The pairing URL contains the token; `tailclip pair` prints it on demand.
+    // Never write it to stdout, which systemd keeps in the journal.
+    let _ = &token;
 
     let hosts: Vec<String> = if ts_ip == "127.0.0.1" {
         vec!["127.0.0.1".into()]
@@ -1461,6 +1555,74 @@ mod tests {
         assert_eq!(safe_filename("hello world (1).png"), "hello world (1).png");
         assert_eq!(safe_filename("..."), "file.bin");
         assert_eq!(safe_filename(""), "file.bin");
+    }
+
+    fn clip(id: &str) -> ClipItem {
+        ClipItem {
+            id: id.into(),
+            kind: "text".into(),
+            text: Some(id.into()),
+            preview: None,
+            filename: None,
+            file_id: None,
+            mime: None,
+            size: 0,
+            sha256: id.into(),
+            device: "peer".into(),
+            platform: "test".into(),
+            created_at: String::new(),
+        }
+    }
+
+    fn send(tx: &broadcast::Sender<SseBroadcast>, event: &str, item: &ClipItem) {
+        tx.send(SseBroadcast {
+            event: event.into(),
+            data: serde_json::to_string(item).unwrap(),
+        })
+        .unwrap();
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
+
+    #[test]
+    fn test_next_clip_survives_lag_and_resyncs_to_head() {
+        block_on(async {
+            let (tx, mut rx) = broadcast::channel(64);
+            for i in 0..200 {
+                send(&tx, "clip", &clip(&format!("old-{i}")));
+            }
+            send(&tx, "peers", &clip("ignored"));
+            send(&tx, "clip", &clip("after"));
+            let head = || Some(clip("head"));
+            // Overflowed receiver must resync to the hub's head, not stop.
+            assert_eq!(next_clip(&mut rx, &head).await.unwrap().id, "head");
+            // ...and the same receiver keeps delivering the retained backlog,
+            // skipping non-clip events, up to the newest message.
+            let mut reached_newest = false;
+            for _ in 0..64 {
+                let id = next_clip(&mut rx, &head).await.unwrap().id;
+                assert_ne!(id, "ignored");
+                if id == "after" {
+                    reached_newest = true;
+                    break;
+                }
+            }
+            assert!(reached_newest);
+        });
+    }
+
+    #[test]
+    fn test_next_clip_ends_only_when_channel_closed() {
+        block_on(async {
+            let (tx, mut rx) = broadcast::channel::<SseBroadcast>(4);
+            drop(tx);
+            assert!(next_clip(&mut rx, &|| Some(clip("head"))).await.is_none());
+        });
     }
 
     #[test]
