@@ -124,9 +124,10 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   testing with a finger on the sensor.
 - `config/` (Ghostty, GTK, PipeWire...) has no deploy target, so
   `config/gtk-3.0/gtk.css` still pins the theme's store path by hand.
-- TailClip is developed separately and installs itself (`tailclip-rs
-  --install`); `deploy.sh` builds but does not install it. The copy in
-  `rust/crates/tailclip-rs` may lag behind.
+- TailClip now lives in its own repo, https://github.com/Bruno-Alumn/TailClip,
+  and updates itself from its releases (`tailclip update`). `deploy.sh` builds
+  the old copy in `rust/crates/tailclip-rs` but never installs it, so the two
+  don't fight over `~/.local/bin/tailclip-rs` or `tailclip-hub.service`.
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.
