@@ -26,6 +26,7 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `tailclip/` | TailClip clients for macOS, Windows and Android, plus the web UI | Python / PowerShell / JS |
 | `c/macos-polkit-agent` | Polkit authentication dialog with Touch ID | C (GTK4/libadwaita) |
 | `c/macos-keyring-prompter` | GNOME Keyring unlock prompt with Touch ID | C (GTK4/libadwaita/gcr) |
+| `c/brightness-send` | Brightness-key client: one datagram to helperd, script fallback (rewritten; the original source was lost) | C |
 | `hypr/` | Hyprland Lua config: Cmd key mapping, window behaviour, snapping, trackpad gestures, hyprlock | Lua |
 | `overlay/` | Modified Quickintosh QML files (only the files that differ from upstream) | QML / JS / Python |
 | `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
@@ -114,8 +115,6 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.
-- `brightness-send` (a small C client) is only on the laptop as a binary.
-  Its source was lost.
 
 ## License
 
