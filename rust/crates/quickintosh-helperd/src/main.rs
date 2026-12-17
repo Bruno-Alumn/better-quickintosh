@@ -49,6 +49,30 @@ fn lock_script_path() -> PathBuf {
     home_dir().join(".config/quickintosh/hypr/lock-screen.sh")
 }
 
+/// Ask Hyprland (over its IPC socket, no fork) whether an ext-session-lock is
+/// active. Once it is, the compositor shows nothing but the lock surface, so
+/// it is safe to let the system suspend. `j/monitors` lists "LOCK" in
+/// `solitaryBlockedBy` while the session is locked (verified on 0.57.2).
+fn hypr_session_locked() -> bool {
+    let (Ok(rt), Ok(sig)) = (env::var("XDG_RUNTIME_DIR"), env::var("HYPRLAND_INSTANCE_SIGNATURE")) else {
+        return false;
+    };
+    let path = PathBuf::from(rt).join("hypr").join(sig).join(".socket.sock");
+    let Ok(mut s) = std::os::unix::net::UnixStream::connect(path) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+    if s.write_all(b"j/monitors").is_err() {
+        return false;
+    }
+    let mut out = Vec::with_capacity(8192);
+    let _ = s.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out);
+    text.split("\"solitaryBlockedBy\"")
+        .skip(1)
+        .any(|rest| rest.split(']').next().is_some_and(|list| list.contains("\"LOCK\"")))
+}
+
 fn comm_matches_name(comm_raw: &[u8], name: &str) -> bool {
     if name.is_empty() {
         return false;
@@ -194,18 +218,25 @@ fn run_suspend_lock_loop() {
                 continue;
             };
             if going_to_sleep {
-                if !pgrep_exact("hyprlock") {
-                    let script = lock_script_path();
-                    if let Some(s) = script.to_str() {
-                        spawn_detached(s, &[]);
-                    }
-                    for _ in 0..15 {
-                        thread::sleep(Duration::from_millis(80));
-                        if pgrep_exact("hyprlock") {
-                            thread::sleep(Duration::from_millis(150));
-                            break;
+                // Hold the delay inhibitor until the compositor reports the
+                // session as locked, not merely until a hyprlock process
+                // exists -- otherwise the desktop can be visible on resume.
+                if !hypr_session_locked() {
+                    if !pgrep_exact("hyprlock") {
+                        let script = lock_script_path();
+                        if let Some(s) = script.to_str() {
+                            spawn_detached(s, &[]);
                         }
                     }
+                    // logind's InhibitDelayMaxSec defaults to 5 s; stay under it.
+                    for _ in 0..90 {
+                        if hypr_session_locked() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    // Give hyprlock one frame to paint before the panel sleeps.
+                    thread::sleep(Duration::from_millis(120));
                 }
                 drop(inhibitor_slot.take());
             } else {
@@ -1129,6 +1160,7 @@ fn run_fan_curve_loop() {
     let mut failsafe_active = false;
     let mut hot_streak: u8 = 0;
     let mut last_mode = String::new();
+    let mut temp_read_failures: u32 = 0;
 
     loop {
         let cur_mtime = std::fs::metadata(&cfg_path)
@@ -1158,7 +1190,20 @@ fn run_fan_curve_loop() {
             continue;
         };
 
-        let raw_temp = read_cached_cpu_pkg_temp_c(&mut cached_temp_path).unwrap_or(50.0);
+        // An unreadable sensor must never look "cool": after 3 consecutive
+        // failed reads, treat it as failsafe temperature (fans to max).
+        let failsafe_c = cfg.failsafe_temp_c.clamp(80.0, 95.0);
+        let raw_temp = match read_cached_cpu_pkg_temp_c(&mut cached_temp_path) {
+            Some(t) => {
+                temp_read_failures = 0;
+                t
+            }
+            None => {
+                temp_read_failures = temp_read_failures.saturating_add(1);
+                cached_temp_path = resolve_cpu_temp_path();
+                if temp_read_failures >= 3 { failsafe_c } else { filtered_temp }
+            }
+        };
         // Asymmetric hysteresis smoothing: fast response rising, smooth decay falling
         let hyst = cfg.hysteresis_c.clamp(1.0, 10.0);
         if raw_temp > filtered_temp {
@@ -1172,7 +1217,7 @@ fn run_fan_curve_loop() {
         last_mode = mode.clone();
 
         // Debounced hard thermal safety override: require 3 consecutive polls (~6-9s sustained heat)
-        if raw_temp >= cfg.failsafe_temp_c {
+        if raw_temp >= failsafe_c {
             hot_streak = hot_streak.saturating_add(1);
             if hot_streak >= 3 && !failsafe_active {
                 failsafe_active = true;
@@ -1193,7 +1238,7 @@ fn run_fan_curve_loop() {
             }
         } else {
             hot_streak = 0;
-            if failsafe_active && raw_temp <= (cfg.failsafe_temp_c - 12.0) {
+            if failsafe_active && raw_temp <= (failsafe_c - 12.0) {
                 failsafe_active = false;
             }
         }
@@ -1250,7 +1295,8 @@ fn run_fan_curve_loop() {
                         let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "30000000\n");
                     }
                     "performance" => {
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "28000000\n");
+                        // PL1 capped at the CPU's 25 W cTDP-up; PL2 35 W is a short burst.
+                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "25000000\n");
                         let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "35000000\n");
                     }
                     _ => {}
@@ -1386,7 +1432,19 @@ fn run_touchid_lock_watchdog() {
 
         // Keep re-arming fprintd-verify for as long as hyprlock stays open (seconds or hours!)
         set_touchid_status(r#"<span weight="medium">Touch ID or Enter Password</span>"#);
+        // Like macOS: after a few failed fingerprints, require the password.
+        // Without a cap this loop would allow unlimited guesses, and these
+        // attempts bypass PAM (and so pam_faillock) entirely.
+        const MAX_FP_FAILURES: u32 = 5;
+        let mut fp_failures: u32 = 0;
         while pgrep_exact("hyprlock") {
+            if fp_failures >= MAX_FP_FAILURES {
+                set_touchid_status(r#"<span weight="medium">Enter Password to Unlock</span>"#);
+                while pgrep_exact("hyprlock") {
+                    thread::sleep(Duration::from_millis(300));
+                }
+                break;
+            }
             let Ok(mut child) = spawn_fprintd_verify(&user) else {
                 thread::sleep(Duration::from_secs(1));
                 continue;
@@ -1432,6 +1490,7 @@ fn run_touchid_lock_watchdog() {
                         );
                     } else if line.contains("verify-no-match") {
                         saw_nomatch = true;
+                        fp_failures += 1;
                         set_touchid_status(
                             r##"<span weight="medium" foreground="#ffd60a">Try Touch ID Again</span>"##,
                         );
@@ -1472,6 +1531,7 @@ fn run_touchid_lock_watchdog() {
                                 unlocked = true;
                             } else if line.contains("verify-no-match") {
                                 saw_nomatch = true;
+                                fp_failures += 1;
                             }
                         }
                         if unlocked {
@@ -1545,14 +1605,54 @@ fn acquire_instance_lock(path: &Path) -> Option<std::fs::File> {
 }
 
 fn main() {
+    // Diagnostics: `quickintosh-helperd --session-locked` prints what the
+    // suspend path sees (exit 0 = locked).
+    if env::args().nth(1).as_deref() == Some("--session-locked") {
+        let locked = hypr_session_locked();
+        println!("{}", if locked { "locked" } else { "unlocked" });
+        std::process::exit(if locked { 0 } else { 1 });
+    }
     close_inherited_fds();
     let runtime = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    let sig = env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
-    let lock_path = PathBuf::from(&runtime).join(format!("quickintosh-helperd-{}.lock", sig));
-
-    let Some(_lock_guard) = acquire_instance_lock(&lock_path) else {
+    // One helperd per user, not per Hyprland instance: after a compositor
+    // restart the old copy (bound to a dead instance) is replaced, instead of
+    // two daemons fighting over fans, RAPL and the brightness socket.
+    let lock_path = PathBuf::from(&runtime).join("quickintosh-helperd.lock");
+    let pid_path = PathBuf::from(&runtime).join("quickintosh-helperd.pid");
+    let mut lock = acquire_instance_lock(&lock_path);
+    if lock.is_none() {
+        if let Some(old) = std::fs::read_to_string(&pid_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .filter(|&p| p > 1 && p != std::process::id() as i32)
+            // Never signal a recycled PID: confirm it is really helperd.
+            .filter(|&p| {
+                std::fs::read(format!("/proc/{p}/comm"))
+                    .is_ok_and(|c| comm_matches_name(&c, "quickintosh-helperd"))
+            })
+            // Same compositor instance (e.g. a config reload re-running
+            // exec): keep the running daemon and quietly exit instead.
+            .filter(|&p| {
+                let mine = env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
+                let theirs = std::fs::read(format!("/proc/{p}/environ")).unwrap_or_default();
+                let needle = format!("HYPRLAND_INSTANCE_SIGNATURE={mine}");
+                !theirs.split(|&b| b == 0).any(|kv| kv == needle.as_bytes())
+            })
+        {
+            unsafe { libc::kill(old, libc::SIGTERM) };
+            for _ in 0..40 {
+                thread::sleep(Duration::from_millis(50));
+                lock = acquire_instance_lock(&lock_path);
+                if lock.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    let Some(_lock_guard) = lock else {
         return;
     };
+    let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
 
     thread::spawn(run_nightshift_loop);
     thread::spawn(run_suspend_lock_loop);
