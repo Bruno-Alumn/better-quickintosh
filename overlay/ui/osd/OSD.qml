@@ -354,7 +354,7 @@ Scope {
                                     anchors.top:    parent.top
                                     anchors.bottom: parent.bottom
                                     radius:         3
-                                    color:          contentArea.fillCol
+                                    color:          (root._currentType === "mic" && root.isMuted) ? "#FF453A" : contentArea.fillCol
                                     width:          Math.max(parent.shown > 0.001 ? 6 : 0, parent.width * parent.shown)
                                 }
                             }

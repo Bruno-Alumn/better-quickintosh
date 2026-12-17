@@ -1545,7 +1545,7 @@ Scope {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 anchors.leftMargin: 22
                                                 anchors.rightMargin: 22
-                                                value: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio.volume : 0
+                                                value: (Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio) ? Pipewire.defaultAudioSink.audio.volume : 0
                                                 onMoved: function(value) {
                                                     if (Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio) {
                                                         Pipewire.defaultAudioSink.audio.volume = value
@@ -1871,7 +1871,7 @@ Scope {
                                     anchors.bottomMargin:4
                                     anchors.leftMargin: 32
                                     anchors.rightMargin: 32
-                                    value: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio.volume : 0
+                                    value: (Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio) ? Pipewire.defaultAudioSink.audio.volume : 0
                                     onMoved: {
                                         if (Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio) {
                                             Pipewire.defaultAudioSink.audio.volume = value

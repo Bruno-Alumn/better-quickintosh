@@ -30,11 +30,37 @@ if [ "${#SINKS[@]}" -eq 0 ]; then
     exit 0
 fi
 
+move_active_streams() {
+    local target="$1"
+    # Move only real application streams — never move PipeWire filter-chain/EQ
+    # outputs (e.g. effect_output.hp_envy_bo_speakers), which are passive link-group
+    # nodes and go silent if moved onto Bluetooth or back onto their own input.
+    while IFS= read -r INPUT_ID; do
+        [ -n "$INPUT_ID" ] && pactl move-sink-input "$INPUT_ID" "$target" >/dev/null 2>&1 || true
+    done < <(pactl -f json list sink-inputs 2>/dev/null | jq -r '
+        .[]
+        | select(((.properties["node.name"] // "") | startswith("effect_output.")) | not)
+        | select((.properties["node.passive"] // "") != "true")
+        | select(.properties["node.link-group"] == null)
+        | .index
+    ' 2>/dev/null || true)
+}
+
+sink_description() {
+    local target="$1"
+    pactl list sinks 2>/dev/null | awk -v t="$target" '
+        $1=="Name:" { found=($2==t) }
+        found && $1=="Description:" { sub(/^.*Description: /,""); print; exit }
+    '
+}
+
 CUR="$(pactl get-default-sink 2>/dev/null || true)"
 if [ "${#SINKS[@]}" -eq 1 ]; then
     TARGET="${SINKS[0]}"
     pactl set-default-sink "$TARGET"
-    notify-send -a "Sound" -t 2200 "Audio Output" "HP ENVY B&O Speakers (no external headphones/Bluetooth connected)" >/dev/null 2>&1 || true
+    move_active_streams "$TARGET"
+    DESC="$(sink_description "$TARGET")"
+    notify-send -a "Sound" -t 2200 "Audio Output" "${DESC:-$TARGET} (only active output)" >/dev/null 2>&1 || true
     exit 0
 fi
 
@@ -48,18 +74,7 @@ done
 
 TARGET="${SINKS[$NEXT_IDX]}"
 pactl set-default-sink "$TARGET"
-# Move only real application streams — never move PipeWire filter-chain/EQ
-# outputs (e.g. effect_output.hp_envy_bo_speakers), which are passive link-group
-# nodes and go silent if moved onto Bluetooth or back onto their own input.
-while IFS= read -r INPUT_ID; do
-    [ -n "$INPUT_ID" ] && pactl move-sink-input "$INPUT_ID" "$TARGET" >/dev/null 2>&1 || true
-done < <(pactl -f json list sink-inputs 2>/dev/null | jq -r '
-    .[]
-    | select(((.properties["node.name"] // "") | startswith("effect_output.")) | not)
-    | select((.properties["node.passive"] // "") != "true")
-    | select(.properties["node.link-group"] == null)
-    | .index
-' 2>/dev/null || true)
+move_active_streams "$TARGET"
 
-DESC="$(pactl list sinks 2>/dev/null | awk -v t="$TARGET" '$1=="Name:"{found=($2==t)} found && $1=="Description:"{sub(/^.*Description: /,""); print; exit}')"
+DESC="$(sink_description "$TARGET")"
 notify-send -a "Sound" -t 2200 "Audio Output" "${DESC:-$TARGET}" >/dev/null 2>&1 || true

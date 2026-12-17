@@ -547,7 +547,7 @@ ShellRoot {
             TopBar {
                 id: _topBarItem
                 hostWindow:       topBarWindow
-                notifServer:      _globalNotifServer
+                notifServer:      NotifService.server
                 anchors.topMargin: (ShellConfig.options.menuBar.autoHide && !topBarWindow._revealed) ? -topBarWindow.barHeight : 0
                 Behavior on anchors.topMargin {
                     enabled: ShellConfig.options.menuBar.autoHide
@@ -632,11 +632,11 @@ ShellRoot {
     }
     NotifCenter {
         opened:      appRoot.notifCenterOpened
-        notifServer: _globalNotifServer
+        notifServer: NotifService.server
         onClosing:   appRoot.notifCenterOpened = false
     }
     NotifPopup {
-        notifServer: _globalNotifServer
+        notifServer: NotifService.server
     }
 
     OSD {
@@ -652,15 +652,6 @@ ShellRoot {
 
     BatteryOSD {
         id: _batteryOSD
-    }
-
-    NotificationServer {
-        inlineReplySupported:true
-        id: _globalNotifServer
-        keepOnReload:        true
-        bodyMarkupSupported: true
-        actionsSupported:    true
-        imageSupported:      true
     }
 
     LockScreen {

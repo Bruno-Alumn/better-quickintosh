@@ -178,6 +178,14 @@ deploy_scripts() {
 restart_shell() {
     if [ "${QUICKINTOSH_SESSION:-}" = 1 ]; then
         "$HOME/.local/share/quickintosh/bin/rice-shell" restart && echo "shell: restarted"
+        # Dismiss any stale Quickshell crash-reporter dialog (.quickshell-wrapped with no -p arg)
+        # that can be spawned during teardown when restarting a running shell.
+        for pid in $(pgrep -f '/\.quickshell-wrapped$' 2>/dev/null || true); do
+            [ -r "/proc/$pid/cmdline" ] || continue
+            if ! tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q ' -p '; then
+                kill "$pid" 2>/dev/null || true
+            fi
+        done
     else
         echo "shell: run 'rice-shell restart' from inside the session"
     fi

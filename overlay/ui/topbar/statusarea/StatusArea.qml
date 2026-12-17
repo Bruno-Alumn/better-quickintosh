@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import QtQuick.VectorImage
 import QtQuick.Effects
 import Quickshell
+import Quickshell.Bluetooth
 import qs.components
 import qs.services
 import qs.ui.topbar.statusarea.systemtray
@@ -108,17 +109,69 @@ RowLayout {
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
             visible:ShellConfig.options.topbar.showBluetooth
-            MouseArea{anchors.fill:parent;onClicked:root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)}
+            MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)}
             BarMenuHighlight{active:StatusMenuState.openedPanels.bluetoothOpened===true}
-        Bluetooth {
-            id: btIcon
-            z:1;anchors.centerIn:parent
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.toggleBluetooth(btIcon.mapToItem(null, btIcon.width, 0).x)
+
+            Item {
+                id: btIcon
+                z: 1
+                anchors.centerIn: parent
+                implicitWidth: 11
+                implicitHeight: 15
+                readonly property var adapter: Bluetooth.defaultAdapter
+                readonly property bool bluetoothOn: adapter ? adapter.enabled : false
+                readonly property color iconTint: root.rightTint
+                opacity: bluetoothOn ? 1.0 : 0.4
+
+                Canvas {
+                    id: btCanvas
+                    readonly property real dpr: Math.max(1, Screen.devicePixelRatio || 1)
+                    width: Math.ceil(parent.implicitWidth * dpr)
+                    height: Math.ceil(parent.implicitHeight * dpr)
+                    scale: 1 / dpr
+                    transformOrigin: Item.TopLeft
+                    antialiasing: true
+                    smooth: true
+
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.scale(dpr, dpr)
+                        ctx.clearRect(0, 0, parent.implicitWidth, parent.implicitHeight)
+
+                        const c = btIcon.iconTint
+                        ctx.strokeStyle = "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255) + "," + Math.round(c.b * 255) + ",1.0)"
+                        ctx.lineWidth = 1.3
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+
+                        // Classic sleek Apple menu bar Bluetooth rune centered in 11x15
+                        const cx = 5.5
+                        const topY = 1.6
+                        const botY = 13.4
+                        const midY = 7.5
+                        const rx = 9.0
+                        const lx = 2.0
+                        const upperY = 4.55
+                        const lowerY = 10.45
+
+                        ctx.beginPath()
+                        // Upper-left to lower-right crossing + lower loop + vertical spine + upper loop + lower-left tail
+                        ctx.moveTo(lx, upperY)
+                        ctx.lineTo(rx, lowerY)
+                        ctx.lineTo(cx, botY)
+                        ctx.lineTo(cx, topY)
+                        ctx.lineTo(rx, upperY)
+                        ctx.lineTo(lx, lowerY)
+                        ctx.stroke()
+                    }
+
+                    Component.onCompleted: requestPaint()
+                }
+
+                onIconTintChanged: btCanvas.requestPaint()
+                onBluetoothOnChanged: btCanvas.requestPaint()
             }
-        }
         }
 
         Item {
