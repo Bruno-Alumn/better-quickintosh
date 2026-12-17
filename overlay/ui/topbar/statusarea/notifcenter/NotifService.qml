@@ -381,22 +381,33 @@ Singleton {
         return Date.now()
     }
     function pushPopup(notification) {
-        if(notification.closed)notification.closed.connect(function(reason){
-            if (reason === NotificationCloseReason.Dismissed) root.removeFromCenter(notification)
-            else root.archiveClosed(notification)
-            root.removePopup(notification,true)
-        })
+        if (!notification) return
+        if (notification.closed && !notification._qiClosedHooked) {
+            try { notification._qiClosedHooked = true } catch (_) {}
+            notification.closed.connect(function(reason){
+                if (reason === NotificationCloseReason.Dismissed) root.removeFromCenter(notification)
+                else root.archiveClosed(notification)
+                root.removePopup(notification,true)
+            })
+        }
         const prefs=SettingsPreferences,rule=prefs.appRule(notification.appName || '')
         if(!prefs.notifications.appNames.includes(notification.appName) && notification.appName)
             prefs.notifications.appNames=prefs.notifications.appNames.concat([notification.appName]).slice(-100)
         if(!ShellConfig.options.notifications.enable || rule.allowed===false){notification.dismiss();return}
-        if(!root.dndEnabled && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
         const critical=notification.urgency===NotificationUrgency.Critical && prefs.focus.allowCritical
-        const present=Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
+        if((!root.dndEnabled || critical) && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
+        const present=Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || critical || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
 
-        if(!root.dndEnabled)Rosa.VoiceCalls.receiveNotification(notification)
+        if(!root.dndEnabled || critical)Rosa.VoiceCalls.receiveNotification(notification)
         if(!root.centerOpened)root.unread=root.unread.concat([notification])
         _centerModel.append({ notifObj: notification, receivedAt: Date.now() })
+        while (_centerModel.count > 60) {
+            const oldest = _centerModel.get(0).notifObj
+            _centerModel.remove(0)
+            if (oldest && typeof oldest.destroy === "function" && oldest.tracked === true && oldest.actions && oldest.actions.length === 0) {
+                try { oldest.destroy() } catch (_) {}
+            }
+        }
         root.rebuild()
         const destination=rule.placement || prefs.notifications.placement
         const island=destination!=='corner' && ShellConfig.options.topbar.islandProvider==='rosa' && ShellConfig.options.topbar.notchVisible && Rosa.IslandConfig.s('enabled') && Rosa.IslandConfig.on('notif')
@@ -448,7 +459,7 @@ Singleton {
             property var notifObj: null
             repeat: false
             onTriggered: {
-                root.pushPopup(notifObj)
+                if (notifObj) root.pushPopup(notifObj)
                 destroy()
             }
         }
