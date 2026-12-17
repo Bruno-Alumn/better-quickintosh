@@ -43,7 +43,7 @@ ContentPage{
      y:(map.height-map.bounds.h*map.factor)/2+(pos.y-map.bounds.y)*map.factor
      width:dims.w*map.factor;height:dims.h*map.factor;radius:7
      color:root.selected===modelData.output ? Theme.accent:'#647580';border.width:2;border.color:root.selected===modelData.output ? '#eeffffff':'#70ffffff'
-     Label{anchors.centerIn:parent;width:parent.width-12;horizontalAlignment:Text.AlignHCenter;text:screenCard.modelData.output;color:'white';elide:Text.ElideRight}
+     Label{anchors.centerIn:parent;width:parent.width-12;horizontalAlignment:Text.AlignHCenter;text:screenCard.modelData.output;font.weight:Font.DemiBold;color:root.selected===screenCard.modelData.output ? Theme.onAccent:'white';elide:Text.ElideRight}
      MouseArea{anchors.fill:parent;cursorShape:Qt.SizeAllCursor;property point start;property point origin
       onPressed:mouse=>{root.selected=screenCard.modelData.output;start=mapToItem(map,mouse.x,mouse.y);origin=Qt.point(screenCard.pos.x,screenCard.pos.y)}
       onReleased:mouse=>{const p=mapToItem(map,mouse.x,mouse.y);root.update({position:Math.round((origin.x+(p.x-start.x)/map.factor)/10)*10+'x'+Math.round((origin.y+(p.y-start.y)/map.factor)/10)*10})}
