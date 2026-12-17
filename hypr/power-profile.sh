@@ -50,14 +50,16 @@ apply_profile() {
             fi
             ;;
         40|40hz)
-            "$HYPRCTL" eval 'hl.monitor({ output = "eDP-1", mode = "1920x1080@40.022", position = "0x0", scale = 1.2 })' >/dev/null 2>&1 || true
-            [ -x "$FANCTL" ] && FANCTL_QUIET=1 "$FANCTL" silent >/dev/null 2>&1 || true
-            echo "power-saver" > "$STATE_FILE"
+            local cur_scale
+            cur_scale="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r '.[] | select(.name=="eDP-1") | .scale' 2>/dev/null | head -n1 || true)"
+            [ -n "$cur_scale" ] && [ "$cur_scale" != "null" ] || cur_scale="1.2"
+            "$HYPRCTL" eval "hl.monitor({ output = \"eDP-1\", mode = \"1920x1080@40.022\", position = \"0x0\", scale = $cur_scale })" >/dev/null 2>&1 || true
             ;;
         60|60hz)
-            "$HYPRCTL" eval 'hl.monitor({ output = "eDP-1", mode = "1920x1080@60.033", position = "0x0", scale = 1.2 })' >/dev/null 2>&1 || true
-            [ -x "$FANCTL" ] && FANCTL_QUIET=1 "$FANCTL" balanced >/dev/null 2>&1 || true
-            echo "balanced" > "$STATE_FILE"
+            local cur_scale
+            cur_scale="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r '.[] | select(.name=="eDP-1") | .scale' 2>/dev/null | head -n1 || true)"
+            [ -n "$cur_scale" ] && [ "$cur_scale" != "null" ] || cur_scale="1.2"
+            "$HYPRCTL" eval "hl.monitor({ output = \"eDP-1\", mode = \"1920x1080@60.033\", position = \"0x0\", scale = $cur_scale })" >/dev/null 2>&1 || true
             ;;
     esac
 }

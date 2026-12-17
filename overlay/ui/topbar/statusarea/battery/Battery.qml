@@ -22,9 +22,12 @@ Item {
         return isFinite(p) ? Math.max(0, Math.min(1, p)) : 1
     }
     readonly property int pctInt: Math.round(batPercentage * 100)
-    readonly property bool charging: onBattery
-        ? (UPower.displayDevice.state === 1)
-        : (UPower.displayDevice.state !== 2 && UPower.displayDevice.state !== 6)
+    readonly property bool charging: {
+        const st = UPower.displayDevice.state
+        if (onBattery) return st === 1
+        if (st === 1) return true
+        return st !== 2 && st !== 4 && st !== 6 && batPercentage < 0.995
+    }
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
 

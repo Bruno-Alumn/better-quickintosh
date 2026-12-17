@@ -74,14 +74,33 @@ def wl_get(mime: str) -> bytes | None:
     return None
 
 
+def safe_filename(raw: str | None, fallback: str) -> str:
+    cleaned = (raw or "").replace("\\", "/").replace("\x00", "")
+    name = Path(cleaned).name
+    if not name or name in (".", ".."):
+        return fallback
+    return name
+
+
 def wl_set(mime: str, data: bytes):
     global active_copy_proc
-    # wl-copy stays alive serving the clipboard until replaced; clean up old handle.
-    if active_copy_proc is not None and active_copy_proc.poll() is None:
-        try:
-            active_copy_proc.terminate()
-        except Exception:
-            pass
+    # wl-copy stays alive serving the clipboard until replaced; terminate and reap old handle.
+    if active_copy_proc is not None:
+        if active_copy_proc.poll() is None:
+            try:
+                active_copy_proc.terminate()
+                active_copy_proc.wait(timeout=0.5)
+            except Exception:
+                try:
+                    active_copy_proc.kill()
+                    active_copy_proc.wait(timeout=0.5)
+                except Exception:
+                    pass
+        else:
+            try:
+                active_copy_proc.wait(timeout=0.1)
+            except Exception:
+                pass
     p = subprocess.Popen([WL_COPY, "--type", mime], stdin=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -228,7 +247,7 @@ def apply_remote_item(token: str, item: dict):
 
     # Download image or file from hub
     item_id = item.get("id")
-    fname = item.get("filename") or f"clip-{item_id}.bin"
+    fname = safe_filename(item.get("filename"), f"clip-{item_id}.bin")
     req = urllib.request.Request(
         f"{HUB_URL}/api/files/{quote(item_id)}",
         headers={"X-TailClip-Token": token},

@@ -168,7 +168,10 @@ def apply_remote(hub: str, token: str, item: dict):
         return
 
     item_id = item.get("id")
-    fname = item.get("filename") or f"clip-{item_id}.bin"
+    raw_name = (item.get("filename") or "").replace("\\", "/").replace("\x00", "")
+    fname = Path(raw_name).name
+    if not fname or fname in (".", ".."):
+        fname = f"clip-{item_id}.bin"
     req = urllib.request.Request(f"{hub}/api/files/{quote(item_id)}", headers={"X-TailClip-Token": token})
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     dest = DOWNLOADS_DIR / fname
