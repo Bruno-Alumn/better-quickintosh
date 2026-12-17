@@ -9,7 +9,7 @@ SEQ="$(date +%s%N)"
 
 # Ensure native Rust Tinycast daemon is running
 if ! pgrep -x tinycast-rs >/dev/null 2>&1; then
-    setsid -f /home/hotpe/.local/bin/tinycast-rs </dev/null >/tmp/tinycast-ui.log 2>&1
+    setsid -f "$HOME/.local/bin/tinycast-rs" </dev/null >/tmp/tinycast-ui.log 2>&1
     sleep 0.15
 fi
 

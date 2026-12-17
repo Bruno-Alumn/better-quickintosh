@@ -1,0 +1,11 @@
+[Unit]
+Description=Quickintosh idle dim / lock / sleep watcher
+# Started by the Hyprland config (macos-keys.lua) once the session environment is imported.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/quickintosh-idled
+# Exits 0 when the compositor goes away; anything else is a crash and is restarted.
+Restart=on-failure
+RestartSec=2

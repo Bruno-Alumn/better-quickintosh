@@ -1,6 +1,7 @@
 -- macOS-style Command (Super / physical Left Alt) & Option (Alt / physical Win) shortcuts.
 -- Physical Left Alt -> Super (Cmd), Physical Win -> Alt (Option),
 -- Physical Ctrl -> Control (normal), Physical Right Alt -> AltGr (Spanish).
+local HOME = os.getenv("HOME")
 local TERMINAL_CLASSES = {
     ["com.mitchellh.ghostty"] = true,
     ["kitty"] = true,
@@ -244,8 +245,8 @@ end, { description = "Mac: Move to Trash (Finder) / Delete to line start" })
 hl.unbind("SUPER + SHIFT + 6")
 hl.bind("SUPER + SHIFT + 3", hl.dsp.global("quickintosh:screenshot-fullscreen"), { description = "Mac: Fullscreen screenshot" })
 hl.bind("SUPER + SHIFT + 4", hl.dsp.global("quickintosh:screenshot-region"), { description = "Mac: Region screenshot" })
-hl.bind("SUPER + SHIFT + 5", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/bin/rice-shell action screen-toolkit"), { description = "Mac: Screen toolkit & recorder" })
-hl.bind("SUPER + SHIFT + 6", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/screen-record.sh"), { description = "Mac: Toggle VA-API screen recording" })
+hl.bind("SUPER + SHIFT + 5", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/bin/rice-shell action screen-toolkit"), { description = "Mac: Screen toolkit & recorder" })
+hl.bind("SUPER + SHIFT + 6", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/screen-record.sh"), { description = "Mac: Toggle VA-API screen recording" })
 hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { description = "Mac: Emoji picker" })
 
 -- macOS Sequoia / Rectangle Window Snapping (Ctrl + Option + Arrows / U,I,J,K / Return / C)
@@ -659,10 +660,14 @@ hl.bind("SUPER + masculine",         function() cycleSameApp(1) end,  { descript
 hl.bind("SUPER + SHIFT + masculine", function() cycleSameApp(-1) end, { description = "Mac: Previous window of active app" })
 
 -- Unified native Rust background daemon (BatteryOSD dismiss + Suspend-Lock + Auto Night Shift).
-hl.exec_cmd("/home/hotpe/.local/bin/quickintosh-helperd")
+hl.exec_cmd(HOME .. "/.local/bin/quickintosh-helperd")
+
+-- Idle dim / lock / sleep (battery only, see battery-idle-action.sh). Supervised by systemd so a
+-- crash can't silently disable auto-lock; `start` is a no-op when it is already running.
+hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR PATH; systemctl --user start quickintosh-idled.service")
 
 -- macOS Ctrl+Cmd+Q -> hyprlock (native parallel Touch ID + password, falls back to Quickintosh lock).
-hl.bind("SUPER + CTRL + Q", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/lock-screen.sh"), { description = "Mac: Lock screen (Touch ID)" })
+hl.bind("SUPER + CTRL + Q", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/lock-screen.sh"), { description = "Mac: Lock screen (Touch ID)" })
 
 -- macOS Volume & Perceptual Brightness keys (fast direct wpctl clamped 0..100% + authentic macOS volume pop + instant OSD!)
 local VOL_POP = " && (pw-play --volume 0.35 /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga >/dev/null 2>&1 &)"
@@ -678,10 +683,10 @@ hl.bind("ALT + SHIFT + XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-mute @D
 -- Apple-style true exponential brightness keys (sub-ms native Unix datagram -> quickintosh-helperd)
 hl.unbind("XF86MonBrightnessUp")
 hl.unbind("XF86MonBrightnessDown")
-hl.bind("XF86MonBrightnessUp",                  hl.dsp.exec_cmd("/home/hotpe/.local/bin/brightness-send +1"),    { locked = true, repeating = true, description = "Mac: Exponential brightness up" })
-hl.bind("XF86MonBrightnessDown",                hl.dsp.exec_cmd("/home/hotpe/.local/bin/brightness-send -1"),    { locked = true, repeating = true, description = "Mac: Exponential brightness down" })
-hl.bind("ALT + SHIFT + XF86MonBrightnessUp",    hl.dsp.exec_cmd("/home/hotpe/.local/bin/brightness-send +0.33"), { locked = true, repeating = true, description = "Mac: Micro exponential brightness up" })
-hl.bind("ALT + SHIFT + XF86MonBrightnessDown",  hl.dsp.exec_cmd("/home/hotpe/.local/bin/brightness-send -0.33"), { locked = true, repeating = true, description = "Mac: Micro exponential brightness down" })
+hl.bind("XF86MonBrightnessUp",                  hl.dsp.exec_cmd(HOME .. "/.local/bin/brightness-send +1"),    { locked = true, repeating = true, description = "Mac: Exponential brightness up" })
+hl.bind("XF86MonBrightnessDown",                hl.dsp.exec_cmd(HOME .. "/.local/bin/brightness-send -1"),    { locked = true, repeating = true, description = "Mac: Exponential brightness down" })
+hl.bind("ALT + SHIFT + XF86MonBrightnessUp",    hl.dsp.exec_cmd(HOME .. "/.local/bin/brightness-send +0.33"), { locked = true, repeating = true, description = "Mac: Micro exponential brightness up" })
+hl.bind("ALT + SHIFT + XF86MonBrightnessDown",  hl.dsp.exec_cmd(HOME .. "/.local/bin/brightness-send -0.33"), { locked = true, repeating = true, description = "Mac: Micro exponential brightness down" })
 
 -- macOS Cmd+Option+D: toggle Dock Auto-Hide (native GlobalShortcut, <1ms)
 hl.unbind("SUPER + ALT + D")
@@ -754,7 +759,7 @@ hl.bind("SUPER + ALT + M", function()
 end, { description = "Mac: Restore last minimized/hidden window" })
 
 -- HP ENVY 13 hardware optimization on login (webcam 50Hz anti-flicker + lighting, PipeWire B&O EQ check).
-hl.exec_cmd("/home/hotpe/.config/quickintosh/hypr/optimize-hardware.sh")
+hl.exec_cmd(HOME .. "/.config/quickintosh/hypr/optimize-hardware.sh")
 
 -- Native macOS Touch ID Keyring & Polkit Prompter floating Liquid Glass sheets
 hl.window_rule({
@@ -785,18 +790,18 @@ hl.window_rule({
 
 -- Tinycast-RS for Linux (zero-fork pure-Lua inotify trigger <0.3 ms; Quickintosh Spotlight on Cmd+Option+Space).
 local tinycastSeq = os.time() * 1000000
-local xdgRuntime = os.getenv("XDG_RUNTIME_DIR") or "/tmp"
+local xdgRuntime = os.getenv("XDG_RUNTIME_DIR") or ""
 local tinycastIpcPath = xdgRuntime .. "/quickintosh-ipc/tinycast-cmd.json"
 
 local function triggerTinycast(mode)
     tinycastSeq = tinycastSeq + 1
     local payload = string.format('{"seq":%d,"action":"toggle","mode":"%s"}\n', tinycastSeq, mode)
-    local f = io.open(tinycastIpcPath, "w") or io.open("/tmp/tinycast-linux-cmd.json", "w")
+    local f = io.open(tinycastIpcPath, "w")
     if f then
         f:write(payload)
         f:close()
     else
-        hl.dispatch(hl.dsp.exec_cmd("/home/hotpe/.local/bin/tinycast " .. (mode == "root" and "toggle" or mode)))
+        hl.dispatch(hl.dsp.exec_cmd(HOME .. "/.local/bin/tinycast " .. (mode == "root" and "toggle" or mode)))
     end
 end
 _G.TRIGGER_TINYCAST = triggerTinycast
@@ -868,9 +873,9 @@ hl.bind("SUPER + ALT + Escape", function() triggerTinycast("kill") end, { descri
 hl.bind("SUPER + ALT + Tab", function() triggerTinycast("windows") end, { description = "Mac: Fuzzy Open Windows Switcher" })
 hl.bind("SUPER + CTRL + W",  function() triggerTinycast("windows") end, { description = "Mac: Fuzzy Open Windows Switcher" })
 hl.bind("SUPER + ALT + P", togglePictureInPicture,                      { description = "Mac: Toggle Floating Picture-in-Picture" })
-hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/macos-lookup.sh"), { description = "Mac: Look Up selected word" })
-hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/paste-plain-text.sh"), { description = "Mac: Paste as Plain Text" })
-hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/switch-audio-output.sh"), { description = "Mac: Switch Audio Output" })
-hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/live-text-ocr.sh"), { description = "Mac: Live Text OCR Screen Region" })
-hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd("/home/hotpe/.config/quickintosh/hypr/scan-qr-screen.sh"), { description = "Mac: Scan QR Code on Screen" })
-hl.exec_cmd("/home/hotpe/.local/bin/tinycast-rs")
+hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/macos-lookup.sh"), { description = "Mac: Look Up selected word" })
+hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh"), { description = "Mac: Paste as Plain Text" })
+hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/switch-audio-output.sh"), { description = "Mac: Switch Audio Output" })
+hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/live-text-ocr.sh"), { description = "Mac: Live Text OCR Screen Region" })
+hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/scan-qr-screen.sh"), { description = "Mac: Scan QR Code on Screen" })
+hl.exec_cmd(HOME .. "/.local/bin/tinycast-rs")

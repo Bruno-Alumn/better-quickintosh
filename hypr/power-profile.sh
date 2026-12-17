@@ -3,9 +3,9 @@
 # Integrates display refresh rate + hp-wmi fan curve + Quickintosh Battery Menu.
 set -euo pipefail
 
-HYPRCTL="/home/hotpe/.local/share/quickintosh/bin/hyprctl"
-FANCTL="/home/hotpe/.config/quickintosh/hypr/fan-control.sh"
-STATE_FILE="/tmp/quickintosh-power-mode"
+HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
+FANCTL="$HOME/.config/quickintosh/hypr/fan-control.sh"
+STATE_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-power-mode"
 CMD="${1:-toggle}"
 ARG="${2:-}"
 

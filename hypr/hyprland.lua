@@ -1,3 +1,4 @@
+local HOME = os.getenv("HOME")
 hl.env("LD_LIBRARY_PATH", os.getenv("QUICKINTOSH_ORIGINAL_LD_LIBRARY_PATH") or "")
 hl.env("LD_PRELOAD", "")
 -- Quickintosh entrypoint: packaged together with modules/infinite-desktop.
@@ -173,12 +174,12 @@ if not hyprCanvasOk then
 end
 
 local m = "SUPER"
-local rice = "/home/hotpe/.local/share/quickintosh/bin/rice-shell"
+local rice = HOME .. "/.local/share/quickintosh/bin/rice-shell"
 -- Explicit per-user launchers keep review/updated shells reachable after a crash.
 local userRice = rice
 local userRiceFile = io.open(userRice, "r")
 if userRiceFile then userRiceFile:close(); rice = userRice end
-local playerctl = "/home/hotpe/.local/share/quickintosh/bin/playerctl"
+local playerctl = HOME .. "/.local/share/quickintosh/bin/playerctl"
 local function riceAction(name)
     return hl.dsp.exec_cmd(rice .. " action " .. name)
 end
@@ -278,7 +279,7 @@ local function restoreMaximizedForNewTile(w)
     end
 end
 configurableBind("ALT + F", toggleDecoratedZoom, {description="Toggle maximize"})
-hl.bind(m .. " + T", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-focus-toggle.sh"), { description = "Toggle float / canvas focus mode" })
+hl.bind(m .. " + T", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-focus-toggle.sh"), { description = "Toggle float / canvas focus mode" })
 hl.bind(m .. " + Z", hl.dsp.window.pin({ action = "toggle" }), { description = "Toggle pin" })
 hl.bind(m .. " + SHIFT + left",  hl.dsp.window.move({ direction = "l" }), { description = "Move window left" })
 hl.bind(m .. " + SHIFT + right", hl.dsp.window.move({ direction = "r" }), { description = "Move window right" })
@@ -370,7 +371,7 @@ if shellActions["switcher-next"] then
 end
 
 -- 5. Desktop & Display
-hl.bind(m .. " + SPACE", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-toggle.sh"), { description = "Toggle infinite desktop" })
+hl.bind(m .. " + SPACE", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-toggle.sh"), { description = "Toggle infinite desktop" })
 shellBind(m .. " + SHIFT + W", "wallpaper-picker", { description = "Wallpaper panel" })
 hl.bind(m .. " + ALT + W", hl.dsp.window.move({ workspace = "special:public", follow = false }), { description = "Move window to stream scratchpad" })
 shellBind(m .. " + SHIFT + D", "theme-mode", { description = "Toggle dark mode" })
@@ -391,7 +392,7 @@ if shellActions["switcher-next"] then
 elseif shellActions["screenshot-fullscreen"] then
     shellBind("Print", "screenshot-fullscreen", { description = "Capture display under pointer (save + clipboard)" })
 else
-    hl.bind("Print", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/screenshot-fullscreen.sh"), { description = "Fullscreen screenshot (instant, to Pictures + clipboard)" })
+    hl.bind("Print", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/screenshot-fullscreen.sh"), { description = "Fullscreen screenshot (instant, to Pictures + clipboard)" })
 end
 
 -- Replay buffer
@@ -415,10 +416,10 @@ shellBind("XF86MonBrightnessDown", "brightness-down", { repeating = true, descri
 hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), { locked = true, description = "Mute microphone" })
 
 -- 8. Zoom
-hl.bind(m .. " + equal", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/zoom.sh in"), { description = "Zoom in" })
-hl.bind(m .. " + minus", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/zoom.sh out"), { description = "Zoom out" })
-hl.bind(m .. " + 0", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/zoom.sh reset"), { description = "Reset cursor zoom" })
-hl.bind(m .. " + SHIFT + 0", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/canvas-zoom-reset.sh"), { description = "Reset canvas zoom" })
+hl.bind(m .. " + equal", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/zoom.sh in"), { description = "Zoom in" })
+hl.bind(m .. " + minus", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/zoom.sh out"), { description = "Zoom out" })
+hl.bind(m .. " + 0", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/zoom.sh reset"), { description = "Reset cursor zoom" })
+hl.bind(m .. " + SHIFT + 0", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/canvas-zoom-reset.sh"), { description = "Reset canvas zoom" })
 -- Canvas zoom is handled directly by the hypr-canvas plugin:
 -- SUPER + scroll zooms the rendered workspace; SUPER + middle click resets it.
 
@@ -428,32 +429,32 @@ hl.bind(m .. " + SHIFT + 0", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickinto
 -- 9. Infinite Desktop Navigation
 hl.bind(m .. " + left", hl.dsp.focus({ workspace = "m-1" }), { description = "Previous workspace on this monitor" })
 hl.bind(m .. " + right", hl.dsp.focus({ workspace = "m+1" }), { description = "Next workspace on this monitor" })
-hl.bind(m .. " + up",     hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-nav-up.sh"), { description = "Focus window up / pan by mode" })
-hl.bind(m .. " + down",   hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-nav-down.sh"), { description = "Focus window down / pan by mode" })
-hl.bind(m .. " + ALT + left",   hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-pan.sh left"), { description = "Canvas pan left" })
-hl.bind(m .. " + ALT + right",  hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-pan.sh right"), { description = "Canvas pan right" })
-hl.bind(m .. " + ALT + up",     hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-pan.sh up"), { description = "Canvas pan up" })
-hl.bind(m .. " + ALT + down",   hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-pan.sh down"), { description = "Canvas pan down" })
+hl.bind(m .. " + up",     hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-nav-up.sh"), { description = "Focus window up / pan by mode" })
+hl.bind(m .. " + down",   hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-nav-down.sh"), { description = "Focus window down / pan by mode" })
+hl.bind(m .. " + ALT + left",   hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-pan.sh left"), { description = "Canvas pan left" })
+hl.bind(m .. " + ALT + right",  hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-pan.sh right"), { description = "Canvas pan right" })
+hl.bind(m .. " + ALT + up",     hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-pan.sh up"), { description = "Canvas pan up" })
+hl.bind(m .. " + ALT + down",   hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-pan.sh down"), { description = "Canvas pan down" })
 hl.bind(m .. " + R", hl.dsp.exec_cmd("touch /tmp/infinite-desktop-center-active"), { description = "Center active window" })
 hl.bind(m .. " + SHIFT + mouse:272", hl.dsp.exec_cmd("touch /tmp/infinite-desktop-pan-mode"), { mouse = true, description = "Pan mode (mouse drag)" })
 
 -- 10. Scrolling Layout (mode-specific binds, safe in any mode)
-hl.bind(m .. " + SHIFT + equal", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-colresize.sh +conf"), { description = "Scrolling: widen column" })
-hl.bind(m .. " + SHIFT + minus", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-colresize.sh -conf"), { description = "Scrolling: narrow column" })
+hl.bind(m .. " + SHIFT + equal", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-colresize.sh +conf"), { description = "Scrolling: widen column" })
+hl.bind(m .. " + SHIFT + minus", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-colresize.sh -conf"), { description = "Scrolling: narrow column" })
 
 -- 11. Utilities
-hl.bind(m .. " + Y", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-borders.sh"), { description = "Toggle window borders" })
-hl.bind(m .. " + S", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-special-scratchpad.sh"), { description = "Toggle scratchpad (special workspace)" })
-hl.bind(m .. " + W", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-special-public.sh"), { description = "Toggle stream scratchpad (top slide)" })
-hl.bind(m .. " + D", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-special-right.sh"), { description = "Toggle right scratchpad (slide from right)" })
-hl.bind(m .. " + A", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-special-left.sh"), { description = "Toggle left scratchpad (slide from left)" })
+hl.bind(m .. " + Y", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-borders.sh"), { description = "Toggle window borders" })
+hl.bind(m .. " + S", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-special-scratchpad.sh"), { description = "Toggle scratchpad (special workspace)" })
+hl.bind(m .. " + W", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-special-public.sh"), { description = "Toggle stream scratchpad (top slide)" })
+hl.bind(m .. " + D", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-special-right.sh"), { description = "Toggle right scratchpad (slide from right)" })
+hl.bind(m .. " + A", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-special-left.sh"), { description = "Toggle left scratchpad (slide from left)" })
 hl.bind(m .. " + ALT + D", hl.dsp.window.move({ workspace = "special:right", follow = false }), { description = "Move window to right scratchpad" })
 hl.bind(m .. " + ALT + A", hl.dsp.window.move({ workspace = "special:left", follow = false }), { description = "Move window to left scratchpad" })
-hl.bind(m .. " + CTRL + H", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-stream-hide.sh hide"), { description = "Stream: hide special workspaces" })
-hl.bind(m .. " + CTRL + S", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/toggle-stream-hide.sh show"), { description = "Stream: show special workspaces" })
+hl.bind(m .. " + CTRL + H", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-stream-hide.sh hide"), { description = "Stream: hide special workspaces" })
+hl.bind(m .. " + CTRL + S", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/toggle-stream-hide.sh show"), { description = "Stream: show special workspaces" })
 shellBind(m .. " + N", "notifications", { description = "Notification center" })
-hl.bind(m .. " + CTRL + left", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-scroll-sidemove.sh left"), { description = "Scrolling: move window to own column on the left" })
-hl.bind(m .. " + CTRL + right", hl.dsp.exec_cmd("/home/hotpe/.local/share/quickintosh/scripts/infinite-desktop-scroll-sidemove.sh right"), { description = "Scrolling: move window to own column on the right" })
+hl.bind(m .. " + CTRL + left", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-scroll-sidemove.sh left"), { description = "Scrolling: move window to own column on the left" })
+hl.bind(m .. " + CTRL + right", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/scripts/infinite-desktop-scroll-sidemove.sh right"), { description = "Scrolling: move window to own column on the right" })
 hl.bind(m .. " + ALT + S", hl.dsp.window.move({ workspace = "special:special", follow = false }), { description = "Move window to scratchpad" })
 
 hl.bind(m .. " + U", hl.dsp.exec_cmd("hyprpicker -a"), { description = "Color picker" })
@@ -909,7 +910,7 @@ end
 if refreshLayouts then hl.config({ scrolling = { direction = "right" } }) end
 
 local function activeRiceShell()
-    local f = io.open("/home/hotpe/.local/state/quickintosh-arch/rice/active-shell", "r")
+    local f = io.open(HOME .. "/.local/state/quickintosh-arch/rice/active-shell", "r")
     if not f then return "noctalia" end
     local shell = f:read("*line") or "noctalia"
     f:close()
@@ -918,7 +919,7 @@ end
 
 local activeShell = activeRiceShell()
 if activeShell == "noctalia" or activeShell == "noctalia-legacy" then
-    pcall(dofile, "/home/hotpe/.config/quickintosh/hypr/noctalia/noctalia-colors.lua")
+    pcall(dofile, HOME .. "/.config/quickintosh/hypr/noctalia/noctalia-colors.lua")
 end
 
 hl.on("hyprland.start", function()
@@ -926,11 +927,11 @@ hl.on("hyprland.start", function()
     hl.dispatch(hl.dsp.focus({ workspace = 1 }))
     hl.exec_cmd("hyprctl setcursor MacTahoe-cursors 31")
     hl.exec_cmd(rice .. " start")
-    hl.exec_cmd("touch /home/hotpe/.local/state/quickintosh-arch/borders-off-global")
+    hl.exec_cmd("touch " .. HOME .. "/.local/state/quickintosh-arch/borders-off-global")
     -- Disabled KDE Connect autostart (replaced by TailClip + on-demand LocalSend)
     -- hl.exec_cmd("kdeconnect-indicator")
-    hl.exec_cmd("/home/hotpe/.local/share/quickintosh/bin/quickintosh-session-ready")
-    hl.exec_cmd("/home/hotpe/.local/bin/quickintosh-ambientd")
+    hl.exec_cmd(HOME .. "/.local/share/quickintosh/bin/quickintosh-session-ready")
+    hl.exec_cmd(HOME .. "/.local/bin/quickintosh-ambientd")
 end)
 
 -- Noctalia colour templates must not override Caelestia while it is active.
@@ -993,7 +994,7 @@ hl.layer_rule({name="quickintosh-emoji-picker",match={namespace="^quickintosh-em
 hl.layer_rule({name="quickintosh-quicklook-modal",match={namespace="^quickintosh-quicklook-modal$"},no_anim=true})
 
 -- Native pointer locator and persistent user customization.
-dofile("/home/hotpe/.config/quickintosh/hypr/cursor-locate.lua")
+dofile(HOME .. "/.config/quickintosh/hypr/cursor-locate.lua")
 
 -- Low-latency display pipeline: hardware cursor, direct scanout when solitary,
 -- skip unnecessary full-screen sRGB->sRGB color-management shader pass on SDR eDP panel.
@@ -1043,13 +1044,13 @@ if hl.plugin.hyprglass then
 end
 
 -- macOS-style Command (Super / Left Alt) app shortcuts.
-dofile("/home/hotpe/.config/quickintosh/hypr/macos-keys.lua")
+dofile(HOME .. "/.config/quickintosh/hypr/macos-keys.lua")
 
 -- macOS-style trackpad acceleration curve, progressive scrolling, and gestures.
-dofile("/home/hotpe/.config/quickintosh/hypr/macos-trackpad.lua")
+dofile(HOME .. "/.config/quickintosh/hypr/macos-trackpad.lua")
 
 -- macOS Sequoia edge-drag window snapping with glass highlight preview.
-dofile("/home/hotpe/.config/quickintosh/hypr/macos-snap.lua")
+dofile(HOME .. "/.config/quickintosh/hypr/macos-snap.lua")
 
 -- macOS-style default floating windows & per-app resolution/position memory.
-dofile("/home/hotpe/.config/quickintosh/hypr/macos-windows.lua")
+dofile(HOME .. "/.config/quickintosh/hypr/macos-windows.lua")

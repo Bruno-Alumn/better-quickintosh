@@ -36,6 +36,7 @@
 --    - Cmd + 3-finger swipe:                  1:1 smooth window drag (move) without clicking!
 --    - Cmd + 3-finger pinch:                  1:1 smooth window resize!
 --    - Cmd + 3-finger swipe up:               1:1 native fullscreen toggle
+local HOME = os.getenv("HOME")
 
 local MACOS_POINTER_CURVE =
     "custom 0.0643 " ..
@@ -110,8 +111,8 @@ hl.config({
     },
 })
 
-local quickintosh = "/home/hotpe/.local/share/quickintosh/bin/quickintosh"
-local tinycast = "/home/hotpe/.local/bin/tinycast"
+local quickintosh = HOME .. "/.local/share/quickintosh/bin/quickintosh"
+local tinycast = HOME .. "/.local/bin/tinycast"
 
 -- 1. 3-finger & 4-finger horizontal swipes: 1:1 smooth macOS Spaces (workspaces)
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })

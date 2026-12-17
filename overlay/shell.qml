@@ -113,7 +113,7 @@ ShellRoot {
     Binding{target:AudioFeedback;property:"panelOpen";value:appRoot.volumeOpened || appRoot.ccOpened}
     Binding{target:AudioFeedback;property:"nativeVisible";value:_osd._visible}
     function lockWithTouchId() {
-        Quickshell.execDetached(["/home/hotpe/.config/quickintosh/hypr/lock-screen.sh"])
+        Quickshell.execDetached([Quickshell.env("HOME") + "/.config/quickintosh/hypr/lock-screen.sh"])
     }
     SettingsRuntime{enabled:appRoot.interfaceShown;locked:lockScreen.locked;onLockRequested:appRoot.lockWithTouchId()}
     WidgetSettings{}

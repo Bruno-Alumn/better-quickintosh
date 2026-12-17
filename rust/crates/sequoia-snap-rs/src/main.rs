@@ -1,10 +1,10 @@
-//! sequoia-snap-rs — Native Rust Wayland macOS Sequoia frosted-glass snap overlay + IdleMonitor.
+//! sequoia-snap-rs — Native Rust Wayland macOS Sequoia frosted-glass snap overlay.
 //!
 //! Replaces sequoia-snap-overlay.qml (42 MB RSS Quickshell) with a ~2 MB native binary:
-//!   - Watches /tmp/sequoia-snap-preview.json via Linux inotify (0% idle CPU)
+//!   - Watches $XDG_RUNTIME_DIR/sequoia-snap-preview.json via Linux inotify (0% idle CPU)
 //!   - Creates click-through wlr-layer-shell surface ONLY while dragging (0 SHM/GPU bytes when idle)
 //!   - Renders anti-aliased Sequoia glass rect via SIMD tiny-skia; Hyprland handles backdrop blur
-//!   - Implements native Wayland ext-idle-notify-v1 (180s dim, 300s lock, 900s sleep on battery)
+//!   - Idle dim/lock/sleep moved to quickintosh-idled.
 
 use libc::{
     flock, ftruncate, inotify_add_watch, inotify_init1, memfd_create, mmap, munmap,
@@ -17,26 +17,31 @@ use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle};
-use wayland_protocols::ext::idle_notify::v1::client::{
-    ext_idle_notification_v1, ext_idle_notifier_v1,
-};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
-const STATE_FILE: &str = "/tmp/sequoia-snap-preview.json";
-const IDLE_ACTION_SCRIPT: &str = "/home/hotpe/.config/quickintosh/hypr/battery-idle-action.sh";
+const STATE_NAME: &str = "sequoia-snap-preview.json";
+
+fn runtime_dir() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
+}
+
+fn state_file() -> PathBuf {
+    runtime_dir().join(STATE_NAME)
+}
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 struct SnapState {
@@ -53,14 +58,14 @@ struct SnapState {
 }
 
 fn read_snap_state() -> SnapState {
-    fs::read_to_string(STATE_FILE)
+    fs::read_to_string(state_file())
         .ok()
         .and_then(|s| serde_json::from_str::<SnapState>(&s).ok())
         .unwrap_or_default()
 }
 
 fn read_is_light_mode() -> bool {
-    let home = env::var("HOME").unwrap_or_else(|_| "/home/hotpe".into());
+    let Some(home) = env::var_os("HOME") else { return false };
     let cfg = PathBuf::from(home).join(".config/quickintosh/shell-config.json");
     fs::read_to_string(cfg)
         .ok()
@@ -77,20 +82,6 @@ fn read_is_light_mode() -> bool {
 fn close_inherited_fds() {
     unsafe {
         libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
-    }
-}
-
-fn run_idle_action(arg: &str) {
-    if let Ok(mut child) = Command::new(IDLE_ACTION_SCRIPT)
-        .arg(arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        thread::spawn(move || {
-            let _ = child.wait();
-        });
     }
 }
 
@@ -157,10 +148,6 @@ struct App {
     layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
-    seat: Option<wl_seat::WlSeat>,
-    idle_notifier: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
-    idle_registered: bool,
-    _idle_notifs: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
     overlay: Option<ActiveOverlay>,
     surface_scale: f32,
     desired: Arc<Mutex<SnapState>>,
@@ -168,21 +155,6 @@ struct App {
 }
 
 impl App {
-    fn maybe_setup_idle(&mut self, qh: &QueueHandle<Self>) {
-        if self.idle_registered {
-            return;
-        }
-        let (Some(notifier), Some(seat)) = (&self.idle_notifier, &self.seat) else {
-            return;
-        };
-        // 180s dim, 300s lock, 900s sleep (exact macOS battery-only idle profile)
-        let n1 = notifier.get_idle_notification(180_000, seat, qh, 180u32);
-        let n2 = notifier.get_idle_notification(300_000, seat, qh, 300u32);
-        let n3 = notifier.get_idle_notification(900_000, seat, qh, 900u32);
-        self._idle_notifs = vec![n1, n2, n3];
-        self.idle_registered = true;
-    }
-
     fn sync_overlay(&mut self, qh: &QueueHandle<Self>) {
         let target = self.desired.lock().unwrap().clone();
         if target == self.applied {
@@ -557,16 +529,6 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "wp_fractional_scale_manager_v1" => {
                     state.frac_mgr = Some(reg.bind(name, version.min(1), qh, ()));
                 }
-                "wl_seat" => {
-                    if state.seat.is_none() {
-                        state.seat = Some(reg.bind(name, version.min(7), qh, ()));
-                        state.maybe_setup_idle(qh);
-                    }
-                }
-                "ext_idle_notifier_v1" => {
-                    state.idle_notifier = Some(reg.bind(name, version.min(1), qh, ()));
-                    state.maybe_setup_idle(qh);
-                }
                 _ => {}
             }
         }
@@ -608,32 +570,6 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
     }
 }
 
-impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, u32> for App {
-    fn event(
-        _: &mut Self,
-        _: &ext_idle_notification_v1::ExtIdleNotificationV1,
-        event: ext_idle_notification_v1::Event,
-        timeout_sec: &u32,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            ext_idle_notification_v1::Event::Idled => match *timeout_sec {
-                180 => run_idle_action("dim"),
-                300 => run_idle_action("lock"),
-                900 => run_idle_action("sleep"),
-                _ => {}
-            },
-            ext_idle_notification_v1::Event::Resumed => match *timeout_sec {
-                180 => run_idle_action("undim"),
-                300 => run_idle_action("wake"),
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-}
-
 impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
     fn event(
         state: &mut Self,
@@ -665,8 +601,6 @@ wayland_client::delegate_noop!(App: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1
 wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
 wayland_client::delegate_noop!(App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
-wayland_client::delegate_noop!(App: ignore wl_seat::WlSeat);
-wayland_client::delegate_noop!(App: ignore ext_idle_notifier_v1::ExtIdleNotifierV1);
 
 fn acquire_lock(path: &Path) -> Option<fs::File> {
     let f = OpenOptions::new()
@@ -681,13 +615,13 @@ fn acquire_lock(path: &Path) -> Option<fs::File> {
 
 fn main() {
     close_inherited_fds();
-    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    let Some(_lock) = acquire_lock(&PathBuf::from(&rt).join("sequoia-snap-overlay.lock")) else {
+    let rt = runtime_dir();
+    let Some(_lock) = acquire_lock(&rt.join("sequoia-snap-overlay.lock")) else {
         return;
     };
 
-    if !Path::new(STATE_FILE).exists() {
-        let _ = fs::write(STATE_FILE, "{\"visible\":false}\n");
+    if !state_file().exists() {
+        let _ = fs::write(state_file(), "{\"visible\":false}\n");
     }
 
     let conn = Connection::connect_to_env().expect("Cannot connect to Wayland display");
@@ -702,10 +636,6 @@ fn main() {
         layer_shell: None,
         viewporter: None,
         frac_mgr: None,
-        seat: None,
-        idle_notifier: None,
-        idle_registered: false,
-        _idle_notifs: Vec::new(),
         overlay: None,
         surface_scale: 1.2,
         desired: Arc::clone(&desired),
@@ -718,15 +648,18 @@ fn main() {
     app.sync_overlay(&qh);
     let _ = conn.flush();
 
-    // Kernel inotify watching /tmp strictly for IN_CLOSE_WRITE | IN_MOVED_TO (never fires on reads!)
+    // Kernel inotify watching the runtime dir strictly for IN_CLOSE_WRITE | IN_MOVED_TO
     let inot_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
-    let tmp_c = CString::new("/tmp").unwrap();
-    unsafe { inotify_add_watch(inot_fd, tmp_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
+    let rt_c = CString::new(rt.as_os_str().as_encoded_bytes()).unwrap();
+    unsafe { inotify_add_watch(inot_fd, rt_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
 
     let wl_fd = conn.as_fd().as_raw_fd();
     let mut inot_buf = [0u8; 4096];
     loop {
-        let _ = event_queue.dispatch_pending(&mut app);
+        if let Err(e) = event_queue.dispatch_pending(&mut app) {
+            eprintln!("sequoia-snap-rs: Wayland dispatch failed: {e}");
+            std::process::exit(1);
+        }
         app.sync_overlay(&qh);
         app.step_animation(&qh);
         let _ = conn.flush();
@@ -748,7 +681,13 @@ fn main() {
             continue;
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
-            let _ = guard.read();
+            if let Err(e) = guard.read() {
+                eprintln!("sequoia-snap-rs: Wayland read failed: {e}");
+                std::process::exit(1);
+            }
+        } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
+            eprintln!("sequoia-snap-rs: compositor hung up");
+            std::process::exit(0);
         } else {
             drop(guard);
         }
@@ -769,7 +708,7 @@ fn main() {
                     if name_len > 0 && off + hdr_sz + name_len <= n as usize {
                         let raw = &inot_buf[off + hdr_sz..off + hdr_sz + name_len];
                         let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                        if &raw[..nul] == b"sequoia-snap-preview.json" {
+                        if &raw[..nul] == STATE_NAME.as_bytes() {
                             matched = true;
                         }
                     }

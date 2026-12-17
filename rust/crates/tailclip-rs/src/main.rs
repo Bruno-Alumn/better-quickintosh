@@ -52,17 +52,16 @@ fn app_dir() -> PathBuf {
     if Path::new("../web/index.html").is_file() {
         return PathBuf::from("..");
     }
-    PathBuf::from("/home/hotpe/.gemini/antigravity/scratch/tailclip")
+    home_dir().join(".local/share/tailclip/app")
 }
-const WL_PASTE_FALLBACK: &str =
-    "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste";
-const WL_COPY_FALLBACK: &str =
-    "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy";
-const NOTIFY_FALLBACK: &str =
-    "/nix/store/ymzw4nwyzshzv4gq9w1m2x50qsf2wr3y-libnotify-0.8.8/bin/notify-send";
+// Resolved through PATH unless TAILCLIP_WL_PASTE / TAILCLIP_WL_COPY / TAILCLIP_NOTIFY_SEND
+// point somewhere else (the systemd unit may not see the session PATH).
+const WL_PASTE_FALLBACK: &str = "wl-paste";
+const WL_COPY_FALLBACK: &str = "wl-copy";
+const NOTIFY_FALLBACK: &str = "notify-send";
 
 fn home_dir() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/hotpe".into()))
+    PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "/".into()))
 }
 
 fn config_dir() -> PathBuf {
@@ -1149,9 +1148,10 @@ fn apply_remote_item(
 
 fn start_embedded_agent(state: Arc<AppState>) {
     let device = env::var("TAILCLIP_DEVICE").unwrap_or_else(|_| hostname_str());
-    let wl_paste = which_or("wl-paste", WL_PASTE_FALLBACK);
-    let wl_copy = which_or("wl-copy", WL_COPY_FALLBACK);
-    let notify_bin = which_or("notify-send", NOTIFY_FALLBACK);
+    let wl_paste = env::var("TAILCLIP_WL_PASTE").unwrap_or_else(|_| which_or("wl-paste", WL_PASTE_FALLBACK));
+    let wl_copy = env::var("TAILCLIP_WL_COPY").unwrap_or_else(|_| which_or("wl-copy", WL_COPY_FALLBACK));
+    let notify_bin =
+        env::var("TAILCLIP_NOTIFY_SEND").unwrap_or_else(|_| which_or("notify-send", NOTIFY_FALLBACK));
     let dl_dir = downloads_dir();
     let _ = fs::create_dir_all(&dl_dir);
 

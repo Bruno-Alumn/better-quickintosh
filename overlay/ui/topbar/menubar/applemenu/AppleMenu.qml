@@ -77,7 +77,7 @@ Item {
     }
 
     Process { id: _suspend;  command: ["systemctl", "suspend"];  running: false }
-    Process { id: _kill;     command: ["/home/hotpe/.local/bin/tinycast", "kill"]; running: false }
+    Process { id: _kill;     command: [Quickshell.env("HOME") + "/.local/bin/tinycast", "kill"]; running: false }
 
     Rectangle {
         anchors.fill: parent
@@ -244,7 +244,7 @@ Item {
             shortcut: "⌥⌘⎋"
             onActivated: {
                 root.closeRequested()
-                MenuActions.command(["/home/hotpe/.local/bin/tinycast", "kill"])
+                MenuActions.command([Quickshell.env("HOME") + "/.local/bin/tinycast", "kill"])
             }
         }
 

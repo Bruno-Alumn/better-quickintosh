@@ -20,7 +20,8 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `rust/crates/quickintosh-helperd` | Hardware daemon: fan curve + thermal failsafe (hp-wmi), RAPL, brightness socket, battery alerts, suspend-time locking, lock-screen Touch ID | Rust |
 | `rust-ambientd` | True Tone + auto-brightness using the webcam as a light sensor (V4L2) | Rust |
 | `rust/crates/tinycast-rs` | Launcher: apps, calculator, clipboard history, snippets, Force Quit, window switcher | Rust |
-| `rust/crates/sequoia-snap-rs` | Edge-drag snap preview overlay (also runs idle dim/lock, see below) | Rust |
+| `rust/crates/quickintosh-idled` | Idle dim / lock / sleep on battery (ext-idle-notify-v1), run as the `quickintosh-idled` user service | Rust |
+| `rust/crates/sequoia-snap-rs` | Edge-drag snap preview overlay | Rust |
 | `rust/crates/tailclip-rs` | Clipboard + file sync hub over Tailscale, with a Wayland agent | Rust |
 | `tailclip/` | TailClip clients for macOS, Windows and Android, plus the web UI | Python / PowerShell / JS |
 | `c/macos-polkit-agent` | Polkit authentication dialog with Touch ID | C (GTK4/libadwaita) |
@@ -85,17 +86,31 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   longer pulls windows out of scratchpads.
 - **System** (`apply-root-fixes.sh`): stops loading `ec_sys` with write
   support, and stops `tlp.d/02` from overriding the battery profile.
+- **Idle lock:** moved out of the snap overlay into `quickintosh-idled`, a
+  small systemd user service (restarted if it crashes). Timeouts and the action
+  script can be overridden with `QI_IDLE_TIMEOUTS` / `QI_IDLE_ACTION`.
+- **No more shared `/tmp` state:** the snap preview, lock-screen Touch ID text,
+  caffeine flag, fan/power state and timers now live in `$XDG_RUNTIME_DIR`
+  (private to the user). Before, any local account could, for example, put
+  text on the lock screen or turn off idle lock.
+- **Paths:** `/home/hotpe` is gone from code and config (`$HOME`, `%h`,
+  `os.getenv("HOME")`), and Rust daemons find `wl-clipboard`, `hyprsunset`
+  and `.desktop` files through `PATH` instead of pinned `/nix/store` hashes.
+- **Hangups:** the snap overlay exits when the compositor goes away instead of
+  spinning on a dead socket.
 
 ### Known issues / not done yet
 
-- Idle dim/lock/sleep lives in `sequoia-snap-rs`. If that process dies, the
-  laptop stops auto-locking. Plan: move it to `hypridle`.
+- Idle dim/lock/sleep only happens on battery (by design, see
+  `battery-idle-action.sh`); on AC the screen never locks by itself.
 - Lock-screen Touch ID is a helperd watchdog around `fprintd-verify`
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs
   testing with a finger on the sensor.
-- `/home/hotpe` and `/nix/store/...` paths are hard-coded in many places.
-  Login depends on one `/nix/store` Hyprland path.
+- Some `/nix/store/...` paths remain: the Quickintosh bundle's Hyprland in
+  `scripts/hyprland-macos-scroll` (login depends on it), Python environments
+  with specific modules, the libinput quirks dir, and plugin/theme paths. They
+  break if the bundle is updated or garbage-collected.
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.

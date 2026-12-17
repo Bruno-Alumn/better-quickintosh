@@ -104,7 +104,7 @@ struct LiveState {
 }
 
 fn home_dir() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/hotpe".into()))
+    PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "/".into()))
 }
 
 fn runtime_dir() -> PathBuf {
@@ -310,10 +310,7 @@ fn display_dpms_on() -> bool {
 }
 
 fn find_hyprsunset_bin() -> String {
-    let known = "/nix/store/ixw44g4n9vi62aka206rngz77fayy046-hyprsunset-0.4.0/bin/hyprsunset";
-    if Path::new(known).exists() {
-        return known.to_string();
-    }
+    // From the Quickintosh bundle, which is on the session PATH.
     "hyprsunset".to_string()
 }
 

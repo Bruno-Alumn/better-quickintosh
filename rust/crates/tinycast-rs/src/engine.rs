@@ -15,16 +15,30 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const HYPRCTL: &str = "/home/hotpe/.local/share/quickintosh/bin/hyprctl";
-const QUICKINTOSH: &str = "/home/hotpe/.local/share/quickintosh/bin/quickintosh";
-const RICE_SHELL: &str = "/home/hotpe/.local/share/quickintosh/bin/rice-shell";
-const WL_COPY_FALLBACK: &str =
-    "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy";
-const WL_PASTE_FALLBACK: &str =
-    "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste";
+// "~/" paths are expanded by spawn_detached_cmd (and by /bin/sh for app exec lines).
+const HYPRCTL: &str = "~/.local/share/quickintosh/bin/hyprctl";
+const QUICKINTOSH: &str = "~/.local/share/quickintosh/bin/quickintosh";
+const RICE_SHELL: &str = "~/.local/share/quickintosh/bin/rice-shell";
+// wl-clipboard comes from the Quickintosh bundle, which is on the session PATH.
+const WL_COPY_FALLBACK: &str = "wl-copy";
+const WL_PASTE_FALLBACK: &str = "wl-paste";
 
 pub fn home_dir() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/hotpe".into()))
+    PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "/".into()))
+}
+
+pub fn runtime_dir() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
+}
+
+/// Expand a leading "~/" to $HOME.
+pub fn expand_home(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => home_dir().join(rest).to_string_lossy().into_owned(),
+        None => p.to_string(),
+    }
 }
 
 pub fn config_dir() -> PathBuf {
@@ -73,8 +87,8 @@ pub fn read_clipboard() -> String {
 }
 
 fn spawn_detached_cmd(prog: &str, args: &[&str]) {
-    let mut cmd = Command::new(prog);
-    cmd.args(args)
+    let mut cmd = Command::new(expand_home(prog));
+    cmd.args(args.iter().map(|a| expand_home(a)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -333,10 +347,27 @@ impl Engine {
         let dirs = [
             home.join(".local/share/applications"),
             PathBuf::from("/usr/share/applications"),
-            PathBuf::from("/home/hotpe/.local/share/quickintosh/builds/quickintosh.E2c2MjK5/optimized-bundle/ardia/share/applications"),
-            PathBuf::from("/home/hotpe/.local/share/quickintosh/builds/quickintosh.E2c2MjK5/optimized-bundle/discord/share/applications"),
-            PathBuf::from("/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/share/applications"),
         ];
+        // Plus <prefix>/share/applications for every <prefix>/bin on PATH (this picks up the
+        // Quickintosh bundle and its optimized builds without hard-coding store hashes) and
+        // every XDG_DATA_DIRS entry.
+        let mut dirs: Vec<PathBuf> = dirs.into();
+        let path_prefixes = env::var("PATH")
+            .unwrap_or_default()
+            .split(':')
+            .filter_map(|d| Path::new(d).parent().map(|p| p.join("share/applications")))
+            .collect::<Vec<_>>();
+        let xdg = env::var("XDG_DATA_DIRS")
+            .unwrap_or_default()
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(|d| Path::new(d).join("applications"))
+            .collect::<Vec<_>>();
+        for d in path_prefixes.into_iter().chain(xdg) {
+            if !dirs.contains(&d) && d.is_dir() {
+                dirs.push(d);
+            }
+        }
         let mut seen: HashMap<String, AppEntry> = HashMap::new();
         for d in &dirs {
             let Ok(rd) = fs::read_dir(d) else { continue };
@@ -1273,7 +1304,7 @@ impl Engine {
                 };
             }
             if extra == "tailclip" {
-                spawn_detached_cmd("/home/hotpe/.local/bin/tailclip", &["send", fpath]);
+                spawn_detached_cmd("~/.local/bin/tailclip", &["send", fpath]);
                 return ExecOutcome {
                     close: true,
                     toast: Some("Sent via TailClip".into()),
@@ -1290,7 +1321,7 @@ impl Engine {
                     read_json(&config_dir().join("quicklinks.json")).unwrap_or_default();
                 if let Some(ql) = qlinks.into_iter().find(|x| x.id == ql_id) {
                     if ql.url == "tailclip://open" {
-                        spawn_detached_cmd("/home/hotpe/.local/bin/tailclip", &["open"]);
+                        spawn_detached_cmd("~/.local/bin/tailclip", &["open"]);
                     } else {
                         let url = ql.url.replace("{query}", &urlencoding::encode(qval));
                         spawn_detached_cmd("xdg-open", &[&url]);
@@ -1356,7 +1387,7 @@ impl Engine {
         }
 
         if let Some(farg) = item_id.strip_prefix("fan:") {
-            spawn_detached_cmd("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &[farg]);
+            spawn_detached_cmd("~/.config/quickintosh/hypr/fan-control.sh", &[farg]);
             return ExecOutcome {
                 close: true,
                 toast: Some(format!("Fan -> {}", farg)),
@@ -1454,7 +1485,7 @@ impl Engine {
                 };
             }
             if act == "caffeine" {
-                let flag = Path::new("/tmp/quickintosh-caffeine");
+                let flag = runtime_dir().join("quickintosh-caffeine");
                 let enabled = if flag.exists() {
                     let _ = fs::remove_file(flag);
                     false
@@ -1506,7 +1537,7 @@ impl Engine {
                 };
             }
             let cmd_opt: Option<(&str, &[&str])> = match act {
-                "lock" => Some(("/home/hotpe/.config/quickintosh/hypr/lock-screen.sh", &[])),
+                "lock" => Some(("~/.config/quickintosh/hypr/lock-screen.sh", &[])),
                 "sleep" => Some(("systemctl", &["suspend-then-hibernate"])),
                 "nightshift" => Some((QUICKINTOSH, &["ipc", "call", "rice", "nightlight"])),
                 "dnd" => Some((QUICKINTOSH, &["ipc", "call", "rice", "dnd"])),
@@ -1518,25 +1549,25 @@ impl Engine {
                 "launchpad" => Some((QUICKINTOSH, &["ipc", "call", "rice", "launchpad"])),
                 "control_center" => Some((QUICKINTOSH, &["ipc", "call", "rice", "controlCenter"])),
                 "notifications" => Some((QUICKINTOSH, &["ipc", "call", "rice", "notifications"])),
-                "tailclip" => Some(("/home/hotpe/.local/bin/tailclip", &["open"])),
-                "audio_switch" => Some(("/home/hotpe/.config/quickintosh/hypr/switch-audio-output.sh", &[])),
-                "ocr" => Some(("/home/hotpe/.config/quickintosh/hypr/live-text-ocr.sh", &[])),
-                "qr_scan" => Some(("/home/hotpe/.config/quickintosh/hypr/scan-qr-screen.sh", &[])),
-                "record_toggle" => Some(("/home/hotpe/.config/quickintosh/hypr/screen-record.sh", &[])),
-                "fan_toggle" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-boost.sh", &["toggle"])),
-                "fan_auto" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &["auto"])),
-                "fan_silent" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &["silent"])),
-                "fan_balanced" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &["balanced"])),
-                "fan_perf" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &["performance"])),
-                "fan_max" => Some(("/home/hotpe/.config/quickintosh/hypr/fan-control.sh", &["max"])),
-                "fan_edit" => Some(("xdg-open", &["/home/hotpe/.config/quickintosh/fan-curve.json"])),
-                "cam_studio" => Some(("/home/hotpe/.config/quickintosh/hypr/webcam-preset.sh", &["studio"])),
-                "cam_lowlight" => Some(("/home/hotpe/.config/quickintosh/hypr/webcam-preset.sh", &["lowlight"])),
-                "cam_warm" => Some(("/home/hotpe/.config/quickintosh/hypr/webcam-preset.sh", &["warm"])),
-                "cam_reset" => Some(("/home/hotpe/.config/quickintosh/hypr/webcam-preset.sh", &["reset"])),
-                "power_perf" => Some(("/home/hotpe/.config/quickintosh/hypr/power-profile.sh", &["performance"])),
-                "power_eco" => Some(("/home/hotpe/.config/quickintosh/hypr/power-profile.sh", &["eco"])),
-                "power_toggle" => Some(("/home/hotpe/.config/quickintosh/hypr/power-profile.sh", &["toggle"])),
+                "tailclip" => Some(("~/.local/bin/tailclip", &["open"])),
+                "audio_switch" => Some(("~/.config/quickintosh/hypr/switch-audio-output.sh", &[])),
+                "ocr" => Some(("~/.config/quickintosh/hypr/live-text-ocr.sh", &[])),
+                "qr_scan" => Some(("~/.config/quickintosh/hypr/scan-qr-screen.sh", &[])),
+                "record_toggle" => Some(("~/.config/quickintosh/hypr/screen-record.sh", &[])),
+                "fan_toggle" => Some(("~/.config/quickintosh/hypr/fan-boost.sh", &["toggle"])),
+                "fan_auto" => Some(("~/.config/quickintosh/hypr/fan-control.sh", &["auto"])),
+                "fan_silent" => Some(("~/.config/quickintosh/hypr/fan-control.sh", &["silent"])),
+                "fan_balanced" => Some(("~/.config/quickintosh/hypr/fan-control.sh", &["balanced"])),
+                "fan_perf" => Some(("~/.config/quickintosh/hypr/fan-control.sh", &["performance"])),
+                "fan_max" => Some(("~/.config/quickintosh/hypr/fan-control.sh", &["max"])),
+                "fan_edit" => Some(("xdg-open", &["~/.config/quickintosh/fan-curve.json"])),
+                "cam_studio" => Some(("~/.config/quickintosh/hypr/webcam-preset.sh", &["studio"])),
+                "cam_lowlight" => Some(("~/.config/quickintosh/hypr/webcam-preset.sh", &["lowlight"])),
+                "cam_warm" => Some(("~/.config/quickintosh/hypr/webcam-preset.sh", &["warm"])),
+                "cam_reset" => Some(("~/.config/quickintosh/hypr/webcam-preset.sh", &["reset"])),
+                "power_perf" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["performance"])),
+                "power_eco" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["eco"])),
+                "power_toggle" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["toggle"])),
                 "reboot" => Some(("systemctl", &["reboot"])),
                 "poweroff" => Some(("systemctl", &["poweroff"])),
                 _ => None,
@@ -2938,7 +2969,7 @@ fn iface_ipv4(target_iface: &str) -> Option<String> {
 }
 
 fn read_fan_mode_label() -> String {
-    fs::read_to_string("/tmp/quickintosh-fan-state.json")
+    fs::read_to_string(runtime_dir().join("quickintosh-fan-state.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .map(|v| {
@@ -2968,7 +2999,7 @@ fn gather_system_stats() -> String {
         .to_string();
     let mem = read_meminfo_summary();
     let ts_ip = iface_ipv4("tailscale0").unwrap_or_else(|| "offline".into());
-    let caffeine = if Path::new("/tmp/quickintosh-caffeine").exists() { "ON" } else { "OFF" };
+    let caffeine = if runtime_dir().join("quickintosh-caffeine").exists() { "ON" } else { "OFF" };
     let pl1 = fs::read_to_string("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw")
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
@@ -3405,7 +3436,7 @@ fn format_duration(secs: u64) -> String {
 }
 
 fn start_timer(secs: u64, label: &str) {
-    let path = Path::new("/tmp/tinycast-timers.json");
+    let path = &runtime_dir().join("tinycast-timers.json");
     let mut list: Vec<Value> = fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -3415,7 +3446,7 @@ fn start_timer(secs: u64, label: &str) {
         "label": if label.is_empty() { format!("{} Timer", format_duration(secs)) } else { label.to_string() },
         "ends_at": ends_at
     }));
-    let tmp = Path::new("/tmp/tinycast-timers.json.tmp");
+    let tmp = &runtime_dir().join("tinycast-timers.json.tmp");
     if let Ok(s) = serde_json::to_string(&list) {
         if fs::write(tmp, s).is_ok() {
             let _ = fs::rename(tmp, path);
@@ -3424,7 +3455,7 @@ fn start_timer(secs: u64, label: &str) {
 }
 
 pub fn active_timers() -> Vec<(i64, String, u64)> {
-    let path = Path::new("/tmp/tinycast-timers.json");
+    let path = &runtime_dir().join("tinycast-timers.json");
     let list: Vec<Value> = fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -3451,7 +3482,7 @@ pub fn has_active_timers() -> bool {
 }
 
 fn cancel_timer(target_ends_at: i64) {
-    let path = Path::new("/tmp/tinycast-timers.json");
+    let path = &runtime_dir().join("tinycast-timers.json");
     let list: Vec<Value> = fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -3460,7 +3491,7 @@ fn cancel_timer(target_ends_at: i64) {
         .into_iter()
         .filter(|item| item.get("ends_at").and_then(|v| v.as_i64()) != Some(target_ends_at))
         .collect();
-    let tmp = Path::new("/tmp/tinycast-timers.json.tmp");
+    let tmp = &runtime_dir().join("tinycast-timers.json.tmp");
     if let Ok(s) = serde_json::to_string(&filtered) {
         if fs::write(tmp, s).is_ok() {
             let _ = fs::rename(tmp, path);

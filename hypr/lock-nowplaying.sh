@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-PLAYERCTL="/home/hotpe/.local/share/quickintosh/bin/playerctl"
+PLAYERCTL="$HOME/.local/share/quickintosh/bin/playerctl"
 st=$("$PLAYERCTL" status 2>/dev/null || true)
 if [ "$st" = "Playing" ]; then
     artist=$("$PLAYERCTL" metadata artist 2>/dev/null || true)

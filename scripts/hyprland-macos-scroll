@@ -3,9 +3,9 @@
 # (authentic Apple momentum/inertial glide scrolling + touch-to-stop).
 # Falls back automatically to stock Hyprland if the preflight check fails.
 REAL_HYPR="/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/bin/Hyprland"
-MAC_LIB="/home/hotpe/.local/lib/libinput-macos/libinput.so.10"
+MAC_LIB="$HOME/.local/lib/libinput-macos/libinput.so.10"
 QUIRKS="/nix/store/py1s1ssdr78k0v1qw294k650fvdrg7jz-libinput-1.31.3/share/libinput"
-SCALE_FILE="/home/hotpe/.config/quickintosh/macos-scroll-scale"
+SCALE_FILE="$HOME/.config/quickintosh/macos-scroll-scale"
 
 if [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" --version >/dev/null 2>&1; then
     SCALE="0.45"

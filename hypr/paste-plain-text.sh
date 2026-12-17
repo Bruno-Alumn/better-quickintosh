@@ -3,8 +3,8 @@
 set -euo pipefail
 WL_PASTE="$(command -v wl-paste || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste)"
 WL_COPY="$(command -v wl-copy || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy)"
-WTYPE="$(command -v wtype || echo /home/hotpe/.nix-profile/bin/wtype)"
-HYPRCTL="/home/hotpe/.local/share/quickintosh/bin/hyprctl"
+WTYPE="$(command -v wtype || echo "$HOME/.nix-profile/bin/wtype")"
+HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 
 TXT="$("$WL_PASTE" --no-newline --type text/plain 2>/dev/null || "$WL_PASTE" --no-newline 2>/dev/null || true)"
 [ -z "$TXT" ] && exit 0

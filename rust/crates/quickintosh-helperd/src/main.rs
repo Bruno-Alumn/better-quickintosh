@@ -33,12 +33,31 @@ use zbus::interface;
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
-const HYPRSUNSET: &str =
-    "/nix/store/ixw44g4n9vi62aka206rngz77fayy046-hyprsunset-0.4.0/bin/hyprsunset";
 const NIGHT_TEMP: &str = "4300";
 
 fn home_dir() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/hotpe".into()))
+    PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "/".into()))
+}
+
+fn runtime_dir() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
+}
+
+/// Expand a leading "~/" to $HOME.
+fn expand_home(p: &str) -> PathBuf {
+    match p.strip_prefix("~/") {
+        Some(rest) => home_dir().join(rest),
+        None => PathBuf::from(p),
+    }
+}
+
+/// First executable called `bin` on PATH (hyprsunset etc. come from the Quickintosh bundle).
+fn which(bin: &str) -> Option<PathBuf> {
+    env::var_os("PATH").and_then(|path| {
+        env::split_paths(&path).map(|d| d.join(bin)).find(|p| p.is_file())
+    })
 }
 
 fn hyprctl_path() -> PathBuf {
@@ -122,7 +141,7 @@ fn close_inherited_fds() {
 }
 
 fn spawn_detached(prog: &str, args: &[&str]) -> bool {
-    let mut cmd = Command::new(prog);
+    let mut cmd = Command::new(expand_home(prog));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -154,8 +173,8 @@ fn run_nightshift_loop() {
         let is_night = mins >= (20 * 60 + 30) || mins < (7 * 60);
         if last_night != Some(is_night) {
             if is_night {
-                if !pgrep_exact("hyprsunset") && Path::new(HYPRSUNSET).exists() {
-                    spawn_detached(HYPRSUNSET, &["-t", NIGHT_TEMP]);
+                if let Some(hyprsunset) = which("hyprsunset").filter(|_| !pgrep_exact("hyprsunset")) {
+                    spawn_detached(&hyprsunset.to_string_lossy(), &["-t", NIGHT_TEMP]);
                 }
             } else {
                 let _ = Command::new("pkill")
@@ -538,7 +557,7 @@ fn run_power_and_battery_loop() {
                     play_ac_plug_chime();
                 }
                 spawn_detached(
-                    "/home/hotpe/.config/quickintosh/hypr/power-profile.sh",
+                    "~/.config/quickintosh/hypr/power-profile.sh",
                     &[if on_ac { "performance" } else { "eco" }],
                 );
             }
@@ -1149,7 +1168,7 @@ fn round_temp_half_c(temp_c: f64) -> f64 {
 
 fn run_fan_curve_loop() {
     let cfg_path = home_dir().join(".config/quickintosh/fan-curve.json");
-    let state_path = Path::new("/tmp/quickintosh-fan-state.json");
+    let state_path = &runtime_dir().join("quickintosh-fan-state.json");
     let mut cached_cfg: Option<FanCurveConfig> = None;
     let mut cached_cfg_mtime: Option<SystemTime> = None;
     let mut cached_temp_path: Option<PathBuf> = resolve_cpu_temp_path();
@@ -1362,7 +1381,7 @@ fn run_fan_curve_loop() {
 // 9. Indestructible Touch ID Lock Watchdog (auto-rearms past 60s Synaptics timeout!)
 // ============================================================================
 fn set_touchid_status(markup: &str) {
-    let _ = std::fs::write("/tmp/quickintosh-touchid-status", format!("{}\n", markup));
+    let _ = std::fs::write(runtime_dir().join("quickintosh-touchid-status"), format!("{}\n", markup));
 }
 
 fn terminate_child_gracefully(child: &mut std::process::Child) {
@@ -1405,8 +1424,8 @@ fn spawn_fprintd_verify(user: &str) -> std::io::Result<std::process::Child> {
 }
 
 fn run_touchid_lock_watchdog() {
-    let user = env::var("USER").unwrap_or_else(|_| "hotpe".into());
-    let flag_path = Path::new("/tmp/quickintosh-lock-active");
+    let user = env::var("USER").unwrap_or_default();
+    let flag_path = &runtime_dir().join("quickintosh-lock-active");
     let mut idle_ticks: u32 = 0;
 
     loop {
@@ -1417,7 +1436,7 @@ fn run_touchid_lock_watchdog() {
             } else {
                 // Clean up stale lock flag if hyprlock exited abnormally
                 let _ = std::fs::remove_file(flag_path);
-                let _ = std::fs::remove_file("/tmp/quickintosh-touchid-status");
+                let _ = std::fs::remove_file(runtime_dir().join("quickintosh-touchid-status"));
                 false
             }
         } else {
@@ -1584,7 +1603,7 @@ fn run_touchid_lock_watchdog() {
                 break;
             }
         }
-        let _ = std::fs::remove_file("/tmp/quickintosh-touchid-status");
+        let _ = std::fs::remove_file(runtime_dir().join("quickintosh-touchid-status"));
         thread::sleep(Duration::from_millis(250));
     }
 }
@@ -1670,9 +1689,9 @@ fn main() {
                 id: "tailclip",
                 title: "TailClip Universal Clipboard (Click: Hub · Right-click: History)",
                 pixmap: render_sni_icon("clipboard"),
-                click_prog: "/home/hotpe/.local/bin/tailclip",
+                click_prog: "~/.local/bin/tailclip",
                 click_args: &["open"],
-                mid_prog: "/home/hotpe/.local/bin/tinycast",
+                mid_prog: "~/.local/bin/tinycast",
                 mid_args: &["clipboard"],
             },
         ),
@@ -1682,9 +1701,9 @@ fn main() {
                 id: "display-refresh",
                 title: "Adaptive Refresh 60Hz/40Hz (Click: Toggle Hz · Right-click: Notes)",
                 pixmap: render_sni_icon("display"),
-                click_prog: "/home/hotpe/.config/quickintosh/hypr/power-profile.sh",
+                click_prog: "~/.config/quickintosh/hypr/power-profile.sh",
                 click_args: &["toggle"],
-                mid_prog: "/home/hotpe/.local/bin/tinycast",
+                mid_prog: "~/.local/bin/tinycast",
                 mid_args: &["notes"],
             },
         ),
@@ -1694,9 +1713,9 @@ fn main() {
                 id: "audio-switch",
                 title: "Switch Audio Output (Click: B&O Speakers <-> Bluetooth/USB)",
                 pixmap: render_sni_icon("audio"),
-                click_prog: "/home/hotpe/.config/quickintosh/hypr/switch-audio-output.sh",
+                click_prog: "~/.config/quickintosh/hypr/switch-audio-output.sh",
                 click_args: &[],
-                mid_prog: "/home/hotpe/.local/bin/tinycast",
+                mid_prog: "~/.local/bin/tinycast",
                 mid_args: &["open"],
             },
         ),

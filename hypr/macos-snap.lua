@@ -13,6 +13,7 @@
 --   4. Sequoia Tear-Off Restore: dragging a snapped/filled window away restores its
 --      comfortable pre-snap size centered under your cursor.
 --   5. Off-screen guard: never loses a window off the bottom or sides of the display.
+local HOME = os.getenv("HOME")
 
 hl.config({
     general = {
@@ -57,7 +58,7 @@ hl.on("config.reloaded", disableHyprimateWarp)
 -- unloads any config-managed plugin omitted on reload, so omitting it when already loaded causes
 -- an infinite load/unload config reload loop).
 do
-    local ceilingSo = "/home/hotpe/.local/lib/quickintosh-plugins/macos-topbar-ceiling-v3.so"
+    local ceilingSo = HOME .. "/.local/lib/quickintosh-plugins/macos-topbar-ceiling-v3.so"
     local f = io.open(ceilingSo, "r")
     if f then
         f:close()
@@ -75,7 +76,7 @@ hl.layer_rule({
     ignore_alpha = 0.05,
 })
 
-local PREVIEW_FILE = "/tmp/sequoia-snap-preview.json"
+local PREVIEW_FILE = (os.getenv("XDG_RUNTIME_DIR") or "") .. "/sequoia-snap-preview.json"
 local DWELL_MS = 240
 local EDGE_PX = 18
 local CORNER_SPAN_PX = 170
@@ -606,4 +607,4 @@ MACOS_SNAP = {
 }
 
 writePreview(false)
-hl.exec_cmd("/home/hotpe/.config/quickintosh/hypr/start-snap-overlay.sh")
+hl.exec_cmd(HOME .. "/.config/quickintosh/hypr/start-snap-overlay.sh")

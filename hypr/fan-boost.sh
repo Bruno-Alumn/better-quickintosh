@@ -28,7 +28,7 @@ case "$MODE" in
 esac
 
 if ! echo "$TARGET" > "$PWM_FILE" 2>/dev/null; then
-    notify-send -u normal -a "Cooling" -t 3500 "Fan Control Needs One-Time Unlock" "Run: sudo /home/hotpe/.gemini/antigravity/scratch/quickintosh-rust/apply-hardware-unlock.sh"
+    notify-send -u normal -a "Cooling" -t 3500 "Fan Control Needs One-Time Unlock" "Run: sudo $HOME/.gemini/antigravity/scratch/quickintosh-rust/apply-hardware-unlock.sh"
     exit 1
 fi
 

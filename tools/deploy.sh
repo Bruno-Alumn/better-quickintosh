@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
-#   tools/deploy.sh overlay|hypr|rust|c|all
+#   tools/deploy.sh overlay|hypr|rust|units|c|all
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,7 +37,7 @@ deploy_hypr() {
 deploy_rust() {
     ( cd "$REPO/rust" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
     ( cd "$REPO/rust-ambientd" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
-    for b in quickintosh-helperd quickintosh-ambientd sequoia-snap-rs tinycast-rs tailclip-rs; do
+    for b in quickintosh-helperd quickintosh-idled quickintosh-ambientd sequoia-snap-rs tinycast-rs tailclip-rs; do
         if ! cmp -s "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b"; then
             backup "$HOME/.local/bin/$b" "bin/$b"
             install -m755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
@@ -48,6 +48,19 @@ deploy_rust() {
 }
 
 deploy_c() { make -C "$REPO/c" install; }
+
+deploy_units() {
+    local d="$HOME/.config/systemd/user" changed=0
+    for f in "$REPO"/config/systemd-user/*.service; do
+        n="$(basename "$f")"
+        if ! cmp -s "$f" "$d/$n"; then
+            backup "$d/$n" "systemd-user/$n"
+            install -Dm644 "$f" "$d/$n"
+            echo "unit: $n"; changed=1
+        fi
+    done
+    [ "$changed" = 1 ] && systemctl --user daemon-reload || true
+}
 
 # Quickshell hot-reloads on file change, but on this config the reload leaves
 # duplicate panels (two menu bars / hot corners). A full restart is clean.
@@ -66,8 +79,9 @@ case "${1:-all}" in
     overlay) deploy_overlay; restart_shell ;;
     hypr) deploy_hypr; reload_hypr ;;
     rust) deploy_rust ;;
+    units) deploy_units ;;
     c) deploy_c ;;
-    all) deploy_overlay; restart_shell; deploy_hypr; reload_hypr; deploy_rust; deploy_c ;;
-    *) echo "usage: $0 overlay|hypr|rust|c|all" >&2; exit 2 ;;
+    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_c ;;
+    *) echo "usage: $0 overlay|hypr|rust|units|c|all" >&2; exit 2 ;;
 esac
 [ -d "$BK" ] && echo "backups: $BK"

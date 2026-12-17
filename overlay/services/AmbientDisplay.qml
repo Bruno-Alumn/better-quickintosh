@@ -21,7 +21,7 @@ Singleton {
     property int intervalSecs: 180
     property bool ready: false
 
-    readonly property string _bin: "/home/hotpe/.local/bin/quickintosh-ambientd"
+    readonly property string _bin: Quickshell.env("HOME") + "/.local/bin/quickintosh-ambientd"
 
     function _send(cmd) {
         Quickshell.execDetached([root._bin, "--send", cmd])

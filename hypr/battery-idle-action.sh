@@ -1,16 +1,17 @@
 #!/bin/sh
-# Battery-only idle actions invoked by Quickshell Wayland IdleMonitor.
+# Battery-only idle actions invoked by quickintosh-idled (ext-idle-notify-v1).
 # Never dims, blanks, locks, or sleeps when plugged into AC (ADP1/online == 1).
 set -eu
 
 ACTION="${1:-}"
 AC_FILE="/sys/class/power_supply/ADP1/online"
-PREV_BRIGHT="/tmp/mac-idle-prev-brightness"
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+PREV_BRIGHT="$RUNTIME/mac-idle-prev-brightness"
 BRIGHTCTL="/usr/bin/brightnessctl"
-HYPRCTL="/home/hotpe/.local/share/quickintosh/bin/hyprctl"
+HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 
 on_ac() {
-    [ -f /tmp/quickintosh-caffeine ] && return 0
+    [ -f "$RUNTIME/quickintosh-caffeine" ] && return 0
     [ -r "$AC_FILE" ] && [ "$(cat "$AC_FILE" 2>/dev/null || echo 0)" = "1" ]
 }
 
@@ -33,7 +34,7 @@ case "$ACTION" in
     lock)
         on_ac && exit 0
         if ! pgrep -x hyprlock >/dev/null 2>&1; then
-            /home/hotpe/.config/quickintosh/hypr/lock-screen.sh >/dev/null 2>&1 &
+            "$HOME/.config/quickintosh/hypr/lock-screen.sh" >/dev/null 2>&1 &
             sleep 0.5
         fi
         "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "disable" }))' >/dev/null 2>&1 || true

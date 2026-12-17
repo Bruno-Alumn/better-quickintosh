@@ -8,8 +8,8 @@
 #   fan-control.sh status
 set -euo pipefail
 
-CFG="/home/hotpe/.config/quickintosh/fan-curve.json"
-STATE="/tmp/quickintosh-fan-state.json"
+CFG="$HOME/.config/quickintosh/fan-curve.json"
+STATE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-fan-state.json"
 
 if [[ ! -f "$CFG" ]]; then
     echo "Missing $CFG" >&2

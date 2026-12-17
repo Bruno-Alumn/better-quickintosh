@@ -3,7 +3,7 @@
 //! Replaces both Tinycast.qml (229 MB Quickshell) + engine.py (31 MB Python) with ONE
 //! single ~5 MB idle native binary:
 //!   - Destroys its Wayland surface & SHM buffer when closed (0 GPU/SHM RAM while idle!)
-//!   - Opens in <4 ms via inotify watch on /tmp/tinycast-linux-cmd.json
+//!   - Opens in <4 ms via inotify watch on $XDG_RUNTIME_DIR/quickintosh-ipc/tinycast-cmd.json
 //!   - Full xkbcommon keyboard support (Spanish es layout, Cmd+K, Tab, Up/Down, Paste, Notes)
 //!   - Native Hyprland frosted glass backdrop blur via `quickintosh-tinycast` layer rule
 
@@ -24,7 +24,7 @@ use std::env;
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -41,12 +41,10 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use xkbcommon::xkb;
 
-const LEGACY_CMD_LINK: &str = "/tmp/tinycast-linux-cmd.json";
 const CMD_FILENAME: &str = "tinycast-cmd.json";
 
 fn ipc_dir() -> PathBuf {
-    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(rt).join("quickintosh-ipc")
+    engine::runtime_dir().join("quickintosh-ipc")
 }
 
 fn setup_ipc_dir() -> (PathBuf, PathBuf) {
@@ -56,15 +54,6 @@ fn setup_ipc_dir() -> (PathBuf, PathBuf) {
     let cmd_path = dir.join(CMD_FILENAME);
     if !cmd_path.exists() {
         let _ = fs::write(&cmd_path, "{\"seq\":0,\"action\":\"close\"}\n");
-    }
-    // Maintain backward-compatible symlink /tmp/tinycast-linux-cmd.json -> $XDG_RUNTIME_DIR/quickintosh-ipc/tinycast-cmd.json
-    let needs_link = match fs::read_link(LEGACY_CMD_LINK) {
-        Ok(target) => target != cmd_path,
-        Err(_) => true,
-    };
-    if needs_link {
-        let _ = fs::remove_file(LEGACY_CMD_LINK);
-        let _ = symlink(&cmd_path, LEGACY_CMD_LINK);
     }
     (dir, cmd_path)
 }

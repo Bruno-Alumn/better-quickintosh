@@ -1,0 +1,10 @@
+[package]
+name = "quickintosh-idled"
+version = "0.1.0"
+edition = "2021"
+description = "Idle dim / lock / sleep watcher for the Quickintosh Hyprland session (ext-idle-notify-v1)"
+
+[dependencies]
+libc = "0.2"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
