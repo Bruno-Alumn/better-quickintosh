@@ -29,6 +29,7 @@ Item {
         font.pixelSize: 13
         font.weight: Font.Medium
         font.letterSpacing: -0.15
-        renderType: Text.QtRendering
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: Text.NativeRendering
     }
 }
