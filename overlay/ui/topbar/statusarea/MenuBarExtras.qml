@@ -12,6 +12,8 @@ import qs.services
 Item {
     id: root
     property var hostWindow: null
+    signal closeRequested()
+    onCloseRequested: closeMenu()
 
     readonly property string homeDir: Quickshell.env("HOME") || ""
     readonly property string pluginDir: homeDir + "/.config/quickintosh/menubar.d"

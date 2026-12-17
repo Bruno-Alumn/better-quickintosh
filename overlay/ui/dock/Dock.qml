@@ -92,7 +92,7 @@ Scope {
         var data    = JSON.stringify({ pinnedApps: dockRoot.pinnedApps, pinnedFiles: dockRoot.pinnedFiles, hiddenDestinations:dockRoot.hiddenDestinations, launchpadSeeded: true })
         var escaped = data.replace(/'/g, "'\\''")
         _stateSave.command = ["sh", "-c",
-            "mkdir -p " + dockRoot._stateDir + " && printf '%s' '" + escaped + "' > " + dockRoot._statePath]
+            "mkdir -p " + dockRoot._stateDir + " && printf '%s' '" + escaped + "' > " + dockRoot._statePath + ".tmp && mv -f " + dockRoot._statePath + ".tmp " + dockRoot._statePath]
         _stateSave.running = true
     }
 

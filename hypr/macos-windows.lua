@@ -184,8 +184,12 @@ local function monitorBox()
     local sc = (m and m.scale and m.scale > 0) and m.scale or 1.0
     local mx = (m and m.x) or 0
     local my = (m and m.y) or 0
-    local mw = math.floor(((m and m.width) or 1920) / sc + 0.5)
-    local mh = math.floor(((m and m.height) or 1080) / sc + 0.5)
+    local rawW = (m and m.width) or 1920
+    local rawH = (m and m.height) or 1080
+    local tf = (m and m.transform) or 0
+    if tf % 2 == 1 then rawW, rawH = rawH, rawW end
+    local mw = math.floor(rawW / sc + 0.5)
+    local mh = math.floor(rawH / sc + 0.5)
     local topH = (MACOS_SNAP and MACOS_SNAP.top_bar_height and MACOS_SNAP.top_bar_height(m)) or TOP_BAR_FALLBACK
     return mx, my, mw, mh, topH
 end

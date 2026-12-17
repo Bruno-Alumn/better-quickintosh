@@ -9,7 +9,7 @@ Scope {
     id: root
 
     property bool opened: false
-    onOpenedChanged: if (opened && StatusMenuState.activeMenu) StatusMenuState.activeMenu.closeRequested()
+    onOpenedChanged: if (opened && StatusMenuState.activeMenu && typeof StatusMenuState.activeMenu.closeRequested === "function") StatusMenuState.activeMenu.closeRequested()
     property var apps: []
     property int index: 0
     property var mru: []
@@ -421,6 +421,13 @@ Scope {
 
                             MouseArea {
                                 anchors.fill: parent
+                                hoverEnabled: true
+                                onPositionChanged: {
+                                    if (root.index !== cellItem.index) {
+                                        root.index = cellItem.index
+                                        idleTimer.restart()
+                                    }
+                                }
                                 onClicked: {
                                     root.index = cellItem.index
                                     root.commit()
