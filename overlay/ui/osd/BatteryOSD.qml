@@ -58,7 +58,8 @@ Scope {
 
     function _isOnAC(dev) {
         if (!dev) return false
-        return dev.state === UPowerDeviceState.Charging
+        return !UPower.onBattery
+            || dev.state === UPowerDeviceState.Charging
             || dev.state === UPowerDeviceState.FullyCharged
             || dev.state === UPowerDeviceState.PendingCharge
     }
@@ -241,7 +242,7 @@ Scope {
                 color:         "transparent"
                 exclusiveZone: -1
                 mask:          Region { item: pill }
-                BackgroundEffect.blurRegion: Region { item: pill }
+                BackgroundEffect.blurRegion: Region { item: pill; radius: 27 }
 
                 anchors {
                     top:   true

@@ -274,6 +274,7 @@ Scope {
                                         Layout.preferredWidth: 13
                                         horizontalAlignment: Text.AlignHCenter
                                         text: I18n.tr("✓")
+                                        color: actionLabel.color
                                         font.family: "SF Pro Text"
                                         font.pixelSize: 12
                                     }
@@ -318,7 +319,7 @@ Scope {
                                         font.family:"SF Pro Text"
                                         font.pixelSize: 12
                                         gray: menuRow.isDisabled
-                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? "#ffffff" : Theme.ink(menuRow, menuRow.isDisabled)
+                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? Theme.onAccent : Theme.ink(menuRow, menuRow.isDisabled)
                                     }
 
                                     CFText {
@@ -329,7 +330,7 @@ Scope {
                                         font.family: "SF Pro Text"
                                         font.pixelSize: 11
                                         gray: true
-                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? "#d0ffffff" : Theme.ink(menuRow, true)
+                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? Qt.alpha(Theme.onAccent, 0.82) : Theme.ink(menuRow, true)
                                     }
                                 }
 
