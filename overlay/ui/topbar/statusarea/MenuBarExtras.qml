@@ -25,6 +25,16 @@ Item {
     property real activeAnchorX: 0
     property var activeMenuItems: []
     property bool menuLoading: false
+    property int keyboardIndex: -1
+
+    readonly property bool menuHasChecks: {
+        const items = root.activeMenuItems
+        if (!items || !items.length) return false
+        for (let i = 0; i < items.length; i++) {
+            if (items[i] && items[i].checked === true) return true
+        }
+        return false
+    }
 
     implicitWidth: plugins.length > 0 ? extrasRow.implicitWidth : 0
     implicitHeight: MenuBarMetrics.controlHeight
@@ -69,11 +79,34 @@ Item {
         return []
     }
 
+    function isItemInteractive(item) {
+        if (!item) return false
+        const kind = String(item.type || "item")
+        if (kind === "separator" || kind === "header" || kind === "info") return false
+        if (item.enabled === false) return false
+        return !!(item.command || item.settingsRoute)
+    }
+
+    function moveKeyboardSelection(delta) {
+        const items = root.activeMenuItems
+        if (!items || !items.length) return
+        const n = items.length
+        let idx = root.keyboardIndex
+        for (let step = 0; step < n; step++) {
+            idx = idx < 0 ? (delta > 0 ? 0 : n - 1) : ((idx + delta + n) % n)
+            if (isItemInteractive(items[idx])) {
+                root.keyboardIndex = idx
+                return
+            }
+        }
+    }
+
     function closeMenu() {
         if (activePluginId !== "") {
             activePluginId = ""
             activePlugin = null
             menuLoading = false
+            keyboardIndex = -1
             StatusMenuState.release(root)
         }
     }
@@ -88,6 +121,7 @@ Item {
         activePluginId = plugin.id
         activePlugin = plugin
         activeAnchorX = anchorX
+        keyboardIndex = -1
         activeMenuItems = toJsArray(plugin.items)
 
         const dynCmd = expandCmd(plugin.menuCommand)
@@ -104,6 +138,11 @@ Item {
 
     function runItemCommand(item) {
         if (!item) return
+        if (item.settingsRoute && String(item.settingsRoute).length > 0) {
+            SettingsLauncher.open(String(item.settingsRoute))
+            closeMenu()
+            return
+        }
         if (item.command) {
             const argv = expandCmd(item.command)
             if (argv.length > 0) {
@@ -128,10 +167,13 @@ Item {
         repeat: false
         onTriggered: {
             if (root.activePlugin && root.activePlugin.menuCommand) {
-                menuLoaderProc.running = false
-                menuLoaderProc.targetPluginId = root.activePlugin.id
-                menuLoaderProc.command = root.expandCmd(root.activePlugin.menuCommand)
-                menuLoaderProc.running = true
+                const dynCmd = root.expandCmd(root.activePlugin.menuCommand)
+                if (dynCmd.length > 0) {
+                    menuLoaderProc.running = false
+                    menuLoaderProc.targetPluginId = root.activePlugin.id
+                    menuLoaderProc.command = dynCmd
+                    menuLoaderProc.running = true
+                }
             }
         }
     }
@@ -193,6 +235,7 @@ Item {
                 root.activePluginId = ""
                 root.activePlugin = null
                 root.menuLoading = false
+                root.keyboardIndex = -1
             }
         }
     }
@@ -220,6 +263,7 @@ Item {
             "            obj.setdefault('tint', True)\n" +
             "            obj.setdefault('iconWidth', 15)\n" +
             "            obj.setdefault('iconHeight', 14)\n" +
+            "            obj.setdefault('pollInterval', 0)\n" +
             "            out.append(obj)\n" +
             "        except Exception:\n" +
             "            pass\n" +
@@ -274,14 +318,54 @@ Item {
                 required property var modelData
                 readonly property var pluginData: modelData
                 readonly property bool isOpen: root.activePluginId === pluginData.id
-                readonly property bool hasIcon: !!(pluginData.icon && String(pluginData.icon).length > 0)
-                readonly property bool hasText: !!(pluginData.text && String(pluginData.text).length > 0)
+
+                // Optional live-polled status text / icon / visibility (only active if pollCommand + pollInterval > 0)
+                property string liveText: String(pluginData.text || "")
+                property string liveIcon: String(pluginData.icon || "")
+                property bool liveVisible: true
+
+                readonly property bool hasIcon: liveIcon.length > 0
+                readonly property bool hasText: liveText.length > 0
                 readonly property bool shouldTint: pluginData.tint !== false && root.needsTintLayer
+                readonly property var pollArgv: root.expandCmd(pluginData.pollCommand)
+                readonly property int pollSecs: Math.max(0, Number(pluginData.pollInterval) || 0)
 
                 objectName: "menubar-extra-" + pluginData.id
-                implicitWidth: contentRow.implicitWidth + 2 * MenuBarMetrics.controlPadding
+                visible: liveVisible
+                implicitWidth: liveVisible ? (contentRow.implicitWidth + 2 * MenuBarMetrics.controlPadding) : 0
                 implicitHeight: MenuBarMetrics.controlHeight
                 Layout.alignment: Qt.AlignVCenter
+
+                Process {
+                    id: slotPollProc
+                    command: slot.pollArgv
+                    stdout: StdioCollector {
+                        onStreamFinished: {
+                            const raw = text.trim()
+                            if (!raw) return
+                            if (raw.startsWith("{")) {
+                                try {
+                                    const obj = JSON.parse(raw)
+                                    if (obj.text !== undefined) slot.liveText = String(obj.text)
+                                    if (obj.icon !== undefined) slot.liveIcon = String(obj.icon)
+                                    if (obj.visible !== undefined) slot.liveVisible = !!obj.visible
+                                    return
+                                } catch (_) {}
+                            }
+                            slot.liveText = raw.split(/\r?\n/)[0]
+                        }
+                    }
+                }
+
+                Timer {
+                    interval: Math.max(1000, slot.pollSecs * 1000)
+                    running: slot.pollSecs > 0 && slot.pollArgv.length > 0
+                    repeat: true
+                    triggeredOnStart: true
+                    onTriggered: {
+                        if (!slotPollProc.running) slotPollProc.running = true
+                    }
+                }
 
                 BarMenuHighlight { active: slot.isOpen }
 
@@ -296,7 +380,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Number(slot.pluginData.iconWidth) || 15
                         height: Number(slot.pluginData.iconHeight) || 14
-                        source: root.resolveIconUrl(slot.pluginData.icon)
+                        source: root.resolveIconUrl(slot.liveIcon)
                         sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                         fillMode: Image.PreserveAspectFit
                         smooth: true
@@ -314,7 +398,7 @@ Item {
                     Text {
                         visible: slot.hasText
                         anchors.verticalCenter: parent.verticalCenter
-                        text: String(slot.pluginData.text || "")
+                        text: slot.liveText
                         color: root.rightTint
                         font.family: "SF Pro Text"
                         font.pixelSize: 13
@@ -354,6 +438,26 @@ Item {
                 WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
                 Shortcut { sequence: "Escape"; onActivated: root.closeMenu() }
+                Shortcut { sequence: "Down"; onActivated: root.moveKeyboardSelection(1) }
+                Shortcut { sequence: "Up"; onActivated: root.moveKeyboardSelection(-1) }
+                Shortcut {
+                    sequence: "Return"
+                    onActivated: {
+                        if (root.keyboardIndex >= 0 && root.keyboardIndex < root.activeMenuItems.length) {
+                            const it = root.activeMenuItems[root.keyboardIndex]
+                            if (root.isItemInteractive(it)) root.runItemCommand(it)
+                        }
+                    }
+                }
+                Shortcut {
+                    sequence: "Enter"
+                    onActivated: {
+                        if (root.keyboardIndex >= 0 && root.keyboardIndex < root.activeMenuItems.length) {
+                            const it = root.activeMenuItems[root.keyboardIndex]
+                            if (root.isItemInteractive(it)) root.runItemCommand(it)
+                        }
+                    }
+                }
 
                 BackgroundEffect.blurRegion: Region {
                     item: MenuBarMetrics.glassEnabled ? menuCard : null
@@ -412,16 +516,17 @@ Item {
                                 model: root.activeMenuItems
                                 delegate: Item {
                                     id: entryRow
+                                    required property int index
                                     required property var modelData
                                     readonly property string kind: String(modelData.type || "item")
                                     readonly property bool isSep: kind === "separator"
                                     readonly property bool isHeader: kind === "header"
                                     readonly property bool isInfo: kind === "info"
-                                    readonly property bool isInteractive: !isSep && !isHeader && !isInfo && modelData.enabled !== false && !!modelData.command
+                                    readonly property bool isInteractive: root.isItemInteractive(modelData)
                                     readonly property bool isChecked: modelData.checked === true
                                     readonly property bool hasSub: !!(modelData.subtitle && String(modelData.subtitle).length > 0)
                                     readonly property bool hasRightBadge: !!(modelData.shortcut || modelData.detail || modelData.badge)
-                                    readonly property bool hovered: rowHit.containsMouse && isInteractive
+                                    readonly property bool hovered: (rowHit.containsMouse || root.keyboardIndex === index) && isInteractive
 
                                     width: menuCol.width
                                     height: isSep ? 9 : (isHeader ? 22 : (isInfo ? 22 : (hasSub ? 38 : 26)))
@@ -486,7 +591,7 @@ Item {
                                         renderType: Text.NativeRendering
                                     }
 
-                                    // Hover highlight pill
+                                    // Hover / keyboard highlight pill
                                     Rectangle {
                                         visible: !entryRow.isSep && !entryRow.isHeader && !entryRow.isInfo
                                         anchors.fill: parent
@@ -500,7 +605,7 @@ Item {
                                         visible: !entryRow.isSep && !entryRow.isHeader && !entryRow.isInfo
                                         anchors.fill: parent
 
-                                        // Checkmark column (authentic macOS menu check column)
+                                        // Checkmark column (only reserves space when menu has checked items, matching macOS NSMenu)
                                         Image {
                                             visible: entryRow.isChecked
                                             anchors.left: parent.left
@@ -523,7 +628,7 @@ Item {
 
                                         Column {
                                             anchors.left: parent.left
-                                            anchors.leftMargin: 24
+                                            anchors.leftMargin: root.menuHasChecks ? 24 : 10
                                             anchors.right: rightHint.visible ? rightHint.left : parent.right
                                             anchors.rightMargin: 10
                                             anchors.verticalCenter: parent.verticalCenter
@@ -573,6 +678,8 @@ Item {
                                             hoverEnabled: true
                                             enabled: entryRow.isInteractive
                                             cursorShape: entryRow.isInteractive ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onEntered: if (entryRow.isInteractive) root.keyboardIndex = entryRow.index
+                                            onExited: if (root.keyboardIndex === entryRow.index) root.keyboardIndex = -1
                                             onClicked: root.runItemCommand(entryRow.modelData)
                                         }
                                     }

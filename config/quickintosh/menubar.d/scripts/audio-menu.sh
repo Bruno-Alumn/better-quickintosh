@@ -76,22 +76,10 @@ items.append({
 })
 
 items.append({"type": "separator"})
-qs_bin = next((p for p in [
-    os.path.expanduser("~/.local/share/quickintosh/bin/quickshell"),
-] if os.path.isfile(p)), None)
-if not qs_bin:
-    import glob
-    matches = sorted(glob.glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell"))
-    qs_bin = matches[0] if matches else "quickshell"
 items.append({
     "type": "item",
     "label": "Sound Settings…",
-    "command": [
-        qs_bin,
-        "-p",
-        os.path.expanduser("~/.local/share/quickintosh/overlay-quickintosh-source-custom/settings.qml"),
-        "--no-duplicate"
-    ]
+    "settingsRoute": "sound"
 })
 
 print(json.dumps(items))

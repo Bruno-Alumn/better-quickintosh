@@ -55,6 +55,8 @@ To populate live state (checkmarks, active devices, recent items, status badges)
 | `iconWidth` / `iconHeight` | number | Optical dimensions in logical pt (default `15` × `14`). |
 | `tint` | bool | Auto-tint monochrome template icons white/dark for the menu bar (`true` default; set `false` for colored icons). |
 | `text` | string | Optional short status label shown next to (or instead of) the icon. |
+| `pollCommand` | string[] | Optional command polled every `pollInterval` seconds to update `text`/`icon`/`visible` (stdout can be plain text or JSON `{"text":..., "icon":..., "visible":...}`). |
+| `pollInterval` | number | Poll interval in seconds (`0` default = off, zero idle CPU). |
 | `width` | number | Dropdown width in pt (default `264`). |
 | `menuCommand` | string[] | Optional executable run on click to generate live dropdown items. |
 | `items` | object[] | Static (or instant fallback) menu items. |
@@ -63,8 +65,11 @@ To populate live state (checkmarks, active devices, recent items, status badges)
 
 - `{ "type": "header", "label": "Section", "detail": "Optional right text" }`
 - `{ "type": "item", "label": "Action", "subtitle": "Optional 2nd line", "checked": true, "shortcut": "⇧⌘V", "keepOpen": false, "command": ["cmd", "arg"] }`
+- `{ "type": "item", "label": "Sound Settings…", "settingsRoute": "sound" }` (opens/focuses Quickintosh Settings directly to a specific page)
 - `{ "type": "info", "label": "Non-clickable status text" }`
 - `{ "type": "separator" }`
+
+Keyboard navigation (`Up` / `Down` / `Return` / `Escape`) works in every dropdown.
 
 ## CLI Helper
 

@@ -107,12 +107,7 @@ items = [
     {
         "type": "item",
         "label": "Display Settings…",
-        "command": [
-            (sorted(__import__("glob").glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell")) or ["quickshell"])[0],
-            "-p",
-            os.path.join(home, ".local/share/quickintosh/overlay-quickintosh-source-custom/settings.qml"),
-            "--no-duplicate"
-        ]
+        "settingsRoute": "displays"
     }
 ]
 
