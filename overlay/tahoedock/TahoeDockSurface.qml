@@ -251,7 +251,15 @@ Scope {
   if(key==='com.mitchellh.ghostty' || tok==='ghostty'){controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return}
   if(key==='org.gnome.nautilus' || cmd==='quickintosh-finder'){controller.launchDetached('quickintosh-finder');return}
   const app=DesktopEntries.heuristicLookup(entry.desktopId || entry.key || entry.cmd)
-  if(app)app.execute();else controller.launchDetached(cmd || entry.key)
+  if(app)app.execute();else launchFallback(cmd,entry.key)
+ }
+ // No desktop entry: the remaining string may be a window class the client
+ // picked itself, so only ever launch a single plain word (never arguments).
+ function launchFallback(cmd,key){
+  const c=String(cmd || '').trim()
+  if(c && c.indexOf(' ')<0)controller.launchDetached(c)
+  else if(!c && /^[A-Za-z0-9._+-]+$/.test(String(key || '')))controller.launchDetached(String(key))
+  else console.warn('Dock: no desktop entry for '+JSON.stringify(c || key)+'; not launching')
  }
  function launchNewWindow(cmd,key){
   const rawCmd=String(cmd || '').trim()
@@ -273,7 +281,7 @@ Scope {
    return
   }
   const app=DesktopEntries.heuristicLookup(key || rawCmd)
-  if(app)app.execute();else controller.launchDetached(rawCmd || key)
+  if(app)app.execute();else launchFallback(rawCmd,key)
  }
  function activate(entry,modifiers,tile){
   if(entry.kind==='pin'){options.hoverToReveal=!options.hoverToReveal;return}

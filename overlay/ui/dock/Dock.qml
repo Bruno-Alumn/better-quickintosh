@@ -501,9 +501,23 @@ Scope {
         dockRoot.focusInstance(sorted[0])
     }
 
+    // exec_cmd runs its argument through `sh -c`, and some callers fall back to
+    // a window class / app_id, which any client (Flatpak, remote X11) chooses
+    // itself. Only plain words, paths and flags get through: no shell
+    // metacharacters, quotes or control characters.
+    function isSafeCommand(cmd) {
+        return /^[A-Za-z0-9_@%+=:,.\/ -]+$/.test(cmd)
+    }
+
     function launchDetached(cmd) {
-        if (!cmd || cmd === "") return
-        dockRoot.dispatchLua('hl.dsp.exec_cmd("' + cmd.replace(/"/g, '\\"') + '")')
+        cmd = String(cmd || "").trim()
+        if (cmd === "") return
+        if (!isSafeCommand(cmd)) {
+            console.warn("Dock: refusing to launch unsafe command " + JSON.stringify(cmd))
+            return
+        }
+        // JSON string == valid Lua string here (no control chars, see above).
+        dockRoot.dispatchLua('hl.dsp.exec_cmd(' + JSON.stringify(cmd) + ')')
     }
 
     function launchSettingsApp() {
@@ -629,8 +643,8 @@ Scope {
         var cmdLines = []
         for (var i = 0; i < dockRoot.pinnedApps.length; i++) {
             var e = dockRoot.pinnedApps[i]
-            if (e.autostart && e.cmd)
-                cmdLines.push('    hl.exec_cmd("' + e.cmd.replace(/"/g, '\\"') + '")')
+            if (e.autostart && e.cmd && dockRoot.isSafeCommand(String(e.cmd)))
+                cmdLines.push('    hl.exec_cmd(' + JSON.stringify(String(e.cmd)) + ')')
         }
         var content = '-- Généré automatiquement par le Dock — ne pas éditer à la main\n' +
                       'hl.on("hyprland.start", function()\n' +
