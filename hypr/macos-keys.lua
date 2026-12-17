@@ -123,12 +123,12 @@ hl.bind("SUPER + Q", function()
     end
 end, { description = "Mac: Quit application (all windows)" })
 cmdBind("N", "CTRL", "n", "CTRL + SHIFT", "n", "Mac: New window")
-cmdBind("R", "CTRL", "r", nil, nil, "Mac: Reload")
+cmdBind("R", "CTRL", "r", false, nil, "Mac: Reload")
 cmdBind("L", "CTRL", "l", nil, nil, "Mac: Focus address bar")
-cmdBind("P", "CTRL", "p", nil, nil, "Mac: Print / Quick open")
-cmdBind("O", "CTRL", "o", nil, nil, "Mac: Open")
+cmdBind("P", "CTRL", "p", false, nil, "Mac: Print / Quick open")
+cmdBind("O", "CTRL", "o", false, nil, "Mac: Open")
 cmdBind("K", "CTRL", "k", "CTRL", "l", "Mac: Command palette / Link (terminal: clear)")
-cmdBind("B", "CTRL", "b", nil, nil, "Mac: Bold / Sidebar")
+cmdBind("B", "CTRL", "b", false, nil, "Mac: Bold / Sidebar")
 hl.unbind("SUPER + I")
 hl.bind("SUPER + I", function()
     local w = hl.get_active_window()
@@ -801,6 +801,20 @@ hl.bind("SUPER + ALT + M", function()
         local addr = table.remove(minimizedStack)
         local win = byAddr[addr]
         if win and win.workspace and win.workspace.id < 0 then
+            if hasHiddenTag(win) then
+                local cls = winClass(win)
+                if cls ~= "" then
+                    for _, sib in ipairs(hl.get_windows()) do
+                        if sib.address and sib.address ~= addr and winClass(sib) == cls and hasHiddenTag(sib) then
+                            local sws = (sib.workspace and sib.workspace.id) or 0
+                            if sws < 0 then
+                                hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), silent = true, window = "address:" .. sib.address }))
+                            end
+                            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. sib.address }))
+                        end
+                    end
+                end
+            end
             hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. addr }))
             hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), window = "address:" .. addr }))
             hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))

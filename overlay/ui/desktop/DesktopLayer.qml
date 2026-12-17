@@ -61,9 +61,8 @@ Scope {
 const skip={}
                 for(const name of names)skip[name]=true
                 for(const name of names){
-                    const col=Math.min(stage.iconCols-1,Math.max(0,Math.round((stage.width-stage.iconPad-point.x)/stage.iconW-.5)))
-                    const row=Math.min(stage.iconRows-1,Math.max(0,Math.round((point.y-stage.iconPad-stage.iconH/2)/stage.iconH)))
-                    const spot=stage.nearestFreeCell(skip,col,row,taken);taken.push(spot);overrides[name]=spot
+                    const cell=stage.cellFromCenter(point.x,point.y)
+                    const spot=stage.nearestFreeCell(skip,cell.col,cell.row,taken);taken.push(spot);overrides[name]=spot
                 }
                 stage.commitCells(overrides);if(paths.length)DesktopFiles.selectMany(paths)
             }
@@ -288,15 +287,17 @@ const skip={}
                 var inGroup = {}
                 group.forEach(function(member) { inGroup[member] = true })
                 var origin = stage.iconCells[name]
+                if (!origin) return {}
                 if(!WidgetState.snapDesktopIcons){
-                    const origin=stage.iconCells[name],result={}
+                    const result={}
                     let dx=(stage.cellX(origin.col)+stage.iconW/2-centerX)/stage.iconStepX
                     let dy=(centerY-stage.cellY(origin.row)-stage.iconH/2)/stage.iconStepY
                     let minCol=Infinity,maxCol=-Infinity,minRow=Infinity,maxRow=-Infinity
-                    for(const member of group){const from=stage.iconCells[member];minCol=Math.min(minCol,from.col);maxCol=Math.max(maxCol,from.col);minRow=Math.min(minRow,from.row);maxRow=Math.max(maxRow,from.row)}
+                    for(const member of group){const from=stage.iconCells[member];if(!from)continue;minCol=Math.min(minCol,from.col);maxCol=Math.max(maxCol,from.col);minRow=Math.min(minRow,from.row);maxRow=Math.max(maxRow,from.row)}
+                    if(!Number.isFinite(minCol))return {}
                     dx=Math.max(-minCol,Math.min(stage.iconCols-1-maxCol,dx))
                     dy=Math.max(-minRow,Math.min(stage.iconRows-1-maxRow,dy))
-                    for(const member of group){const from=stage.iconCells[member];result[member]={col:from.col+dx,row:from.row+dy}}
+                    for(const member of group){const from=stage.iconCells[member];if(!from)continue;result[member]={col:from.col+dx,row:from.row+dy}}
                     return result
                 }
                 var target = stage.cellFromCenter(centerX, centerY)
@@ -312,6 +313,7 @@ const skip={}
                 var ordered = [name].concat(group.filter(function(member) { return member !== name }))
                 ordered.forEach(function(member) {
                     var from = stage.iconCells[member]
+                    if (!from) return
                     var col = member === name ? target.col : Math.min(stage.iconCols - 1, Math.max(0, from.col + target.col - origin.col))
                     var row = member === name ? target.row : Math.min(stage.iconRows - 1, Math.max(0, from.row + target.row - origin.row))
                     var spot = claimed[col + "," + row] ? stage.nearestAvoiding(claimed, col, row) : { col: col, row: row }

@@ -295,6 +295,7 @@ Scope {
   root.launchApplication(entry)
  }
  function menu(entry,tile){
+  if(!entry || entry.kind==='pin' || entry.kind==='separator')return
   if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);folder=entry.path;stackTitle=entry.name;stackPoint=Qt.point(p.x+root.origin.x,p.y+root.origin.y);frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true;return}
   const p=tile.mapToItem(dock.contentItem,tile.width/2,0)
   controller.openContextMenu(p.x+root.origin.x,Math.max(100,p.y+root.origin.y+35),entry.name,entry.key || entry.path || '',!!entry.pinned,entry.instances || [],entry.icon,entry.kind==='trash' ? 'trash' : entry.kind==='file' || entry.kind==='stack' ? 'file' : 'app',entry.cmd || entry.key || '')
@@ -320,7 +321,7 @@ Scope {
   if(recent.length){list.push({kind:'separator'});for(const a of recent)list.push({kind:'app',name:a.name,key:a.key,cmd:a.key,icon:appIcon(a.key) || a.icon,running:false,instances:[],recent:true})}
   if(!options.minimizeToAppIcon){
    const minimized=[]
-   for(const g of groups)for(const c of g.instances)if(c.wsName && c.wsName.indexOf('special:hidden_')===0)minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
+   for(const g of groups)for(const c of g.instances)if(c.wsName && (c.wsName.indexOf('special:minimized')===0 || c.wsName.indexOf('special:hidden_')===0))minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
    if(minimized.length){list.push({kind:'separator'});list=list.concat(minimized)}
   }
   if(controller.pinnedFiles.length || options.showDownloads || options.showRecentFiles || options.showTrash)list.push({kind:'separator'})
@@ -354,8 +355,9 @@ Scope {
     else if(e.type==='error'){root.stackPending=false;console.warn('Dock:',e.message);Quickshell.execDetached(['notify-send','-a','Dock','Operation failed',e.message])}
    }catch(err){console.warn(err)}
   }}
-
+  onExited:{root.workerReady=false;root.stackPending=false;workerRestart.restart()}
  }
+ Timer{id:workerRestart;interval:1000;onTriggered:if(!worker.running)worker.running=true}
  property string recentSignature:''
  function remember(){const apps=controller.groupedClients.filter(g=>!root.blocked(g.key)).map(g=>({key:g.key,name:g.displayName,icon:g.iconPath}));const signature=JSON.stringify(apps);if(signature===root.recentSignature)return;root.recentSignature=signature;send({action:'remember',apps:apps})}
  Connections {target:controller;function onGroupedClientsChanged(){root.remember()}function onPinnedFilesChanged(){root.refreshPreviews()}function onActiveAppIdChanged(){if(!root.blocked(root.controller.activeAppId))root.send({action:'focus',key:root.controller.activeAppId})}function onMenuVisibleChanged(){if(!root.controller.menuVisible && root.options.hoverToReveal)hideDelay.restart()}function onFullscreenActiveChanged(){if(root.controller.fullscreenActive)root.revealed=false}}
@@ -478,7 +480,7 @@ DropArea{id:appDrop;anchors.fill:parent;enabled:slot.modelData.kind==='app'
        onExited:{appSpring.stop();root.finishDragLens()}
        // Hover only: never consume or launch a file on an application tile.
        onDropped:drop=>{appSpring.stop();root.finishDragLens();drop.accepted=false}
-       Timer{id:appSpring;interval:900;onTriggered:if(appDrop.containsDrag){const instances=slot.modelData.instances || [];if(instances.length)root.focusWindow(instances[0].address);else root.activate(slot.modelData,0,tile)}}
+       Timer{id:appSpring;interval:900;onTriggered:if(appDrop.containsDrag){const instances=slot.modelData.instances || [];if(instances.length)root.focusWindow(instances[0].address)}}
       }
 DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
        onPositionChanged:drag=>root.trackDrag(stackDrop,drag)

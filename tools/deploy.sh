@@ -221,7 +221,7 @@ case "${1:-all}" in
     scripts) deploy_scripts ;;
     c) deploy_c ;;
     config) deploy_config ;;
-    all) deploy_sounds; deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
+    all) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
     *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|config|all" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi

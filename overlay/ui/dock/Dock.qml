@@ -220,6 +220,7 @@ Scope {
             }
             groups[key].instances.push({
                 address:        c.address,
+                cls:            c.cls,
                 title:          c.title,
                 pid:            c.pid,
                 ws:             c.ws,
@@ -227,6 +228,7 @@ Scope {
                 w:              c.w,
                 h:              c.h,
                 pinned:         c.pinned,
+                hidden:         c.hidden,
                 focusHistoryID: c.focusHistoryID
             })
         }
@@ -404,6 +406,7 @@ Scope {
                     w:              c.size ? c.size[0] : 0,
                     h:              c.size ? c.size[1] : 0,
                     pinned:         c.pinned === true,
+                    hidden:         Array.isArray(c.tags) && c.tags.some(function(t) { return t === "quickintosh-hidden" || t === "quickintosh-hidden*" }),
                     focusHistoryID: (c.focusHistoryID !== undefined && c.focusHistoryID !== null) ? Number(c.focusHistoryID) : 999999
                 })
             }
@@ -481,12 +484,24 @@ Scope {
             return
         }
         var curWs = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
+        if (inst.hidden && inst.cls) {
+            for (var si = 0; si < clientList.length; si++) {
+                var sib = clientList[si]
+                if (sib && sib.hidden && sib.cls === inst.cls && String(sib.address).toLowerCase() !== addr.toLowerCase()) {
+                    if (sib.ws < 0)
+                        dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + curWs + ', window = "address:' + sib.address + '", silent = true })')
+                    dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + sib.address + '" })')
+                }
+            }
+        }
         if (inst.wsName && inst.wsName.indexOf("special:hidden_") === 0) {
             var home = dockRoot.hiddenDestinations[addr] || curWs
+            dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + addr + '" })')
             dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + home + ', window = "address:' + addr + '", follow = false })')
             if (home !== curWs)
                 dockRoot.dispatchLua('hl.dsp.focus({ workspace = ' + home + ' })')
         } else if (inst.ws < 0 || (inst.wsName && inst.wsName.indexOf("special:") === 0)) {
+            dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + addr + '" })')
             dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + curWs + ', window = "address:' + addr + '", follow = false })')
         } else if (inst.ws > 0 && inst.ws !== curWs) {
             dockRoot.dispatchLua('hl.dsp.focus({ workspace = ' + inst.ws + ' })')
@@ -572,6 +587,7 @@ Scope {
             if (dockRoot.pinnedMatchesAppId(entry, appId))
                 result.push({
                     address:        c.address,
+                    cls:            c.cls,
                     title:          c.title,
                     pid:            c.pid,
                     ws:             c.ws,
@@ -579,6 +595,7 @@ Scope {
                     w:              c.w,
                     h:              c.h,
                     pinned:         c.pinned,
+                    hidden:         c.hidden,
                     focusHistoryID: c.focusHistoryID
                 })
         }

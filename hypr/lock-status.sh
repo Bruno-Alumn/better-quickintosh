@@ -43,7 +43,7 @@ case "$MODE" in
         cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "100")
         st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo "")
         ac=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null || echo "0")
-        if [ "$st" = "Charging" ] || [ "$ac" = "1" ]; then
+        if [ "$st" = "Charging" ]; then
             printf '%s/battery-charging.png\n' "$ICON_DIR"
         elif [ "$cap" -ge 88 ]; then printf '%s/battery-100.png\n' "$ICON_DIR"
         elif [ "$cap" -ge 63 ]; then printf '%s/battery-75.png\n' "$ICON_DIR"

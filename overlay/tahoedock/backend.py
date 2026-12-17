@@ -55,21 +55,30 @@ def thumbnail_path(path,info=None):
 def make_thumbnail(path,name_hint=None):
  global _deferred
  success=False
+ part=None
  try:
   target=thumbnail_path(path)
-  if target.exists():success=True;return
+  if target.exists() and target.stat().st_size>0:success=True;return
   if path.stat().st_size>80_000_000:return
   ext=Path(name_hint or path.name).suffix.lower()
+  tid=threading.get_ident()
   if ext in ['.png','.jpg','.jpeg','.webp','.avif','.gif','.bmp','.tiff']:
+   part=target.with_name(f'{target.name}.{tid}.part')
    with Image.open(path) as image:
-    image.draft('RGB',(256,256));image=ImageOps.exif_transpose(image);image.thumbnail((256,256));image.convert('RGBA').save(target)
+    image.draft('RGB',(256,256));image=ImageOps.exif_transpose(image);image.thumbnail((256,256));image.convert('RGBA').save(part,format='PNG')
   elif ext in ['.mp4','.webm','.mkv','.mov','.avi'] and shutil.which('ffmpeg'):
-   subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-y','-ss','0','-i',str(path),'-frames:v','1','-vf',r'scale=256:256:force_original_aspect_ratio=decrease',str(target)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=10)
+   part=target.with_name(f'{target.name}.{tid}.part')
+   subprocess.run(['ffmpeg','-nostdin','-loglevel','error','-y','-ss','0','-i',str(path),'-frames:v','1','-vf',r'scale=256:256:force_original_aspect_ratio=decrease','-f','image2','-vcodec','png',str(part)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=10)
   elif ext=='.pdf' and shutil.which('pdftoppm'):
-   prefix=str(target.with_suffix(''));subprocess.run(['pdftoppm','-f','1','-singlefile','-scale-to','256','-png',str(path),prefix],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=10)
-  if target.is_file():success=True;emit('thumbnail',path=str(path),thumbnail=target.as_uri())
+   prefix=target.with_name(f'{target.stem}.{tid}.part');part=Path(str(prefix)+'.png')
+   subprocess.run(['pdftoppm','-f','1','-singlefile','-scale-to','256','-png',str(path),str(prefix)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=10)
+  if part is not None and part.is_file() and part.stat().st_size>0:
+   os.replace(part,target);part=None;success=True;emit('thumbnail',path=str(path),thumbnail=target.as_uri())
  except (OSError,ValueError,subprocess.SubprocessError,Image.DecompressionBombError):pass
  finally:
+  if part is not None:
+   try:part.unlink(missing_ok=True)
+   except OSError:pass
   with _pending_lock:
    _pending.discard(str(path))
    if not success:
@@ -84,7 +93,7 @@ def fileitem(path,info=None,generate=True,name_hint=None):
  global _deferred
  extension=Path(name_hint or path.name).suffix.lower()
  info=info if info is not None else path.stat();directory=statmod.S_ISDIR(info.st_mode)
- target=thumbnail_path(path,info) if not directory else None;exists=target is not None and target.is_file()
+ target=thumbnail_path(path,info) if not directory else None;exists=target is not None and target.is_file() and target.stat().st_size>0
  if generate and target is not None and not exists and info.st_size<=80_000_000 and extension in ['.png','.jpg','.jpeg','.webp','.avif','.gif','.bmp','.tiff','.pdf','.mp4','.webm','.mkv','.mov','.avi']:
   key=str(path);failed=_failed.get(key)
   with _pending_lock:
@@ -196,17 +205,31 @@ def focus_window(address):
  if not client:raise ValueError('The window has closed')
  from finder_windows import restore_window
  if restore_window(client):
-  clients=json.loads(subprocess.check_output(['hyprctl','clients','-j'],text=True,timeout=3));client=next(c for c in clients if c['address']==address)
+  clients=json.loads(subprocess.check_output(['hyprctl','clients','-j'],text=True,timeout=3));client=next((c for c in clients if c.get('address','').lower()==address.lower()),None)
+  if not client:raise ValueError('The window has closed')
  workspace=client.get('workspace',{});name=workspace.get('name','');wid=workspace.get('id',0)
  def dispatch(expression):subprocess.run(['hyprctl','eval','hl.dispatch('+expression+')'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=4)
  if name=='special:desktop_reveal':
   subprocess.run(['hyprctl','eval','if MACOS_REVEAL and MACOS_REVEAL.is_active() then MACOS_REVEAL.exit('+json.dumps(address)+') end'],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=4)
   emit('focused',address=address,workspace=wid)
   return
+ def has_hidden_tag(c):
+  tags=c.get('tags') or []
+  return any(t in ('quickintosh-hidden','quickintosh-hidden*') for t in tags)
  if name.startswith('special:minimized') or name.startswith('special:hidden_') or (wid<0 and not name.startswith('special:')):
-  active_ws=json.loads(subprocess.check_output(['hyprctl','activeworkspace','-j'],text=True,timeout=3)).get('id',1)
-  dispatch('hl.dsp.window.move({workspace='+str(int(active_ws))+',window='+json.dumps('address:'+address)+',follow=false})')
-  wid=int(active_ws)
+  active_ws=int(json.loads(subprocess.check_output(['hyprctl','activeworkspace','-j'],text=True,timeout=3)).get('id',1))
+  if has_hidden_tag(client):
+   cls=client.get('class') or client.get('initialClass') or ''
+   if cls:
+    for other in clients:
+     oaddr=other.get('address') or ''
+     if oaddr and oaddr.lower()!=address.lower() and (other.get('class') or other.get('initialClass') or '')==cls and has_hidden_tag(other):
+      ows=(other.get('workspace') or {}).get('id',0)
+      if ows<0:dispatch('hl.dsp.window.move({workspace='+str(active_ws)+',window='+json.dumps('address:'+oaddr)+',silent=true})')
+      dispatch('hl.dsp.window.tag({tag="-quickintosh-hidden",window='+json.dumps('address:'+oaddr)+'})')
+  dispatch('hl.dsp.window.tag({tag="-quickintosh-hidden",window='+json.dumps('address:'+address)+'})')
+  dispatch('hl.dsp.window.move({workspace='+str(active_ws)+',window='+json.dumps('address:'+address)+',follow=false})')
+  wid=active_ws
  elif name.startswith('special:'):
   monitors=json.loads(subprocess.check_output(['hyprctl','monitors','-j'],text=True,timeout=3));shown=any(m.get('specialWorkspace',{}).get('name')==name for m in monitors)
   if not shown:
@@ -249,7 +272,9 @@ def main():
       token=urllib.parse.unquote(parsed.path).lstrip('/')
       if '/' in token or token in ['.','..']:raise ValueError('Invalid Trash location')
       meta=configparser.ConfigParser(interpolation=None);meta.read(trash_root()/'info'/(token+'.trashinfo'))
-      path=Path(urllib.parse.unquote(meta.get('Trash Info','Path')))
+      raw_path=meta.get('Trash Info','Path',fallback='')
+      if not raw_path:raise ValueError('Missing Trash metadata')
+      path=Path(urllib.parse.unquote(raw_path))
       subprocess.run(['gio','trash','--restore','--',value],check=True,timeout=20)
      elif parsed.scheme=='file' and parsed.netloc in ('','localhost'):path=Path(urllib.parse.unquote(parsed.path))
      else:continue
@@ -295,5 +320,5 @@ def main():
     subprocess.run(['gio','trash','--empty'],check=True,timeout=30);emit('trash',count=trashcount())
    elif action=='refresh':
     watcher.add(trash_root()/'files');watcher.add(trash_root()/'info');emit('trash',count=trashcount())
-  except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:emit('error',message=str(e)[:200])
+  except Exception as e:emit('error',message=str(e)[:200])
 if __name__=='__main__':main()
