@@ -13,6 +13,7 @@
 local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/quickintosh"
 local STATE_FILE = STATE_DIR .. "/window-geometry.tsv"
 local WIDGETS_FILE = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/quickintosh/core/widgets.json"
+local HITBOXES_FILE = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/quickintosh-desktop-hitboxes.tsv"
 local TOP_BAR_FALLBACK = 35
 local DOCK_H = 78
 local GAP = 10
@@ -309,7 +310,27 @@ end
 refreshPopupLayerState()
 hl.on("layer.opened", refreshPopupLayerState)
 
-local function pointHitsDesktopWidget(cx, cy, mx, my, topH)
+local function pointHitsDesktopItem(cx, cy, mx, my, topH)
+    -- Prefer live icon + widget hitboxes published by DesktopLayer.qml (monitor-relative px)
+    local f = io.open(HITBOXES_FILE, "r")
+    if f then
+        local rx = cx - mx
+        local ry = cy - my
+        local hit = false
+        for line in f:lines() do
+            local bx, by, bw, bh = line:match("^(-?%d+)\t(-?%d+)\t(%d+)\t(%d+)$")
+            if bx then
+                bx, by, bw, bh = tonumber(bx), tonumber(by), tonumber(bw), tonumber(bh)
+                if rx >= bx - 6 and rx <= bx + bw + 6 and ry >= by - 6 and ry <= by + bh + 6 then
+                    hit = true
+                    break
+                end
+            end
+        end
+        f:close()
+        return hit
+    end
+    -- Fallback before Quickshell writes the hitbox file: static widgets.json boxes
     local rx = cx - mx
     local ry = cy - (my + topH)
     for _, b in ipairs(desktopWidgetBoxes) do
@@ -435,13 +456,35 @@ local function exitRevealDesktop(keepNewWindowAddr)
     return true
 end
 
+local function rescueStrandedRevealWindows()
+    local ws = hl.get_active_workspace()
+    local targetWs = (ws and not ws.special and ws.id) or 1
+    local rescued = false
+    for _, w in ipairs(hl.get_windows()) do
+        if w and w.address and w.workspace and w.workspace.name == "special:desktop_reveal" then
+            hl.dispatch(hl.dsp.window.move({
+                workspace = targetWs,
+                silent = true,
+                window = "address:" .. w.address,
+            }))
+            rescued = true
+        end
+    end
+    return rescued
+end
+
 local function toggleRevealDesktop()
     if reveal.active then
         exitRevealDesktop(nil)
+    elseif rescueStrandedRevealWindows() then
+        return
     else
         enterRevealDesktop()
     end
 end
+
+-- Rescue any windows left in special:desktop_reveal if Hyprland reloaded Lua state mid-reveal.
+rescueStrandedRevealWindows()
 
 MACOS_REVEAL = {
     toggle = toggleRevealDesktop,
@@ -485,16 +528,50 @@ local function exitExpose(focusAddr)
     return true
 end
 
-local function enterExpose()
+local function enterExpose(onlyAddrs)
     if expose.active then return true end
     if reveal.active then exitRevealDesktop(nil) end
+    local wanted = nil
+    if type(onlyAddrs) == "table" and #onlyAddrs > 0 then
+        wanted = {}
+        for _, a in ipairs(onlyAddrs) do
+            if type(a) == "string" and a ~= "" then
+                wanted[a:lower()] = true
+            end
+        end
+    end
+
     local ws = hl.get_active_workspace()
     if not ws or ws.special then return false end
+
+    -- For App Exposé (filtered by addresses), if none of the app's windows are on the
+    -- active workspace, jump to the regular workspace holding its first window first.
+    if wanted then
+        local onActive = false
+        local fallbackWs = nil
+        for _, w in ipairs(hl.get_windows()) do
+            if w and w.address and wanted[w.address:lower()] and not w.hidden and w.workspace then
+                if w.workspace.id == ws.id then
+                    onActive = true
+                    break
+                elseif not w.workspace.special and w.workspace.id and w.workspace.id > 0 and not fallbackWs then
+                    fallbackWs = w.workspace.id
+                end
+            end
+        end
+        if not onActive and fallbackWs then
+            hl.dispatch(hl.dsp.focus({ workspace = fallbackWs }))
+            ws = hl.get_active_workspace() or ws
+        end
+    end
+
     local wins = hl.get_workspace_windows(ws)
     local list = {}
     for _, w in ipairs(wins) do
         if w and w.address and not w.hidden and not isSystemModal(w) then
-            list[#list + 1] = w
+            if (not wanted) or wanted[w.address:lower()] then
+                list[#list + 1] = w
+            end
         end
     end
     if #list == 0 then return false end
@@ -636,7 +713,7 @@ hl.bind("mouse:272", function()
         end
     else
         local ry = cy - my
-        if expose.active or (ry > topH and ry < (mh - DOCK_H) and not pointHitsDesktopWidget(cx, cy, mx, my, topH)) then
+        if expose.active or (ry > topH and ry < (mh - DOCK_H) and not pointHitsDesktopItem(cx, cy, mx, my, topH)) then
             clickTrack.ignored = false
             clickTrack.downTime = nowMs()
         end
@@ -692,8 +769,8 @@ hl.bind("mouse:272", function()
     local mx, my, mw, mh, topH = monitorBox()
     local ry = cy - my
     if ry <= topH or ry >= (mh - DOCK_H) then return end
-    -- Never trigger Reveal Desktop when interacting with desktop widgets (Weather, Music, Tasks, Notes)
-    if pointHitsDesktopWidget(cx, cy, mx, my, topH) then return end
+    -- Never trigger Reveal Desktop when interacting with desktop icons or widgets
+    if pointHitsDesktopItem(cx, cy, mx, my, topH) then return end
 
     if reveal.active then
         exitRevealDesktop(nil)
@@ -989,6 +1066,6 @@ MACOS_WINDOWS = {
         geomMap = loadGeometry()
     end,
     has_popup = function()
-        return popupLayerOpen
+        return refreshPopupLayerState()
     end,
 }

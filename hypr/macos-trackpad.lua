@@ -192,8 +192,9 @@ hl.gesture({
     fingers = 4,
     direction = "down",
     action = function()
+        local panelOpen = MACOS_WINDOWS and MACOS_WINDOWS.has_popup and MACOS_WINDOWS.has_popup()
         hl.dispatch(hl.dsp.global("quickintosh:close-panels"))
-        if MACOS_REVEAL then
+        if not panelOpen and MACOS_REVEAL then
             MACOS_REVEAL.toggle()
         end
     end,

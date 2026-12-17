@@ -729,9 +729,15 @@ Scope {
     }
 
     function showAllWindows() {
-        for (var i = 0; i < dockRoot.menuInstances.length; i++)
-            dockRoot.dispatchLua('hl.dsp.focus({ window = "address:' + dockRoot.menuInstances[i].address + '" })')
-        dockRoot.dispatchLua('hl.dsp.exec_raw("hyprexpo:expo toggle")')
+        var addrs = []
+        for (var i = 0; i < dockRoot.menuInstances.length; i++) {
+            var a = String(dockRoot.menuInstances[i].address || "")
+            if (/^0x[0-9a-fA-F]+$/.test(a))
+                addrs.push(JSON.stringify(a))
+        }
+        var arg = addrs.length > 0 ? ("{" + addrs.join(",") + "}") : "nil"
+        Quickshell.execDetached(["hyprctl", "eval",
+            "if MACOS_EXPOSE then MACOS_EXPOSE.enter(" + arg + ") end"])
     }
 
     function hiddenWorkspaceName(groupKey) {
@@ -774,11 +780,9 @@ Scope {
     function assignAllDesktops() {
         for (var i = 0; i < dockRoot.menuInstances.length; i++) {
             if (!dockRoot.menuInstances[i].pinned) {
-                var inst = dockRoot.menuInstances[i]
-                var addr = inst.address
-                var side = Math.max(inst.w || 0, inst.h || 0, 320)
+                var addr = String(dockRoot.menuInstances[i].address || "")
+                if (!/^0x[0-9a-fA-F]+$/.test(addr)) continue
                 dockRoot.dispatchLua('hl.dsp.window.float({ action = "set", window = "address:' + addr + '" })')
-                dockRoot.dispatchLua('hl.dsp.exec_raw("resizewindowpixel exact ' + side + ' ' + side + ',address:' + addr + '")')
                 dockRoot.dispatchLua('hl.dsp.window.pin({ window = "address:' + addr + '" })')
             }
         }
@@ -787,9 +791,9 @@ Scope {
     function assignThisDesktop() {
         for (var i = 0; i < dockRoot.menuInstances.length; i++) {
             if (dockRoot.menuInstances[i].pinned) {
-                var addr = dockRoot.menuInstances[i].address
+                var addr = String(dockRoot.menuInstances[i].address || "")
+                if (!/^0x[0-9a-fA-F]+$/.test(addr)) continue
                 dockRoot.dispatchLua('hl.dsp.window.pin({ window = "address:' + addr + '" })')
-                dockRoot.dispatchLua('hl.dsp.window.float({ action = "toggle", window = "address:' + addr + '" })')
             }
         }
     }

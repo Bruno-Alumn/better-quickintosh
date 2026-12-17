@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.services
 import qs.ui.widgets
@@ -368,6 +369,39 @@ const skip={}
                 onTriggered: stage.settled = true
             }
 
+            FileView {
+                id: desktopHitboxesFile
+                path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickintosh-desktop-hitboxes.tsv"
+            }
+
+            Timer {
+                id: hitboxSyncTimer
+                interval: 80
+                repeat: false
+                onTriggered: stage.writeDesktopHitboxes()
+            }
+
+            function writeDesktopHitboxes() {
+                var lines = []
+                // When widget gallery/resizing or file Get Info overlay is active, block Reveal Desktop everywhere
+                if (WidgetState.galleryZone === "desktop" || WidgetState.resizingId !== "" || DesktopFiles.infoTarget !== null) {
+                    lines.push("0\t0\t" + Math.ceil(win.width || 4096) + "\t" + Math.ceil(win.height || 4096))
+                } else {
+                    if (WidgetState.showDesktopIcons) {
+                        for (var i = 0; i < DesktopFiles.layout.length; i++) {
+                            var ic = DesktopFiles.layout[i]
+                            lines.push(Math.floor(ic.x) + "\t" + Math.floor(ic.y) + "\t" + Math.ceil(ic.w) + "\t" + Math.ceil(ic.h))
+                        }
+                    }
+                    var wrects = stage.widgetRects()
+                    for (var j = 0; j < wrects.length; j++) {
+                        var wr = wrects[j]
+                        lines.push(Math.floor(stage.x + wr.x) + "\t" + Math.floor(stage.y + wr.y) + "\t" + Math.ceil(wr.w) + "\t" + Math.ceil(wr.h))
+                    }
+                }
+                desktopHitboxesFile.setText(lines.length ? (lines.join("\n") + "\n") : "")
+            }
+
             function publishLayout() {
                 var out = []
                 for (var i = 0; i < DesktopFiles.model.count; i++) {
@@ -385,6 +419,7 @@ const skip={}
                     })
                 }
                 DesktopFiles.layout = out
+                hitboxSyncTimer.restart()
             }
 
             onIconCellsChanged: stage.publishLayout()
@@ -410,9 +445,17 @@ const skip={}
             Connections {
                 target: WidgetState
 
-                function onIconPositionsChanged() { stage.relayout() }
-                function onDesktopChanged() { stage.relayout() }
-                function onShowDesktopWidgetsChanged() { stage.relayout() }
+                function onIconPositionsChanged() { stage.relayout(); hitboxSyncTimer.restart() }
+                function onDesktopChanged() { stage.relayout(); hitboxSyncTimer.restart() }
+                function onShowDesktopWidgetsChanged() { stage.relayout(); hitboxSyncTimer.restart() }
+                function onShowDesktopIconsChanged() { hitboxSyncTimer.restart() }
+                function onGalleryZoneChanged() { hitboxSyncTimer.restart() }
+                function onResizingIdChanged() { hitboxSyncTimer.restart() }
+            }
+
+            Connections {
+                target: DesktopFiles
+                function onInfoTargetChanged() { hitboxSyncTimer.restart() }
             }
 
             Binding {

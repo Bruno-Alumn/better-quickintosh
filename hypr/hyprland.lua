@@ -1054,3 +1054,6 @@ dofile(HOME .. "/.config/quickintosh/hypr/macos-snap.lua")
 
 -- macOS-style default floating windows & per-app resolution/position memory.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-windows.lua")
+
+-- Dock "Options -> Open at Login" auto-generated startup apps (runs only on hyprland.start).
+pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/quickintosh/dock-autostart/dock-autostart.lua")
