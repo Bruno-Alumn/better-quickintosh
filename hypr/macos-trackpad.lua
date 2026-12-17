@@ -35,7 +35,7 @@
 --    - 4-finger swipe down:                   Toggle Reveal Desktop / Close Launchpad
 --    - Cmd + 3-finger swipe:                  1:1 smooth window drag (move) without clicking!
 --    - Cmd + 3-finger pinch:                  1:1 smooth window resize!
---    - Cmd + 3-finger swipe up:               1:1 native fullscreen toggle
+--    - Cmd + Option + 3-finger swipe up:      1:1 native fullscreen toggle
 local HOME = os.getenv("HOME")
 
 local MACOS_POINTER_CURVE =

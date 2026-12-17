@@ -229,6 +229,12 @@ ShellRoot {
     }
     GlobalShortcut {
         appid: "quickintosh"
+        name: "logout"
+        description: I18n.tr("Log Out")
+        onPressed: PowerState.request("logout")
+    }
+    GlobalShortcut {
+        appid: "quickintosh"
         name: "bar-toggle"
         description: I18n.tr("Toggle menu bar")
         onPressed: appRoot.riceBarVisible = !appRoot.riceBarVisible

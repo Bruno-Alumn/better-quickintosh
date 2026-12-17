@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instant Screen QR Code Scanner (Cmd+Shift+Q): scan any QR code on screen -> clipboard.
+# Instant Screen QR Code Scanner (Cmd+Option+Q): scan any QR code on screen -> clipboard.
 set -euo pipefail
 
 GRIM="$(command -v grim || echo grim)"

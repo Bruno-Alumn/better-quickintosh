@@ -105,6 +105,10 @@ hl.bind("SUPER + W", function()
 end, { description = "Mac: Close tab or single-window utility" })
 hl.unbind("SUPER + Q")
 hl.bind("SUPER + Q", function()
+    if _G.MACOS_SWITCHER and _G.MACOS_SWITCHER.is_visual and _G.MACOS_SWITCHER.is_visual() then
+        hl.dispatch(hl.dsp.global("quickshell:switcher-quit"))
+        return
+    end
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local cls = winClass(w)
@@ -510,6 +514,16 @@ local function buildAppMru()
     return apps
 end
 
+local function hasHiddenTag(w)
+    if not w or type(w.tags) ~= "table" then return false end
+    for _, t in ipairs(w.tags) do
+        if t == "quickintosh-hidden" or t == "quickintosh-hidden*" then
+            return true
+        end
+    end
+    return false
+end
+
 local function quickSwitchApp(dir)
     local apps = buildAppMru()
     if #apps < 2 then return end
@@ -518,9 +532,21 @@ local function quickSwitchApp(dir)
     local m = hl.get_active_monitor()
     local curWs = (m and m.active_workspace and m.active_workspace.id) or 1
     local sel = "address:" .. target.addr
+    local restoredAnyHidden = false
+    for _, win in ipairs(hl.get_windows()) do
+        if win.address and winClass(win) == target.cls and hasHiddenTag(win) then
+            local wsel = "address:" .. win.address
+            local wsId = (win.workspace and win.workspace.id) or 0
+            if wsId < 0 then
+                hl.dispatch(hl.dsp.window.move({ workspace = tostring(curWs), silent = true, window = wsel }))
+                restoredAnyHidden = true
+            end
+            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = wsel }))
+        end
+    end
     if target.ws < 0 then
         hl.dispatch(hl.dsp.window.move({ workspace = tostring(curWs), window = sel }))
-    elseif target.ws > 0 and target.ws ~= curWs then
+    elseif not restoredAnyHidden and target.ws > 0 and target.ws ~= curWs then
         hl.dispatch(hl.dsp.focus({ workspace = tostring(target.ws) }))
     end
     hl.dispatch(hl.dsp.focus({ window = sel }))
@@ -633,6 +659,7 @@ end)
 _G.MACOS_SWITCHER = {
     quick_switch = quickSwitchApp,
     mru = buildAppMru,
+    is_visual = function() return switcher.active and switcher.visualShown end,
 }
 
 -- macOS Cmd+` / Cmd+Shift+` (Spanish º key above Tab): cycle cleanly through windows of the SAME app!
@@ -730,11 +757,16 @@ end, { description = "Mac: Minimize window" })
 
 hl.unbind("SUPER + H")
 hl.bind("SUPER + H", function()
+    if _G.MACOS_SWITCHER and _G.MACOS_SWITCHER.is_visual and _G.MACOS_SWITCHER.is_visual() then
+        hl.dispatch(hl.dsp.global("quickshell:switcher-hide"))
+        return
+    end
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local cls = winClass(w)
     if cls == "" then
         pushMinimized(w.address)
+        hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. w.address }))
         hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
         return
     end
@@ -744,6 +776,7 @@ hl.bind("SUPER + H", function()
             local ws = win.workspace and win.workspace.id or 0
             if ws >= 0 then
                 pushMinimized(win.address)
+                hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. win.address }))
                 hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. win.address }))
                 moved = moved + 1
             end
@@ -751,6 +784,7 @@ hl.bind("SUPER + H", function()
     end
     if moved == 0 then
         pushMinimized(w.address)
+        hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. w.address }))
         hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
     end
 end, { description = "Mac: Hide application (all windows)" })
@@ -767,6 +801,7 @@ hl.bind("SUPER + ALT + M", function()
         local addr = table.remove(minimizedStack)
         local win = byAddr[addr]
         if win and win.workspace and win.workspace.id < 0 then
+            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. addr }))
             hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), window = "address:" .. addr }))
             hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))
             hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. addr }))
@@ -895,5 +930,8 @@ hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/m
 hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh"), { description = "Mac: Paste as Plain Text" })
 hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/switch-audio-output.sh"), { description = "Mac: Switch Audio Output" })
 hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/live-text-ocr.sh"), { description = "Mac: Live Text OCR Screen Region" })
-hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/scan-qr-screen.sh"), { description = "Mac: Scan QR Code on Screen" })
+hl.unbind("SUPER + SHIFT + Q")
+hl.bind("SUPER + SHIFT + Q", hl.dsp.global("quickintosh:logout"), { description = "Mac: Log Out" })
+hl.unbind("SUPER + ALT + Q")
+hl.bind("SUPER + ALT + Q", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/scan-qr-screen.sh"), { description = "Mac: Scan QR Code on Screen" })
 hl.exec_cmd(HOME .. "/.local/bin/tinycast-rs")

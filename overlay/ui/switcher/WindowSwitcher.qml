@@ -140,6 +140,15 @@ Scope {
         }
     }
 
+    function _hasHiddenTag(ipc) {
+        if (!ipc || !ipc.tags || !ipc.tags.length) return false
+        for (var i = 0; i < ipc.tags.length; i++) {
+            var t = String(ipc.tags[i])
+            if (t === "quickintosh-hidden" || t === "quickintosh-hidden*") return true
+        }
+        return false
+    }
+
     function commit() {
         if (!root.opened) return
         idleTimer.stop()
@@ -148,9 +157,25 @@ Scope {
         if (!target) return
         if (target.addr !== "") {
             var curWs = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
+            var list = Hyprland.toplevels.values
+            var restoredAnyHidden = false
+            for (var i = 0; i < list.length; i++) {
+                var h = list[i]
+                var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
+                var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
+                if (cls === target.cls && h.address && root._hasHiddenTag(ipc)) {
+                    var a = root.normalize(h.address)
+                    var wsId = ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0
+                    if (wsId < 0) {
+                        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", silent = true, window = "address:' + a + '" })')
+                        restoredAnyHidden = true
+                    }
+                    Hyprland.dispatch('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + a + '" })')
+                }
+            }
             if (target.ws < 0) {
                 Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", window = "address:' + target.addr + '" })')
-            } else if (target.ws > 0 && target.ws !== curWs) {
+            } else if (!restoredAnyHidden && target.ws > 0 && target.ws !== curWs) {
                 Hyprland.dispatch('hl.dsp.focus({ workspace = "' + target.ws + '" })')
             }
             Hyprland.dispatch('hl.dsp.focus({ window = "address:' + target.addr + '" })')
@@ -208,12 +233,16 @@ Scope {
             var h = list[i]
             var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
             var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
-            if (cls === target.cls && h.address) {
-                Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:' + root.normalize(h.address) + '" })')
+            var wsId = ipc.workspace && ipc.workspace.id !== undefined ? ipc.workspace.id : 0
+            if (cls === target.cls && h.address && wsId >= 0) {
+                var a = root.normalize(h.address)
+                Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + a + '" })')
+                Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:' + a + '" })')
                 hidAny = true
             }
         }
         if (!hidAny && target.addr !== "") {
+            Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + target.addr + '" })')
             Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:' + target.addr + '" })')
         }
         root._removeCurrentFromList()
@@ -259,6 +288,18 @@ Scope {
         name: "switcher-commit"
         description: I18n.tr("Commit application switch")
         onPressed: root.commit()
+    }
+
+    GlobalShortcut {
+        name: "switcher-quit"
+        description: I18n.tr("Quit selected application in switcher")
+        onPressed: root.quitSelected()
+    }
+
+    GlobalShortcut {
+        name: "switcher-hide"
+        description: I18n.tr("Hide selected application in switcher")
+        onPressed: root.hideSelected()
     }
 
     // Pre-warmed instant PanelWindow using native Hyprland GPU blur (zero GlassBackdrop capture delay!).
