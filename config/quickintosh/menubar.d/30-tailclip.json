@@ -1,0 +1,15 @@
+{
+  "id": "tailclip",
+  "order": 30,
+  "title": "TailClip",
+  "icon": "menubar-clipboard.png",
+  "iconWidth": 13.5,
+  "iconHeight": 14.5,
+  "width": 284,
+  "menuCommand": ["python3", "~/.config/quickintosh/menubar.d/scripts/tailclip-menu.py"],
+  "items": [
+    { "type": "header", "label": "TailClip Universal Clipboard" },
+    { "type": "item", "label": "Open TailClip Hub", "command": ["~/.local/bin/tailclip", "open"] },
+    { "type": "item", "label": "Clipboard History", "command": ["~/.local/bin/tinycast", "clipboard"] }
+  ]
+}

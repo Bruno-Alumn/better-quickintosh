@@ -1,0 +1,15 @@
+{
+  "id": "display-refresh",
+  "order": 20,
+  "title": "Display & Energy",
+  "icon": "menubar-display.png",
+  "iconWidth": 15.5,
+  "iconHeight": 13.5,
+  "width": 268,
+  "menuCommand": ["~/.config/quickintosh/menubar.d/scripts/display-menu.sh"],
+  "items": [
+    { "type": "header", "label": "Display & Energy" },
+    { "type": "item", "label": "60 Hz (Smooth)", "command": ["~/.config/quickintosh/hypr/power-profile.sh", "60hz"] },
+    { "type": "item", "label": "40 Hz (Battery Saver)", "command": ["~/.config/quickintosh/hypr/power-profile.sh", "40hz"] }
+  ]
+}

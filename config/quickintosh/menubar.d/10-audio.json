@@ -1,0 +1,14 @@
+{
+  "id": "audio-switch",
+  "order": 10,
+  "title": "Audio Output",
+  "icon": "menubar-headphones.png",
+  "iconWidth": 14,
+  "iconHeight": 14,
+  "width": 268,
+  "menuCommand": ["~/.config/quickintosh/menubar.d/scripts/audio-menu.sh"],
+  "items": [
+    { "type": "header", "label": "Output Device" },
+    { "type": "item", "label": "Cycle Audio Output", "command": ["~/.config/quickintosh/hypr/switch-audio-output.sh"] }
+  ]
+}

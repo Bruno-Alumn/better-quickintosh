@@ -46,8 +46,14 @@ RowLayout {
             id: systemTray
             anchors.fill: parent
             hostWindow: root.hostWindow
-            maxWidth: Math.max(60, root.barWidth / 2 - otherControlsRowItem.implicitWidth - root.spacing)
+            maxWidth: Math.max(60, root.barWidth / 2 - otherControlsRowItem.implicitWidth - menuBarExtras.implicitWidth - 2 * root.spacing)
         }
+    }
+
+    MenuBarExtras {
+        id: menuBarExtras
+        Layout.alignment: Qt.AlignVCenter
+        hostWindow: root.hostWindow
     }
 
     Item {

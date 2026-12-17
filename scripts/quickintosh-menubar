@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Manage modular macOS-style menu bar items (~/.config/quickintosh/menubar.d/*.json).
+# Usage:
+#   quickintosh-menubar list
+#   quickintosh-menubar reload
+#   quickintosh-menubar open <id>
+#   quickintosh-menubar add <manifest.json> [name.json]
+#   quickintosh-menubar remove <id-or-filename>
+#   quickintosh-menubar scaffold <id> [title]
+set -euo pipefail
+
+DIR="$HOME/.config/quickintosh/menubar.d"
+QS="$(command -v quickshell 2>/dev/null || ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
+
+mkdir -p "$DIR"
+
+notify_reload() {
+    if [ -n "$QS" ]; then
+        "$QS" ipc call menubarExtras reload >/dev/null 2>&1 || true
+    fi
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+    list)
+        python3 - "$DIR" << 'PYEOF'
+import glob, json, os, sys
+d = sys.argv[1]
+rows = []
+for p in sorted(glob.glob(os.path.join(d, "*.json"))):
+    try:
+        o = json.load(open(p, encoding="utf-8"))
+        rows.append((o.get("order", 100), o.get("id", os.path.basename(p)), o.get("title", ""), o.get("enabled", True), os.path.basename(p)))
+    except Exception as e:
+        rows.append((999, os.path.basename(p), f"INVALID: {e}", False, os.path.basename(p)))
+rows.sort()
+for order, pid, title, en, fn in rows:
+    state = "on " if en else "off"
+    print(f"[{state}] {order:3d}  {pid:20s}  {title:24s}  ({fn})")
+PYEOF
+        ;;
+    reload)
+        notify_reload
+        echo "reloaded $DIR"
+        ;;
+    open)
+        id="${1:?usage: quickintosh-menubar open <id>}"
+        [ -n "$QS" ] && "$QS" ipc call menubarExtras open "$id"
+        ;;
+    add)
+        src="${1:?usage: quickintosh-menubar add <manifest.json> [dest-name.json]}"
+        dest_name="${2:-$(basename "$src")}"
+        [[ "$dest_name" == *.json ]] || dest_name="${dest_name}.json"
+        python3 -m json.tool "$src" >/dev/null
+        install -Dm644 "$src" "$DIR/$dest_name"
+        notify_reload
+        echo "installed $DIR/$dest_name"
+        ;;
+    remove)
+        target="${1:?usage: quickintosh-menubar remove <id-or-filename>}"
+        removed=0
+        if [ -f "$DIR/$target" ]; then
+            rm -f "$DIR/$target"; removed=1
+        elif [ -f "$DIR/${target}.json" ]; then
+            rm -f "$DIR/${target}.json"; removed=1
+        else
+            for p in "$DIR"/*.json; do
+                [ -f "$p" ] || continue
+                pid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$p" 2>/dev/null || true)"
+                if [ "$pid" = "$target" ]; then
+                    rm -f "$p"; removed=1
+                fi
+            done
+        fi
+        if [ "$removed" = 1 ]; then
+            notify_reload
+            echo "removed $target"
+        else
+            echo "not found: $target" >&2
+            exit 1
+        fi
+        ;;
+    scaffold)
+        id="${1:?usage: quickintosh-menubar scaffold <id> [title]}"
+        title="${2:-$id}"
+        dest="$DIR/50-${id}.json"
+        cat > "$dest" << EOF
+{
+  "id": "$id",
+  "order": 50,
+  "title": "$title",
+  "text": "$title",
+  "width": 240,
+  "items": [
+    { "type": "header", "label": "$title" },
+    { "type": "item", "label": "Hello from $title", "command": ["notify-send", "$title", "Menu bar action triggered!"] }
+  ]
+}
+EOF
+        notify_reload
+        echo "created $dest"
+        ;;
+    *)
+        sed -n '2,9p' "$0" | sed 's/^# \?//'
+        ;;
+esac

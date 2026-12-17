@@ -135,6 +135,22 @@ deploy_config() {
     seed_cfg "$REPO/config/quickintosh/ambient.json" "$HOME/.config/quickintosh/ambient.json" "quickintosh/ambient.json"
     seed_cfg "$REPO/config/quickintosh/fan-curve.json" "$HOME/.config/quickintosh/fan-curve.json" "quickintosh/fan-curve.json"
     seed_cfg "$REPO/config/quickintosh/macos-scroll-scale" "$HOME/.config/quickintosh/macos-scroll-scale" "quickintosh/macos-scroll-scale"
+    deploy_menubar_plugins
+}
+
+deploy_menubar_plugins() {
+    local src_dir="$REPO/config/quickintosh/menubar.d"
+    local dst_dir="$HOME/.config/quickintosh/menubar.d"
+    [ -d "$src_dir" ] || return 0
+    ( cd "$src_dir" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ) | while read -r f; do
+        f="${f#./}"
+        local src="$src_dir/$f" dst="$dst_dir/$f"
+        if ! cmp -s "$src" "$dst"; then
+            backup "$dst" "menubar.d/$f"
+            install -Dm"$( [ -x "$src" ] && echo 755 || echo 644 )" "$src" "$dst"
+            echo "menubar.d: $f"
+        fi
+    done
 }
 
 deploy_units() {
@@ -166,11 +182,13 @@ deploy_scripts() {
     else
         echo "script: hyprland-macos-scroll SKIPPED (resolved Hyprland '$hypr' is not executable)"
     fi
-    if ! cmp -s "$REPO/scripts/tinycast" "$HOME/.local/bin/tinycast"; then
-        backup "$HOME/.local/bin/tinycast" "bin/tinycast"
-        install -m755 "$REPO/scripts/tinycast" "$HOME/.local/bin/tinycast"
-        echo "script: tinycast"
-    fi
+    for s in tinycast quickintosh-menubar; do
+        if [ -f "$REPO/scripts/$s" ] && ! cmp -s "$REPO/scripts/$s" "$HOME/.local/bin/$s"; then
+            backup "$HOME/.local/bin/$s" "bin/$s"
+            install -m755 "$REPO/scripts/$s" "$HOME/.local/bin/$s"
+            echo "script: $s"
+        fi
+    done
 }
 
 # Quickshell hot-reloads on file change, but on this config the reload leaves
@@ -195,7 +213,7 @@ restart_shell() {
 reload_hypr() { hyprctl reload >/dev/null && echo "hyprland: reloaded"; }
 
 case "${1:-all}" in
-    overlay) deploy_sounds; deploy_overlay; restart_shell ;;
+    overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
     rust) deploy_rust ;;
