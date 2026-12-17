@@ -17,7 +17,7 @@ Item {
     signal closeRequested()
     property bool needsKeyboard: false
   
-    implicitHeight: content.implicitHeight + 24
+    implicitHeight: content.implicitHeight + 18
 
     readonly property bool hasBattery: UPower.displayDevice.isLaptopBattery
     readonly property bool onBattery: UPower.onBattery
@@ -82,18 +82,18 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 12
-        spacing: 12
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        anchors.topMargin: 10
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
 
             CFText {
                 text: I18n.tr("Battery")
-                font.pixelSize: 15
-                font.weight: Font.Bold
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
             }
 
             Item {
@@ -102,23 +102,23 @@ Item {
 
             CFText {
                 text: Math.round(root.batPercentage * 100) + "%"
-                font.pixelSize: 15
-                font.weight: Font.Bold
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 2
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 6
 
                 CFText {
                     text: I18n.tr("Power Source: ") + root.powerSourceText
                     gray: true
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                     Layout.fillWidth: true
@@ -128,7 +128,7 @@ Item {
                     visible: root.powerDrawWatts > 0.1
                     text: root.powerDrawWatts.toFixed(1) + " W"
                     gray: true
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     font.weight: Font.Medium
                 }
             }
@@ -137,7 +137,7 @@ Item {
                 visible: root.timeStatusText.length > 0
                 text: root.timeStatusText
                 gray: true
-                font.pixelSize: 12
+                font.pixelSize: 11
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
@@ -145,7 +145,7 @@ Item {
             RowLayout {
                 visible: root.hasHealthInfo
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 6
 
                 CFText {
                     text: I18n.tr("Battery Health")
@@ -172,13 +172,13 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 4
 
             CFText {
                 text: I18n.tr("Energy Mode")
                 gray: true
                 font.pixelSize: 11
-                font.weight: Font.Bold
+                font.weight: Font.DemiBold
             }
 
             ColumnLayout {
@@ -193,8 +193,8 @@ Item {
                         required property var modelData
                         readonly property bool isActive: modelData.id === root.currentProfile
                         Layout.fillWidth: true
-                        height: 40
-                        radius: 8
+                        height: 28
+                        radius: 6
                         color: rowMouse.containsMouse ? Theme.fillHover : "transparent"
 
                         Behavior on color {
@@ -203,14 +203,14 @@ Item {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 8
 
                             Rectangle {
-                                width: 28
-                                height: 28
-                                radius: 14
+                                width: 22
+                                height: 22
+                                radius: 11
                                 color: profileRow.isActive ? Theme.accent : Theme.fillControl
                                 Layout.alignment: Qt.AlignVCenter
 
@@ -221,14 +221,14 @@ Item {
                                 CFVI {
                                     anchors.centerIn: parent
                                     icon: profileRow.modelData.icon
-                                    size: 16
+                                    size: 13
                                     color: profileRow.isActive ? Theme.onAccent : Theme.ink(parent, false)
                                 }
                             }
 
                             CFText {
                                 text: profileRow.modelData.label
-                                font.pixelSize: 13
+                                font.pixelSize: 12
                                 Layout.alignment: Qt.AlignVCenter
                             }
 
@@ -257,13 +257,13 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 4
 
             CFText {
                 text: I18n.tr("Energy Usage")
                 gray: true
                 font.pixelSize: 11
-                font.weight: Font.Bold
+                font.weight: Font.DemiBold
             }
 
 	    CFText {
@@ -272,7 +272,7 @@ Item {
                 wrapMode: Text.WordWrap
                 text: root.hasCollectedOnce ? I18n.tr("No Apps Using Significant Energy") : I18n.tr("Calculating...")
                 gray: true
-                font.pixelSize: 12
+                font.pixelSize: 11
             }
 
             ColumnLayout {
@@ -287,8 +287,8 @@ Item {
                         id: usageRow
                         required property var modelData
                         Layout.fillWidth: true
-                        height: 48
-                        radius: 8
+                        height: 34
+                        radius: 6
                         color: usageMouse.containsMouse ? Theme.fillHover : "transparent"
 
                         Behavior on color {
@@ -297,14 +297,14 @@ Item {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 8
 
                             Rectangle {
-                                width: 28
-                                height: 28
-                                radius: 14
+                                width: 22
+                                height: 22
+                                radius: 11
                                 color: Theme.fillControl
                                 Layout.alignment: Qt.AlignVCenter
                                 clip: true
@@ -312,7 +312,7 @@ Item {
                                 Image {
                                     id: usageIco
                                     anchors.fill: parent
-                                    anchors.margins: 4
+                                    anchors.margins: 3
                                     visible: source !== "" && status === Image.Ready
                                     source: usageRow.modelData.icon || ""
                                     fillMode: Image.PreserveAspectFit
@@ -325,14 +325,14 @@ Item {
                                     anchors.centerIn: parent
                                     visible: !usageIco.visible
                                     text: usageRow.modelData.name.length > 0 ? usageRow.modelData.name.charAt(0).toUpperCase() : "?"
-                                    font.pixelSize: 13
+                                    font.pixelSize: 11
                                     font.weight: Font.Bold
                                 }
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 2
+                                spacing: 1
 
                                 CFText {
                                     text: usageRow.modelData.name
@@ -342,9 +342,9 @@ Item {
                                 }
 
                                 CFText {
-                                    text: I18n.tr("CPU ") + usageRow.modelData.cpu.toFixed(1) + "%  ·  RAM " + root.formatMemory(usageRow.modelData.rssMb) + "  ·  Swap " + usageRow.modelData.swap.toFixed(1) + " MB"
+                                    text: I18n.tr("CPU ") + usageRow.modelData.cpu.toFixed(1) + "% · RAM " + root.formatMemory(usageRow.modelData.rssMb)
                                     gray: true
-                                    font.pixelSize: 11
+                                    font.pixelSize: 10
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
@@ -370,8 +370,8 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            height: 32
-            radius: 8
+            height: 26
+            radius: 6
             color: settingsMouse.containsMouse ? Theme.fillHover : "transparent"
 
             Behavior on color {
@@ -382,10 +382,10 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
                 text: I18n.tr("Battery Settings…")
-                font.pixelSize: 13
+                font.pixelSize: 12
                 elide: Text.ElideRight
             }
 

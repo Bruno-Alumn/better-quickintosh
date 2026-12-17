@@ -89,14 +89,14 @@ Scope {
                     id: menuContainer
                     x:      Math.min(Math.max(root.xPos - 20, 10), screen.width - width - 10)
                     y:      MenuBarMetrics.panelTop
-                    width:  320
+                    width:  252
                     height: loader.item ? loader.item.implicitHeight : 0
                     Behavior on height {
                         enabled: root.opened && panel.entered && loader.item?.connectivityPanel === true
                         NumberAnimation { duration: ShellMotion.duration(150); easing.type: Easing.OutCubic }
                     }
                     z:      1
-                    radius:      12
+                    radius:      10
                     color:MenuBarMetrics.menuFill;border.width:1;border.color:MenuBarMetrics.menuBorder
                         RectangularShadow { visible:!root.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 

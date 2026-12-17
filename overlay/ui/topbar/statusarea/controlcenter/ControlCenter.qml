@@ -627,7 +627,7 @@ Scope {
                         y: ccContent.gridY(dropPreview.cellY)
                         width: dropPreview.shape ? dropPreview.shape.w * root.box + (dropPreview.shape.w - 1) * root.boxMargin : root.box
                         height: dropPreview.shape ? dropPreview.shape.h * root.box + (dropPreview.shape.h - 1) * root.boxMargin : root.box
-                        radius: 32
+                        radius: 27
                         color: Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : "#40ffffff"
                         border.width: 2
                         border.color: Theme.isLight ? Qt.rgba(0, 0, 0, 0.28) : "#80ffffff"
@@ -673,11 +673,11 @@ Scope {
 
                     EditPillGlass {
                         id: editPill
-                        y: ccContent.height + 10
+                        y: ccContent.height + 8
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: _editControlsLabel.implicitWidth + 28
-                        height: 28
-                        radius: 14
+                        width: _editControlsLabel.implicitWidth + 22
+                        height: 24
+                        radius: 12
                         backdrop: ccBackdrop
                         opacity: ControlCatalog.galleryOpen || !(!(root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing || root.timerOpened || root.timerClosing || root.alarmOpened || root.alarmClosing || root.stopwatchOpened || root.stopwatchClosing)) ? 0 : 1
                         enabled: !ControlCatalog.galleryOpen && !(root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing || root.timerOpened || root.timerClosing || root.alarmOpened || root.alarmClosing || root.stopwatchOpened || root.stopwatchClosing)
@@ -690,7 +690,7 @@ Scope {
                             anchors.centerIn: parent
                             text: I18n.tr("Edit Controls…")
                             color: root.ccPrimaryInk
-                            font.pixelSize: 12
+                            font.pixelSize: 11
                             font.weight: Font.Medium
                             font.family: "SF Pro Text"
                             renderType: Text.NativeRendering
@@ -721,7 +721,7 @@ Scope {
 
                     component BoxButton: BoxGlass {
                         id: boxbutton
-                        radius: 32
+                        radius: 27
                         backdrop: ccBackdrop
                         property bool enabled: false
                         property bool hideCause: false || root.themeOpened || root.themeClosing
@@ -948,7 +948,7 @@ Scope {
                             widgetId:modelData.uid
                             readonly property string kind:ControlCatalog.typeOfUid(widgetId)
                             xPos:root.packedX(widgetId);yPos:root.packedY(widgetId)
-                            width:root.box;height:root.box;radius:32
+                            width:root.box;height:root.box;radius:27
                             enabled:ExtraControls.active(kind)
                             hideCause:root.subOpened
                             light: extra.enabled ? "transparent" : root.glassRimColor
@@ -972,7 +972,7 @@ Scope {
                                 yPos: root.packedY(wifiWidget.widgetId)
                                 width: root.wifiGrowReady ? root.gridImplicitWidth : root.box*2+root.boxMargin
                                 height: root.wifiGrowReady ? _wPanel.implicitHeight : root.box
-                                radius: root.wifiGrowReady ? 12 : 32
+                                radius: root.wifiGrowReady ? 10 : 27
                                 hoverFx: !root.wifiOpened
                                 enabled: root.wifiOn
                                 hideCause: root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
@@ -1035,40 +1035,40 @@ Scope {
                                         }
                                         CFClippingRect {
                                             id: wifiCircle
-                                            width: 38
-                                            height: 38
-                                            radius: 19
+                                            width: 30
+                                            height: 30
+                                            radius: 15
                                             anchors.left: parent.left
-                                            anchors.leftMargin: 11
+                                            anchors.leftMargin: 9
                                             anchors.verticalCenter: parent.verticalCenter
                                             color: root.wifiOn ? (Theme.isLight ? "#007AFF" : "#0A84FF") : root.ccSubtleFill
                                             CFVI {
                                                 anchors.centerIn: parent
-                                                width: 26
-                                                height: 26
+                                                width: 18
+                                                height: 18
                                                 icon: "wifi/nm-signal-100-symbolic.svg"
                                                 color: root.wifiOn ? "#FFFFFF" : root.ccPrimaryInk
                                             }
                                         }
                                         Column {
                                             anchors.left: wifiCircle.right
-                                            anchors.leftMargin: 9
+                                            anchors.leftMargin: 7
                                             anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 1
+                                            spacing: 0
                                             CFText {
                                                 text: I18n.tr("Wi-Fi")
                                                 font.family: "SF Pro Text"
                                                 font.weight: Font.DemiBold
-                                                font.pixelSize: 13
+                                                font.pixelSize: 12
                                                 color: root.ccPrimaryInk
                                             }
                                             CFText {
                                                 text: root.wifiOn ? (root.wifiSSID || (NetworkManager.active ? NetworkManager.active.ssid : "") || I18n.tr("On")) : I18n.tr("Off")
                                                 font.family: "SF Pro Text"
-                                                font.weight: Font.DemiBold
-                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                                font.pixelSize: 10
                                                 color: root.ccSecondaryInk
-                                                width: root.box * 2 + root.boxMargin - 11 - 38 - 9 - 14
+                                                width: root.box * 2 + root.boxMargin - 9 - 30 - 7 - 10
                                                 elide: Text.ElideRight
                                             }
                                         }
@@ -1112,7 +1112,7 @@ Scope {
                                 yPos: root.packedY(btWidget.widgetId)
                                 width: root.btGrowReady ? root.gridImplicitWidth : root.box
                                 height: root.btGrowReady ? _btPanel.implicitHeight : root.box
-                                radius: root.btGrowReady ? 12 : 32
+                                radius: root.btGrowReady ? 10 : 27
                                 hoverFx: !root.btOpened
                                 property bool btOn: Bluetooth.defaultAdapter ? Bluetooth.defaultAdapter.enabled : false
                                 enabled: btOn
@@ -1183,19 +1183,19 @@ Scope {
                                         }
                                     Rectangle {
                                         anchors.fill: parent
-                                        radius: Math.min(32, width / 2)
+                                        radius: Math.min(27, width / 2)
                                         color: Theme.isLight ? "#007AFF" : "#0A84FF"
                                         opacity: btWidget.enabled ? 1 : 0
                                         Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
                                     }
                                     CFClippingRect {
                                         anchors.centerIn: parent
-                                        width: 38; height: 38; radius: 19
+                                        width: 30; height: 30; radius: 15
                                         color: "transparent"
                                         Behavior on color { ColorAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
                                         CFVI {
                                             anchors.centerIn: parent
-                                            width: 30; height: 30
+                                            width: 22; height: 22
                                             icon: "bluetooth/bluetooth.svg"
                                             color: btWidget.enabled ? "#FFFFFF" : root.ccPrimaryInk
                                             Behavior on color { ColorAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
@@ -1237,10 +1237,10 @@ Scope {
                                 yPos: root.packedY(adWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: true
-                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 30; iconName: 'phone' }
+                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 22; iconName: 'phone' }
                                 MouseArea {
                                     anchors.fill: parent
                                     hoverEnabled: true
@@ -1266,7 +1266,7 @@ Scope {
                                 yPos: root.packedY(musicWidget.widgetId)
                                 width: root.playerGrowReady ? root.gridImplicitWidth : root.box*2+root.boxMargin
                                 height: root.playerGrowReady ? expCol.implicitHeight + 32 : root.box*2+root.boxMargin
-                                radius: root.playerGrowReady ? 24 : 32
+                                radius: root.playerGrowReady ? 20 : 22
                                 hoverFx: false
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.themeOpened || root.themeClosing
                                 overwriteY: root.playerGrowReady
@@ -1299,7 +1299,7 @@ Scope {
                                     Image {
                                         id: artRect
                                         objectName: "control-media-application-icon"
-                                        x:12; y:12; width:52; height:52
+                                        x:10; y:10; width:40; height:40
                                         source:root.musicArt
                                         sourceSize:Qt.size(Math.ceil(width*Screen.devicePixelRatio*2),Math.ceil(height*Screen.devicePixelRatio*2))
                                         fillMode:Image.PreserveAspectFit
@@ -1307,20 +1307,20 @@ Scope {
                                         visible:root.musicArt.length>0
                                     }
                                     Rectangle {
-                                        x: 12; y: 12; width: 42; height: 42; radius: 11
+                                        x: 10; y: 10; width: 34; height: 34; radius: 9
                                         visible: root.musicArt.length === 0
                                         color: Theme.isLight ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.13)
                                     }
                                     Column {
-                                        x: 12
-                                        y: root.musicArt.length > 0 ? 66 : 76
-                                        width: parent.width - 24
-                                        spacing: 1
+                                        x: 10
+                                        y: root.musicArt.length > 0 ? 52 : 56
+                                        width: parent.width - 20
+                                        spacing: 0
                                         CFText {
                                             width: parent.width
                                             text: root.musicTitle
                                             font.family: "SF Pro Text"
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.weight: Font.DemiBold
                                             color: root.ccPrimaryInk
                                             elide: Text.ElideRight
@@ -1329,41 +1329,41 @@ Scope {
                                             width: parent.width
                                             text: root.musicArtist
                                             font.family: "SF Pro Text"
-                                            font.pixelSize: 12
-                                            font.weight: Font.DemiBold
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
                                             color: root.ccSecondaryInk
                                             elide: Text.ElideRight
                                         }
                                     }
                                     Row {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        y: parent.height - 38
+                                        y: parent.height - 30
                                         spacing: 2
                                         PlayerBtn {
-                                            width: 32
-                                            height: 30
-                                            gw: 22
-                                            gh: 20
+                                            width: 26
+                                            height: 24
+                                            gw: 17
+                                            gh: 15
                                             dark: !Theme.isLight
                                             kind: "prev"
                                             col: root.ccPrimaryInk
                                             onClicked: MprisState.previous()
                                         }
                                         PlayerBtn {
-                                            width: 32
-                                            height: 30
-                                            gw: 22
-                                            gh: 22
+                                            width: 26
+                                            height: 24
+                                            gw: 17
+                                            gh: 17
                                             dark: !Theme.isLight
                                             kind: root.musicPlaying ? "pause" : "play"
                                             col: root.ccPrimaryInk
                                             onClicked: MprisState.togglePlaying()
                                         }
                                         PlayerBtn {
-                                            width: 32
-                                            height: 30
-                                            gw: 22
-                                            gh: 20
+                                            width: 26
+                                            height: 24
+                                            gw: 17
+                                            gh: 15
                                             dark: !Theme.isLight
                                             kind: "next"
                                             col: root.ccPrimaryInk
@@ -1618,7 +1618,7 @@ Scope {
                                 yPos: root.packedY(focusWidget.widgetId)
                                 width: root.box*2+root.boxMargin
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: root.focusOn
                                 light: focusWidget.enabled ? "transparent" : root.glassRimColor
@@ -1627,22 +1627,22 @@ Scope {
                                 CFClippingRect {
                                     id: focusCircle
                                     anchors.left: parent.left
-                                    anchors.leftMargin: 11
+                                    anchors.leftMargin: 9
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 38; height: 38; radius: 19
+                                    width: 30; height: 30; radius: 15
                                     color: root.focusOn ? "#5E5CE6" : root.ccSubtleFill
                                     CFVI {
                                         anchors.centerIn: parent
                                         icon: "notch/moon.svg"
-                                        size: 26
+                                        size: 18
                                         color: root.focusOn ? "#FFFFFF" : root.ccPrimaryInk
                                     }
                                 }
                                 Column {
                                     anchors.left: focusCircle.right
-                                    anchors.leftMargin: 9
+                                    anchors.leftMargin: 7
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 10
+                                    anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 0
                                     CFText {
@@ -1650,7 +1650,7 @@ Scope {
                                         text: root.focusOn ? I18n.tr("Do Not Disturb"):I18n.tr("Focus")
                                         wrapMode: Text.WordWrap
                                         font.family: "SF Pro Text"
-                                        font.pixelSize: 13
+                                        font.pixelSize: 12
                                         font.weight: Font.DemiBold
                                         color: root.ccPrimaryInk
                                     }
@@ -1658,7 +1658,7 @@ Scope {
                                         visible: root.focusOn
                                         text: I18n.tr("On")
                                         font.family: "SF Pro Text"
-                                        font.pixelSize: 11
+                                        font.pixelSize: 10
                                         color: root.ccSecondaryInk
                                     }
                                 }
@@ -1687,9 +1687,9 @@ Scope {
                                 yPos: root.packedY(stageWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
-                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 24; iconName: 'capture' }
+                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 19; iconName: 'capture' }
                                 MouseArea {
                                     anchors.fill: parent
                                     hoverEnabled: true
@@ -1714,10 +1714,10 @@ Scope {
                                 yPos: root.packedY(shareWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: true
-                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 26; iconName: 'monitor' }
+                                GalleryPngIcon { foreground: root.ccPrimaryInk; anchors.centerIn: parent; size: 20; iconName: 'monitor' }
                                 MouseArea {
                                     anchors.fill: parent
                                     hoverEnabled: true
@@ -1742,23 +1742,23 @@ Scope {
                                 yPos: root.packedY(displayWidget.widgetId)
                                 width: root.box*4+root.boxMargin*3
                                 height: root.box
-                                radius: 26
+                                radius: 18
                                 hoverFx: false
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
 
-                                CFText { id: displayControlTitle; x:14; y:10; text:I18n.tr('Display'); font.pixelSize:13; font.weight:Font.DemiBold; color:root.ccPrimaryInk }
+                                CFText { id: displayControlTitle; x:12; y:7; text:I18n.tr('Display'); font.pixelSize:12; font.weight:Font.DemiBold; color:root.ccPrimaryInk }
                                 Row {
                                     id: ambientPills
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 12
-                                    y: 8
-                                    spacing: 6
+                                    anchors.rightMargin: 10
+                                    y: 6
+                                    spacing: 5
                                     z: 2
 
                                     Rectangle {
-                                        height: 20
-                                        width: autoBrtLabel.implicitWidth + 14
-                                        radius: 10
+                                        height: 17
+                                        width: autoBrtLabel.implicitWidth + 10
+                                        radius: 8.5
                                         color: AmbientDisplay.autoBrightness
                                                ? (Theme.isLight ? "#007AFF" : "#0A84FF")
                                                : (Theme.isLight ? "#14000000" : "#1cffffff")
@@ -1767,7 +1767,7 @@ Scope {
                                             id: autoBrtLabel
                                             anchors.centerIn: parent
                                             text: I18n.tr("Auto")
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                             font.weight: Font.Medium
                                             color: AmbientDisplay.autoBrightness ? "#FFFFFF" : root.ccSecondaryInk
                                         }
@@ -1783,9 +1783,9 @@ Scope {
                                     }
 
                                     Rectangle {
-                                        height: 20
-                                        width: trueToneLabel.implicitWidth + 14
-                                        radius: 10
+                                        height: 17
+                                        width: trueToneLabel.implicitWidth + 10
+                                        radius: 8.5
                                         color: AmbientDisplay.trueTone
                                                ? (Theme.isLight ? "#007AFF" : "#0A84FF")
                                                : (Theme.isLight ? "#14000000" : "#1cffffff")
@@ -1794,7 +1794,7 @@ Scope {
                                             id: trueToneLabel
                                             anchors.centerIn: parent
                                             text: I18n.tr("True Tone")
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                             font.weight: Font.Medium
                                             color: AmbientDisplay.trueTone ? "#FFFFFF" : root.ccSecondaryInk
                                         }
@@ -1811,13 +1811,13 @@ Scope {
                                 }
                                 CFSlider {
                                     fillColor: Theme.isLight ? "#007AFF" : "#f5f5f7"
-                                    autoHideHandle: true
+                                    autoHideHandle: false
                                     glassBackdrop: ccBackdrop
                                     anchors.fill: parent
-                                    anchors.topMargin:26
-                                    anchors.bottomMargin:6
-                                    anchors.leftMargin: 40
-                                    anchors.rightMargin: 40
+                                    anchors.topMargin:22
+                                    anchors.bottomMargin:4
+                                    anchors.leftMargin: 32
+                                    anchors.rightMargin: 32
                                     value: root.brtValue
                                     onMoved: {
                                         BrightnessController.set(value)
@@ -1826,20 +1826,20 @@ Scope {
                                 CFVI {
                                     color: root.ccPrimaryInk
                                     anchors.left: parent.left
-                                    anchors.leftMargin: 14
+                                    anchors.leftMargin: 12
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset:10
+                                    anchors.verticalCenterOffset:9
                                     icon: "sun-small.svg"
-                                    size: 16
+                                    size: 13
                                 }
                                 CFVI {
                                     color: root.ccPrimaryInk
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 14
+                                    anchors.rightMargin: 12
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset:10
+                                    anchors.verticalCenterOffset:9
                                     icon: "sun-huge.svg"
-                                    size: 16
+                                    size: 13
                                 }
                             }
                     }
@@ -1857,20 +1857,20 @@ Scope {
                                 yPos: root.packedY(volumeWidget.widgetId)
                                 width: root.box*4+root.boxMargin*3
                                 height: root.box
-                                radius: 26
+                                radius: 18
                                 hoverFx: false
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
 
-                                CFText { id: soundControlTitle; x:14; y:10; text:I18n.tr('Sound'); font.pixelSize:13; font.weight:Font.DemiBold; color:root.ccPrimaryInk }
+                                CFText { id: soundControlTitle; x:12; y:7; text:I18n.tr('Sound'); font.pixelSize:12; font.weight:Font.DemiBold; color:root.ccPrimaryInk }
                                 CFSlider {
                                     fillColor: Theme.isLight ? "#007AFF" : "#f5f5f7"
-                                    autoHideHandle: true
+                                    autoHideHandle: false
                                     glassBackdrop: ccBackdrop
                                     anchors.fill: parent
-                                    anchors.topMargin:24
-                                    anchors.bottomMargin:6
-                                    anchors.leftMargin: 40
-                                    anchors.rightMargin: 40
+                                    anchors.topMargin:22
+                                    anchors.bottomMargin:4
+                                    anchors.leftMargin: 32
+                                    anchors.rightMargin: 32
                                     value: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio.volume : 0
                                     onMoved: {
                                         if (Pipewire.defaultAudioSink && Pipewire.defaultAudioSink.audio) {
@@ -1880,21 +1880,21 @@ Scope {
                                 }
                                 SoundLevelIcon {
                                     anchors.left: parent.left
-                                    anchors.leftMargin: 14
+                                    anchors.leftMargin: 12
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset:10
+                                    anchors.verticalCenterOffset:9
                                     tintColor: root.ccPrimaryInk
                                     quiet:true
-                                    size: 16
+                                    size: 13
                                 }
                                 SoundLevelIcon {
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 14
+                                    anchors.rightMargin: 12
                                     anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset:10
+                                    anchors.verticalCenterOffset:9
                                     tintColor: root.ccPrimaryInk
                                     quiet:false
-                                    size: 16
+                                    size: 13
                                 }
                             }
                     }
@@ -1922,31 +1922,31 @@ Scope {
                                     CFClippingRect {
                                         id: themeCircle
                                         anchors.left: parent.left
-                                        anchors.leftMargin: 11
+                                        anchors.leftMargin: 9
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: 38; height: 38; radius: 19
+                                        width: 30; height: 30; radius: 15
                                         color: root.ccSubtleFill
                                         GalleryPngIcon {
                                             anchors.centerIn: parent
                                             iconName: Theme.isLight ? 'sun' : 'moon'
-                                            size: 24
+                                            size: 18
                                             foreground: root.ccPrimaryInk
                                         }
                                     }
 
                                     Column {
                                         anchors.left: themeCircle.right
-                                        anchors.leftMargin: 9
+                                        anchors.leftMargin: 7
                                         anchors.right: parent.right
-                                        anchors.rightMargin: 11
+                                        anchors.rightMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 1
+                                        spacing: 0
                                         CFText {
                                             width: parent.width
                                             elide: Text.ElideRight
                                             text: I18n.tr("Theme")
                                             font.family: "SF Pro Text"
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.weight: Font.DemiBold
                                             color: root.ccPrimaryInk
                                         }
@@ -1955,7 +1955,7 @@ Scope {
                                             elide: Text.ElideRight
                                             text: Theme.isLight ? I18n.tr("Light") : I18n.tr("Dark")
                                             font.family: "SF Pro Text"
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                             color: root.ccSecondaryInk
                                         }
                                     }
@@ -2003,43 +2003,43 @@ Scope {
                                 yPos: root.packedY(calcWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 Item {
                                     anchors.centerIn: parent
-                                    width: 22
-                                    height: 26
+                                    width: 18
+                                    height: 22
                                     Rectangle {
                                         anchors.fill: parent
-                                        radius: 4
+                                        radius: 3.5
                                         color: "transparent"
                                         border.color: root.ccPrimaryInk
-                                        border.width: 2
+                                        border.width: 1.5
                                     }
                                     Rectangle {
                                         anchors.top: parent.top
                                         anchors.left: parent.left
                                         anchors.right: parent.right
-                                        anchors.margins: 4
-                                        height: 6
-                                        radius: 1.5
+                                        anchors.margins: 3
+                                        height: 5
+                                        radius: 1
                                         color: root.ccPrimaryInk
                                     }
                                     Grid {
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
-                                        anchors.leftMargin: 4
-                                        anchors.rightMargin: 4
-                                        anchors.bottomMargin: 4
+                                        anchors.leftMargin: 3
+                                        anchors.rightMargin: 3
+                                        anchors.bottomMargin: 3
                                         columns: 3
                                         rowSpacing: 2
                                         columnSpacing: 2
                                         Repeater {
                                             model: 6
                                             Rectangle {
-                                                width: 3
-                                                height: 3
+                                                width: 2.5
+                                                height: 2.5
                                                 radius: 1
                                                 color: root.ccPrimaryInk
                                             }
@@ -2071,13 +2071,13 @@ Scope {
                                 yPos: root.packedY(gameModeWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: GameMode.enabled
                                 light: gameModeWidget.enabled ? "transparent" : root.glassRimColor
                                 rimStrength: gameModeWidget.enabled ? 0 : root.glassRimStrength
                                 color: gameModeWidget.enabled ? (Theme.isLight ? "#007AFF" : "#0A84FF") : root.glassColor
-                                GalleryPngIcon {anchors.centerIn:parent;size:30;iconName:'game';foreground:gameModeWidget.enabled ? '#FFFFFF' : root.ccPrimaryInk}
+                                GalleryPngIcon {anchors.centerIn:parent;size:22;iconName:'game';foreground:gameModeWidget.enabled ? '#FFFFFF' : root.ccPrimaryInk}
                                 MouseArea {
                                     anchors.fill: parent
                                     onClicked: {
@@ -2103,7 +2103,7 @@ Scope {
                                 yPos: root.packedY(keepAwakeWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: KeepAwake.enabled
                                 light: keepAwakeWidget.enabled ? "transparent" : root.glassRimColor
@@ -2111,7 +2111,7 @@ Scope {
                                 color: keepAwakeWidget.enabled ? (Theme.isLight ? "#007AFF" : "#0A84FF") : root.glassColor
                                 CFVI {
                                     anchors.centerIn: parent
-                                    size: 26
+                                    size: 20
                                     icon: "notch/coffee.svg"
                                     color: keepAwakeWidget.enabled ? "#FFFFFF" : root.ccPrimaryInk
                                 }
@@ -2138,7 +2138,7 @@ Scope {
                                 yPos: root.packedY(nightShiftWidget.widgetId)
                                 width: root.box
                                 height: root.box
-                                radius: 32
+                                radius: 27
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.themeOpened || root.themeClosing
                                 enabled: NightShift.enabled
                                 light: nightShiftWidget.enabled ? "transparent" : root.glassRimColor
@@ -2147,7 +2147,7 @@ Scope {
                                 opacity: NightShift.available ? 1 : 0.45
                                 CFVI {
                                     anchors.centerIn: parent
-                                    size: 26
+                                    size: 20
                                     icon: "notch/sunset.svg"
                                     color: nightShiftWidget.enabled ? "#FFFFFF" : root.ccPrimaryInk
                                 }
@@ -2175,7 +2175,7 @@ Scope {
                                 yPos: root.packedY(timerWidget.widgetId)
                                 width: root.timerGrowReady ? (root.box*4+root.boxMargin*3) : root.box
                                 height: root.timerGrowReady ? (root.box*2+root.boxMargin) : root.box
-                                radius: root.timerGrowReady ? 30 : 32
+                                radius: root.timerGrowReady ? 22 : 27
                                 z: root.timerOpened || root.timerClosing ? 5 : 0
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.alarmOpened || root.alarmClosing || root.stopwatchOpened || root.stopwatchClosing || root.themeOpened || root.themeClosing
                                 enabled: TimerState.running || TimerState.firing
@@ -2371,7 +2371,7 @@ Scope {
                                 yPos: root.packedY(alarmWidget.widgetId)
                                 width: root.alarmGrowReady ? (root.box*4+root.boxMargin*3) : root.box
                                 height: root.alarmGrowReady ? (root.box*2+root.boxMargin) : root.box
-                                radius: root.alarmGrowReady ? 30 : 32
+                                radius: root.alarmGrowReady ? 22 : 27
                                 z: root.alarmOpened || root.alarmClosing ? 5 : 0
                                 overwriteX: root.alarmGrowReady
                                 overwriteXFromRight: root.alarmGrowReady
@@ -2571,7 +2571,7 @@ Scope {
                                 yPos: root.packedY(stopwatchWidget.widgetId)
                                 width: root.stopwatchGrowReady ? (root.box*4+root.boxMargin*3) : root.box
                                 height: root.stopwatchGrowReady ? (root.box*2+root.boxMargin) : root.box
-                                radius: root.stopwatchGrowReady ? 30 : 32
+                                radius: root.stopwatchGrowReady ? 22 : 27
                                 z: root.stopwatchOpened || root.stopwatchClosing ? 5 : 0
                                 overwriteX: root.stopwatchGrowReady
                                 overwriteXFromRight: root.stopwatchGrowReady

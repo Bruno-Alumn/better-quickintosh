@@ -20,9 +20,9 @@ Item {
     readonly property color divider: Qt.rgba(separatorInk.r, separatorInk.g, separatorInk.b, 0.14)
 
 
-    readonly property int rowHeight: 44
-    readonly property int iconSize:  22
-    readonly property int maxScrollHeight: 360
+    readonly property int rowHeight: 30
+    readonly property int iconSize:  13
+    readonly property int maxScrollHeight: 240
 
     readonly property var  _adapter: BluetoothState.adapter
     readonly property bool _btOn:    BluetoothState.enabled
@@ -47,7 +47,7 @@ Item {
         root._ctxDevice = null
     }
 
-    implicitHeight: _content.implicitHeight + 10
+    implicitHeight: _content.implicitHeight + 6
 
     property bool panelOpen: false
     property bool registered: false
@@ -64,48 +64,48 @@ Item {
         id: _content
         width:            parent.width
         anchors.top:      parent.top
-        anchors.topMargin: 10
+        anchors.topMargin: 4
         spacing: 0
 
         Item {
             width:  parent.width
-            height: 54
+            height: 36
 
             CFText {
                 text:           I18n.tr("Bluetooth")
                 font.weight:    Font.DemiBold
-                font.pixelSize: 17
+                font.pixelSize: 13
                 anchors.left:        parent.left
-                anchors.leftMargin:  20
+                anchors.leftMargin:  12
                 anchors.verticalCenter: parent.verticalCenter
             }
 
             WifiSwitch {
                 bluetooth: true
                 anchors.right: parent.right
-                anchors.rightMargin: 20
+                anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
 
         Rectangle {
-            width:  parent.width - 40
+            width:  parent.width - 24
             height: 1
             color: root.divider
             anchors.horizontalCenter: parent.horizontalCenter
         }
 
-        Item { width: parent.width; height: 10 }
+        Item { width: parent.width; height: 6 }
 
         CFText {
             width: parent.width
-            height: 40
+            height: 28
             topPadding: 0
-            bottomPadding: 10
+            bottomPadding: 6
             visible: BluetoothState.panelStatus.length > 0
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            font.pixelSize: 13
+            font.pixelSize: 12
             text: BluetoothState.panelStatus
         }
 
@@ -141,7 +141,7 @@ Item {
 
                 CFText {
                     text:           I18n.tr("Mes appareils")
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     font.weight:    Font.DemiBold
                     gray:           true
                     property bool shown: root._hasPaired
@@ -149,8 +149,8 @@ Item {
                     opacity:        shown ? 1 : 0
                     clip:           true
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
-                    leftPadding:    20
-                    bottomPadding:  4
+                    leftPadding:    12
+                    bottomPadding:  3
                 }
 
                 Repeater {
@@ -168,7 +168,7 @@ Item {
 
                 CFText {
                     text:          I18n.tr("Autres appareils")
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     font.weight:    Font.DemiBold
                     gray:           true
                     property bool shown: root._hasOther
@@ -176,8 +176,8 @@ Item {
                     opacity:        shown ? 1 : 0
                     clip:           true
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
-                    leftPadding:    20
-                    bottomPadding:  4
+                    leftPadding:    12
+                    bottomPadding:  3
                 }
 
                 Repeater {
@@ -187,12 +187,12 @@ Item {
                     }
                 }
 
-                Item { width: parent.width; height: 8 }
+                Item { width: parent.width; height: 6 }
             }
         }
 
         Rectangle {
-            width:   parent.width - 40
+            width:   parent.width - 24
             height:  1
             color: root.divider
             anchors.horizontalCenter: parent.horizontalCenter
@@ -200,22 +200,25 @@ Item {
 
         Item {
             width:   parent.width
-            height:  44
+            height:  30
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 4
-                radius: 10
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                anchors.topMargin: 2
+                anchors.bottomMargin: 2
+                radius: 6
                 color: _btSettingsMouse.containsMouse ? Theme.fillHover : "transparent"
             }
 
             CFText {
                 text: I18n.lang === "pt_BR" ? "Ajustes de Bluetooth…" : I18n.tr("Paramètres Bluetooth…")
-                font.pixelSize: 13
+                font.pixelSize: 12
                 font.weight:    Font.Medium
                 gray: true
                 anchors.left:        parent.left
-                anchors.leftMargin:  20
+                anchors.leftMargin:  12
                 anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -251,22 +254,25 @@ Item {
 
         Rectangle {
             anchors.fill:    parent
-            anchors.margins: 4
-            radius:          10
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            anchors.topMargin: 1
+            anchors.bottomMargin: 1
+            radius:          6
             color:           _dr._hovered ? Theme.fillHover : "transparent"
         }
 
         RowLayout {
             anchors.fill:        parent
-            anchors.leftMargin:  20
-            anchors.rightMargin: 20
-            spacing: 14
+            anchors.leftMargin:  12
+            anchors.rightMargin: 12
+            spacing: 8
             visible: _dr.modelData !== null
 
             Rectangle {
-                width:  32
-                height: 32
-                radius: 16
+                width:  22
+                height: 22
+                radius: 11
                 color:  _dr.modelData !== null && _dr.modelData.connected ? Theme.accent : (Theme.isLight ? Qt.rgba(0, 0, 0, 0.08) : "#25ffffff")
 
                 ConnectionIcon {
@@ -279,7 +285,7 @@ Item {
 
             CFText {
                 text:           _dr.modelData !== null ? _dr.modelData.name : ""
-                font.pixelSize: 13
+                font.pixelSize: 12
                 font.weight:    Font.Medium
                 Layout.fillWidth: true
                 elide:            Text.ElideRight
@@ -287,7 +293,7 @@ Item {
 
             CFText {
                 text:           _dr.modelData !== null ? BluetoothState.statusText(_dr.modelData) : ""
-                font.pixelSize: 12
+                font.pixelSize: 11
                 font.weight:    Font.Medium
                 gray:           true
                 visible:        _dr._connecting || _dr._disconnecting || _dr._pairing
@@ -295,7 +301,7 @@ Item {
 
             Row {
                 id: _battRow
-                spacing: 5
+                spacing: 4
                 readonly property string _pct: _dr.modelData !== null ? BluetoothState.batteryText(_dr.modelData) : ""
                 readonly property string _battIcon: _dr.modelData !== null ? BluetoothState.batteryIcon(_dr.modelData) : ""
                 visible: _dr.modelData !== null && _dr.modelData.connected && !_dr._connecting && !_dr._disconnecting && _pct.length > 0
@@ -304,14 +310,14 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text:           _battRow._pct
                     font.weight:    Font.Medium
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     gray:           true
                 }
 
                 CFVI {
                     anchors.verticalCenter: parent.verticalCenter
                     icon:  _battRow._battIcon
-                    size:  18
+                    size:  14
                     gray:  true
                 }
             }

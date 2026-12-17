@@ -16,7 +16,7 @@ Item {
     property real py: 0
     readonly property bool needsKeyboard: !!target
     readonly property bool connectivityPanel: true
-    implicitHeight: column.implicitHeight + 10
+    implicitHeight: column.implicitHeight + 6
     function closeContextMenu() { target = null; confirming = false; removing = false }
     function request(d,forget) {
         if (!d || !Wired.links.some(link => link === d)) return
@@ -35,31 +35,31 @@ Item {
     }
     Column {
         id: column
-        y: 10
+        y: 4
         width: parent.width
         Item {
             width: parent.width
-            height: 54
-            CFText { x:20; anchors.verticalCenter:parent.verticalCenter; text:"Ethernet"; font.pixelSize:17; font.weight:Font.DemiBold }
+            height: 36
+            CFText { x:12; anchors.verticalCenter:parent.verticalCenter; text:"Ethernet"; font.pixelSize:13; font.weight:Font.DemiBold }
             WifiSwitch {
                 anchors.right:parent.right
-                anchors.rightMargin:20
+                anchors.rightMargin:12
                 anchors.verticalCenter:parent.verticalCenter
                 ethernet:true
                 enabled: !!Wired.first?.managed && Wired.first.carrier && !Wired.first.busy && !Wired.busy
                 onEthernetRequested: root.request(Wired.first,false)
             }
         }
-        Rectangle { x:20; width:parent.width-40; height:1; color: MenuBarMetrics.menuBorder }
+        Rectangle { x:12; width:parent.width-24; height:1; color: MenuBarMetrics.menuBorder }
         CFText {
-            x:20; height:36; verticalAlignment:Text.AlignVCenter
+            x:12; height:28; verticalAlignment:Text.AlignVCenter; font.pixelSize:12
             visible: !Wired.first || Wired.failed || Wired.busy
             text: Wired.failed ? I18n.tr("Operation failed")
                 : Wired.busy ? I18n.tr("Updating…") : Wired.status(null)
         }
         ScrollView {
             width:parent.width
-            height:Math.min(320,list.implicitHeight)
+            height:Math.min(240,list.implicitHeight)
             clip:true
             Column {
                 id:list
@@ -70,18 +70,18 @@ Item {
                         id: row
                         required property var modelData
                         width:list.width
-                        height:88
-                        Rectangle { anchors.fill:parent; anchors.margins:4; radius:8; color:hit.containsMouse ? MenuBarMetrics.selectedFill : "transparent" }
+                        height:64
+                        Rectangle { anchors.fill:parent; anchors.margins:4; radius:6; color:hit.containsMouse ? MenuBarMetrics.selectedFill : "transparent" }
                         Rectangle {
-                            x:20; y:16; width:30; height:30; radius:15
+                            x:12; y:12; width:22; height:22; radius:11
                             color:row.modelData.connected ? (Theme.isLight ? "#007AFF" : "#0A84FF") : MenuBarMetrics.selectedFill
-                            ConnectionIcon { anchors.centerIn:parent; icon:"ethernet.png"; size:20; color:row.modelData.connected ? "#FFFFFF" : Theme.ink(row,false) }
+                            ConnectionIcon { anchors.centerIn:parent; icon:"ethernet.png"; size:13; color:row.modelData.connected ? "#FFFFFF" : Theme.ink(row,false) }
                         }
                         Column {
-                            x:62; y:12; width:parent.width-82; spacing:4
-                            CFText { width:parent.width; elide:Text.ElideRight; font.pixelSize:14; text:row.modelData.profile || row.modelData.device }
-                            CFText { font.pixelSize:13; text:[Wired.status(row.modelData),row.modelData.speed].filter(Boolean).join(" · ") }
-                            CFText { width:parent.width; elide:Text.ElideRight; gray:true; font.pixelSize:12; text:row.modelData.ip || row.modelData.ipv6 || row.modelData.device }
+                            x:42; y:8; width:parent.width-54; spacing:2
+                            CFText { width:parent.width; elide:Text.ElideRight; font.pixelSize:12; text:row.modelData.profile || row.modelData.device }
+                            CFText { font.pixelSize:11; text:[Wired.status(row.modelData),row.modelData.speed].filter(Boolean).join(" · ") }
+                            CFText { width:parent.width; elide:Text.ElideRight; gray:true; font.pixelSize:10; text:row.modelData.ip || row.modelData.ipv6 || row.modelData.device }
                         }
                         MouseArea {
                             id:hit
@@ -97,10 +97,10 @@ Item {
                 }
             }
         }
-        Rectangle { x:20; width:parent.width-40; height:1; color:MenuBarMetrics.menuBorder }
+        Rectangle { x:12; width:parent.width-24; height:1; color:MenuBarMetrics.menuBorder }
         Item {
-            width:parent.width; height:44
-            CFText { x:20; anchors.verticalCenter:parent.verticalCenter; gray:true; font.pixelSize:14; text:I18n.tr("Ethernet Settings…") }
+            width:parent.width; height:30
+            CFText { x:12; anchors.verticalCenter:parent.verticalCenter; gray:true; font.pixelSize:12; text:I18n.tr("Ethernet Settings…") }
             MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked:{ SettingsLauncher.open("network"); root.closeRequested() } }
         }
     }

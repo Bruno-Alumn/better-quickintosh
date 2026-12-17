@@ -6,9 +6,9 @@ QtObject {
     readonly property int barHeight: 32
     readonly property int controlHeight: 26
     readonly property int controlPadding: 8
-    readonly property int actionMenuWidth: 248
+    readonly property int actionMenuWidth: 204
     readonly property int controlGap: 2
-    readonly property int panelGap: 8
+    readonly property int panelGap: 6
     readonly property int tooltipGap: 10
     readonly property int panelTop: barHeight + panelGap
     readonly property int tooltipTop: barHeight + tooltipGap
@@ -18,7 +18,7 @@ QtObject {
         ? (Theme.isLight ? '#65f4f4f7' : '#701b1b20')
         : (Theme.isLight ? '#fcfcfd' : '#29292e')
     readonly property color menuHighlight: Theme.accent
-    readonly property int menuRowHeight: 26
+    readonly property int menuRowHeight: 22
     function menuWidth(column, minimum, maximum) {
         let result = minimum
         for (const row of column.children)

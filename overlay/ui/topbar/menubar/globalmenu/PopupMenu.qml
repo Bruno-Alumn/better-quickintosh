@@ -79,14 +79,14 @@ Scope {
     property int keyboardIndex:-1
     property var keyboardViewport:null
     property var keyboardRepeater:null
-    FontMetrics{id:labelMetrics;font.family:"SF Pro Text";font.pixelSize:13}
-    FontMetrics{id:shortcutMetrics;font.family:"SF Pro Text";font.pixelSize:12}
+    FontMetrics{id:labelMetrics;font.family:"SF Pro Text";font.pixelSize:12}
+    FontMetrics{id:shortcutMetrics;font.family:"SF Pro Text";font.pixelSize:11}
     function measuredWidth(){
         let width=MenuBarMetrics.actionMenuWidth
         for(const item of root.items){
             if(item.separator)continue
             const shortcut=item.nativeShortcut || (item.chord ? ShortcutSymbols.formatChord(item.chord):ShortcutSymbols.format(item.mods || '',item.key || ''))
-            width=Math.max(width,Math.ceil(labelMetrics.advanceWidth(String(item.label || ''))+shortcutMetrics.advanceWidth(String(shortcut || ''))+78))
+            width=Math.max(width,Math.ceil(labelMetrics.advanceWidth(String(item.label || ''))+shortcutMetrics.advanceWidth(String(shortcut || ''))+60))
         }
         return width
     }
@@ -203,9 +203,9 @@ Scope {
                     x:Math.max(10,Math.min(root.xPos,screen.width-width-10))
                     y:Math.max(MenuBarMetrics.panelTop,Math.min(root.yPos,screen.height-height-10))
                     width: Math.min(root.measuredWidth(),Math.max(80,screen.width-20))
-                    height:Math.min(itemsColumn.implicitHeight+12,Math.max(80,screen.height-MenuBarMetrics.panelTop-10))
+                    height:Math.min(itemsColumn.implicitHeight+10,Math.max(80,screen.height-MenuBarMetrics.panelTop-10))
                     z: 1
-                    radius: 12
+                    radius: 10
                     color: MenuBarMetrics.menuFill; border.width:1; border.color:MenuBarMetrics.menuBorder
                         RectangularShadow { visible:!MenuBarMetrics.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 
@@ -217,13 +217,13 @@ Scope {
                     Flickable{
                         id:menuScroll;anchors.fill:parent;anchors.margins:1;z:1
                         Component.onCompleted:{root.keyboardViewport=menuScroll;root.keyboardRepeater=menuItems}
-                        contentWidth:width;contentHeight:itemsColumn.implicitHeight+12
+                        contentWidth:width;contentHeight:itemsColumn.implicitHeight+10
                         clip:true;boundsBehavior:Flickable.StopAtBounds
                     ColumnLayout {
                         z:1
                         id: itemsColumn
                         x: 0
-                        y: 6
+                        y: 5
                         width: menuScroll.width
                         spacing: 0
 
@@ -236,7 +236,7 @@ Scope {
                                 required property var modelData
                                 required property int index
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: modelData.separator ? 9 : MenuBarMetrics.menuRowHeight
+                                Layout.preferredHeight: modelData.separator ? 7 : MenuBarMetrics.menuRowHeight
 
                                 property bool isDisabled: menuRow.modelData.disabled === true
                                 property bool hasSubmenu: !!menuRow.modelData.nativeSubmenu || !!(menuRow.modelData.submenu && menuRow.modelData.submenu.length > 0)
@@ -265,24 +265,24 @@ Scope {
                                 RowLayout {
                                     visible: !menuRow.modelData.separator
                                     anchors.fill: parent
-                                    anchors.leftMargin: 14
-                                    anchors.rightMargin: 14
-                                    spacing: 8
+                                    anchors.leftMargin: 11
+                                    anchors.rightMargin: 11
+                                    spacing: 7
 
                                     CFText {
                                         visible: menuRow.modelData.nativeChecked === true
-                                        Layout.preferredWidth: 14
+                                        Layout.preferredWidth: 13
                                         horizontalAlignment: Text.AlignHCenter
                                         text: I18n.tr("✓")
                                         font.family: "SF Pro Text"
-                                        font.pixelSize: 13
+                                        font.pixelSize: 12
                                     }
                                     Image {
                                         readonly property string actionImage: menuRow.modelData.icon ? "" :
                                             root.localizedImages[root.normalize(menuRow.modelData.label)] || ""
                                         visible: menuRow.modelData.nativeChecked !== true && !!actionImage
-                                        Layout.preferredWidth: 14
-                                        Layout.preferredHeight: 14
+                                        Layout.preferredWidth: 13
+                                        Layout.preferredHeight: 13
                                         source: actionImage ? Quickshell.shellDir + "/assets/icons/menu-actions/" + actionImage : ""
                                         smooth: true
                                         mipmap: true
@@ -299,8 +299,8 @@ Scope {
                                     VectorImage {
                                         visible: menuRow.modelData.nativeChecked !== true && (!!menuRow.modelData.icon ||
                                             !root.localizedImages[root.normalize(menuRow.modelData.label)])
-                                        Layout.preferredWidth: 14
-                                        Layout.preferredHeight: 14
+                                        Layout.preferredWidth: 13
+                                        Layout.preferredHeight: 13
                                         source: menuRow.modelData.icon ? Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/" + menuRow.modelData.icon) : ""
                                         preferredRendererType: VectorImage.CurveRenderer
                                         layer.enabled: true
@@ -316,7 +316,7 @@ Scope {
                                         objectName:"menubar-action-label"
                                         text: menuRow.modelData.label ? menuRow.modelData.label : ""
                                         font.family:"SF Pro Text"
-                                        font.pixelSize: 13
+                                        font.pixelSize: 12
                                         gray: menuRow.isDisabled
                                         color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? "#ffffff" : Theme.ink(menuRow, menuRow.isDisabled)
                                     }
@@ -327,7 +327,7 @@ Scope {
                                               ? "›"
                                               : (menuRow.modelData.nativeShortcut || (menuRow.modelData.chord ? ShortcutSymbols.formatChord(menuRow.modelData.chord) : ShortcutSymbols.format(menuRow.modelData.mods, menuRow.modelData.key)))
                                         font.family: "SF Pro Text"
-                                        font.pixelSize: 12
+                                        font.pixelSize: 11
                                         gray: true
                                         color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? "#d0ffffff" : Theme.ink(menuRow, true)
                                     }

@@ -12,7 +12,7 @@ Item {
     id: root
     signal closeRequested()
     property bool needsKeyboard: false
-    implicitHeight: content.implicitHeight + 24
+    implicitHeight: content.implicitHeight + 18
 
     readonly property var sink: Pipewire.defaultAudioSink
     // Filtered sink names from switch-audio-output.sh --list (hides unplugged HDMI ports,
@@ -117,18 +117,18 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 12
-        spacing: 12
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        anchors.topMargin: 10
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
 
             CFText {
                 text: I18n.tr("Sound")
-                font.pixelSize: 15
-                font.weight: Font.Bold
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
             }
 
             Item {
@@ -138,24 +138,24 @@ Item {
             CFText {
                 text: Math.round((root.muted ? 0 : root.volume) * 100) + "%"
                 gray: root.muted
-                font.pixelSize: 15
-                font.weight: Font.Bold
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
 
             Item {
-                width: 18
-                height: 18
+                width: 14
+                height: 14
                 Layout.alignment: Qt.AlignVCenter
 
                 SoundLevelIcon {
                     objectName: 'volume-panel-level'
                     anchors.fill: parent
-                    size: 18
+                    size: 14
                     muted: root.muted || root.volume === 0
                     level: root.volume < 0.33 ? 'low' : root.volume < 0.66 ? 'medium' : 'high'
                     tintColor: Theme.ink(parent, true)
@@ -186,13 +186,13 @@ Item {
             }
 
             Item {
-                width: 18
-                height: 18
+                width: 14
+                height: 14
                 Layout.alignment: Qt.AlignVCenter
 
                 SoundLevelIcon {
                     anchors.centerIn: parent
-                    size: 18
+                    size: 14
                     tintColor: Theme.ink(parent, true)
                 }
             }
@@ -206,13 +206,13 @@ Item {
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 4
 
             CFText {
                 text: I18n.tr("Output")
                 gray: true
                 font.pixelSize: 11
-                font.weight: Font.Bold
+                font.weight: Font.DemiBold
             }
 
             ColumnLayout {
@@ -226,8 +226,8 @@ Item {
                         id: outputRow
                         required property var modelData
                         Layout.fillWidth: true
-                        height: 40
-                        radius: 8
+                        height: 28
+                        radius: 6
                         color: outputMouse.containsMouse ? Theme.fillHover : "transparent"
 
                         Behavior on color {
@@ -238,14 +238,14 @@ Item {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 8
 
                             Rectangle {
-                                width: 28
-                                height: 28
-                                radius: 14
+                                width: 22
+                                height: 22
+                                radius: 11
                                 color: outputRow.isActive ? Theme.accent : Theme.fillControl
                                 Layout.alignment: Qt.AlignVCenter
 
@@ -255,14 +255,14 @@ Item {
 
                                 SoundLevelIcon {
                                     anchors.centerIn: parent
-                                    size: 16
+                                    size: 13
                                     tintColor: outputRow.isActive ? Theme.onAccent : Theme.ink(parent, false)
                                 }
                             }
 
                             CFText {
                                 text: root.outputLabel(outputRow.modelData)
-                                font.pixelSize: 13
+                                font.pixelSize: 12
                                 Layout.alignment: Qt.AlignVCenter
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -289,8 +289,8 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            height: 32
-            radius: 8
+            height: 26
+            radius: 6
             color: soundSettingsMouse.containsMouse ? Theme.fillHover : "transparent"
 
             Behavior on color {
@@ -301,10 +301,10 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
                 text: I18n.tr("Sound Settings…")
-                font.pixelSize: 13
+                font.pixelSize: 12
                 elide: Text.ElideRight
             }
 

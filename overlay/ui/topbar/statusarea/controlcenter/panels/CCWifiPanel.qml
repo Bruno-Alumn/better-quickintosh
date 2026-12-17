@@ -16,9 +16,9 @@ Item {
     readonly property color divider: Qt.rgba(separatorInk.r, separatorInk.g, separatorInk.b, 0.14)
 
 
-    readonly property int rowHeight:       44
-    readonly property int iconSize:        20
-    readonly property int maxScrollHeight: 360
+    readonly property int rowHeight:       30
+    readonly property int iconSize:        13
+    readonly property int maxScrollHeight: 240
 
     property bool _settled: false
     Timer { interval: 700; running: true; onTriggered: root._settled = true }
@@ -93,29 +93,29 @@ Item {
 
         Item {
             Layout.fillWidth: true
-            Layout.topMargin: 10
-            height: 54
+            Layout.topMargin: 4
+            height: 36
 
             CFText {
                 text:           I18n.tr("Wi-Fi")
                 font.weight:    Font.DemiBold
-                font.pixelSize: 17
+                font.pixelSize: 13
                 anchors.left:           parent.left
-                anchors.leftMargin:     20
+                anchors.leftMargin:     12
                 anchors.verticalCenter: parent.verticalCenter
             }
 
             WifiSwitch {
                 anchors.right: parent.right
-                anchors.rightMargin: 20
+                anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
 
         Rectangle {
             Layout.fillWidth:            true
-            Layout.leftMargin:           20
-            Layout.rightMargin:          20
+            Layout.leftMargin:           12
+            Layout.rightMargin:          12
             height: 1
             color: root.divider
         }
@@ -149,42 +149,43 @@ Item {
                 width:   _scrollArea.width
                 spacing: 0
 
-                Item { width: parent.width; height: 10 }
+                Item { width: parent.width; height: 6 }
 
                 CFText {
                     width: parent.width
-                    height: 30
+                    height: 24
                     visible: NetworkManager.networks.length === 0
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     text: NetworkManager.emptyMessage
                 }
 
                 AbstractButton {
                     width: parent.width
-                    height: 30
+                    height: 24
                     visible: NetworkManager.simulating
                     onClicked: NetworkManager.selectPreview("")
                     contentItem: CFText {
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
-                        font.pixelSize: 13
+                        font.pixelSize: 12
                         text: I18n.tr("End simulation")
                     }
                 }
 
                 CFText {
                     text:          I18n.tr("Connecté")
-                    font.pixelSize: 13
+                    font.pixelSize: 11
+                    font.weight:    Font.DemiBold
                     gray:           true
                     property bool shown: NetworkManager.active !== null
                     visible:        shown
                     opacity:        shown ? 1 : 0
                     clip:           true
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
-                    leftPadding:    20
-                    bottomPadding:  4
+                    leftPadding:    12
+                    bottomPadding:  3
                 }
 
                 NetRow {
@@ -196,20 +197,21 @@ Item {
 
                 Item {
                     width: parent.width
-                    height: NetworkManager.networksKnown.length > 0 ? 8 : 0
+                    height: NetworkManager.networksKnown.length > 0 ? 6 : 0
                 }
 
                 CFText {
                     text:           I18n.tr("Réseaux connus")
-                    font.pixelSize: 13
+                    font.pixelSize: 11
+                    font.weight:    Font.DemiBold
                     gray:           true
                     property bool shown: NetworkManager.networksKnown.filter(function(n) { return !!n && !n.active }).length > 0
                     visible:        shown
                     opacity:        shown ? 1 : 0
                     clip:           true
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
-                    leftPadding:    20
-                    bottomPadding:  4
+                    leftPadding:    12
+                    bottomPadding:  3
                 }
 
                 Repeater {
@@ -222,10 +224,10 @@ Item {
                     }
                 }
 
-                Item { width: parent.width; height: 8 }
+                Item { width: parent.width; height: 6 }
 
                 Rectangle {
-                    width:   parent.width - 40
+                    width:   parent.width - 24
                     height:  1
                     color: root.divider
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -237,26 +239,27 @@ Item {
                     id:      _otherHeader
                     width:   parent.width
                     property bool _shown: false
-                    height:  _otherNets.count > 0 ? 38 : 0
+                    height:  _otherNets.count > 0 ? 28 : 0
                     opacity: _otherNets.count > 0 ? 1 : 0
                     clip:    true
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
 
                     CFText {
                         text:           I18n.tr("Autres réseaux")
-                        font.pixelSize: 13
+                        font.pixelSize: 11
+                        font.weight:    Font.DemiBold
                         gray:           true
                         anchors.left:           parent.left
-                        anchors.leftMargin:     20
+                        anchors.leftMargin:     12
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
                     CFVI {
                         anchors.right:          parent.right
-                        anchors.rightMargin:    20
+                        anchors.rightMargin:    12
                         anchors.verticalCenter: parent.verticalCenter
                         icon:     "chevron-right.svg"
-                        size:     14
+                        size:     11
                         rotation: _otherHeader._shown ? 90 : 0
                         Behavior on rotation { NumberAnimation { duration: ShellMotion.effects() } }
                     }
@@ -289,28 +292,28 @@ Item {
                     }
                 }
 
-                Item { width: parent.width; height: 8 }
+                Item { width: parent.width; height: 6 }
             }
         }
 
         Rectangle {
             Layout.fillWidth:   true
-            Layout.leftMargin:  20
-            Layout.rightMargin: 20
+            Layout.leftMargin:  12
+            Layout.rightMargin: 12
             height: 1
             color: root.divider
         }
 
         Item {
             Layout.fillWidth: true
-            height: 44
+            height: 30
 
             CFText {
                 text:           I18n.tr("Paramètres Wi-Fi…")
-                font.pixelSize: 14
+                font.pixelSize: 12
                 gray:           true
                 anchors.left:           parent.left
-                anchors.leftMargin:     20
+                anchors.leftMargin:     12
                 anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -362,8 +365,11 @@ Item {
         Behavior on opacity { NumberAnimation { duration: ShellMotion.fade(); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.effectsCurve } }
         Rectangle {
             anchors.fill:    parent
-            anchors.margins: 4
-            radius:          10
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            anchors.topMargin: 1
+            anchors.bottomMargin: 1
+            radius:          6
             color:           _nr._hovered && !_nr._showPassword ? "#15ffffff" : "transparent"
         }
 
@@ -372,15 +378,15 @@ Item {
             anchors.left:        parent.left
             anchors.right:       parent.right
             anchors.top:         parent.top
-            anchors.leftMargin:  20
-            anchors.rightMargin: 20
+            anchors.leftMargin:  12
+            anchors.rightMargin: 12
             height:              rowHeight
-            spacing:             14
+            spacing:             8
 
             Rectangle {
-                width:  30
-                height: 30
-                radius: 15
+                width:  22
+                height: 22
+                radius: 11
                 color:  _nr.isActive ? (Theme.isLight ? "#007AFF" : "#0A84FF") : (Theme.isLight ? "#18000000" : "#25ffffff")
                 ConnectionIcon {
                     anchors.centerIn: parent
@@ -392,28 +398,28 @@ Item {
 
             CFText {
                 text:             _nr.net ? _nr.net.ssid : ""
-                font.pixelSize:   14
+                font.pixelSize:   12
                 Layout.fillWidth: true
                 elide:            Text.ElideRight
             }
 
             CFText {
                 text:           I18n.tr("Déconnexion…")
-                font.pixelSize: 12
+                font.pixelSize: 11
                 gray:           true
                 visible:        _nr.isActive && _nr.net && root._disconnectingSSID === _nr.net.ssid
             }
 
             CFText {
                 text:           I18n.tr("Connexion…")
-                font.pixelSize: 12
+                font.pixelSize: 11
                 gray:           true
                 visible:        !_nr.isActive && _nr.net && root._connectingSSID === _nr.net.ssid
             }
 
             CFVI {
                 icon:    "lock.svg"
-                size:    13
+                size:    11
                 visible: _nr.net && _nr.net.isSecure
                 gray:    true
             }

@@ -17,11 +17,11 @@ Item {
     signal lockRequested()
     signal powerRequested(string action)
 
-    FontMetrics{id:appleLabelMetrics;font.family:"SF Pro Text";font.pixelSize:13}
+    FontMetrics{id:appleLabelMetrics;font.family:"SF Pro Text";font.pixelSize:12}
     readonly property int menuWidth:{
         let width=MenuBarMetrics.actionMenuWidth
         for(const key of ['About This Mac','System Settings…','Apps','Recent Items','Force Quit…','Sleep','Restart…','Shut Down…','Lock Screen','Log Out…'])
-            width=Math.max(width,Math.ceil(appleLabelMetrics.advanceWidth(I18n.tr(key))+102))
+            width=Math.max(width,Math.ceil(appleLabelMetrics.advanceWidth(I18n.tr(key))+78))
         return width
     }
     readonly property int rowHeight: MenuBarMetrics.menuRowHeight
@@ -33,7 +33,7 @@ Item {
     readonly property color shortcutColor: Theme.textSecondary
 
     implicitWidth:  menuWidth
-    implicitHeight: menuCol.implicitHeight + 12
+    implicitHeight: menuCol.implicitHeight + 10
 
     Process {
         id: _openSettings
@@ -81,7 +81,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 12
+        radius: 10
         color: MenuBarMetrics.menuFill; border.width:1; border.color:MenuBarMetrics.menuBorder
                         RectangularShadow { visible:!MenuBarMetrics.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 
@@ -113,10 +113,10 @@ Item {
         Image {
             id: _icon
             anchors.left: parent.left
-            anchors.leftMargin: 12
+            anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
+            width: 14
+            height: 14
             source: _mr.icon !== "" ? Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/" + _mr.icon) : ""
             visible: _mr.icon !== ""
             fillMode:Image.PreserveAspectFit
@@ -130,23 +130,23 @@ Item {
 
         Text {
             anchors.left: _mr.icon !== "" ? _icon.right : parent.left
-            anchors.leftMargin: _mr.icon !== "" ? 10 : 14
+            anchors.leftMargin: _mr.icon !== "" ? 8 : 11
             anchors.verticalCenter: parent.verticalCenter
             text: _mr.label
             color: _mr.dimmed ? root.dimColor : (_mr._hovered ? root.hoverTextColor : root.textColor)
             font.family: "SF Pro Text"
-            font.pixelSize: 13
+            font.pixelSize: 12
             renderType: Text.NativeRendering
         }
 
         Text {
             anchors.right: parent.right
-            anchors.rightMargin: 14
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             text: _mr.shortcut
             color: _mr._hovered ? root.hoverTextColor : root.shortcutColor
             font.family: "SF Pro Text"
-            font.pixelSize: 12
+            font.pixelSize: 11
             renderType: Text.NativeRendering
             visible: !_mr.hasSub
         }
@@ -179,12 +179,12 @@ Item {
 
     component MenuSep: Item {
         width: root.menuWidth
-        height: 9
+        height: 7
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             height: 1
             color: root.sepColor
@@ -196,7 +196,7 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.topMargin: 6
+        anchors.topMargin: 5
         spacing: 1
 
         MenuRow {
@@ -327,9 +327,9 @@ Item {
         readonly property bool hovered: subHover.hovered
         readonly property var items: RecentFiles.files.slice(0, 10)
         x: root.menuWidth - 4
-        y: menuCol.y + recentRow.y - 6
-        width: 280
-        height: subCol.implicitHeight + 12
+        y: menuCol.y + recentRow.y - 5
+        width: 236
+        height: subCol.implicitHeight + 10
         visible: opacity > 0
         opacity: root.recentShown ? 1 : 0
         z: 5
@@ -342,7 +342,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            radius: 12
+            radius: 10
             color: MenuBarMetrics.menuFill; border.width:1; border.color:MenuBarMetrics.menuBorder
                         RectangularShadow { visible:!MenuBarMetrics.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 
@@ -354,8 +354,8 @@ Item {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.topMargin: 6
-            spacing: 2
+            anchors.topMargin: 5
+            spacing: 1
 
             Item {
                 visible: recentSub.items.length === 0
@@ -364,12 +364,12 @@ Item {
 
                 Text {
                     anchors.left: parent.left
-                    anchors.leftMargin: 14
+                    anchors.leftMargin: 11
                     anchors.verticalCenter: parent.verticalCenter
                     text: I18n.tr("No Recent Items")
                     color: root.dimColor
                     font.family: "SF Pro Text"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     renderType: Text.NativeRendering
                 }
             }
@@ -396,10 +396,10 @@ Item {
                     Image {
                         id: recentIcon
                         anchors.left: parent.left
-                        anchors.leftMargin: 12
+                        anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
+                        width: 14
+                        height: 14
                         sourceSize: Qt.size(64, 64)
                         mipmap: true
                         source: IconResolver.byName(IconResolver.fileIconName(RecentFiles.nameOf(recentItem.modelData)))
@@ -407,15 +407,15 @@ Item {
 
                     Text {
                         anchors.left: recentIcon.right
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: 8
                         anchors.right: parent.right
-                        anchors.rightMargin: 14
+                        anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: RecentFiles.nameOf(recentItem.modelData)
                         elide: Text.ElideMiddle
                         color: recentItem.hovered ? root.hoverTextColor : root.textColor
                         font.family: "SF Pro Text"
-                        font.pixelSize: 13
+                        font.pixelSize: 12
                         renderType: Text.NativeRendering
                     }
 

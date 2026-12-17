@@ -396,6 +396,13 @@ ShellRoot {
             appRoot.appleMenuOpened = false
             appRoot.aboutOpened = false
             appRoot.aiOpened = false
+            appRoot.wifiOpened = false
+            appRoot.ethernetOpened = false
+            appRoot.bluetoothOpened = false
+            appRoot.batteryOpened = false
+            appRoot.volumeOpened = false
+            NotchState.close()
+            if (StatusMenuState.activeMenu) StatusMenuState.activeMenu.closeRequested()
             WidgetState.galleryZone = ""
         }
     }

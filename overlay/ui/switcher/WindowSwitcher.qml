@@ -9,6 +9,7 @@ Scope {
     id: root
 
     property bool opened: false
+    onOpenedChanged: if (opened && StatusMenuState.activeMenu) StatusMenuState.activeMenu.closeRequested()
     property var apps: []
     property int index: 0
     property var mru: []
