@@ -218,10 +218,8 @@ fn save_config(cfg: &Config) {
         cfg.interval_secs,
         cfg.user_bias
     );
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, body).is_ok() {
-        let _ = fs::rename(&tmp, &path);
-    }
+    // Write in-place to preserve inode for Quickshell FileView watchChanges.
+    let _ = fs::write(&path, body);
 }
 
 fn write_state(cfg: &Config, st: &LiveState) {
@@ -322,40 +320,64 @@ fn find_hyprsunset_bin() -> String {
     "hyprsunset".to_string()
 }
 
-fn ensure_hyprsunset_running() {
+static HYPRSUNSET_FAIL_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+fn ensure_hyprsunset_running() -> bool {
     if process_running("hyprsunset") {
-        return;
+        return true;
+    }
+    if let Ok(g) = HYPRSUNSET_FAIL_UNTIL.lock() {
+        if let Some(until) = *g {
+            if Instant::now() < until {
+                return false;
+            }
+        }
     }
     let bin = find_hyprsunset_bin();
-    if let Ok(mut child) = Command::new(bin)
+    match Command::new(bin)
         .arg("--identity")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        thread::spawn(move || {
-            let _ = child.wait();
-        });
+        Ok(mut child) => {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+            thread::sleep(Duration::from_millis(450));
+            true
+        }
+        Err(_) => {
+            if let Ok(mut g) = HYPRSUNSET_FAIL_UNTIL.lock() {
+                *g = Some(Instant::now() + Duration::from_secs(15));
+            }
+            false
+        }
     }
-    thread::sleep(Duration::from_millis(450));
 }
 
-fn set_hyprsunset_temp(temp_k: i32) {
-    ensure_hyprsunset_running();
+fn set_hyprsunset_temp(temp_k: i32) -> bool {
+    if !ensure_hyprsunset_running() {
+        return false;
+    }
     if temp_k >= 6480 {
-        let _ = Command::new("hyprctl")
+        Command::new("hyprctl")
             .args(["hyprsunset", "identity"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     } else {
         let t = temp_k.clamp(2500, 6500).to_string();
-        let _ = Command::new("hyprctl")
+        Command::new("hyprctl")
             .args(["hyprsunset", "temperature", &t])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     }
 }
 
@@ -364,8 +386,9 @@ fn animate_color_temp(current_k: &mut i32, target_k: i32) {
     let diff = target - *current_k;
     if diff.abs() < 25 {
         if target >= 6480 && *current_k < 6480 {
-            set_hyprsunset_temp(6500);
-            *current_k = 6500;
+            if set_hyprsunset_temp(6500) {
+                *current_k = 6500;
+            }
         }
         return;
     }
@@ -380,12 +403,15 @@ fn animate_color_temp(current_k: &mut i32, target_k: i32) {
             1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
         };
         let k = (start as f64 + (target - start) as f64 * ease).round() as i32;
-        set_hyprsunset_temp(k);
+        if !set_hyprsunset_temp(k) {
+            return;
+        }
         *current_k = k;
         thread::sleep(Duration::from_millis(45));
     }
-    set_hyprsunset_temp(target);
-    *current_k = target;
+    if set_hyprsunset_temp(target) {
+        *current_k = target;
+    }
 }
 
 fn read_backlight_pct() -> Option<(i32, i32, i32)> {
@@ -421,10 +447,8 @@ fn write_brightness_value_json(pct: i32) {
         pct.clamp(0, 100),
         ts
     );
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, body).is_ok() {
-        let _ = fs::rename(&tmp, &path);
-    }
+    // Write in-place to preserve inode for Quickshell FileView watchChanges.
+    let _ = fs::write(&path, body);
 }
 
 fn set_backlight_raw(raw: i32) -> bool {
@@ -445,18 +469,28 @@ fn animate_brightness_to(target_pct: i32) -> Option<i32> {
     }
     let target_raw = ((target_pct as f64 / 100.0) * max_raw as f64).round() as i32;
     let steps = 14;
+    let mut failed = false;
     for i in 1..=steps {
         let t = i as f64 / steps as f64;
         // Smooth ease-out cubic
         let ease = 1.0 - (1.0 - t).powi(3);
         let raw = (cur_raw as f64 + (target_raw - cur_raw) as f64 * ease).round() as i32;
         if !set_backlight_raw(raw.clamp(240, max_raw)) {
+            failed = true;
             break;
         }
         thread::sleep(Duration::from_millis(32));
     }
-    write_brightness_value_json(target_pct);
-    Some(target_pct)
+    let actual_pct = read_backlight_pct().map(|v| v.0);
+    if failed {
+        if let Some(p) = actual_pct {
+            write_brightness_value_json(p);
+        }
+        return None;
+    }
+    let final_pct = actual_pct.unwrap_or(target_pct);
+    write_brightness_value_json(final_pct);
+    Some(final_pct)
 }
 
 fn v4l2_set_ctrl(fd: libc::c_int, id: u32, value: i32) {
@@ -1040,7 +1074,10 @@ fn main() {
         true_tone_k: 5800,
     };
 
-    ensure_hyprsunset_running();
+    let init_k = effective_display_temp(&cfg, 6500);
+    if set_hyprsunset_temp(init_k) {
+        st.applied_temp_k = init_k;
+    }
     write_state(&cfg, &st);
 
     // Initial sample on startup

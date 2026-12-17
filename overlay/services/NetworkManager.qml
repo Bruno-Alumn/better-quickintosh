@@ -84,6 +84,11 @@ Singleton {
         "if [ -n \"$u\" ]; then exec nmcli --wait 25 connection up uuid \"$u\"; fi; " +
         "exec nmcli --wait 25 device wifi connect \"$LK_SSID\""
 
+    readonly property string _downScript:
+        "u=$(" + _findScript + " | head -n1); " +
+        "if [ -n \"$u\" ]; then exec nmcli connection down uuid \"$u\"; fi; " +
+        "exec nmcli connection down \"$LK_SSID\""
+
     readonly property string _freshScript:
         _deleteScript + "; exec nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\""
 
@@ -269,7 +274,8 @@ Singleton {
     function disconnectFromNetwork() {
         if (simulating) return selectPreview("idle")
         if (root.active) {
-            _disconnect.command = ["nmcli", "connection", "down", root.active.ssid]
+            _disconnect.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: root.active.ssid })
+            _disconnect.command = ["sh", "-c", root._downScript]
             _disconnect.running = true
         }
     }

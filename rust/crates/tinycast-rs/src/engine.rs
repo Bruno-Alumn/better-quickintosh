@@ -77,13 +77,69 @@ pub fn copy_to_clipboard(text: &str) {
 
 pub fn read_clipboard() -> String {
     let wl_paste = which_or("wl-paste", WL_PASTE_FALLBACK);
-    Command::new(wl_paste)
+    let Ok(mut child) = Command::new(wl_paste)
         .args(["--no-newline", "--type", "text/plain;charset=utf-8"])
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return String::new();
+    };
+    let mut stdout_pipe = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout_pipe {
+            let _ = std::io::Read::read_to_end(out, &mut buf);
+        }
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    if !ok {
+        return String::new();
+    }
+    reader
+        .join()
         .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default()
+}
+
+fn curl_with_stdin_config(args: &[&str], config: &str) -> std::io::Result<std::process::Output> {
+    let mut child = Command::new("curl")
+        .arg("-K")
+        .arg("-")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    child.wait_with_output()
+}
+
+fn curl_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\r', '\n'], "")
 }
 
 fn spawn_detached_cmd(prog: &str, args: &[&str]) {
@@ -1370,9 +1426,14 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                         .unwrap_or_default()
                         .trim()
                         .to_string();
-                    let fname = it
+                    let raw_fname = it
                         .get("filename")
                         .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let fname = Path::new(raw_fname)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| format!("clip-{}.bin", cid));
                     let dl = home_dir().join("Downloads/TailClip");
@@ -1383,35 +1444,51 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                         self.tailclip_port,
                         urlencoding::encode(cid)
                     );
-                    let ok = Command::new("curl")
-                        .args([
-                            "-fsSL",
-                            "-H",
-                            &format!("X-TailClip-Token: {}", tok),
-                            "-o",
-                            dest.to_str().unwrap_or("/tmp/tc.bin"),
-                            &url,
-                        ])
-                        .status()
-                        .map(|s| s.success())
+                    let kind_owned = kind.to_string();
+                    let fname_owned = fname.clone();
+                    std::thread::spawn(move || {
+                        let cfg = format!("header = \"X-TailClip-Token: {}\"\n", curl_escape(&tok));
+                        let ok = curl_with_stdin_config(
+                            &[
+                                "-fsSL",
+                                "--connect-timeout",
+                                "3",
+                                "--max-time",
+                                "60",
+                                "-o",
+                                dest.to_str().unwrap_or("/tmp/tc.bin"),
+                                &url,
+                            ],
+                            &cfg,
+                        )
+                        .map(|o| o.status.success())
                         .unwrap_or(false);
-                    if ok {
+                        if !ok {
+                            let msg = format!("Download failed: {}", fname_owned);
+                            spawn_detached_cmd("notify-send", &["-a", "TailClip", "-t", "3000", "TailClip", &msg]);
+                            return;
+                        }
                         let wl_copy = which_or("wl-copy", WL_COPY_FALLBACK);
-                        if kind == "image" && fname.to_lowercase().ends_with(".png") {
+                        if kind_owned == "image" && fname_owned.to_lowercase().ends_with(".png") {
                             if let Ok(bytes) = fs::read(&dest) {
                                 if let Ok(mut p) = Command::new(wl_copy)
                                     .args(["--type", "image/png"])
                                     .stdin(Stdio::piped())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::null())
                                     .spawn()
                                 {
                                     if let Some(mut si) = p.stdin.take() {
                                         let _ = si.write_all(&bytes);
                                     }
+                                    let _ = p.wait();
                                 }
                             }
                         } else if let Ok(mut p) = Command::new(wl_copy)
                             .args(["--type", "text/uri-list"])
                             .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
                             .spawn()
                         {
                             let uri = format!(
@@ -1421,13 +1498,16 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                             if let Some(mut si) = p.stdin.take() {
                                 let _ = si.write_all(uri.as_bytes());
                             }
+                            let _ = p.wait();
                         }
-                        return ExecOutcome {
-                            close: true,
-                            toast: Some(format!("Ready to Cmd+V: {}", fname)),
-                            ..Default::default()
-                        };
-                    }
+                        let msg = format!("Ready to Cmd+V: {}", fname_owned);
+                        spawn_detached_cmd("notify-send", &["-a", "TailClip", "-t", "2500", "TailClip", &msg]);
+                    });
+                    return ExecOutcome {
+                        close: true,
+                        toast: Some(format!("Downloading {}…", fname)),
+                        ..Default::default()
+                    };
                 }
             }
         }
@@ -1732,16 +1812,8 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
             return Vec::new();
         };
         let url = format!("http://127.0.0.1:{}/api/history", port);
-        let Ok(out) = Command::new("curl")
-            .args([
-                "-fsS",
-                "--max-time",
-                "1.5",
-                "-H",
-                &format!("X-TailClip-Token: {}", tok.trim()),
-                &url,
-            ])
-            .output()
+        let cfg = format!("header = \"X-TailClip-Token: {}\"\n", curl_escape(tok.trim()));
+        let Ok(out) = curl_with_stdin_config(&["-fsS", "--max-time", "1.5", &url], &cfg)
         else {
             return Vec::new();
         };
@@ -1809,15 +1881,15 @@ pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
     if provider == "gemini" && !api_key.is_empty() {
         let mdl = if model.is_empty() { "gemini-2.5-flash" } else { &model };
         let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-            mdl,
-            urlencoding::encode(&api_key)
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            mdl
         );
         let body = serde_json::json!({"contents":[{"parts":[{"text": full_prompt}]}]}).to_string();
-        if let Ok(out) = Command::new("curl")
-            .args(["-fsS", "--max-time", "30", "-H", "Content-Type: application/json", "-d", &body, &url])
-            .output()
-        {
+        let cfg = format!("header = \"x-goog-api-key: {}\"\n", curl_escape(&api_key));
+        if let Ok(out) = curl_with_stdin_config(
+            &["-fsS", "--max-time", "30", "-H", "Content-Type: application/json", "-d", &body, &url],
+            &cfg,
+        ) {
             if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
                 if let Some(ans) = v["candidates"][0]["content"]["parts"][0]["text"].as_str() {
                     return (format!("Gemini ({})", mdl), ans.trim().to_string());
@@ -1827,16 +1899,16 @@ pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
     } else if provider == "openai" && !api_key.is_empty() {
         let mdl = if model.is_empty() { "gpt-4o-mini" } else { &model };
         let body = serde_json::json!({"model": mdl, "messages": [{"role":"user","content": full_prompt}]}).to_string();
-        if let Ok(out) = Command::new("curl")
-            .args([
+        let cfg = format!("header = \"Authorization: Bearer {}\"\n", curl_escape(&api_key));
+        if let Ok(out) = curl_with_stdin_config(
+            &[
                 "-fsS", "--max-time", "30",
                 "-H", "Content-Type: application/json",
-                "-H", &format!("Authorization: Bearer {}", api_key),
                 "-d", &body,
                 "https://api.openai.com/v1/chat/completions",
-            ])
-            .output()
-        {
+            ],
+            &cfg,
+        ) {
             if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
                 if let Some(ans) = v["choices"][0]["message"]["content"].as_str() {
                     return (format!("OpenAI ({})", mdl), ans.trim().to_string());
@@ -1846,17 +1918,17 @@ pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
     } else if provider == "anthropic" && !api_key.is_empty() {
         let mdl = if model.is_empty() { "claude-3-5-haiku-latest" } else { &model };
         let body = serde_json::json!({"model": mdl, "max_tokens": 1024, "messages": [{"role":"user","content": full_prompt}]}).to_string();
-        if let Ok(out) = Command::new("curl")
-            .args([
+        let cfg = format!("header = \"x-api-key: {}\"\n", curl_escape(&api_key));
+        if let Ok(out) = curl_with_stdin_config(
+            &[
                 "-fsS", "--max-time", "30",
                 "-H", "Content-Type: application/json",
-                "-H", &format!("x-api-key: {}", api_key),
                 "-H", "anthropic-version: 2023-06-01",
                 "-d", &body,
                 "https://api.anthropic.com/v1/messages",
-            ])
-            .output()
-        {
+            ],
+            &cfg,
+        ) {
             if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
                 if let Some(ans) = v["content"][0]["text"].as_str() {
                     return (format!("Anthropic ({})", mdl), ans.trim().to_string());

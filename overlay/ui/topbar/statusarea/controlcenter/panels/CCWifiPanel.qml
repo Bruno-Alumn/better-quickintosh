@@ -58,8 +58,8 @@ Item {
     Connections {
         target: NetworkManager
         function onActiveChanged() {
+            root._disconnectingSSID = ""
             if (NetworkManager.active !== null) {
-                root._disconnectingSSID = ""
                 if (NetworkManager.active.ssid) {
                     delete root._failedSSIDs[NetworkManager.active.ssid]
                     root._failedSSIDsChanged()
@@ -78,6 +78,7 @@ Item {
         function onBusyChanged() {
             if (!NetworkManager.busy) {
                 root._connectingSSID = ""
+                root._disconnectingSSID = ""
             }
         }
     }

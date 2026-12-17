@@ -8,6 +8,8 @@ Singleton {
     id: root
     property var links: []
     property var wifi: null
+    property string _lastLinksJson: ""
+    property string _lastWifiJson: ""
     readonly property bool cableError: !!first?.carrier && (first.failed || first.limited)
     readonly property bool wifiError: !!wifi && (wifi.failed || wifi.limited)
     // Connectivity may change without an association change.
@@ -44,10 +46,21 @@ Singleton {
             onStreamFinished: {
                 try {
                     const state = JSON.parse(text)
-                    root.links = state.links
-                    root.wifi = state.wifi
+                    const linksJson = JSON.stringify(state.links || [])
+                    const wifiJson = JSON.stringify(state.wifi || null)
+                    if (linksJson !== root._lastLinksJson) {
+                        root._lastLinksJson = linksJson
+                        root.links = state.links || []
+                    }
+                    if (wifiJson !== root._lastWifiJson) {
+                        root._lastWifiJson = wifiJson
+                        root.wifi = state.wifi || null
+                    }
                 }
-                catch(e) { root.links = []; root.wifi = null }
+                catch(e) {
+                    if (root._lastLinksJson !== "[]") { root._lastLinksJson = "[]"; root.links = [] }
+                    if (root._lastWifiJson !== "null") { root._lastWifiJson = "null"; root.wifi = null }
+                }
             }
         }
         onExited: if (root.pending) { root.pending = false; Qt.callLater(root.refresh) }

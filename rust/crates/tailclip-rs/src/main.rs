@@ -169,7 +169,13 @@ fn safe_filename(name: &str) -> String {
         })
         .collect();
     let trimmed = cleaned.trim_matches(|c| c == ' ' || c == '.');
-    let out: String = trimmed.chars().take(180).collect();
+    let mut out = String::new();
+    for ch in trimmed.chars() {
+        if out.len() + ch.len_utf8() > 180 {
+            break;
+        }
+        out.push(ch);
+    }
     if out.is_empty() {
         "file.bin".into()
     } else {
@@ -311,6 +317,10 @@ impl AppState {
                 let p = e.path();
                 if p.is_file() {
                     if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        // Never delete in-flight .partial-* staging files.
+                        if name.starts_with('.') {
+                            continue;
+                        }
                         if !keep.contains(name) {
                             let _ = fs::remove_file(&p);
                         }
@@ -344,15 +354,27 @@ impl AppState {
     }
 
     fn add_item(&self, item: ClipItem) -> (ClipItem, bool) {
+        self.add_item_with_file(item, None)
+    }
+
+    fn add_item_with_file(&self, item: ClipItem, partial: Option<PathBuf>) -> (ClipItem, bool) {
         let mut g = self.inner.lock().unwrap();
         if let Some(head) = g.items.first() {
             if head.sha256 == item.sha256 && head.kind == item.kind {
-                if let Some(ref fid) = item.file_id {
+                if let Some(tmp) = partial {
+                    let _ = fs::remove_file(tmp);
+                } else if let Some(ref fid) = item.file_id {
                     if head.file_id.as_deref() != Some(fid.as_str()) {
                         let _ = fs::remove_file(self.files_dir.join(fid));
                     }
                 }
                 return (head.clone(), false);
+            }
+        }
+        if let (Some(tmp), Some(ref fid)) = (partial, &item.file_id) {
+            let dest = self.files_dir.join(fid);
+            if fs::rename(&tmp, &dest).is_err() {
+                let _ = fs::remove_file(&tmp);
             }
         }
         g.items.insert(0, item.clone());
@@ -898,8 +920,8 @@ async fn handle_post_clip(
     }
 
     let file_id = format!("{}-{}", item_id, fname);
-    let dest = state.files_dir.join(&file_id);
-    let Ok(mut out) = tokio::fs::File::create(&dest).await else {
+    let partial = state.files_dir.join(format!(".partial-{}", item_id));
+    let Ok(mut out) = tokio::fs::File::create(&partial).await else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": "Cannot create file" })),
@@ -916,7 +938,7 @@ async fn handle_post_clip(
                 total += data.len();
                 if total > state.max_upload_bytes {
                     drop(out);
-                    let _ = tokio::fs::remove_file(&dest).await;
+                    let _ = tokio::fs::remove_file(&partial).await;
                     return (
                         StatusCode::PAYLOAD_TOO_LARGE,
                         Json(json!({ "error": "Payload exceeds limit" })),
@@ -926,7 +948,7 @@ async fn handle_post_clip(
                 hasher.update(&data);
                 if out.write_all(&data).await.is_err() {
                     drop(out);
-                    let _ = tokio::fs::remove_file(&dest).await;
+                    let _ = tokio::fs::remove_file(&partial).await;
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(json!({ "error": "Write failed" })),
@@ -936,7 +958,7 @@ async fn handle_post_clip(
             }
             Err(_) => {
                 drop(out);
-                let _ = tokio::fs::remove_file(&dest).await;
+                let _ = tokio::fs::remove_file(&partial).await;
                 return (
                     StatusCode::BAD_REQUEST,
                     Json(json!({ "error": "Stream interrupted" })),
@@ -947,10 +969,11 @@ async fn handle_post_clip(
     }
     if total == 0 {
         drop(out);
-        let _ = tokio::fs::remove_file(&dest).await;
+        let _ = tokio::fs::remove_file(&partial).await;
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Empty body" }))).into_response();
     }
     let _ = out.flush().await;
+    drop(out);
 
     let mime = if ctype != "application/octet-stream" {
         ctype
@@ -975,7 +998,7 @@ async fn handle_post_clip(
         platform,
         created_at: now_iso,
     };
-    let (saved, is_new) = state.add_item(item);
+    let (saved, is_new) = state.add_item_with_file(item, Some(partial));
     Json(json!({ "ok": true, "duplicate": !is_new, "item": saved })).into_response()
 }
 
@@ -1322,8 +1345,8 @@ fn ingest_local_clipboard(
                                 );
                                 let item_id = Uuid::new_v4().simple().to_string()[..12].to_string();
                                 let file_id = format!("{}-{}", item_id, fname);
-                                let dest = state.files_dir.join(&file_id);
-                                if fs::copy(p, &dest).is_ok() {
+                                let partial = state.files_dir.join(format!(".partial-{}", item_id));
+                                if fs::copy(p, &partial).is_ok() {
                                     let mime = mime_guess::from_path(&fname)
                                         .first_or_octet_stream()
                                         .essence_str()
@@ -1333,20 +1356,23 @@ fn ingest_local_clipboard(
                                     } else {
                                         "file"
                                     };
-                                    state.add_item(ClipItem {
-                                        id: item_id,
-                                        kind: kind.into(),
-                                        text: None,
-                                        preview: None,
-                                        filename: Some(fname),
-                                        file_id: Some(file_id),
-                                        mime: Some(mime),
-                                        size: meta.len(),
-                                        sha256: sha,
-                                        device: device.into(),
-                                        platform: "linux".into(),
-                                        created_at: Utc::now().to_rfc3339(),
-                                    });
+                                    state.add_item_with_file(
+                                        ClipItem {
+                                            id: item_id,
+                                            kind: kind.into(),
+                                            text: None,
+                                            preview: None,
+                                            filename: Some(fname),
+                                            file_id: Some(file_id),
+                                            mime: Some(mime),
+                                            size: meta.len(),
+                                            sha256: sha,
+                                            device: device.into(),
+                                            platform: "linux".into(),
+                                            created_at: Utc::now().to_rfc3339(),
+                                        },
+                                        Some(partial),
+                                    );
                                 }
                             }
                         }
@@ -1371,22 +1397,25 @@ fn ingest_local_clipboard(
                 }
                 let item_id = Uuid::new_v4().simple().to_string()[..12].to_string();
                 let file_id = format!("{}-screenshot.png", item_id);
-                let dest = state.files_dir.join(&file_id);
-                if fs::write(&dest, &raw).is_ok() {
-                    state.add_item(ClipItem {
-                        id: item_id,
-                        kind: "image".into(),
-                        text: None,
-                        preview: None,
-                        filename: Some("screenshot.png".into()),
-                        file_id: Some(file_id),
-                        mime: Some("image/png".into()),
-                        size: raw.len() as u64,
-                        sha256: sha,
-                        device: device.into(),
-                        platform: "linux".into(),
-                        created_at: Utc::now().to_rfc3339(),
-                    });
+                let partial = state.files_dir.join(format!(".partial-{}", item_id));
+                if fs::write(&partial, &raw).is_ok() {
+                    state.add_item_with_file(
+                        ClipItem {
+                            id: item_id,
+                            kind: "image".into(),
+                            text: None,
+                            preview: None,
+                            filename: Some("screenshot.png".into()),
+                            file_id: Some(file_id),
+                            mime: Some("image/png".into()),
+                            size: raw.len() as u64,
+                            sha256: sha,
+                            device: device.into(),
+                            platform: "linux".into(),
+                            created_at: Utc::now().to_rfc3339(),
+                        },
+                        Some(partial),
+                    );
                 }
             }
             return;
