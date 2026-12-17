@@ -90,13 +90,15 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - **Idle lock:** moved out of the snap overlay into `quickintosh-idled`, a
   small systemd user service (restarted if it crashes). Timeouts and the action
   script can be overridden with `QI_IDLE_TIMEOUTS` / `QI_IDLE_ACTION`.
-- **No more shared `/tmp` state:** the snap preview, lock-screen Touch ID text,
-  caffeine flag, fan/power state and timers now live in `$XDG_RUNTIME_DIR`
-  (private to the user). Before, any local account could, for example, put
-  text on the lock screen or turn off idle lock.
-- **Paths:** `/home/hotpe` is gone from code and config (`$HOME`, `%h`,
-  `os.getenv("HOME")`), and Rust daemons find `wl-clipboard`, `hyprsunset`
-  and `.desktop` files through `PATH` instead of pinned `/nix/store` hashes.
+- **Status files out of `/tmp`:** the snap preview, lock-screen Touch ID text,
+  caffeine flag, fan/power/recording state and timers now live in
+  `$XDG_RUNTIME_DIR` (private to the user). Before, any local account could,
+  for example, put text on the lock screen or turn off idle lock. Screenshot
+  and OCR temp files and the upstream infinite-desktop flags still use `/tmp`.
+- **Paths:** `/home/hotpe` is gone from code and config (`$HOME`, `%h`, `~`,
+  `os.getenv("HOME")`) except `config/ghostty.config`. The Rust daemons find
+  `wl-clipboard`, `hyprsunset` and `.desktop` files through `PATH` instead of
+  pinned `/nix/store` hashes.
 - **Hangups:** the snap overlay exits when the compositor goes away instead of
   spinning on a dead socket.
 - **Launcher stays responsive:** `> command` / `$ command` and dictionary
@@ -112,10 +114,11 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs
   testing with a finger on the sensor.
-- Some `/nix/store/...` paths remain: the Quickintosh bundle's Hyprland in
-  `scripts/hyprland-macos-scroll` (login depends on it), Python environments
-  with specific modules, the libinput quirks dir, and plugin/theme paths. They
-  break if the bundle is updated or garbage-collected.
+- `/nix/store/...` paths remain in about 25 files: the bundle's Hyprland in
+  `scripts/hyprland-macos-scroll` (login depends on it), several overlay QML
+  files, hypr scripts (recording, OCR, QR, paste, night shift), the portal
+  unit, `gtk.css`, and Python environments with specific modules. They break
+  if the Quickintosh bundle is updated or garbage-collected.
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.

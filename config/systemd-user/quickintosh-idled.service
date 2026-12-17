@@ -9,3 +9,6 @@ ExecStart=%h/.local/bin/quickintosh-idled
 # Exits 0 when the compositor goes away; anything else is a crash and is restarted.
 Restart=on-failure
 RestartSec=2
+# The idle action starts hyprlock as a child of this unit. A restart or stop must not
+# kill it: a killed hyprlock leaves Hyprland's red "lockscreen died" screen.
+KillMode=process

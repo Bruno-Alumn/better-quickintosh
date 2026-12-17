@@ -919,7 +919,7 @@ fn run_headphone_autopause_loop() {
 // 7. Tinycast Countdown Timer Watcher (rings with chime + notification)
 // ============================================================================
 fn run_timer_watcher_loop() {
-    let path = Path::new("/tmp/tinycast-timers.json");
+    let path = &runtime_dir().join("tinycast-timers.json");
     loop {
         if path.exists() {
             if let Ok(raw) = std::fs::read_to_string(path) {
@@ -1632,7 +1632,7 @@ fn main() {
         std::process::exit(if locked { 0 } else { 1 });
     }
     close_inherited_fds();
-    let runtime = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let runtime = runtime_dir().to_string_lossy().into_owned();
     // One helperd per user, not per Hyprland instance: after a compositor
     // restart the old copy (bound to a dead instance) is replaced, instead of
     // two daemons fighting over fans, RAPL and the brightness socket.

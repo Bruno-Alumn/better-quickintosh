@@ -2013,7 +2013,7 @@ pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     if sig.is_empty() {
         return None;
     }
-    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let rt = runtime_dir().to_string_lossy().into_owned();
     let sock_path = format!("{}/hypr/{}/.socket.sock", rt, sig);
     let mut stream = UnixStream::connect(&sock_path).ok()?;
     let timeout = Some(Duration::from_millis(150));

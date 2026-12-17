@@ -20,7 +20,6 @@ use libc::{
 };
 use render::{render_palette, ClickTarget, FontPack, ThemePalette, UiState, AI_CHIPS, CARD_H, CARD_W};
 use serde::Deserialize;
-use std::env;
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -1473,7 +1472,7 @@ fn close_inherited_fds() {
 
 fn main() {
     close_inherited_fds();
-    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let rt = engine::runtime_dir();
     let Some(_lock) = acquire_lock(&PathBuf::from(&rt).join("tinycast-rs.lock")) else {
         return;
     };

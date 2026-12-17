@@ -9,7 +9,7 @@ SLURP="$(command -v slurp || echo /nix/store/m97iqv281jf4lcwfs6hsixjb3pmnhaqz-sl
 WL_COPY="$(command -v wl-copy || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy)"
 PAPLAY="$(command -v paplay || echo /nix/store/zj0y80bzx43np3lr4374fxy69sbh9gn2-pulseaudio-17.0/bin/paplay)"
 OUT_DIR="$HOME/Videos/Screencasts"
-STATE="/tmp/quickintosh-rec-file"
+STATE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-rec-file"
 
 # If already recording -> stop cleanly (remove $STATE BEFORE SIGINT so fallback branch never re-fires!)
 if pgrep -x wf-recorder >/dev/null 2>&1; then
