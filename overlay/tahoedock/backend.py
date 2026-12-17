@@ -203,7 +203,7 @@ def focus_window(address):
   subprocess.run(['hyprctl','eval','if MACOS_REVEAL and MACOS_REVEAL.is_active() then MACOS_REVEAL.exit('+json.dumps(address)+') end'],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=4)
   emit('focused',address=address,workspace=wid)
   return
- if name.startswith('special:minimized') or name.startswith('special:hidden_') or wid<0:
+ if name.startswith('special:minimized') or name.startswith('special:hidden_') or (wid<0 and not name.startswith('special:')):
   active_ws=json.loads(subprocess.check_output(['hyprctl','activeworkspace','-j'],text=True,timeout=3)).get('id',1)
   dispatch('hl.dsp.window.move({workspace='+str(int(active_ws))+',window='+json.dumps('address:'+address)+',follow=false})')
   wid=int(active_ws)

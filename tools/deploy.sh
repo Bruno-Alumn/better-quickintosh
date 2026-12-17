@@ -49,15 +49,25 @@ deploy_rust() {
 
 deploy_c() { make -C "$REPO/c" install; }
 
+# Quickshell hot-reloads on file change, but on this config the reload leaves
+# duplicate panels (two menu bars / hot corners). A full restart is clean.
+restart_shell() {
+    if [ "${QUICKINTOSH_SESSION:-}" = 1 ]; then
+        "$HOME/.local/share/quickintosh/bin/rice-shell" restart && echo "shell: restarted"
+    else
+        echo "shell: run 'rice-shell restart' from inside the session"
+    fi
+}
+
 # Hyprland does not re-read the Lua config by itself.
 reload_hypr() { hyprctl reload >/dev/null && echo "hyprland: reloaded"; }
 
 case "${1:-all}" in
-    overlay) deploy_overlay ;;
+    overlay) deploy_overlay; restart_shell ;;
     hypr) deploy_hypr; reload_hypr ;;
     rust) deploy_rust ;;
     c) deploy_c ;;
-    all) deploy_overlay; deploy_hypr; reload_hypr; deploy_rust; deploy_c ;;
+    all) deploy_overlay; restart_shell; deploy_hypr; reload_hypr; deploy_rust; deploy_c ;;
     *) echo "usage: $0 overlay|hypr|rust|c|all" >&2; exit 2 ;;
 esac
 [ -d "$BK" ] && echo "backups: $BK"

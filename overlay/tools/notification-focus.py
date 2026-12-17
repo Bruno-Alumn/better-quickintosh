@@ -73,7 +73,10 @@ def focus_window(address):
         )
         return
 
-    if name.startswith('special:minimized') or name.startswith('special:hidden_') or wid < 0:
+    # Only minimized/hidden windows are brought back to the active workspace.
+    # Every special workspace has a negative id, so `wid < 0` would also pull
+    # windows out of scratchpads (special:public/left/right).
+    if name.startswith('special:minimized') or name.startswith('special:hidden_') or (wid < 0 and not name.startswith('special:')):
         dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + address)},follow=false}})')
         wid = active_ws
     elif name.startswith('special:'):

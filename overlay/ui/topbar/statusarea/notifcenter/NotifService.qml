@@ -33,12 +33,25 @@ Singleton {
         return NotificationRouter.extractLocalPath(n, Quickshell.env("HOME") || "")
     }
 
+    // Any app (or a website via the browser) chooses a notification's text,
+    // and the path is parsed out of it. Opening it with its default handler
+    // would let a sender launch .desktop/.sh/.html/.jar files with one click,
+    // so only passive document/media types are opened; anything else is
+    // revealed in Finder instead.
+    readonly property var safeOpenExts: ({
+        png: true, jpg: true, jpeg: true, webp: true, gif: true, bmp: true, avif: true, tif: true, tiff: true,
+        mp4: true, mkv: true, webm: true, mov: true, mp3: true, m4a: true, flac: true, wav: true, ogg: true, opus: true,
+        pdf: true, txt: true, md: true, log: true, csv: true
+    })
+
     function openFileTarget(ft) {
         if (!ft || !ft.path) return false
         if (ft.canQuickLook && QuickLookState.enabled) {
             QuickLookState.show([ft.path], 0, "notification")
-        } else {
+        } else if (root.safeOpenExts[ft.ext] === true) {
             Quickshell.execDetached(["xdg-open", ft.path])
+        } else {
+            Quickshell.execDetached(["quickintosh-finder", "--select", ft.path])
         }
         return true
     }
