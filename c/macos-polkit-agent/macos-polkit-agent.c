@@ -32,6 +32,9 @@
 #define APP_ID            "org.quickintosh.PolkitAgent"
 #define APP_ID_DEMO       "org.quickintosh.PolkitAgentDemo"
 #define AGENT_OBJECT_PATH "/org/freedesktop/PolicyKit1/AuthenticationAgent"
+/* pam_faillock's default is deny=3; stopping at 2 keeps one typo in reserve so a
+ * mistyped dialog never locks sudo, login and the lock screen for 10 minutes. */
+#define MAX_PASSWORD_ATTEMPTS 2
 
 /* ---------- Authentic macOS Dark & Light Aqua AppKit CSS ---------- */
 
@@ -438,6 +441,7 @@ struct _AuthRequest {
     bool                 received_any_request;
     gint64               session_start_us;
     int                  rapid_fail_count;
+    int                  failed_attempts;   /* wrong-password count for this dialog */
     char                *pending_password;
 
     guint                success_delay_id;
@@ -727,6 +731,14 @@ on_session_completed(PolkitAgentSession *session,
         }
     } else {
         req->rapid_fail_count = 0;
+    }
+
+    /* Stop before pam_faillock (deny=3 by default on Arch) locks the whole account:
+     * each failed session counts against sudo/login/hyprlock as well. */
+    if (had_request && ++req->failed_attempts >= MAX_PASSWORD_ATTEMPTS) {
+        auth_request_finish(req, false, POLKIT_ERROR_FAILED,
+                            "Too many failed attempts");
+        return;
     }
 
     /* Authentication failed (e.g. wrong password) -> shake + retry fresh session */
@@ -1156,6 +1168,10 @@ on_cancellable_cancelled(GCancellable *cancellable, gpointer user_data)
     AuthRequest *req = user_data;
     if (req->finished || req->gained_auth)
         return;
+    /* We are inside this cancellable's own "cancelled" emission: calling
+     * g_cancellable_disconnect() now would deadlock (see GLib docs), so make
+     * auth_request_finish() skip it. The signal never fires twice. */
+    req->cancel_handler_id = 0;
     auth_request_finish(req, false, POLKIT_ERROR_CANCELLED,
                         "Authentication was cancelled");
 }

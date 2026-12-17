@@ -289,11 +289,43 @@ secure_free_string(char **ptr)
     }
 }
 
+/* True if `password` is this user's login (PAM/shadow) password.
+ *
+ * The sealed credential can be decrypted by any process running as this user
+ * (`systemd-creds --user decrypt` needs no fingerprint). That is acceptable for
+ * a keyring-only password -- such a process can already read the unlocked
+ * keyring over D-Bus -- but not for the login password, which also unlocks
+ * sudo. So we refuse to store the login password. unix_chkpwd is the setgid
+ * shadow helper PAM itself uses; it only verifies the calling user. */
+static bool
+is_login_password(const char *password)
+{
+    if (!password || !*password)
+        return false;
+    const char *user = g_get_user_name();
+    g_autoptr(GError) err = NULL;
+    g_autoptr(GSubprocess) proc = g_subprocess_new(
+        G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
+            G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+        &err, "/usr/bin/unix_chkpwd", user, "nullok", NULL);
+    if (!proc)
+        return true; /* cannot tell: fail closed (don't store) */
+    /* unix_chkpwd reads a NUL-terminated password from stdin */
+    g_autoptr(GBytes) in = g_bytes_new(password, strlen(password) + 1);
+    if (!g_subprocess_communicate(proc, in, NULL, NULL, NULL, &err))
+        return true;
+    return g_subprocess_get_if_exited(proc) && g_subprocess_get_exit_status(proc) == 0;
+}
+
 static bool
 cred_seal_password(const char *password)
 {
     if (!password || !*password)
         return false;
+    if (is_login_password(password)) {
+        g_message("not pairing Touch ID: keyring password equals the login password");
+        return false;
+    }
 
     g_autofree char *path = get_cred_path();
     g_autofree char *dir = g_path_get_dirname(path);
@@ -557,9 +589,18 @@ on_touchid_complete_delay(gpointer user_data)
 
     char *pw = cred_unseal_password();
     if (!pw) {
+        /* Keep the file: a transient systemd-creds failure must not unpair. */
+        expand_password_entry(self, false);
+        set_hint(self, "Touch ID unavailable. Enter your keyring password.", "mac-hint-warn");
+        return G_SOURCE_REMOVE;
+    }
+    if (is_login_password(pw)) {
+        /* Legacy pairing that stored the login password: drop it. */
+        secure_free_string(&pw);
         cred_file_delete();
-        expand_password_entry(self, true);
-        set_hint(self, "Enter password once to re-pair Touch ID.", "mac-hint-warn");
+        expand_password_entry(self, false);
+        set_hint(self, "Touch ID needs a keyring password different from your login password.",
+                 "mac-hint-warn");
         return G_SOURCE_REMOVE;
     }
 
@@ -571,10 +612,22 @@ on_touchid_complete_delay(gpointer user_data)
 
 static void read_next_fprint_line(MacosPrompt *self);
 
+static void on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res);
+
+/* read_next_fprint_line() hands us a strong ref so `self` stays valid even if
+ * the prompt is disposed while a read is pending (cancelled reads still call
+ * back). Drop it after handling. */
 static void
 on_fprint_line(GObject *source, GAsyncResult *res, gpointer user_data)
 {
     MacosPrompt *self = MACOS_PROMPT(user_data);
+    on_fprint_line_impl(self, source, res);
+    g_object_unref(self);
+}
+
+static void
+on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res)
+{
     g_autoptr(GError) err = NULL;
     gsize len = 0;
     g_autofree char *line = g_data_input_stream_read_line_finish_utf8(
@@ -630,7 +683,7 @@ read_next_fprint_line(MacosPrompt *self)
                                         G_PRIORITY_DEFAULT,
                                         self->fprint_cancel,
                                         on_fprint_line,
-                                        self);
+                                        g_object_ref(self));
 }
 
 static void
@@ -1014,6 +1067,9 @@ on_cancellable_cancelled(GCancellable *c, gpointer user_data)
     (void)c;
     MacosPrompt *self = MACOS_PROMPT(user_data);
     secure_free_string(&self->pending_seal_pw);
+    /* Inside the cancellable's own emission: g_cancellable_disconnect() here
+     * would deadlock, so make finish_active_task() skip it. */
+    self->cancel_handler_id = 0;
     finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
 }
 
