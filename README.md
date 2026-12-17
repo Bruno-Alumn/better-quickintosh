@@ -1,96 +1,109 @@
 # Better Quickintosh
 
-**Better Quickintosh** is a heavily engineered, bare-metal-optimized macOS desktop environment built on top of **Quickintosh** (Hyprland `0.57.2` + Quickshell `0.3.1` + Arch/EndeavourOS), tuned specifically for modern Linux laptops (**HP ENVY 13-aq1xxx** — Intel i5-10210U, Intel UHD GT2 + NVIDIA MX250, Synaptics Tudor Touch ID, B&O speakers, Wide Vision HD Camera).
+A set of native daemons, a Hyprland plugin and shell patches on top of
+[Quickintosh](https://github.com/Quickintosh/quickintosh) (Hyprland + Quickshell)
+that make an Arch/EndeavourOS laptop behave more like a Mac: real minimize,
+a menu-bar ceiling for windows, Touch ID everywhere, True Tone and
+auto-brightness from the webcam, a Raycast-style launcher, Sequoia window
+snapping and a clipboard that syncs with your other devices over Tailscale.
 
-Where stock Quickintosh provides a visual macOS shell, **Better Quickintosh** replaces slow/stubbed desktop plumbing with native **C++ Hyprland plugins**, **zero-fork Rust daemons**, **authentic macOS WindowServer physics**, **real GPU live-window Liquid Glass**, **true hardware integration**, and **cross-device Apple-like continuity**.
+It is built for and tested on one machine: an **HP ENVY 13-aq1xxx**
+(i7-10510U, Intel UHD + MX250, Synaptics 06cb:00c9 fingerprint reader).
+Hardware parts (fan curves, RAPL limits, the webcam light sensor) are specific
+to that laptop. Many paths still assume the user `hotpe`.
 
----
+## What's in here
 
-## Stock Quickintosh vs. Better Quickintosh
-
-| Area | Stock Quickintosh | Better Quickintosh |
+| Path | What it is | Language |
 |---|---|---|
-| **Idle Shell CPU & RAM** | ~10.4–15.7% CPU, ~1,552 MB RSS, ~27,000+ forks/hr | **~1.19% CPU**, **~855 MB RSS** (-697 MB), **0.00% daemon idle CPU**, zero-fork procfs & Unix sockets |
-| **Liquid Glass** | Several overlays/stacks/Spotlight painted static blurred wallpaper over live windows | **100% compositor GPU `hyprglass` (`live_resample = true`)** across all 30+ layer namespaces — always refracts live windows underneath |
-| **Window Controls (Min/Max/Close)** | GTK4 disabled Minimize (`wm_capabilities`); Hyprland dropped `set_minimized` requests | Native C++ Hyprland plugin (`macos-topbar-ceiling` v1.2.0) advertises `MINIMIZE/MAXIMIZE/FULLSCREEN` and wires `CWindow::onUpdateState` universally for all Wayland & XWayland apps |
-| **Top-Bar Ceiling** | Floating windows could drag into the top menu bar | Zero-frame, zero-latency native C++ hook on `CDefaultFloatingAlgorithm::setPositionGlobal` |
-| **Alt+Tab / Cmd+Tab** | Laggy IPC round-trip switcher; hover-to-focus fought Alt+Tab | Hybrid WindowServer switcher: **<70 ms** tap = 0.1 ms native compositor MRU switch; **≥70 ms** hold = Liquid Glass switcher; authentic macOS click-to-focus (`follow_mouse = 2`) |
-| **Dock Behavior** | Clicking running apps could launch duplicates or fail to raise; hover jittered; no right-click "New Window" | Left-click focuses, restores, and raises existing windows; right-click shows open windows + **New Window**; jitter-free hover bounds |
-| **Notifications** | Clicking screenshots or many app notifications did nothing; static fallback | Modular **NotificationRouter**: Freedesktop D-Bus actions → local files/screenshots (Quick Look + Show in Finder) → URLs → fuzzy window/title focus & raise |
-| **Trackpad & Scroll** | Standard libinput acceleration & scroll distance | Custom macOS-tuned `libinput` pointer acceleration, calibrated scroll physics, and multi-finger trackpad gestures |
-| **Display Intelligence** | Static brightness & basic Night Shift timer | Native Rust **`quickintosh-ambientd`**: Apple **True Tone** (`4700K–6500K`), **Auto-Brightness** with learned user bias, unified flicker-free `hyprsunset`, and true **0% backlight-off** |
-| **Touch ID Authentication** | Broken on lock screen; generic GTK polkit/keyring dialogs | Reliable **Synaptics Tudor Touch ID** on `hyprlock`, `sudo`, keyring, and native Rust Liquid Glass **`macos-polkit-agent`** (`NSAlert` style) |
-| **Cross-Device Continuity** | None | **TailClip** (`tailclip-rs` + macOS/Windows/Android PWA): automatic text, image, & file clipboard sync over Tailscale (~3 MB RAM) |
-| **Command Palette** | Heavy web/shell launcher | Native Rust **`tinycast-rs`**: sub-millisecond Hyprland IPC, Force Quit (`Cmd+Opt+Esc`), Fuzzy Open Windows (`Cmd+Opt+Tab`), calculator/converters |
-| **Window Snapping** | Basic keybinds | macOS Sequoia edge-drag snapping + frosted Liquid Glass preview (**`sequoia-snap-rs`**) + Rectangle keybinds |
-| **Thermal, Fan & Power** | Unmanaged defaults | Native Rust **`quickintosh-helperd`**: custom EC fan curve + boost, 22W/30W AC RAPL, 3-poll thermal failsafe, auto 60 Hz ↔ 40 Hz, <1 ms brightness socket, AC plug-in chime |
-| **Boot & Startup** | Fake Apple-logo splash, slow network wait, 5 s GRUB | Fake splash removed, 1 s hidden GRUB, `NetworkManager-wait-online` disabled, TLP `powersave + balance_performance + HWP_DYN_BOOST` |
+| `plugin/macos-topbar-ceiling` | Hyprland 0.57.2 plugin: windows can't be dragged under the menu bar; advertises minimize/maximize to every client and routes minimize requests | C++ |
+| `rust/crates/quickintosh-helperd` | Hardware daemon: fan curve + thermal failsafe (hp-wmi), RAPL, brightness socket, battery alerts, suspend-time locking, lock-screen Touch ID | Rust |
+| `rust-ambientd` | True Tone + auto-brightness using the webcam as a light sensor (V4L2) | Rust |
+| `rust/crates/tinycast-rs` | Launcher: apps, calculator, clipboard history, snippets, Force Quit, window switcher | Rust |
+| `rust/crates/sequoia-snap-rs` | Edge-drag snap preview overlay (also runs idle dim/lock, see below) | Rust |
+| `rust/crates/tailclip-rs` | Clipboard + file sync hub over Tailscale, with a Wayland agent | Rust |
+| `tailclip/` | TailClip clients for macOS, Windows and Android, plus the web UI | Python / PowerShell / JS |
+| `c/macos-polkit-agent` | Polkit authentication dialog with Touch ID | C (GTK4/libadwaita) |
+| `c/macos-keyring-prompter` | GNOME Keyring unlock prompt with Touch ID | C (GTK4/libadwaita/gcr) |
+| `hypr/` | Hyprland Lua config: Cmd key mapping, window behaviour, snapping, trackpad gestures, hyprlock | Lua |
+| `overlay/` | Modified Quickintosh QML files (only the files that differ from upstream) | QML / JS / Python |
+| `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
+| `config/` | User config: Ghostty, GTK, PipeWire/WirePlumber, fan curve, ambient settings | conf |
+| `tools/` | `deploy.sh` (repo → live system), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
 
----
+## Build and install
 
-## Core Components Built
+On the laptop, from a checkout:
 
-### 1. Native C++ Hyprland Compositor Plugin
-- **`macos-topbar-ceiling`** (`v1.2.0`, `/home/hotpe/.local/lib/quickintosh-plugins/macos-topbar-ceiling-v3.so`)
-  - Hooks `Layout::Floating::CDefaultFloatingAlgorithm::setPositionGlobal` for a hard zero-frame macOS menu-bar ceiling.
-  - Hooks `CXdgToplevel::sendWmCapabilities` to advertise `MAXIMIZE`, `FULLSCREEN`, and `MINIMIZE` to every Wayland client (lighting up GTK4/libadwaita/Ghostty yellow Minimize buttons).
-  - Hooks `Desktop::View::CWindow::onUpdateState` to emit `EventBus::window.minimize` for every Wayland and XWayland minimize request.
+```sh
+tools/deploy.sh all        # build Rust + C, install to ~/.local/bin, copy overlay + hypr config
+sudo system/apply-root-fixes.sh   # root-only changes (see below)
+```
 
-### 2. Native Rust Daemons & Tools (`~0.0%` Idle CPU)
-- **`quickintosh-helperd`** — Unified hardware daemon:
-  - Sub-millisecond Unix datagram shifted-exponential brightness engine (`brightness-send`), supporting true **0% backlight-off** (`raw = 0`) and instant wake.
-  - HP ENVY EC fan curve & manual fan speed control with 3-poll thermal failsafe debounce.
-  - Intel RAPL power management (`22W`/`30W` AC) + automatic battery refresh-rate scaling + macOS AC chime.
-  - Pure-Rust `/proc` watchdog & single-connection SNI tray helper.
-- **`quickintosh-ambientd`** — Native Rust **True Tone** & **Auto-Brightness** engine:
-  - Pure Linux V4L2 ioctl ambient photometer & colorimeter (~3.2 MB RSS, zero external deps).
-  - Privacy-first: skips while any app holds `/dev/video0`, while locked, or when display is off; detects closed privacy shutter / covered lens cleanly with solar fallback.
-  - Von Kries partial chromatic adaptation (`4700K–6500K`) blended seamlessly with Night Shift through a single persistent `hyprsunset` daemon.
-  - Perceptual Auto-Brightness curve with hysteresis, learned `userBias`, and respect for user-triggered `0%` screen-off.
-  - Native **Auto** & **True Tone** pills in Control Center + **Brightness & True Tone** controls in System Settings → Displays.
-- **`tinycast-rs`** — Native Rust macOS-style command palette (zero-fork Hyprland IPC, Force Quit, Fuzzy Window Switcher, offline calculator/unit converter, Light/Dark Liquid Glass sync).
-- **`sequoia-snap-rs`** — Native Rust frosted Liquid Glass edge-snap preview overlay (`12 px` corners, `90 ms` fade-out, Light/Dark sync).
-- **`macos-polkit-agent`** — Authentic macOS Touch ID `NSAlert` polkit & keyring authentication sheet with live `hyprglass`.
-- **`tailclip-rs`** — Native Rust (~3 MB RAM) universal clipboard & file-sync hub + Wayland agent over Tailscale, paired with native macOS (`NSPasteboard` LaunchAgent), Windows (PowerShell `.NET` `FileDropList`), and Android (PWA + Termux) clients.
+`deploy.sh` backs up every file it replaces under
+`~/.local/state/better-quickintosh/backup/`. It reloads Hyprland after config
+changes and restarts the shell after overlay changes. Quickshell's hot reload
+leaves duplicate panels on this config, so a full restart is needed.
 
-### 3. macOS WindowServer & Input Parity (Hyprland Lua)
-- **`macos-windows.lua`** — Click-to-focus & targeted click-to-raise (`follow_mouse = 2`, `mouse_refocus = false`), universal `window.minimize` & `window.fullscreen` handlers, per-app remembered window geometry (never resizing windows unexpectedly), Reveal Desktop (click empty desktop / `F11` / `Cmd+F3`), and native Exposé / Mission Control.
-- **`macos-keys.lua`** — Authentic physical **Left Alt = Command**, **Win = Option**, **Right Alt = AltGr** (Spanish keyboard layout):
-  - `Cmd+C/V/X/A/Z/S/F/W/Q/T/N/R/L/P/O/K/B/I` mapped cleanly across GUI & terminal apps.
-  - `Cmd+Enter` → `Ctrl+Enter` (submit/queue messages in Antigravity, Slack, browsers, IDEs), `Cmd+Shift+P/F/S`, `Cmd+Option+Enter` → Ghostty.
-  - Hybrid ultra-snappy `Cmd+Tab` switcher, `Cmd+M` minimize, `Cmd+H` hide app, `Cmd+Option+M` LIFO restore, `Cmd+Option+Esc` Force Quit, `Cmd+Space` Tinycast, `Cmd+Shift+3/4/5/6` screenshots & VA-API recording.
-  - Universal `hyprglass` registration (`live_resample = true`, 60 fps) across all 30+ shell layer-shell namespaces.
-- **`macos-trackpad.lua`** + **`libinput-macos`** — Apple-calibrated trackpad acceleration, scroll inertia/scaling, and 3-/4-finger gestures.
+Building needs `cargo`, `gcc`, `pkg-config`, and the `gtk4`, `libadwaita`,
+`polkit` and `gcr-4` development files. The plugin builds against the
+Hyprland 0.57.2 headers. It hooks Hyprland internals, so **rebuild it
+after every Hyprland update**, or hold the package.
 
-### 4. Shell Polish, Visual Fidelity & Modular Services (Quickshell QML)
-- **True Live-Window Liquid Glass Everywhere:** Unified `NativeGlassState.qml`, `BoxGlass.qml`, `TahoeGlass.qml`, `SplitGlass.qml`, `DockStack.qml`, and `TahoeDockSurface.qml` so no widget, menu, stack, Spotlight bar, OSD, or Control Center tile ever paints stale static wallpaper over live windows.
-- **Modular Dynamic Notification Action Router (`NotificationRouter.js` + `NotifService.qml` + `notification-focus.py`):**
-  - Priority chain: native Freedesktop D-Bus action → local file/screenshot (Quick Look + `Open` / `Show in Finder` pills, preserved even in Notification Center archive) → URL → fuzzy window/title focus, restore, & raise → `.desktop` launch.
-- **Authentic macOS Dock:** Instant Hyprland event tracking, MRU focus & raise on left-click, clean minimize/Reveal Desktop restore, right-click open-window list + **New Window**, and jitter-free auto-hide bounds.
-- **Full Light & Dark Mode Parity:** Apple Menu (`About This Mac`, `Force Quit…`, `Lock Screen`), Control Center (Apple Blue `#0A84FF`/`#007AFF`), Notification Center & stacking banners, Battery/Volume/Bluetooth popovers, authentic macOS dragon user avatar on `hyprlock`, and Ghostty configured with official MacTahoe `@2x` traffic lights + Bash tab completion (`bash-completion`, `fzf`, zsh-style `~/.inputrc`).
-- **Hardened Remote Access:** Key-only OpenSSH restricted to Tailscale IPv4/IPv6 + firewalld rules (`10-tailscale-keys-only.conf`).
+## Security review (2026-12-17)
 
----
+The code was reviewed, and these fixes were made and checked on the laptop:
 
-## Key File Locations on This Machine
+- **Polkit / keyring dialogs:** cancelling a prompt deadlocked the agent.
+  Reproduced (`pkexec` killed → agent stuck in a futex wait) and fixed. The
+  polkit dialog now stops after 2 wrong passwords, so `pam_faillock` can't
+  lock you out of sudo, login and the lock screen. The keyring prompter no
+  longer stores your **login** password for Touch ID: any program running as
+  you could decrypt that credential. To use Touch ID for the keyring, give the
+  keyring its own password.
+- **Suspend:** helperd now holds the sleep inhibitor until Hyprland reports
+  the session as locked. Before, it only waited until a hyprlock process
+  existed. Locking takes about 150 ms. Check it with
+  `quickintosh-helperd --session-locked`.
+- **Lock screen:** fingerprint unlock goes back to the password after 5 failed
+  scans.
+- **Dock:** a window class can no longer run as a shell command. Tested with
+  a window whose class was `evil;touch /tmp/bq-pwned`.
+- **Tinycast:** Force Quit keeps the selected PID when the list re-sorts, and
+  refuses to kill Hyprland or the shell. File search can no longer be turned
+  into `fd --exec`.
+- **TailClip:** fixed stored XSS through `/api/files?inline=1`. The token file
+  and history are now private (0600/0700), and the token is no longer written
+  to the journal. Password-manager copies are skipped, and a lag bug that
+  silently stopped remote → Linux sync is fixed.
+- **Keys:** Cmd+Z/S/X no longer send Ctrl+Z (suspend job) / Ctrl+S (freeze
+  output) to terminals.
+- **Fans / power:** an unreadable temperature sensor now counts as hot, not
+  50 °C. The PL1 power limit is capped at 25 W. A helperd left over from a
+  crashed compositor is replaced instead of running twice.
+- **Notifications:** clicking one no longer opens arbitrary file types and no
+  longer pulls windows out of scratchpads.
+- **System** (`apply-root-fixes.sh`): stops loading `ec_sys` with write
+  support, and stops `tlp.d/02` from overriding the battery profile.
 
-| Component | Path |
-|---|---|
-| Hyprland & macOS Lua configs | `~/.config/quickintosh/hypr/` (`hyprland.lua`, `macos-keys.lua`, `macos-windows.lua`, `macos-snap.lua`, `macos-trackpad.lua`) |
-| Quickshell customized overlay | `~/.local/share/quickintosh/overlay-quickintosh-source-custom/` |
-| Native C++ compositor plugin | `~/.gemini/antigravity/scratch/macos-topbar-ceiling/` |
-| Rust hardware & desktop workspace | `~/.gemini/antigravity/scratch/quickintosh-rust/` |
-| True Tone & Auto-Brightness daemon | `~/.gemini/antigravity/scratch/quickintosh-ambientd/` |
-| Touch ID Polkit & Keyring agents | `~/.gemini/antigravity/scratch/macos-polkit-agent/` |
-| TailClip standalone bundle | `~/.gemini/antigravity/scratch/tailclip-bundle/` |
-| Ghostty & shell configs | `~/.config/ghostty/config`, `~/.inputrc`, `~/.bashrc` |
-| System-level sudo bundle | `~/.gemini/antigravity/scratch/apply-all-sudo.sh` |
+### Known issues / not done yet
 
----
+- Idle dim/lock/sleep lives in `sequoia-snap-rs`. If that process dies, the
+  laptop stops auto-locking. Plan: move it to `hypridle`.
+- Lock-screen Touch ID is a helperd watchdog around `fprintd-verify`
+  (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
+  sensor timeout. Switching to hyprlock's built-in fingerprint support needs
+  testing with a finger on the sensor.
+- `/home/hotpe` and `/nix/store/...` paths are hard-coded in many places.
+  Login depends on one `/nix/store` Hyprland path.
+- The webcam light sensor blinks the camera LED every 3 minutes.
+- Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
+  idle CPU is low but not zero.
+- `brightness-send` (a small C client) is only on the laptop as a binary.
+  Its source was lost.
 
-## Quick Reference Shortcuts
+## License
 
-- **App Switching:** `Cmd+Tab` (tap = instant switch, hold = Liquid Glass switcher), `Cmd+Opt+Tab` (Fuzzy Open Windows)
-- **Window Control:** `Cmd+M` (Minimize), `Cmd+H` (Hide App), `Cmd+Opt+M` (Restore), `Cmd+Q` (Quit App), `Cmd+Opt+Esc` (Force Quit), `Ctrl+Opt+Arrows/Return` (Snap / Maximize)
-- **Productivity:** `Cmd+Space` (Tinycast), `Cmd+Enter` (Submit / Queue = `Ctrl+Enter`), `Cmd+Opt+Enter` / `Ctrl+Opt+T` (Ghostty Terminal), `Cmd+Opt+V` (TailClip Clipboard History), `Cmd+Shift+3/4/5/6` (Screenshots & Screen Record)
-- **Display & System:** `F2`/`F3` (Exponential Brightness down to `0%` screen-off), `Cmd+Ctrl+Q` (Lock Screen with Touch ID), `Cmd+F3` / `F11` (Reveal Desktop)
+GPL-3.0, the same as Quickintosh, since `overlay/` contains modified
+Quickintosh files. Not affiliated with Apple. macOS, Touch ID and True Tone
+are Apple trademarks and are used here only to describe behaviour.
