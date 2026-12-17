@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # macOS Cmd+Shift+V: strip rich/HTML formatting from clipboard and paste plain UTF-8 text (terminal-aware!).
 set -euo pipefail
-WL_PASTE="$(command -v wl-paste || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste)"
-WL_COPY="$(command -v wl-copy || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy)"
+WL_PASTE="$(command -v wl-paste || echo wl-paste)"
+WL_COPY="$(command -v wl-copy || echo wl-copy)"
 WTYPE="$(command -v wtype || echo "$HOME/.nix-profile/bin/wtype")"
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 

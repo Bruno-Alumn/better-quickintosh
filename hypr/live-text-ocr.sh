@@ -2,11 +2,11 @@
 # macOS Live Text Anywhere (Cmd+Shift+O): OCR any screen region (EN+ES) -> Universal TailClip Clipboard.
 set -euo pipefail
 
-GRIM="$(command -v grim || echo /nix/store/j46b9y2gj3dyw2mma1hl2wcbz3b6llws-grim-1.5.0/bin/grim)"
-SLURP="$(command -v slurp || echo /nix/store/m97iqv281jf4lcwfs6hsixjb3pmnhaqz-slurp-1.5.0/bin/slurp)"
-TESS="$(command -v tesseract || echo /nix/store/h0v9ryp6b883vlfsl2nqlhfqwmyipqm4-tesseract-5.5.3/bin/tesseract)"
-WL_COPY="$(command -v wl-copy || echo /nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy)"
-PAPLAY="$(command -v paplay || echo /nix/store/zj0y80bzx43np3lr4374fxy69sbh9gn2-pulseaudio-17.0/bin/paplay)"
+GRIM="$(command -v grim || echo grim)"
+SLURP="$(command -v slurp || echo slurp)"
+TESS="$(command -v tesseract || echo tesseract)"
+WL_COPY="$(command -v wl-copy || echo wl-copy)"
+PAPLAY="$(command -v paplay || echo paplay)"
 
 GEOM="$("$SLURP" -b '#0e131188' -c '#a7c080ff' -w 2 2>/dev/null || true)"
 [ -z "$GEOM" ] && exit 0

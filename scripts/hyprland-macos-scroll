@@ -2,12 +2,50 @@
 # Launches Quickintosh's Hyprland with maccurves-patched libinput 1.31.3
 # (authentic Apple momentum/inertial glide scrolling + touch-to-stop).
 # Falls back automatically to stock Hyprland if the preflight check fails.
-REAL_HYPR="/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/bin/Hyprland"
-MAC_LIB="$HOME/.local/lib/libinput-macos/libinput.so.10"
-QUIRKS="/nix/store/py1s1ssdr78k0v1qw294k650fvdrg7jz-libinput-1.31.3/share/libinput"
-SCALE_FILE="$HOME/.config/quickintosh/macos-scroll-scale"
+#
+# Installed as ~/.local/lib/libinput-macos/hyprland-macos-scroll; Quickintosh's
+# launcher.py runs it instead of the bundle's Hyprland when it is executable.
+# QI_HYPR_DRY_RUN=1 prints what would run instead of running it.
 
-if [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" --version >/dev/null 2>&1; then
+# Last-known-good paths, used only if the installed bundle can't be found.
+PINNED_HYPR="/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/bin/Hyprland"
+PINNED_QUIRKS="/nix/store/py1s1ssdr78k0v1qw294k650fvdrg7jz-libinput-1.31.3/share/libinput"
+LIBINPUT_VERSION="1.31.3"   # must match the patched library below
+
+MAC_LIB="$HOME/.local/lib/libinput-macos/libinput.so.10"
+SCALE_FILE="$HOME/.config/quickintosh/macos-scroll-scale"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/quickintosh-arch/installation.json"
+
+# 1. The bundle Quickintosh says is installed.
+REAL_HYPR=""
+if [ -r "$STATE" ]; then
+    B="$(sed -n 's/.*"bundle"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE" | head -n 1)"
+    # installation.json names a generation symlink; use the store path it points to,
+    # so the command line is the same as when this path was pinned.
+    [ -n "$B" ] && B="$(readlink -f "$B" 2>/dev/null || echo "$B")"
+    [ -n "$B" ] && [ -x "$B/runtime/bin/Hyprland" ] && REAL_HYPR="$B/runtime/bin/Hyprland"
+fi
+# 2. The bundle on PATH (launcher.py puts <bundle>/runtime/bin there).
+if [ -z "$REAL_HYPR" ]; then
+    IFS=:
+    for d in $PATH; do
+        case "$d" in */runtime/bin) [ -x "$d/Hyprland" ] && { REAL_HYPR="$d/Hyprland"; break; } ;; esac
+    done
+    unset IFS
+fi
+# 3. The pinned path.
+[ -z "$REAL_HYPR" ] && REAL_HYPR="$PINNED_HYPR"
+
+# Quirks data for the patched libinput: pinned path, else any store copy of the same version.
+QUIRKS="$PINNED_QUIRKS"
+if [ ! -d "$QUIRKS" ]; then
+    QUIRKS=""
+    for q in /nix/store/*-libinput-"$LIBINPUT_VERSION"/share/libinput; do
+        [ -d "$q" ] && { QUIRKS="$q"; break; }
+    done
+fi
+
+if [ -n "$QUIRKS" ] && [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" --version >/dev/null 2>&1; then
     SCALE="0.45"
     if [ -r "$SCALE_FILE" ]; then
         S="$(head -n 1 "$SCALE_FILE" | tr -d '[:space:]')"
@@ -19,4 +57,9 @@ if [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" --version >/dev/null 
     export QUICKINTOSH_MACOS_SCROLL_ACTIVE=1
 fi
 
+if [ "${QI_HYPR_DRY_RUN:-}" = 1 ]; then
+    echo "exec $REAL_HYPR $*"
+    echo "LD_PRELOAD=${LD_PRELOAD:-} LIBINPUT_QUIRKS_DIR=${LIBINPUT_QUIRKS_DIR:-} SCALE=${LIBINPUT_TOUCHPAD_SCROLL_SCALE:-}"
+    exit 0
+fi
 exec "$REAL_HYPR" "$@"

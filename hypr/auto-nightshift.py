@@ -7,11 +7,12 @@ until the next sunset/sunrise transition.
 import datetime
 import fcntl
 import os
+import shutil
 import subprocess
 import time
 
 LOCK_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "mac-auto-nightshift.lock")
-HYPRSUNSET = "/nix/store/ixw44g4n9vi62aka206rngz77fayy046-hyprsunset-0.4.0/bin/hyprsunset"
+HYPRSUNSET = shutil.which("hyprsunset") or "hyprsunset"  # from the Quickintosh bundle on PATH
 NIGHT_TEMP = "4300"
 
 
@@ -24,7 +25,7 @@ def apply_mode(night: bool) -> None:
     if night:
         # Only launch if hyprsunset isn't already active
         r = subprocess.run(["pgrep", "-x", "hyprsunset"], stdout=subprocess.DEVNULL)
-        if r.returncode != 0 and os.path.exists(HYPRSUNSET):
+        if r.returncode != 0 and shutil.which(HYPRSUNSET):
             subprocess.Popen(
                 [HYPRSUNSET, "-t", NIGHT_TEMP],
                 stdout=subprocess.DEVNULL,

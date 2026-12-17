@@ -31,7 +31,7 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `overlay/` | Modified Quickintosh QML files (only the files that differ from upstream) | QML / JS / Python |
 | `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
 | `config/` | User config: Ghostty, GTK, PipeWire/WirePlumber, fan curve, ambient settings | conf |
-| `tools/` | `deploy.sh` (repo → live system), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
+| `tools/` | `deploy.sh` (repo → live system), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
 
 ## Build and install
 
@@ -99,6 +99,14 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   `os.getenv("HOME")`) except `config/ghostty.config`. The Rust daemons find
   `wl-clipboard`, `hyprsunset` and `.desktop` files through `PATH` instead of
   pinned `/nix/store` hashes.
+- **Survives Quickintosh updates:** files here pin `/nix/store` paths from the
+  bundle they were written against (Python envs, Hyprland plugins, the portal
+  unit). `deploy.sh` now runs `tools/rebase-store-paths.py`, which rewrites
+  any path that no longer exists to the installed bundle's (matching against
+  the bundle's own copy of the same file), and skips a file it can't resolve.
+  The login wrapper (`scripts/hyprland-macos-scroll`) finds Hyprland through
+  `installation.json`, then `PATH`, then the old pinned path. Helper scripts
+  rely on `PATH` instead of pinned fallbacks.
 - **Hangups:** the snap overlay exits when the compositor goes away instead of
   spinning on a dead socket.
 - **Launcher stays responsive:** `> command` / `$ command` and dictionary
@@ -114,11 +122,11 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs
   testing with a finger on the sensor.
-- `/nix/store/...` paths remain in about 25 files: the bundle's Hyprland in
-  `scripts/hyprland-macos-scroll` (login depends on it), several overlay QML
-  files, hypr scripts (recording, OCR, QR, paste, night shift), the portal
-  unit, `gtk.css`, and Python environments with specific modules. They break
-  if the Quickintosh bundle is updated or garbage-collected.
+- `config/` (Ghostty, GTK, PipeWire...) has no deploy target, so
+  `config/gtk-3.0/gtk.css` still pins the theme's store path by hand.
+- TailClip is developed separately and installs itself (`tailclip-rs
+  --install`); `deploy.sh` builds but does not install it. The copy in
+  `rust/crates/tailclip-rs` may lag behind.
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.

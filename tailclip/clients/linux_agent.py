@@ -28,9 +28,9 @@ DEVICE = os.environ.get("TAILCLIP_DEVICE", socket.gethostname())
 PLATFORM = "linux"
 MAX_AUTO_FILE_BYTES = 150 * 1024 * 1024  # 150 MB auto-sync ceiling
 
-WL_PASTE = shutil.which("wl-paste") or "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-paste"
-WL_COPY = shutil.which("wl-copy") or "/nix/store/5biz40pc9n1r463bqnky55vjp42bxg76-wl-clipboard-2.3.0/bin/wl-copy"
-NOTIFY = shutil.which("notify-send") or "/nix/store/ymzw4nwyzshzv4gq9w1m2x50qsf2wr3y-libnotify-0.8.8/bin/notify-send"
+WL_PASTE = shutil.which("wl-paste") or "wl-paste"
+WL_COPY = shutil.which("wl-copy") or "wl-copy"
+NOTIFY = shutil.which("notify-send") or "notify-send"
 
 state_lock = threading.Lock()
 last_sha = ""

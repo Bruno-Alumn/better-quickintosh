@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
-#   tools/deploy.sh overlay|hypr|rust|units|c|all
+#   tools/deploy.sh overlay|hypr|rust|units|scripts|c|all
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,11 +11,30 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/src/bq-target}"
 
 backup() { mkdir -p "$BK/$(dirname "$2")"; [ -e "$1" ] && cp -a "$1" "$BK/$2" || true; }
 
+# The installed Quickintosh bundle (a generation directory holding the upstream
+# originals of the shell and Hyprland files) - used to rebase stale /nix/store paths.
+BUNDLE="$(jq -r .bundle "${XDG_STATE_HOME:-$HOME/.local/state}/quickintosh-arch/installation.json" 2>/dev/null || true)"
+STAGE="$(mktemp -d)"
+trap 'rm -rf -- "$STAGE"' EXIT
+
+# stage SRC [UPSTREAM_REF] -> path of the file to install: SRC itself, or a copy whose
+# /nix/store paths were rewritten for the installed bundle. Fails if one can't be resolved.
+stage() {
+    local src="$1" ref="${2:-}" out
+    if ! grep -q /nix/store/ "$src"; then echo "$src"; return 0; fi
+    out="$STAGE/$(printf '%s' "$src" | md5sum | cut -c1-12)-$(basename "$src")"
+    python3 "$REPO/tools/rebase-store-paths.py" "$src" "$out" ${ref:+--ref "$ref"} >&2 || return 1
+    chmod --reference="$src" "$out"
+    echo "$out"
+}
+
 deploy_overlay() {
     ( cd "$REPO/overlay" && find . -type f ) | while read -r f; do
-        if ! cmp -s "$REPO/overlay/$f" "$OV/$f"; then
+        f="${f#./}"
+        s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; continue; }
+        if ! cmp -s "$s" "$OV/$f"; then
             backup "$OV/$f" "overlay/$f"
-            install -Dm644 "$REPO/overlay/$f" "$OV/$f"
+            install -Dm644 "$s" "$OV/$f"
             echo "overlay: $f"
         fi
     done
@@ -26,9 +45,10 @@ deploy_hypr() {
         n="$(basename "$f")"
         [ -f "$f" ] || continue
         case "$n" in hyprlock.conf) dst="$HOME/.config/hypr/hyprlock.conf" ;; *) dst="$HY/$n" ;; esac
-        if ! cmp -s "$f" "$dst"; then
+        s="$(stage "$f" "$BUNDLE/hypr/$n")" || { echo "hypr: $n SKIPPED (store path)"; continue; }
+        if ! cmp -s "$s" "$dst"; then
             backup "$dst" "hypr/$n"
-            install -Dm"$( [ -x "$f" ] && echo 755 || echo 644 )" "$f" "$dst"
+            install -Dm"$( [ -x "$f" ] && echo 755 || echo 644 )" "$s" "$dst"
             echo "hypr: $n"
         fi
     done
@@ -37,7 +57,9 @@ deploy_hypr() {
 deploy_rust() {
     ( cd "$REPO/rust" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
     ( cd "$REPO/rust-ambientd" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
-    for b in quickintosh-helperd quickintosh-idled quickintosh-ambientd sequoia-snap-rs tinycast-rs tailclip-rs; do
+    # tailclip-rs is built for testing but not installed: TailClip has its own installer
+    # (`tailclip-rs --install`) and is developed separately.
+    for b in quickintosh-helperd quickintosh-idled quickintosh-ambientd sequoia-snap-rs tinycast-rs; do
         if ! cmp -s "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b"; then
             backup "$HOME/.local/bin/$b" "bin/$b"
             install -m755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
@@ -53,13 +75,36 @@ deploy_units() {
     local d="$HOME/.config/systemd/user" changed=0
     for f in "$REPO"/config/systemd-user/*.service; do
         n="$(basename "$f")"
-        if ! cmp -s "$f" "$d/$n"; then
+        [ "$n" = tailclip-hub.service ] && continue   # written by `tailclip-rs --install`
+        s="$(stage "$f")" || { echo "unit: $n SKIPPED (store path)"; continue; }
+        if ! cmp -s "$s" "$d/$n"; then
             backup "$d/$n" "systemd-user/$n"
-            install -Dm644 "$f" "$d/$n"
+            install -Dm644 "$s" "$d/$n"
             echo "unit: $n"; changed=1
         fi
     done
     [ "$changed" = 1 ] && systemctl --user daemon-reload || true
+}
+
+# Login wrapper (picked up by Quickintosh's launcher.py when executable) and CLI helpers.
+deploy_scripts() {
+    local wrap="$HOME/.local/lib/libinput-macos/hyprland-macos-scroll" hypr
+    # Refuse to install a login wrapper that can't find Hyprland.
+    hypr="$(QI_HYPR_DRY_RUN=1 sh "$REPO/scripts/hyprland-macos-scroll" | sed -n 's/^exec //p' | cut -d' ' -f1)"
+    if [ -x "$hypr" ]; then
+        if [ -d "$(dirname "$wrap")" ] && ! cmp -s "$REPO/scripts/hyprland-macos-scroll" "$wrap"; then
+            backup "$wrap" "scripts/hyprland-macos-scroll"
+            install -m755 "$REPO/scripts/hyprland-macos-scroll" "$wrap"
+            echo "script: hyprland-macos-scroll (used at next login)"
+        fi
+    else
+        echo "script: hyprland-macos-scroll SKIPPED (resolved Hyprland '$hypr' is not executable)"
+    fi
+    if ! cmp -s "$REPO/scripts/tinycast" "$HOME/.local/bin/tinycast"; then
+        backup "$HOME/.local/bin/tinycast" "bin/tinycast"
+        install -m755 "$REPO/scripts/tinycast" "$HOME/.local/bin/tinycast"
+        echo "script: tinycast"
+    fi
 }
 
 # Quickshell hot-reloads on file change, but on this config the reload leaves
@@ -80,8 +125,9 @@ case "${1:-all}" in
     hypr) deploy_hypr; reload_hypr ;;
     rust) deploy_rust ;;
     units) deploy_units ;;
+    scripts) deploy_scripts ;;
     c) deploy_c ;;
-    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_c ;;
-    *) echo "usage: $0 overlay|hypr|rust|units|c|all" >&2; exit 2 ;;
+    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c ;;
+    *) echo "usage: $0 overlay|hypr|rust|units|scripts|c|all" >&2; exit 2 ;;
 esac
 [ -d "$BK" ] && echo "backups: $BK"
