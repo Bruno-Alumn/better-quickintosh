@@ -750,12 +750,7 @@ impl Engine {
             return (None, rows);
         }
 
-        if mode == "files" || qs.starts_with('/') || qs.to_lowercase().starts_with("f ") {
-            let fq = if qs.to_lowercase().starts_with("f ") {
-                qs[2..].trim()
-            } else {
-                qs
-            };
+        if let Some(fq) = file_search_query(qs, mode) {
             return (None, search_files(fq, 25));
         }
 
@@ -2216,11 +2211,28 @@ pub fn scan_processes(
     out
 }
 
-fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
+/// Returns the file-search query string when Tinycast is in file-search mode.
+pub fn file_search_query<'a>(query: &'a str, mode: &str) -> Option<&'a str> {
+    let qs = query.trim();
+    let low = qs.to_lowercase();
+    if mode == "files" || qs.starts_with('/') || low.starts_with("f ") {
+        let fq = if low.starts_with("f ") {
+            qs[2..].trim()
+        } else {
+            qs
+        };
+        Some(fq)
+    } else {
+        None
+    }
+}
+
+pub fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
     let home = home_dir();
     let home_str = home.to_string_lossy().into_owned();
     let mut paths = Vec::new();
     if let Ok(out) = Command::new("fd")
+        .stdin(Stdio::null())
         .args([
             "--max-depth", "5",
             "--max-results", &limit.to_string(),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
-#   tools/deploy.sh overlay|hypr|rust|units|scripts|c|all
+#   tools/deploy.sh overlay|hypr|rust|units|scripts|c|config|all
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -71,6 +71,44 @@ deploy_rust() {
 
 deploy_c() { make -C "$REPO/c" install; }
 
+deploy_config() {
+    install_cfg() {
+        local src="$1" dst="$2" rel="$3" s
+        [ -f "$src" ] || return 0
+        s="$(stage "$src")" || { echo "config: $rel SKIPPED (store path)"; return 0; }
+        if ! cmp -s "$s" "$dst"; then
+            backup "$dst" "config/$rel"
+            install -Dm644 "$s" "$dst"
+            echo "config: $rel"
+        fi
+    }
+    seed_cfg() {
+        local src="$1" dst="$2" rel="$3"
+        [ -f "$src" ] || return 0
+        if [ ! -e "$dst" ]; then
+            install -Dm644 "$src" "$dst"
+            echo "config: $rel (seeded)"
+        fi
+    }
+    install_cfg "$REPO/config/ghostty.config" "$HOME/.config/ghostty/config" "ghostty/config"
+    install_cfg "$REPO/config/inputrc" "$HOME/.inputrc" "inputrc"
+    install_cfg "$REPO/config/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css" "gtk-3.0/gtk.css"
+    install_cfg "$REPO/config/gtk-3.0/settings.ini" "$HOME/.config/gtk-3.0/settings.ini" "gtk-3.0/settings.ini"
+    install_cfg "$REPO/config/gtk-4.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini" "gtk-4.0/settings.ini"
+    for f in "$REPO"/config/pipewire/*.conf; do
+        [ -f "$f" ] || continue
+        install_cfg "$f" "$HOME/.config/pipewire/pipewire.conf.d/$(basename "$f")" "pipewire/$(basename "$f")"
+    done
+    for f in "$REPO"/config/wireplumber/*.conf; do
+        [ -f "$f" ] || continue
+        install_cfg "$f" "$HOME/.config/wireplumber/wireplumber.conf.d/$(basename "$f")" "wireplumber/$(basename "$f")"
+    done
+    # Mutable runtime preferences: seed defaults only so live userBias / fan mode aren't clobbered.
+    seed_cfg "$REPO/config/quickintosh/ambient.json" "$HOME/.config/quickintosh/ambient.json" "quickintosh/ambient.json"
+    seed_cfg "$REPO/config/quickintosh/fan-curve.json" "$HOME/.config/quickintosh/fan-curve.json" "quickintosh/fan-curve.json"
+    seed_cfg "$REPO/config/quickintosh/macos-scroll-scale" "$HOME/.config/quickintosh/macos-scroll-scale" "quickintosh/macos-scroll-scale"
+}
+
 deploy_units() {
     local d="$HOME/.config/systemd/user" changed=0
     for f in "$REPO"/config/systemd-user/*.service; do
@@ -127,7 +165,8 @@ case "${1:-all}" in
     units) deploy_units ;;
     scripts) deploy_scripts ;;
     c) deploy_c ;;
-    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c ;;
-    *) echo "usage: $0 overlay|hypr|rust|units|scripts|c|all" >&2; exit 2 ;;
+    config) deploy_config ;;
+    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
+    *) echo "usage: $0 overlay|hypr|rust|units|scripts|c|config|all" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi

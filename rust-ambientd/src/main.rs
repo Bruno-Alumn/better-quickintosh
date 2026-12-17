@@ -260,6 +260,14 @@ fn process_running(exact_name: &str) -> bool {
             }
             if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
                 if comm.trim() == exact_name {
+                    // Ignore zombie (<defunct>) children that haven't been reaped yet.
+                    if let Ok(stat) = fs::read_to_string(entry.path().join("stat")) {
+                        if let Some(after_comm) = stat.rsplit_once(')') {
+                            if after_comm.1.trim_start().starts_with('Z') {
+                                continue;
+                            }
+                        }
+                    }
                     return true;
                 }
             }
@@ -319,12 +327,17 @@ fn ensure_hyprsunset_running() {
         return;
     }
     let bin = find_hyprsunset_bin();
-    let _ = Command::new(bin)
+    if let Ok(mut child) = Command::new(bin)
         .arg("--identity")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     thread::sleep(Duration::from_millis(450));
 }
 

@@ -42,6 +42,7 @@ local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts
     if opts then
         for k, v in pairs(opts) do bindOpts[k] = v end
     end
+    hl.unbind("SUPER + " .. key)
     hl.bind("SUPER + " .. key, function()
         local w = hl.get_active_window()
         if not w or not w.address then return end
@@ -89,6 +90,7 @@ cmdBind("T", "CTRL", "t", "CTRL + SHIFT", "t", "Mac: New tab")
 hl.bind("SUPER + SHIFT + T", function()
     sendToActive("CTRL + SHIFT", "t")
 end, { description = "Mac: Reopen closed tab" })
+hl.unbind("SUPER + W")
 hl.bind("SUPER + W", function()
     local w = hl.get_active_window()
     if not w or not w.address then return end
@@ -123,6 +125,7 @@ cmdBind("P", "CTRL", "p", nil, nil, "Mac: Print / Quick open")
 cmdBind("O", "CTRL", "o", nil, nil, "Mac: Open")
 cmdBind("K", "CTRL", "k", "CTRL", "l", "Mac: Command palette / Link (terminal: clear)")
 cmdBind("B", "CTRL", "b", nil, nil, "Mac: Bold / Sidebar")
+hl.unbind("SUPER + I")
 hl.bind("SUPER + I", function()
     local w = hl.get_active_window()
     if not w or not w.address then return end
@@ -197,20 +200,24 @@ cmdBind("left", "", "Home", "CTRL", "a", "Mac: Start of line", { repeating = tru
 cmdBind("right", "", "End", "CTRL", "e", "Mac: End of line", { repeating = true })
 
 -- Cmd + Shift + Left/Right: select to start/end of line
+hl.unbind("SUPER + SHIFT + left")
 hl.bind("SUPER + SHIFT + left", function()
     sendToActive("SHIFT", "Home")
 end, { repeating = true, description = "Mac: Select to line start" })
 
+hl.unbind("SUPER + SHIFT + right")
 hl.bind("SUPER + SHIFT + right", function()
     sendToActive("SHIFT", "End")
 end, { repeating = true, description = "Mac: Select to line end" })
 
 -- Cmd + Up/Down: Enclosing folder / Open in Finder; Top / Bottom of document elsewhere
+hl.unbind("SUPER + up")
 hl.bind("SUPER + up", function()
     local w = hl.get_active_window()
     if not w then return end
     if isFinder(w) then sendToActive("ALT", "Up") else sendToActive("CTRL", "Home") end
 end, { description = "Mac: Enclosing folder (Finder) / Top of document" })
+hl.unbind("SUPER + down")
 hl.bind("SUPER + down", function()
     local w = hl.get_active_window()
     if not w then return end
@@ -218,10 +225,12 @@ hl.bind("SUPER + down", function()
 end, { description = "Mac: Open item (Finder) / Bottom of document" })
 
 -- Cmd + Shift + Up/Down: select to top/bottom of document
+hl.unbind("SUPER + SHIFT + up")
 hl.bind("SUPER + SHIFT + up", function()
     sendToActive("CTRL + SHIFT", "Home")
 end, { description = "Mac: Select to top of document" })
 
+hl.unbind("SUPER + SHIFT + down")
 hl.bind("SUPER + SHIFT + down", function()
     sendToActive("CTRL + SHIFT", "End")
 end, { description = "Mac: Select to bottom of document" })
@@ -242,6 +251,9 @@ end, { description = "Mac: Move to Trash (Finder) / Delete to line start" })
 
 -- macOS Screenshots (Cmd+Shift+3 / 4 / 5), VA-API Screen Recorder (Cmd+Shift+6) & Emoji Picker (Ctrl+Cmd+Space)
 -- Shutter audio fires at the exact moment of capture inside CaptureIntegration.qml for all capture modes.
+hl.unbind("SUPER + SHIFT + 3")
+hl.unbind("SUPER + SHIFT + 4")
+hl.unbind("SUPER + SHIFT + 5")
 hl.unbind("SUPER + SHIFT + 6")
 hl.bind("SUPER + SHIFT + 3", hl.dsp.global("quickintosh:screenshot-fullscreen"), { description = "Mac: Fullscreen screenshot" })
 hl.bind("SUPER + SHIFT + 4", hl.dsp.global("quickintosh:screenshot-region"), { description = "Mac: Region screenshot" })
@@ -600,6 +612,10 @@ local function onCmdTab(dir)
     end
 end
 
+hl.unbind("SUPER + TAB")
+hl.unbind("SUPER + Tab")
+hl.unbind("SUPER + SHIFT + TAB")
+hl.unbind("SUPER + SHIFT + Tab")
 hl.bind("SUPER + Tab",         function() onCmdTab(1) end,  { description = "Mac: Switch apps (next)" })
 hl.bind("SUPER + SHIFT + Tab", function() onCmdTab(-1) end, { description = "Mac: Switch apps (prev)" })
 
@@ -712,6 +728,7 @@ hl.bind("SUPER + M", function()
     hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
 end, { description = "Mac: Minimize window" })
 
+hl.unbind("SUPER + H")
 hl.bind("SUPER + H", function()
     local w = hl.get_active_window()
     if not w or not w.address then return end
@@ -738,6 +755,7 @@ hl.bind("SUPER + H", function()
     end
 end, { description = "Mac: Hide application (all windows)" })
 
+hl.unbind("SUPER + ALT + M")
 hl.bind("SUPER + ALT + M", function()
     local m = hl.get_active_monitor()
     local targetWs = (m and m.active_workspace and m.active_workspace.id) or 1

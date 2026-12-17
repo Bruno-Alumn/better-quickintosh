@@ -11,7 +11,10 @@ mod engine;
 mod icons;
 mod render;
 
-use engine::{copy_to_clipboard, read_clipboard, run_background_job, run_byok_ai, Engine, ExecOutcome};
+use engine::{
+    copy_to_clipboard, file_search_query, read_clipboard, run_background_job, run_byok_ai,
+    search_files, Engine, ExecOutcome, RowItem,
+};
 use icons::IconCache;
 use libc::{
     flock, ftruncate, inotify_add_watch, inotify_init1, memfd_create, mmap, munmap,
@@ -150,6 +153,9 @@ struct App {
     tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
     job_result: Arc<Mutex<Option<(u64, ExecOutcome)>>>,
     job_seq: u64,
+    file_search_result: Arc<Mutex<Option<(u64, Vec<RowItem>)>>>,
+    file_search_pending: Option<(Instant, String)>,
+    file_search_seq: u64,
     wake_write: i32,
 }
 
@@ -187,6 +193,8 @@ impl App {
         self.ui.menu_selected = 0;
         self.ui.shell_output.clear();
         self.job_seq += 1; // a still-running job must not write into the reopened palette
+        self.file_search_seq += 1;
+        self.file_search_pending = None;
         self.ui.qr_title.clear();
         self.ui.qr_payload.clear();
 
@@ -265,6 +273,8 @@ impl App {
         self.ui.mode_menu_open = false;
         self.ui.menu_selected = 0;
         self.ui.shell_output.clear();
+        self.file_search_seq += 1;
+        self.file_search_pending = None;
         self.ui.qr_title.clear();
         self.ui.qr_payload.clear();
         self.dirty = false;
@@ -279,13 +289,10 @@ impl App {
         self.dirty = true;
     }
 
-    fn refresh_search(&mut self) {
+    fn apply_search_rows(&mut self, rows: Vec<RowItem>) {
         // Keep the selection on the same item (e.g. the same PID in Force
         // Quit, whose list re-sorts by CPU every second), not the same index.
         let prev_id = self.ui.rows.get(self.ui.selected).map(|r| r.id.clone());
-        let (calc, rows) = self.engine.search(&self.ui.query, &self.ui.mode);
-        self.ui.calc_focused = calc.is_some();
-        self.ui.calc = calc;
         self.ui.rows = rows;
         if let Some(idx) = prev_id.and_then(|id| self.ui.rows.iter().position(|r| r.id == id)) {
             self.ui.selected = idx;
@@ -296,6 +303,45 @@ impl App {
         }
         self.ensure_selected_visible();
         self.dirty = true;
+    }
+
+    fn refresh_search(&mut self) {
+        if let Some(fq) = file_search_query(&self.ui.query, &self.ui.mode).map(str::to_string) {
+            // Run `fd` off the UI thread with a short debounce so typing never blocks the keyboard grab.
+            self.ui.calc_focused = false;
+            self.ui.calc = None;
+            self.file_search_seq += 1;
+            let delay = if fq.is_empty() {
+                Duration::from_millis(0)
+            } else {
+                Duration::from_millis(65)
+            };
+            self.file_search_pending = Some((Instant::now() + delay, fq));
+            if self.ui.rows.is_empty() {
+                self.ui.rows = vec![RowItem {
+                    id: "noop:searching".into(),
+                    section: "Files".into(),
+                    title: "Searching files\u{2026}".into(),
+                    subtitle: "Running fd in background".into(),
+                    badge: "Search".into(),
+                    icon_path: String::new(),
+                    glyph: "FILE".into(),
+                    running: false,
+                    action_label: "".into(),
+                }];
+                self.ui.selected = 0;
+            }
+            self.dirty = true;
+            return;
+        }
+        if self.file_search_pending.is_some() {
+            self.file_search_seq += 1;
+            self.file_search_pending = None;
+        }
+        let (calc, rows) = self.engine.search(&self.ui.query, &self.ui.mode);
+        self.ui.calc_focused = calc.is_some();
+        self.ui.calc = calc;
+        self.apply_search_rows(rows);
     }
 
     fn ensure_selected_visible(&mut self) {
@@ -659,6 +705,30 @@ impl App {
                 self.refresh_search();
             }
         }
+        if let Some((due, _)) = &self.file_search_pending {
+            if Instant::now() >= *due {
+                if let Some((_, fq)) = self.file_search_pending.take() {
+                    let seq = self.file_search_seq;
+                    let slot = Arc::clone(&self.file_search_result);
+                    let wake = self.wake_write;
+                    thread::spawn(move || {
+                        let rows = search_files(&fq, 25);
+                        *slot.lock().unwrap() = Some((seq, rows));
+                        let b: u8 = 1;
+                        unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+                    });
+                }
+            }
+        }
+        let maybe_files = self.file_search_result.lock().unwrap().take();
+        if let Some((seq, rows)) = maybe_files {
+            if seq == self.file_search_seq
+                && self.win.is_some()
+                && file_search_query(&self.ui.query, &self.ui.mode).is_some()
+            {
+                self.apply_search_rows(rows);
+            }
+        }
         // Wayland key repeat tick (smooth Backspace / Arrow / character repeat)
         if self.win.is_some() {
             if let (Some(kc), Some(next_at)) = (self.held_key, self.repeat_next_at) {
@@ -747,6 +817,12 @@ impl App {
                 .saturating_sub(self.last_proc_tick.elapsed())
                 .as_millis() as i32;
             consider(rem.clamp(50, 500));
+        }
+        if self.win.is_some() {
+            if let Some((due, _)) = &self.file_search_pending {
+                let rem = due.saturating_duration_since(Instant::now()).as_millis() as i32;
+                consider(rem.clamp(1, 100));
+            }
         }
         if self.win.is_some()
             && self.ui.mode == "root"
@@ -1535,6 +1611,9 @@ fn main() {
         tailclip_result: Arc::clone(&tailclip_result),
         job_result: Arc::new(Mutex::new(None)),
         job_seq: 0,
+        file_search_result: Arc::new(Mutex::new(None)),
+        file_search_pending: None,
+        file_search_seq: 0,
         wake_write,
     };
 
@@ -1555,7 +1634,10 @@ fn main() {
     let wl_fd = conn.as_fd().as_raw_fd();
     let mut inot_buf = [0u8; 4096];
     loop {
-        let _ = event_queue.dispatch_pending(&mut app);
+        if let Err(e) = event_queue.dispatch_pending(&mut app) {
+            eprintln!("tinycast-rs: Wayland dispatch failed: {e}");
+            std::process::exit(1);
+        }
         app.process_cmd_and_timers(&qh);
         app.redraw_if_needed(&qh);
         let _ = conn.flush();
@@ -1579,7 +1661,19 @@ fn main() {
             continue;
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
-            let _ = guard.read();
+            match guard.read() {
+                Ok(_) => {}
+                Err(wayland_client::backend::WaylandError::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    eprintln!("tinycast-rs: Wayland read failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
+            eprintln!("tinycast-rs: compositor hung up");
+            std::process::exit(0);
         } else {
             drop(guard);
         }

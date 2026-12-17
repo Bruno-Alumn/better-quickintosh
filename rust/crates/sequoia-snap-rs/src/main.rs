@@ -681,9 +681,15 @@ fn main() {
             continue;
         }
         if (pfds[0].revents & libc::POLLIN) != 0 {
-            if let Err(e) = guard.read() {
-                eprintln!("sequoia-snap-rs: Wayland read failed: {e}");
-                std::process::exit(1);
+            match guard.read() {
+                Ok(_) => {}
+                Err(wayland_client::backend::WaylandError::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    eprintln!("sequoia-snap-rs: Wayland read failed: {e}");
+                    std::process::exit(1);
+                }
             }
         } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
             eprintln!("sequoia-snap-rs: compositor hung up");

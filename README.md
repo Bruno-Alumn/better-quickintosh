@@ -122,8 +122,7 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs
   testing with a finger on the sensor.
-- `config/` (Ghostty, GTK, PipeWire...) has no deploy target, so
-  `config/gtk-3.0/gtk.css` still pins the theme's store path by hand.
+- `config/` (Ghostty, GTK, PipeWire, WirePlumber, inputrc, and seeded Quickintosh defaults) is deployed via `tools/deploy.sh config` (and `all`), rebasing `/nix/store` paths like `config/gtk-3.0/gtk.css` automatically.
 - TailClip now lives in its own repo, https://github.com/Bruno-Alumn/TailClip,
   and updates itself from its releases (`tailclip update`). `deploy.sh` builds
   the old copy in `rust/crates/tailclip-rs` but never installs it, so the two
@@ -131,8 +130,6 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - The webcam light sensor blinks the camera LED every 3 minutes.
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.
-- Launcher file search (`fd`) still runs on the UI thread on each keystroke;
-  fine on an SSD, but a slow disk will make typing lag.
 
 ## License
 

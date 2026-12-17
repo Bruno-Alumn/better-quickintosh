@@ -165,6 +165,21 @@ fn spawn_detached(prog: &str, args: &[&str]) -> bool {
 // ============================================================================
 // 1. Auto Night Shift (20:30 - 07:00 -> 4300K warm tint)
 // ============================================================================
+// When quickintosh-ambientd is active, it is the sole owner of `hyprsunset`
+// (blending True Tone + Night Shift smoothly). We only notify ambientd on
+// 20:30 / 07:00 schedule transitions and never spawn/pkill hyprsunset behind
+// its back. Direct hyprsunset control is kept only as a fallback when ambientd
+// is not running.
+fn send_ambientd_cmd(cmd: &str) -> bool {
+    let sock_path = runtime_dir().join("quickintosh-ambient").join("cmd.sock");
+    if !sock_path.exists() {
+        return false;
+    }
+    UnixDatagram::unbound()
+        .and_then(|s| s.send_to(cmd.as_bytes(), &sock_path))
+        .is_ok()
+}
+
 fn run_nightshift_loop() {
     let mut last_night: Option<bool> = None;
     loop {
@@ -172,7 +187,20 @@ fn run_nightshift_loop() {
         let mins = now.hour() * 60 + now.minute();
         let is_night = mins >= (20 * 60 + 30) || mins < (7 * 60);
         if last_night != Some(is_night) {
-            if is_night {
+            let ambient_active = pgrep_exact("quickintosh-ambientd")
+                || runtime_dir().join("quickintosh-ambient").join("cmd.sock").exists();
+            if ambient_active {
+                // On initial startup, let ambientd/NightShift.qml keep the user's
+                // persisted state; only push on real sunset/sunrise transitions.
+                if last_night.is_some() {
+                    let cmd = if is_night {
+                        format!("nightshift:1:{NIGHT_TEMP}")
+                    } else {
+                        format!("nightshift:0:{NIGHT_TEMP}")
+                    };
+                    let _ = send_ambientd_cmd(&cmd);
+                }
+            } else if is_night {
                 if let Some(hyprsunset) = which("hyprsunset").filter(|_| !pgrep_exact("hyprsunset")) {
                     spawn_detached(&hyprsunset.to_string_lossy(), &["-t", NIGHT_TEMP]);
                 }
@@ -508,7 +536,8 @@ fn run_brightness_socket_loop(runtime: String) {
 }
 
 // ============================================================================
-// 4. Low Battery Alerts (15% / 7%) + Auto 60Hz<->40Hz + Dynamic RAPL + AC Chime
+// 4. Low Battery Alerts (15% / 7%) + Auto 60Hz<->40Hz + AC Chime
+//    (Intel RAPL limits are owned exclusively by run_fan_curve_loop below.)
 // ============================================================================
 const POWER_PLUG_CHIME: &str = "/usr/share/sounds/freedesktop/stereo/power-plug.oga";
 
@@ -519,23 +548,6 @@ fn play_ac_plug_chime() {
     if !spawn_detached("pw-play", &[POWER_PLUG_CHIME]) {
         let _ = spawn_detached("paplay", &[POWER_PLUG_CHIME]);
     }
-}
-
-fn apply_rapl_limits(on_ac: bool) {
-    // CometLake-U i5-10210U (HP ENVY 13): 22W PL1 / 30W PL2 on AC <-> 12W/18W whisper-quiet on Battery
-    let (pl1, pl2) = if on_ac {
-        ("22000000\n", "30000000\n")
-    } else {
-        ("12000000\n", "18000000\n")
-    };
-    let _ = std::fs::write(
-        "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw",
-        pl1,
-    );
-    let _ = std::fs::write(
-        "/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw",
-        pl2,
-    );
 }
 
 fn run_power_and_battery_loop() {
@@ -549,9 +561,8 @@ fn run_power_and_battery_loop() {
             .map(|s| s.trim() == "1")
             .unwrap_or(true);
 
-        // Auto-adapt hardware display refresh & Intel RAPL power limits on boot and plug/unplug
+        // Auto-adapt display refresh & power profile on AC plug/unplug
         if last_ac != Some(on_ac) {
-            apply_rapl_limits(on_ac);
             if let Some(was_on_ac) = last_ac {
                 if !was_on_ac && on_ac {
                     play_ac_plug_chime();
@@ -1021,6 +1032,49 @@ fn default_failsafe() -> f64 {
     93.0
 }
 
+impl Default for FanCurveConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_mode(),
+            manual_percent: None,
+            ec: EcFanConfig::default(),
+            curves: HashMap::new(),
+            hysteresis_c: default_hyst(),
+            failsafe_temp_c: default_failsafe(),
+        }
+    }
+}
+
+/// Single-owner Intel RAPL power envelope (micro-watts) for HP ENVY 13 CometLake-U.
+/// PL1 is strictly capped at 25 W (Intel cTDP-up ceiling).
+fn target_rapl_uw(on_ac: bool, mode: &str, failsafe_active: bool) -> (u32, u32) {
+    if !on_ac {
+        return (12_000_000, 18_000_000);
+    }
+    if failsafe_active {
+        return (15_000_000, 22_000_000);
+    }
+    match mode {
+        "silent" => (15_000_000, 22_000_000),
+        "performance" | "max" => (25_000_000, 35_000_000),
+        _ => (22_000_000, 30_000_000),
+    }
+}
+
+fn write_rapl_limits(pl1_uw: u32, pl2_uw: u32) -> bool {
+    let ok1 = std::fs::write(
+        "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw",
+        format!("{pl1_uw}\n"),
+    )
+    .is_ok();
+    let ok2 = std::fs::write(
+        "/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw",
+        format!("{pl2_uw}\n"),
+    )
+    .is_ok();
+    ok1 && ok2
+}
+
 fn interpolate_curve(pts: &[CurvePoint], temp_c: f64) -> f64 {
     if pts.is_empty() {
         return 50.0;
@@ -1179,7 +1233,9 @@ fn run_fan_curve_loop() {
     let mut failsafe_active = false;
     let mut hot_streak: u8 = 0;
     let mut last_mode = String::new();
+    let mut last_rapl: Option<(u32, u32)> = None;
     let mut temp_read_failures: u32 = 0;
+    let fallback_cfg = FanCurveConfig::default();
 
     loop {
         let cur_mtime = std::fs::metadata(&cfg_path)
@@ -1189,8 +1245,6 @@ fn run_fan_curve_loop() {
             None => {
                 cached_cfg = None;
                 cached_cfg_mtime = None;
-                thread::sleep(Duration::from_secs(3));
-                continue;
             }
             Some(mtime) => {
                 if cached_cfg.is_none() || cached_cfg_mtime != Some(mtime) {
@@ -1204,10 +1258,8 @@ fn run_fan_curve_loop() {
                 }
             }
         }
-        let Some(cfg) = cached_cfg.as_ref() else {
-            thread::sleep(Duration::from_secs(3));
-            continue;
-        };
+        // Never skip the thermal failsafe or RAPL limits if fan-curve.json is missing/invalid.
+        let cfg = cached_cfg.as_ref().unwrap_or(&fallback_cfg);
 
         // An unreadable sensor must never look "cool": after 3 consecutive
         // failed reads, treat it as failsafe temperature (fans to max).
@@ -1262,6 +1314,15 @@ fn run_fan_curve_loop() {
             }
         }
 
+        // Single-owner RAPL power envelope across AC/battery, fan mode, and thermal failsafe.
+        let on_ac = std::fs::read_to_string("/sys/class/power_supply/ADP1/online")
+            .map(|s| s.trim() == "1")
+            .unwrap_or(true);
+        let desired_rapl = target_rapl_uw(on_ac, &mode, failsafe_active);
+        if last_rapl != Some(desired_rapl) && write_rapl_limits(desired_rapl.0, desired_rapl.1) {
+            last_rapl = Some(desired_rapl);
+        }
+
         let (target_pct, backend): (Option<u8>, &'static str) = if failsafe_active || mode == "max" {
             // Maximum cooling via hp-wmi AND EC if enabled
             if write_hp_fan_pwm(&mut cached_pwm_path, "0\n") {
@@ -1298,29 +1359,6 @@ fn run_fan_curve_loop() {
                 50.0
             };
             let pct = pct_f.round().clamp(0.0, 100.0) as u8;
-
-            // Curve-aware RAPL envelope when on AC (realistic HP ENVY 13 CometLake-U limits)
-            let on_ac = std::fs::read_to_string("/sys/class/power_supply/ADP1/online")
-                .map(|s| s.trim() == "1")
-                .unwrap_or(true);
-            if mode_changed && on_ac {
-                match mode.as_str() {
-                    "silent" => {
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "15000000\n");
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "22000000\n");
-                    }
-                    "balanced" => {
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "22000000\n");
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "30000000\n");
-                    }
-                    "performance" => {
-                        // PL1 capped at the CPU's 25 W cTDP-up; PL2 35 W is a short burst.
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "25000000\n");
-                        let _ = std::fs::write("/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "35000000\n");
-                    }
-                    _ => {}
-                }
-            }
 
             if cfg.ec.enabled {
                 if let Some(wreg) = cfg.ec.write_reg {
@@ -1810,5 +1848,15 @@ mod tests {
         assert_eq!(round_temp_half_c(46.24), 46.0);
         assert_eq!(round_temp_half_c(46.26), 46.5);
         assert_eq!(round_temp_half_c(46.76), 47.0);
+    }
+
+    #[test]
+    fn test_target_rapl_uw_single_owner() {
+        assert_eq!(target_rapl_uw(false, "performance", false), (12_000_000, 18_000_000));
+        assert_eq!(target_rapl_uw(true, "performance", true), (15_000_000, 22_000_000));
+        assert_eq!(target_rapl_uw(true, "silent", false), (15_000_000, 22_000_000));
+        assert_eq!(target_rapl_uw(true, "balanced", false), (22_000_000, 30_000_000));
+        assert_eq!(target_rapl_uw(true, "auto", false), (22_000_000, 30_000_000));
+        assert_eq!(target_rapl_uw(true, "performance", false), (25_000_000, 35_000_000));
     }
 }
