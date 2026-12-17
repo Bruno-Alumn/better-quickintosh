@@ -130,4 +130,4 @@ case "${1:-all}" in
     all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c ;;
     *) echo "usage: $0 overlay|hypr|rust|units|scripts|c|all" >&2; exit 2 ;;
 esac
-[ -d "$BK" ] && echo "backups: $BK"
+if [ -d "$BK" ]; then echo "backups: $BK"; fi
