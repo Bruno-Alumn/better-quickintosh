@@ -5,6 +5,11 @@ import QtQuick.Layouts
 import Quickshell.Services.UPower
 import qs.services
 
+// macOS 26 menu bar battery: translucent continuous-corner capsule, solid
+// level fill, and the percentage + bolt.fill *knocked out* of the capsule
+// (the menu bar shows through the glyphs, exactly like the real thing).
+// All geometry was measured from a real MacBook menu bar capture and is
+// laid out in physical pixels so fractional scales (1.2x, 1.5x) stay crisp.
 Item {
     id: root
     visible: ShellConfig.options.topbar.batteryVisible
@@ -22,170 +27,216 @@ Item {
         : (UPower.displayDevice.state !== 2 && UPower.displayDevice.state !== 6)
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
-    readonly property bool darkInk: (fgColor.r * 0.299 + fgColor.g * 0.587 + fgColor.b * 0.114) > 0.5
 
-    // Exact 1:1 physical pixel dimensions so 1.2x/1.5x/2x displays have zero fractional blur or RGB fringes
-    readonly property real dpr: Math.max(1, Screen.devicePixelRatio || 1)
-    readonly property int bodyH_px: Math.max(12, Math.round(12.5 * dpr))
-    readonly property int bodyW_px: {
-        if (!showText) return Math.round(bodyH_px * 1.80)
-        if (pctInt >= 100) return Math.round(bodyH_px * (charging ? 2.13 : 1.93))
-        return Math.round(bodyH_px * (charging ? 1.93 : 1.78))
+    // ---- physical-pixel geometry (ratios measured from the real macOS icon) ----
+    readonly property real dpr: {
+        const scr = QsWindow.window ? QsWindow.window.screen : null
+        const r = (scr && scr.devicePixelRatio) || Screen.devicePixelRatio || 1
+        return Math.max(1, r)
     }
-    readonly property int nubGap_px: Math.max(1, Math.round(bodyH_px * 0.085))
-    readonly property int nubW_px: Math.max(2, Math.round(bodyH_px * 0.13))
-    readonly property int nubH_px: Math.max(4, Math.round(bodyH_px * 0.34))
-    readonly property int totalW_px: bodyW_px + nubGap_px + nubW_px
+    // Capsule height == Wi-Fi glyph height == 1.26x the clock's digit height.
+    readonly property int bodyH_px: Math.max(11, Math.round(11.5 * dpr))
+    // Fixed capsule width (46:24 on macOS) - it never grows for "100".
+    readonly property int bodyW_px: Math.round(bodyH_px * 1.917)
+    readonly property int nubGap_px: Math.max(1, Math.round(bodyH_px * 0.075))
+    readonly property real nubW_px: Math.max(1.5, bodyH_px * 0.105)
+    readonly property int nubH_px: {
+        let n = Math.max(3, Math.round(bodyH_px * 0.29))
+        if ((n % 2) !== (bodyH_px % 2)) n -= 1
+        return n
+    }
+    readonly property int totalW_px: bodyW_px + nubGap_px + Math.ceil(nubW_px)
 
     implicitWidth: Math.ceil(totalW_px / dpr)
     implicitHeight: 16
 
-    Item {
-        id: _pill
+    // Snap the drawing onto the physical pixel grid (anchors.centerIn and
+    // fractional scales would otherwise put it on half pixels and blur it).
+    property real _snapX: 0
+    property real _snapY: 0
+    function realign() {
+        if (!root.visible) return
+        const p = root.mapToItem(null, 0, 0)
+        const wantX = (root.width - root.totalW_px / root.dpr) / 2
+        const wantY = (root.height - root.bodyH_px / root.dpr) / 2
+        root._snapX = Math.round((p.x + wantX) * root.dpr) / root.dpr - p.x
+        root._snapY = Math.round((p.y + wantY) * root.dpr) / root.dpr - p.y
+    }
+    onXChanged: Qt.callLater(realign)
+    onYChanged: Qt.callLater(realign)
+    onWidthChanged: Qt.callLater(realign)
+    onHeightChanged: Qt.callLater(realign)
+    onVisibleChanged: Qt.callLater(realign)
+    onDprChanged: { Qt.callLater(realign); _canvas.requestPaint() }
+    Connections {
+        target: root.parent
+        ignoreUnknownSignals: true
+        function onXChanged() { Qt.callLater(root.realign) }
+        function onYChanged() { Qt.callLater(root.realign) }
+    }
+    Timer { interval: 400; running: true; repeat: false; onTriggered: root.realign() }
+
+    Canvas {
+        id: _canvas
+        x: root._snapX
+        y: root._snapY
         width: root.totalW_px / root.dpr
         height: root.bodyH_px / root.dpr
-        x: Math.round(((parent.width - width) / 2) * root.dpr) / root.dpr
-        y: Math.round(((parent.height - height) / 2) * root.dpr) / root.dpr
+        antialiasing: true
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Immediate
 
-        Canvas {
-            id: _canvas
-            width: root.totalW_px
-            height: root.bodyH_px
-            scale: 1 / root.dpr
-            transformOrigin: Item.TopLeft
-            antialiasing: true
-            smooth: false
+        // SF Pro Text Semibold digit metrics (units per em 2048):
+        // [advance, inkMinX, inkMaxX]
+        readonly property var digitMetrics: ({
+            "0": [1361, 131, 1231], "1": [1012, 128, 762],  "2": [1288, 137, 1153],
+            "3": [1339, 130, 1212], "4": [1375, 111, 1258], "5": [1325, 158, 1203],
+            "6": [1365, 126, 1238], "7": [1212, 97, 1101],  "8": [1380, 127, 1253],
+            "9": [1365, 127, 1239]
+        })
 
-            function drawSquircle(ctx, x, y, w, h, r) {
-                const rr = Math.min(r, w / 2, h / 2)
-                ctx.beginPath()
-                ctx.moveTo(x + rr, y)
-                ctx.lineTo(x + w - rr, y)
-                ctx.arcTo(x + w, y, x + w, y + rr, rr)
-                ctx.lineTo(x + w, y + h - rr)
-                ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr)
-                ctx.lineTo(x + rr, y + h)
-                ctx.arcTo(x, y + h, x, y + h - rr, rr)
-                ctx.lineTo(x, y + rr)
-                ctx.arcTo(x, y, x + rr, y, rr)
-                ctx.closePath()
-            }
+        // Continuous-curvature (squircle) capsule. ax/ay are the corner extents.
+        function capsulePath(ctx, w, h) {
+            const ax = Math.min(w / 2, h * 0.46)
+            const ay = h * 0.37
+            const k = 0.73
+            ctx.beginPath()
+            ctx.moveTo(ax, 0)
+            ctx.lineTo(w - ax, 0)
+            ctx.bezierCurveTo(w - ax * (1 - k), 0, w, ay * (1 - k), w, ay)
+            ctx.lineTo(w, h - ay)
+            ctx.bezierCurveTo(w, h - ay * (1 - k), w - ax * (1 - k), h, w - ax, h)
+            ctx.lineTo(ax, h)
+            ctx.bezierCurveTo(ax * (1 - k), h, 0, h - ay * (1 - k), 0, h - ay)
+            ctx.lineTo(0, ay)
+            ctx.bezierCurveTo(0, ay * (1 - k), ax * (1 - k), 0, ax, 0)
+            ctx.closePath()
+        }
 
-            // Exact official Apple SF Symbol bolt.fill geometry
-            function drawAppleBolt(ctx, x, y, w, h) {
-                ctx.beginPath()
-                ctx.moveTo(x + w * 0.66, y + h * 0.02)
-                ctx.lineTo(x + w * 0.04, y + h * 0.54)
-                ctx.lineTo(x + w * 0.48, y + h * 0.54)
-                ctx.lineTo(x + w * 0.30, y + h * 0.98)
-                ctx.lineTo(x + w * 0.96, y + h * 0.44)
-                ctx.lineTo(x + w * 0.52, y + h * 0.44)
-                ctx.closePath()
-                ctx.fill()
-            }
+        // SF Symbol "bolt.fill", traced from the real symbol rendered by AppKit.
+        // Coordinates are in units of the glyph's ink height, relative to the
+        // ink bounding box (ink width = 0.645 of its height).
+        function boltPath(ctx, x, y, h) {
+            const P = [[0.541, -0.126], [-0.046, 0.596], [0.285, 0.596],
+                       [0.079, 1.148], [0.680, 0.411], [0.353, 0.411]]
+            const R = [0.034, 0.036, 0.004, 0.034, 0.034, 0.004]
+            const px = i => x + P[(i + 6) % 6][0] * h
+            const py = i => y + P[(i + 6) % 6][1] * h
+            ctx.beginPath()
+            ctx.moveTo((px(5) + px(0)) / 2, (py(5) + py(0)) / 2)
+            for (let i = 0; i < 6; i++)
+                ctx.arcTo(px(i), py(i), px(i + 1), py(i + 1), R[i] * h)
+            ctx.closePath()
+        }
 
-            function measureTracked(ctx, str, track) {
-                let total = 0
-                for (let i = 0; i < str.length; i++) {
-                    total += ctx.measureText(str[i]).width
-                    if (i < str.length - 1) total += track
-                }
-                return total
-            }
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            ctx.clearRect(0, 0, width, height)
+            // Draw in physical pixels.
+            ctx.scale(1 / root.dpr, 1 / root.dpr)
 
-            function fillTracked(ctx, str, startX, centerY, track) {
-                let cx = startX
-                for (let i = 0; i < str.length; i++) {
-                    ctx.fillText(str[i], cx, centerY)
-                    cx += ctx.measureText(str[i]).width + track
-                }
-            }
+            const H = root.bodyH_px
+            const W = root.bodyW_px
+            const pct = root.batPercentage
+            const fg = root.fgColor
+            const rgba = a => "rgba(" + Math.round(fg.r * 255) + "," + Math.round(fg.g * 255) + ","
+                                      + Math.round(fg.b * 255) + "," + a + ")"
+            const lowColor = (!root.charging && pct <= 0.10) ? "#FF453A"
+                           : (!root.charging && pct <= 0.20) ? "#FF9F0A" : ""
 
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                ctx.clearRect(0, 0, width, height)
+            // 1. Translucent capsule (the "empty" part of the battery).
+            capsulePath(ctx, W, H)
+            ctx.fillStyle = rgba(0.45)
+            ctx.fill()
 
-                const bw = root.bodyW_px
-                const bh = root.bodyH_px
-                const r = bh * 0.335
-                const pct = root.batPercentage
-                const fg = root.fgColor
-                const rCol = Math.round(fg.r * 255)
-                const gCol = Math.round(fg.g * 255)
-                const bCol = Math.round(fg.b * 255)
+            // 2. Terminal nub: small, translucent, right side rounded.
+            const nx = W + root.nubGap_px
+            const nw = root.nubW_px
+            const nh = root.nubH_px
+            const ny = (H - nh) / 2
+            ctx.beginPath()
+            ctx.moveTo(nx, ny)
+            ctx.lineTo(nx + nw * 0.2, ny)
+            ctx.bezierCurveTo(nx + nw, ny, nx + nw, ny + nh * 0.12, nx + nw, ny + nh * 0.42)
+            ctx.lineTo(nx + nw, ny + nh * 0.58)
+            ctx.bezierCurveTo(nx + nw, ny + nh * 0.88, nx + nw, ny + nh, nx + nw * 0.2, ny + nh)
+            ctx.lineTo(nx, ny + nh)
+            ctx.closePath()
+            ctx.fillStyle = rgba(0.6)
+            ctx.fill()
 
-                // 1. Unfilled translucent squircle capsule body
-                drawSquircle(ctx, 0, 0, bw, bh, r)
-                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",0.44)"
-                ctx.fill()
-
-                // 2. Smooth D-shaped half-oval terminal nub on right
-                const nx = bw + root.nubGap_px
-                const ny = bh / 2
+            // 3. Level fill: solid, straight vertical edge, clipped to the capsule.
+            if (pct > 0.005) {
                 ctx.save()
-                ctx.translate(nx, ny)
-                ctx.scale(root.nubW_px, root.nubH_px / 2)
-                ctx.beginPath()
-                ctx.arc(0, 0, 1.0, -Math.PI / 2, Math.PI / 2, false)
-                ctx.closePath()
+                capsulePath(ctx, W, H)
+                ctx.clip()
+                ctx.fillStyle = lowColor !== "" ? lowColor : rgba(1.0)
+                ctx.fillRect(0, 0, pct * W, H)
                 ctx.restore()
-                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + "," + (pct >= 0.995 ? "0.88" : "0.46") + ")"
-                ctx.fill()
+            }
 
-                // 3. Proportional charge fill clipped cleanly to squircle capsule
-                if (pct > 0.005) {
+            // 4. Knock the percentage and bolt out of the capsule.
+            const wantText = root.showText
+            const wantBolt = root.charging
+            if (!wantText && !wantBolt) return
+
+            const capH = H * 0.625                 // digit height = 15/24 of the capsule
+            const em = capH * 2048 / 1443          // SF Pro cap height is 1443/2048 em
+            const unit = em / 2048
+            const track = -H * 0.02
+            const boltH = H * 0.667
+            const boltW = boltH * 0.645
+            const gap = H * 0.085
+            const str = wantText ? String(root.pctInt) : ""
+
+            // Ink extents of the digits at natural size.
+            let pen = 0, inkL = 0, inkR = 0
+            const pens = []
+            for (let i = 0; i < str.length; i++) {
+                const m = digitMetrics[str[i]]
+                pens.push(pen)
+                if (i === 0) inkL = m[1] * unit
+                inkR = pen + m[2] * unit
+                pen += m[0] * unit + track
+            }
+            const textInk = str.length ? inkR - inkL : 0
+            const groupW = textInk + (wantText && wantBolt ? gap : 0) + (wantBolt ? boltW : 0)
+
+            // Fit inside the fixed capsule (only "100"+bolt needs shrinking).
+            const avail = W - H * 0.26
+            const s = Math.min(1, avail / groupW)
+            const cy = H * 0.48                     // optical centre of the glyph row
+            const gx = (W - groupW * s) / 2 + H * 0.02
+
+            ctx.save()
+            ctx.globalCompositeOperation = "destination-out"
+            ctx.fillStyle = "rgba(0,0,0,1)"
+            ctx.translate(gx, cy)
+            ctx.scale(s, s)
+            // Group-local coordinates: x from 0, y relative to the optical centre.
+            const baseline = H * 0.792 - cy
+            if (str.length) {
+                ctx.font = "600 64px 'SF Pro Text', 'SF Pro Display', 'Inter', sans-serif"
+                ctx.textAlign = "left"
+                ctx.textBaseline = "alphabetic"
+                for (let i = 0; i < str.length; i++) {
                     ctx.save()
-                    drawSquircle(ctx, 0, 0, bw, bh, r)
-                    ctx.clip()
-                    if (!root.charging && pct <= 0.10) {
-                        ctx.fillStyle = "#FF453A"
-                    } else if (!root.charging && pct <= 0.20) {
-                        ctx.fillStyle = "#FF9F0A"
-                    } else {
-                        ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",0.94)"
-                    }
-                    ctx.fillRect(0, 0, pct * bw, bh)
+                    ctx.translate(pens[i] - inkL, baseline)
+                    ctx.scale(em / 64, em / 64)
+                    ctx.fillText(str[i], 0, 0)
                     ctx.restore()
                 }
-
-                // 4. Crisp grayscale-antialiased SF Pro Text Bold digits + Apple bolt.fill vector
-                const ink = root.darkInk ? "rgba(20,20,24,0.92)" : "rgba(255,255,255,0.95)"
-                ctx.fillStyle = ink
-
-                if (root.showText) {
-                    const pctStr = String(root.pctInt)
-                    const isThree = root.pctInt >= 100
-                    const fontPx = Math.round((bh * (isThree ? (root.charging ? 0.76 : 0.80) : 0.88)) * 10) / 10
-                    const track = isThree ? -(bh * 0.055) : -(bh * 0.025)
-                    ctx.font = "700 " + fontPx + "px 'SF Pro Text', 'Inter', sans-serif"
-                    ctx.textAlign = "left"
-                    ctx.textBaseline = "middle"
-
-                    const textW = measureTracked(ctx, pctStr, track)
-                    const textY = bh / 2 + bh * 0.045
-
-                    if (root.charging) {
-                        const boltH = bh * (isThree ? 0.64 : 0.67)
-                        const boltW = boltH * 0.64
-                        const gap = bh * (isThree ? 0.03 : 0.05)
-                        const totalW = textW + gap + boltW
-                        const startX = (bw - totalW) / 2
-                        fillTracked(ctx, pctStr, startX, textY, track)
-                        drawAppleBolt(ctx, startX + textW + gap, (bh - boltH) / 2, boltW, boltH)
-                    } else {
-                        const startX = (bw - textW) / 2
-                        fillTracked(ctx, pctStr, startX, textY, track)
-                    }
-                } else if (root.charging) {
-                    const boltH = bh * 0.70
-                    const boltW = boltH * 0.64
-                    drawAppleBolt(ctx, (bw - boltW) / 2, (bh - boltH) / 2, boltW, boltH)
-                }
             }
-
-            Component.onCompleted: requestPaint()
+            if (wantBolt) {
+                const bx = str.length ? textInk + gap : 0
+                boltPath(ctx, bx, -boltH / 2 + (H * 0.5 - cy), boltH)
+                ctx.fill()
+            }
+            ctx.restore()
         }
+
+        Component.onCompleted: requestPaint()
     }
 
     onPctIntChanged: _canvas.requestPaint()
