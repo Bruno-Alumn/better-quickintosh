@@ -1018,7 +1018,13 @@ fn main() {
 
     let sock_p = socket_path();
     let _ = fs::remove_file(&sock_p);
-    let sock = UnixDatagram::bind(&sock_p).expect("bind ambient cmd.sock");
+    let sock = match UnixDatagram::bind(&sock_p) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("quickintosh-ambientd: cannot bind {}: {e}", sock_p.display());
+            std::process::exit(1);
+        }
+    };
     let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
 
     let mut cfg = load_config();
@@ -1112,5 +1118,34 @@ fn main() {
             run_sample_cycle(&mut cfg, &mut st, false);
             last_sample = Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_json_parsers() {
+        let sample = r#"{
+  "trueTone": true,
+  "autoBrightness": false,
+  "nightShift": false,
+  "nightTemperature": 4100,
+  "intervalSecs": 180,
+  "userBias": -7.4
+}"#;
+        assert_eq!(parse_json_bool(sample, "trueTone"), Some(true));
+        assert_eq!(parse_json_bool(sample, "autoBrightness"), Some(false));
+        assert_eq!(parse_json_bool(sample, "missing"), None);
+        assert_eq!(parse_json_f64(sample, "nightTemperature"), Some(4100.0));
+        assert_eq!(parse_json_f64(sample, "userBias"), Some(-7.4));
+        assert_eq!(parse_json_f64(sample, "missing"), None);
+    }
+
+    #[test]
+    fn test_solar_fallback_cct_bounds() {
+        let cct = solar_fallback_cct();
+        assert!((2500.0..=6600.0).contains(&cct), "unexpected solar CCT {cct}");
     }
 }

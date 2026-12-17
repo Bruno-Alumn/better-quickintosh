@@ -1556,7 +1556,22 @@ fn main() {
     let (ipc_watch_dir, cmd_path) = setup_ipc_dir();
     let initial_seq = read_cmd_file(&cmd_path).map(|c| c.seq).unwrap_or(0);
 
-    let conn = Connection::connect_to_env().expect("Cannot connect to Wayland display");
+    let conn = {
+        let mut attempt = 0u32;
+        loop {
+            match Connection::connect_to_env() {
+                Ok(c) => break c,
+                Err(e) => {
+                    attempt += 1;
+                    if attempt >= 10 {
+                        eprintln!("tinycast-rs: cannot connect to Wayland display: {e}");
+                        std::process::exit(1);
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+    };
     let display = conn.display();
     let mut event_queue = conn.new_event_queue::<App>();
     let qh = event_queue.handle();
@@ -1628,8 +1643,11 @@ fn main() {
 
     // Kernel inotify watching ONLY $XDG_RUNTIME_DIR/quickintosh-ipc (zero spurious /tmp wakeups!)
     let inot_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
-    let watch_c = CString::new(ipc_watch_dir.to_string_lossy().as_bytes()).unwrap();
-    unsafe { inotify_add_watch(inot_fd, watch_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
+    if inot_fd >= 0 {
+        if let Ok(watch_c) = CString::new(ipc_watch_dir.to_string_lossy().as_bytes()) {
+            unsafe { inotify_add_watch(inot_fd, watch_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
+        }
+    }
 
     let wl_fd = conn.as_fd().as_raw_fd();
     let mut inot_buf = [0u8; 4096];
