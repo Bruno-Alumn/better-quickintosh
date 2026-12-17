@@ -44,7 +44,9 @@ local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts
     hl.bind("SUPER + " .. key, function()
         local w = hl.get_active_window()
         if not w or not w.address then return end
-        if termMods and isTerminal(w) then
+        if termMods == false and isTerminal(w) then
+            return -- no safe terminal equivalent (see TERM_NOOP note below)
+        elseif termMods and isTerminal(w) then
             sendToActive(termMods, termKey or normalKey)
         else
             sendToActive(normalMods, normalKey)
@@ -53,15 +55,18 @@ local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts
 end
 
 -- Core clipboard & editing (Ctrl+Shift in terminals so physical Ctrl+C stays SIGINT)
+-- termMods = false means "do nothing in terminals": forwarding Cmd+Z/S/X as
+-- plain Ctrl would suspend the running job (Ctrl+Z, SIGTSTP), freeze output
+-- (Ctrl+S, XOFF) or cut the shell line, none of which macOS's Cmd key does.
 cmdBind("C", "CTRL", "c", "CTRL + SHIFT", "c", "Mac: Copy")
 cmdBind("V", "CTRL", "v", "CTRL + SHIFT", "v", "Mac: Paste")
-cmdBind("X", "CTRL", "x", nil, nil, "Mac: Cut")
-cmdBind("A", "CTRL", "a", nil, nil, "Mac: Select all")
-cmdBind("Z", "CTRL", "z", nil, nil, "Mac: Undo")
+cmdBind("X", "CTRL", "x", false, nil, "Mac: Cut")
+cmdBind("A", "CTRL", "a", "CTRL + SHIFT", "a", "Mac: Select all")
+cmdBind("Z", "CTRL", "z", false, nil, "Mac: Undo")
 hl.bind("SUPER + SHIFT + Z", function()
     sendToActive("CTRL + SHIFT", "z")
 end, { description = "Mac: Redo" })
-cmdBind("S", "CTRL", "s", nil, nil, "Mac: Save")
+cmdBind("S", "CTRL", "s", false, nil, "Mac: Save")
 cmdBind("F", "CTRL", "f", "CTRL + SHIFT", "f", "Mac: Find")
 
 local SINGLE_WINDOW_CLASSES = {
@@ -115,7 +120,7 @@ cmdBind("R", "CTRL", "r", nil, nil, "Mac: Reload")
 cmdBind("L", "CTRL", "l", nil, nil, "Mac: Focus address bar")
 cmdBind("P", "CTRL", "p", nil, nil, "Mac: Print / Quick open")
 cmdBind("O", "CTRL", "o", nil, nil, "Mac: Open")
-cmdBind("K", "CTRL", "k", nil, nil, "Mac: Command palette / Link")
+cmdBind("K", "CTRL", "k", "CTRL", "l", "Mac: Command palette / Link (terminal: clear)")
 cmdBind("B", "CTRL", "b", nil, nil, "Mac: Bold / Sidebar")
 hl.bind("SUPER + I", function()
     local w = hl.get_active_window()

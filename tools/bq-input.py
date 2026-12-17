@@ -13,6 +13,7 @@ Actions (one per line on stdin, or as argv joined by ';'):
   key COMBO...        e.g. key alt+space   key Return   key ctrl+shift+t
   type TEXT           letters, digits and spaces only (layout independent)
   sleep MS
+  expect CLASS        abort unless the focused window has this class (use before typing)
 
 Env: BQ_W / BQ_H = logical output size (default from `hyprctl monitors`).
 """
@@ -124,6 +125,10 @@ def run(lines):
                 for c in p: d.combo(c)
             elif op == "type": d.type(rest)
             elif op == "sleep": time.sleep(int(p[0]) / 1000)
+            elif op == "expect":
+                aw = json.loads(subprocess.check_output(["hyprctl", "-j", "activewindow"]) or b"{}")
+                if aw.get("class") != rest.strip():
+                    raise SystemExit(f"expect: focused window is {aw.get('class')!r}, not {rest.strip()!r}; aborting")
             else: raise SystemExit(f"unknown action {op!r}")
     finally:
         d.close()

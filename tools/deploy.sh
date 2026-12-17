@@ -49,12 +49,15 @@ deploy_rust() {
 
 deploy_c() { make -C "$REPO/c" install; }
 
+# Hyprland does not re-read the Lua config by itself.
+reload_hypr() { hyprctl reload >/dev/null && echo "hyprland: reloaded"; }
+
 case "${1:-all}" in
     overlay) deploy_overlay ;;
-    hypr) deploy_hypr ;;
+    hypr) deploy_hypr; reload_hypr ;;
     rust) deploy_rust ;;
     c) deploy_c ;;
-    all) deploy_overlay; deploy_hypr; deploy_rust; deploy_c ;;
+    all) deploy_overlay; deploy_hypr; reload_hypr; deploy_rust; deploy_c ;;
     *) echo "usage: $0 overlay|hypr|rust|c|all" >&2; exit 2 ;;
 esac
 [ -d "$BK" ] && echo "backups: $BK"
