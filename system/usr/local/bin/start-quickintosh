@@ -1,0 +1,7 @@
+#!/bin/sh
+# Quickintosh login
+if [ "$(id -u)" = 0 ] || [ ! -x "$HOME/.local/bin/start-quickintosh" ]; then
+    echo 'Install Quickintosh for this account first.' >&2
+    exit 1
+fi
+exec "$HOME/.local/bin/start-quickintosh"

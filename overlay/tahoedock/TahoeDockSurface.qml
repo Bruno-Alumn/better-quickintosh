@@ -1,0 +1,546 @@
+import qs.services as RenderPolicy
+import qs.components
+import QtQuick
+import "AppIdentity.js" as AppIdentity
+import QtQuick.Layouts
+import QtQuick.Controls
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import Quickshell.Hyprland
+import qs.services
+import qs.components.glass
+Scope {
+ id:root
+ property bool nativeDockGlassAvailable:false
+ property int nativeProbeAttempts:0
+ Timer{id:dockNativeRetry;interval:1500;onTriggered:if(!dockNativeProbe.running)dockNativeProbe.running=true}
+ Connections{target:Hyprland;function onRawEvent(event){if(['workspace','workspacev2','activespecial','activespecialv2','configreloaded'].includes(event.name)){root.nativeProbeAttempts=0;dockNativeRetry.restart()}}}
+
+ readonly property bool nativeDockGlass:nativeDockGlassAvailable && !Theme.plainSurfaces
+ Process{id:dockNativeProbe;running:true;onExited:{if(!root.nativeDockGlassAvailable && ++root.nativeProbeAttempts<10)dockNativeRetry.restart()}
+ command:['hyprctl','-j','hyprglass','status'];stdout:StdioCollector{onStreamFinished:{try{const status=JSON.parse(text);root.nativeDockGlassAvailable=status.active===true && status.shaders==='ready' && status.versionCheck==='match' && status.features?.layers?.active===true}catch(_){root.nativeDockGlassAvailable=false}}}}
+
+ function hiddenApp(value){return /kde.?connect|org\.quickintosh\.Finder\.FileChooser|(?:quickintosh|quickintosh)[ ._-]*quick[ ._-]*look/i.test(String(value || ''))}
+ function blocked(key){return options.recentAppBlacklist.some(item=>String(item.key || item).toLowerCase()===String(key).toLowerCase())}
+ function removeRecent(key,name,permanent){if(permanent && !blocked(key))options.recentAppBlacklist=options.recentAppBlacklist.concat([{key:key,name:name || key}]);recentApps=recentApps.filter(app=>app.key!==key);send({action:'forget',key:key})}
+ function focusWindow(address){send({action:'focusWindow',address:address})}
+ function emptyTrash(){if(trashCount>0)Quickshell.execDetached(['pw-play','--volume','0.50','/usr/share/sounds/freedesktop/stereo/trash-empty.oga']);send({action:'empty'})}
+ function requestEmptyTrash(){if(options.confirmEmptyTrash)trashConfirm=true;else emptyTrash()}
+ Connections{target:DockDrag;function onStackDraggingChanged(){if(DockDrag.stackDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}function onDesktopDraggingChanged(){if(DockDrag.desktopDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}}
+ required property var controller
+ readonly property var options:ShellConfig.options.dockAppearance
+ readonly property bool activeCall:MediaCaptureState.callActive
+ readonly property bool vertical:options.position!=='bottom'
+ readonly property int size:Math.round(options.iconSize*options.iconScale)
+ property real lensPointer:0
+ property bool lensHovered:false
+ property bool dragLensActive:false
+ function trackDrag(area,drag){const p=area.mapToItem(dock.contentItem,drag.x,drag.y);root.lensPointer=root.vertical ? p.y:p.x;root.dragLensActive=true;root.revealed=true;hideDelay.stop()}
+ function finishDragLens(){root.dragLensActive=false}
+ property real lensStrength:options.magnificationEnabled && (lensHovered || dragLensActive) && !dockDragging && !stackOpen && !stackPending && !controller.menuVisible ? 1:0
+ Behavior on lensStrength{NumberAnimation{duration:ShellMotion.duration(135);easing.type:Easing.OutCubic}}
+ readonly property var lensBase:{
+  const base=[];let cursor=0
+  for(const entry of root.entries){const span=entry.kind==='separator' ? 12:root.actualSize+(root.vertical ? 12:8);base.push({center:cursor+span/2,span:span,separator:entry.kind==='separator'});cursor+=span+5}
+  return {cells:base,length:Math.max(0,cursor-5)}
+ }
+ readonly property var lensLayout:{
+  const base=root.lensBase.cells,length=root.lensBase.length,origin=((root.vertical ? dock.height:dock.width)-length)/2
+  const zooms=[];let total=0
+  for(const cell of base){const distance=Math.abs((root.lensPointer-origin)-cell.center)/(root.actualSize+13);const weight=distance<2.6 ? (1+Math.cos(Math.PI*distance/2.6))/2:0;const zoom=cell.separator ? 1:1+Math.max(0,root.options.magnification-1)*weight*root.lensStrength;zooms.push(zoom);total+=root.actualSize*(zoom-1)}
+  const allowed=Math.max(0,root.available-length-24)
+  if(total>allowed && total>0){const factor=allowed/total;for(let i=0;i<zooms.length;i++)zooms[i]=1+(zooms[i]-1)*factor;total=allowed}
+  const offsets=[];let extra=0
+  for(let i=0;i<base.length;i++){const width=root.actualSize*(zooms[i]-1);offsets.push(extra+width/2-total/2);extra+=width}
+  return {zooms:zooms,offsets:offsets,extra:total}
+ }
+ property DockTile dragSource:null
+ readonly property bool dockDragging:dragSource !== null
+ // Keep the pointer grab on the original tile. Only the artwork crosses the panel edge.
+ LazyLoader {
+  active:root.dockDragging
+  PanelWindow {
+   id:dragWindow
+   screen:dock.screen
+   anchors{top:true;bottom:true;left:true;right:true}
+   exclusionMode:ExclusionMode.Ignore
+   color:"transparent"
+   mask:Region{}
+   WlrLayershell.namespace:"quickintosh-dock-drag"
+   WlrLayershell.layer:WlrLayer.Overlay
+   WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
+   DockTile {
+    readonly property DockTile sourceTile:root.dragSource
+    enabled:false
+    indicators:false
+    entry:sourceTile?.entry ?? ({})
+    thumbnailMap:root.thumbnails
+    iconSize:root.actualSize
+    vertical:root.vertical
+    x:root.origin.x+(sourceTile?.dragSceneX ?? 0)-width/2
+    y:root.origin.y+(sourceTile?.dragSceneY ?? 0)-height/2
+   }
+  }
+ }
+ // Running applications share the row but never become pins through dragging.
+ property var appOrder:[]
+ property var dragOrder:[]
+ property int dragOriginIndex:-1
+ function dragItem(entry,tile,delta,outside){
+  if(!dockDragging){
+   dragSource=tile
+   dragOrder=entries.filter(e=>e.dockApp).map(e=>e.key)
+   dragOriginIndex=entry.dockApp ? dragOrder.indexOf(entry.key) : -1
+  }
+  if(dragOriginIndex<0 || outside>actualSize)return
+  const step=(vertical ? tile.height : tile.width)+tiles.spacing
+  const target=Math.max(0,Math.min(dragOrder.length-1,dragOriginIndex+Math.round(delta/step)))
+  if(appOrder[target]===entry.key && appOrder.length===dragOrder.length)return
+  const order=dragOrder.slice()
+  order.splice(target,0,order.splice(dragOriginIndex,1)[0])
+  appOrder=order
+ }
+ function finishDrag(tile,outside){
+  if(dragSource!==tile)return
+  const index=dragOriginIndex
+  const before=dragOrder
+  dragSource=null
+  dragOrder=[]
+  dragOriginIndex=-1
+  if(index<0)return
+  if(outside<0 || outside>actualSize){appOrder=before;return}
+  const moved=entries.find(e=>e.dockApp && e.key===before[index])
+  if(!moved?.pinned)return
+  const pins=entries.filter(e=>e.dockApp && e.pinned)
+  const destination=pins.map(e=>e.index).sort((a,b)=>a-b)[pins.indexOf(moved)]
+  if(destination>=0 && moved.index!==destination)
+   controller.reorderPinnedApps(moved.index,destination)
+ }
+ // Keep the existing shared geometry inventory updating even while hidden.
+ // This subscription creates no screencopy surfaces or additional IPC process.
+ Loader {
+  id:windowWatcher
+  active:root.options.hoverToReveal
+  sourceComponent:DockOcclusion {
+   // Repair missed/in-flight workspace events even while the surface is hidden.
+   property Timer visibilityInventory:Timer{interval:30000;repeat:true;running:true;onTriggered:GlassTracker.refreshMonitorSnapshot()}
+   property bool subscribed:false
+   Component.onCompleted:{subscribed=true;GlassTracker.inventoryUsers++;GlassTracker.refreshMonitorSnapshot();GlassTracker.refreshWindows()}
+   Component.onDestruction:if(subscribed)GlassTracker.inventoryUsers--
+   clients:GlassTracker.clientsSnapshot
+   monitors:GlassTracker.monitorSnapshots
+   monitorName:dock.screen?.name || ''
+   shellScale:Number(Quickshell.env('QT_SCALE_FACTOR') || 1)
+   // Use resting bounds: hover magnification and the hide animation must not
+   // change collision detection and cause the dock to oscillate in/out.
+   dockRect:Qt.rect(root.origin.x+(root.vertical ? (options.position==='right' ? dock.width-root.thickness-8:0):(dock.width-tiles.implicitWidth-24)/2),
+                    root.origin.y+(root.vertical ? (dock.height-tiles.implicitHeight-24)/2:dock.height-root.thickness-8),
+                    root.vertical ? root.thickness+8:tiles.implicitWidth+24,
+                    root.vertical ? tiles.implicitHeight+24:root.thickness+8)
+  }
+ }
+ IpcHandler {
+  target:'dock'
+  function state():string {
+   const r=windowWatcher.item?.dockRect
+   return JSON.stringify({automatic:options.hoverToReveal,visible:dock.shown,presented:root.displayShown,glassReady:dockGlass.captureSettled,
+    obstructed:!!windowWatcher.item?.settledBlocked,monitor:dock.screen?.name,
+    applications:controller.groupedClients.map(g=>({id:g.key,name:g.displayName,icon:g.iconPath,windows:g.instances.length})),
+    entries:root.entries.filter(e=>e.kind==='app').map(e=>({key:e.key,name:e.name,pinned:!!e.pinned,running:!!e.running,windows:(e.instances||[]).length})),
+    rectangle:r ? [r.x,r.y,r.width,r.height]:null,
+    scale:windowWatcher.item?.shellScale || 1})
+  }
+  function openMenu(key:string):string {
+   const k=String(key || '').toLowerCase()
+   const entry=root.entries.find(e=>e.kind==='app' && (String(e.key || '').toLowerCase()===k || String(e.name || '').toLowerCase()===k))
+   if(!entry)return 'not-found'
+   const r=windowWatcher.item?.dockRect
+   const mx=r ? r.x+r.width/2 : dock.screen.width/2
+   const my=r ? r.y+35 : dock.screen.height-70
+   controller.openContextMenu(mx,Math.max(100,my),entry.name,entry.key || '',!!entry.pinned,entry.instances || [],entry.icon,'app',entry.cmd || entry.key || '')
+   controller.menuRecentKey=entry.recent ? entry.key : ''
+   return 'ok'
+  }
+  function closeMenu():string {
+   controller.closeContextMenu()
+   return 'ok'
+  }
+  function activateApp(key:string):string {
+   const k=String(key || '').toLowerCase()
+   const entry=root.entries.find(e=>e.kind==='app' && (String(e.key || '').toLowerCase()===k || String(e.name || '').toLowerCase()===k))
+   if(!entry)return 'not-found'
+   root.activate(entry,0,null)
+   return 'ok'
+  }
+ }
+ Presence{id:dockGlassPresence;wanted:dock.shown || dockSlideX.running || dockSlideY.running;exitDuration:0}
+ property bool glassPresented:false
+ property int glassFrames:0
+ property bool dockMotionReady:false
+ onDisplayShownChanged:{dockMotionReady=false;if(displayShown)dockMotionDelay.restart();else dockMotionDelay.stop()}
+ Timer{id:dockMotionDelay;interval:200;onTriggered:root.dockMotionReady=true}
+ readonly property bool displayShown:dock.shown
+ Connections{target:dockGlassPresence;function onPresentChanged(){if(!dockGlassPresence.present){root.glassPresented=false;root.glassFrames=0}}}
+ FrameAnimation{running:dock.shown && !Theme.plainSurfaces && dockGlass.captureSettled && !root.glassPresented;onTriggered:if(++root.glassFrames>=2)root.glassPresented=true}
+ property bool revealed:false
+ Timer{id:revealRecovery;interval:600;repeat:true;running:root.options.hoverToReveal && root.revealed && !!windowWatcher.item?.settledBlocked && !root.stackOpen && !root.stackPending && !root.controller.menuVisible && !root.dockDragging && !DockDrag.desktopDragging && !DockDrag.stackDragging;onTriggered:if(!cursorRecovery.running)cursorRecovery.running=true}
+ Process{id:cursorRecovery;command:['hyprctl','cursorpos','-j'];stdout:StdioCollector{onStreamFinished:{try{const p=JSON.parse(text),r=windowWatcher.item?.dockRect,m=GlassTracker.monitorSnapshots.find(m=>m.name===dock.screen?.name),scale=Number(Quickshell.env('QT_SCALE_FACTOR') || 1);if(!r || !m)return;const x=m.x+r.x*scale,y=m.y+r.y*scale;if(p.x<x-8 || p.x>x+r.width*scale+8 || p.y<y-8 || p.y>y+r.height*scale+8){root.lensHovered=false;root.controller.hoverActive=false;root.hoveredIndex=-1;root.hoverLabel='';root.revealed=false}}catch(_){}}}}
+
+ property int hoveredIndex:-1
+ property string hoverLabel:''
+ property var recentApps:[]
+ property int trashCount:0
+ property var files:[]
+ property string folder:''
+ property string stackTitle:''
+ property bool stackOpen:false
+ property bool stackPending:false
+ property bool stackMenuOnly:false
+ property bool stackDropMode:false
+ property string dragHoveredPath:''
+ property var folderPreviews:({})
+ property var thumbnails:({})
+ property real frozenZoomIndex:-1
+ property bool trashConfirm:false
+ property bool clearRecentConfirm:false
+ property var processIdentities:({})
+ property var identityClients:[]
+ property string identitySignature:''
+ function identifyClients(clients){
+  identityClients=clients.filter(c=>Number(c.pid)>0).map(c=>({pid:c.pid,class:c.class || c.cls,initialClass:c.initialClass}))
+  const signature=JSON.stringify(identityClients);if(signature===identitySignature)return;identitySignature=signature
+  send({action:'identities',clients:identityClients})
+ }
+ onProcessIdentitiesChanged:{controller._rebuildGroupedClients();const active=processIdentities[String(controller.activeClientPid)];if(active)controller.activeAppId=active.key}
+ property bool workerReady:false
+ property var stackPoint:Qt.point(0,0)
+ readonly property var pinnedKeys:controller.pinnedApps.map(e=>controller.pinnedKey(e))
+ function same(a,b){return AppIdentity.same(a,b)}
+ function appIcon(name){return controller.resolveIcon(name)}
+ function themeIcon(name){return 'file://'+Quickshell.shellDir+'/assets/icons_desktop/MacTahoe-light/places/scalable/'+name+'.svg'}
+ function send(data){if(workerReady)worker.write(JSON.stringify(data)+'\n')}
+ function preference(path,key){const setting=options.stackPreferences.find(p=>p.path===path);return setting && setting[key]!==undefined ? setting[key] : options[key==='display' ? 'stackDisplay' : key==='view' ? 'stackView' : 'stackSort']}
+ function setPreference(path,key,value){let prefs=options.stackPreferences.slice();let i=prefs.findIndex(p=>p.path===path);const entry=i>=0 ? Object.assign({},prefs[i]) : {path:path};entry[key]=value;if(i>=0)prefs[i]=entry;else prefs.push(entry);options.stackPreferences=prefs;refreshPreviews();if(stackOpen && !stackMenuOnly && path===folder)send({action:'list',folder:path,sort:preference(path,'sort')})}
+ function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
+ function dropFiles(urls,operation,destination){
+  if(destination==='trash')send({action:'trash',urls:urls})
+  else if(destination==='recent')send({action:'recentDrop',urls:urls})
+  else QuickLookState.transfer(urls,destination,operation)
+ }
+ function operationFor(drop){const fmt='application/x-quickintosh-file-action';const value=drop.formats.indexOf(fmt)!==-1 ? drop.getDataAsString(fmt):'';return ['copy','move','link'].includes(value) ? value:drop.proposedAction===Qt.MoveAction ? 'move':drop.proposedAction===Qt.LinkAction ? 'link':'copy'}
+ function fileAction(operation,entries,name,destination){
+  const paths=entries.map(e=>e.trashUri || e.path)
+  if(operation==='open'){QuickLookState.show(entries.map(e=>e.path),0,'stack')}
+  else if(operation==='preview'){QuickLookState.show(entries.map(e=>e.path),0,'stack')}
+  else if(operation==='chooseApp' && entries.length){QuickLookState.send({action:'chooseApp',path:entries[0].path});root.stackOpen=false}
+  else if(operation==='reveal'){Quickshell.execDetached(['quickintosh-finder','--select'].concat(paths));root.stackOpen=false}
+  else if(operation==='removeRecent'){send({action:'removeRecentFiles',paths:entries.map(e=>e.path)});stackRefresh.restart();previewsDelay.restart()}
+  else QuickLookState.fileAction(operation,paths,name,destination)
+ }
+ function refreshPreviews(){if(!workerReady)return;const folders=['recent',Quickshell.env('HOME')+'/Downloads'].concat(controller.pinnedFiles.filter(f=>f.isDir).map(f=>f.path));for(const path of folders)send({action:'previews',folders:[path],sort:preference(path,'sort')})}
+ function updateThumbnail(path,url){const map=Object.assign({},thumbnails);map[path]=url;thumbnails=map}
+
+ // Launchpad and Dock share the installed DesktopEntry, including Exec flags.
+ // A pinned command is also an identity key; it is not necessarily an executable.
+ function launchApplication(entry){
+  const cmd=String(entry.cmd || '').trim()
+  const key=String(entry.key || '').toLowerCase()
+  const tok=controller._execToken(cmd)
+  if(cmd.indexOf('env ')===0){controller.launchDetached(cmd);return}
+  if(key==='com.mitchellh.ghostty' || tok==='ghostty'){controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return}
+  if(key==='org.gnome.nautilus' || cmd==='quickintosh-finder'){controller.launchDetached('quickintosh-finder');return}
+  const app=DesktopEntries.heuristicLookup(entry.desktopId || entry.key || entry.cmd)
+  if(app)app.execute();else controller.launchDetached(cmd || entry.key)
+ }
+ function launchNewWindow(cmd,key){
+  const rawCmd=String(cmd || '').trim()
+  const k=String(key || '').toLowerCase()
+  const tok=controller._execToken(rawCmd) || controller._execToken(k)
+  if(k==='org.gnome.nautilus' || rawCmd==='quickintosh-finder' || tok==='nautilus'){
+   controller.launchDetached('quickintosh-finder');return
+  }
+  if(k==='com.mitchellh.ghostty' || tok==='ghostty'){
+   controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return
+  }
+  if(rawCmd.indexOf('env ')===0){
+   controller.launchDetached(rawCmd);return
+  }
+  const newWinApps=['antigravity','code','code-oss','cursor','codium','firefox','firefox-developer-edition','librewolf','zen','brave','brave-browser','chromium','google-chrome','google-chrome-stable','vivaldi','microsoft-edge','ardia']
+  if(newWinApps.indexOf(tok)!==-1 || newWinApps.indexOf(k)!==-1){
+   const bin=(rawCmd && rawCmd.indexOf(' ')<0 && rawCmd.indexOf('__')!==0) ? rawCmd : (newWinApps.indexOf(tok)!==-1 ? tok : k)
+   controller.launchDetached(bin + ' --new-window')
+   return
+  }
+  const app=DesktopEntries.heuristicLookup(key || rawCmd)
+  if(app)app.execute();else controller.launchDetached(rawCmd || key)
+ }
+ function activate(entry,modifiers,tile){
+  if(entry.kind==='pin'){options.hoverToReveal=!options.hoverToReveal;return}
+  if(entry.kind==='trash'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack('trash','Trash',Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
+  if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack(entry.path,entry.name,Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
+  if(entry.kind==='file'){send({action:'recent',path:entry.path});Quickshell.execDetached(['xdg-open',entry.path]);return}
+  if((modifiers & Qt.ShiftModifier) && entry.cmd && !String(entry.cmd).startsWith('__')){root.launchNewWindow(entry.cmd,entry.key);return}
+  if(entry.instances && entry.instances.length){controller.cycleWindow(entry.key,entry.instances);return}
+  if(entry.cmd==='__launchpad__'){LauncherState.openApplications();return}
+  if(entry.cmd==='__settings-app__' || (!entry.cmd && entry.name==='Settings')){SettingsLauncher.open('');return}
+  root.launchApplication(entry)
+ }
+ function menu(entry,tile){
+  if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);folder=entry.path;stackTitle=entry.name;stackPoint=Qt.point(p.x+root.origin.x,p.y+root.origin.y);frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true;return}
+  const p=tile.mapToItem(dock.contentItem,tile.width/2,0)
+  controller.openContextMenu(p.x+root.origin.x,Math.max(100,p.y+root.origin.y+35),entry.name,entry.key || entry.path || '',!!entry.pinned,entry.instances || [],entry.icon,entry.kind==='trash' ? 'trash' : entry.kind==='file' || entry.kind==='stack' ? 'file' : 'app',entry.cmd || entry.key || '')
+  controller.menuRecentKey=entry.recent ? entry.key : ''
+ }
+ readonly property var entries:{
+  let list=[];const groups=controller.groupedClients.filter(group=>!hiddenApp(group.key) && !hiddenApp(group.displayName))
+  for(let i=0;i<controller.pinnedApps.length;i++){
+   const a=controller.pinnedApps[i];if(hiddenApp(a.cmd) || hiddenApp(a.name))continue;const instances=controller.pinnedGroupInstances(a)
+   list.push({kind:'app',name:a.name,cmd:a.cmd,key:controller.pinnedKey(a),icon:controller.pinnedIconFor(a),pinned:true,index:i,running:instances.length>0,instances:instances})
+  }
+  for(const g of groups){if(controller.pinnedApps.some(a=>controller.pinnedMatchesAppId(a,g.key)))continue;list.push({kind:'app',name:g.displayName,key:g.key,cmd:g.key,icon:g.iconPath,running:true,instances:g.instances})}
+  for(const app of list)app.dockApp=true
+  if(appOrder.length){
+   const byKey=new Map(list.map(app=>[app.key,app]))
+   const ordered=[]
+   for(const key of appOrder){
+    if(byKey.has(key)){ordered.push(byKey.get(key));byKey.delete(key)}
+   }
+   list=ordered.concat(Array.from(byKey.values()))
+  }
+  const recent=options.showRecentApps ? recentApps.filter(a=>!hiddenApp(a.key) && !hiddenApp(a.name) && !blocked(a.key) && !controller.pinnedApps.some(p=>controller.pinnedMatchesAppId(p,a.key)) && !groups.some(g=>same(g.key,a.key))).slice(0,options.recentAppCount) : []
+  if(recent.length){list.push({kind:'separator'});for(const a of recent)list.push({kind:'app',name:a.name,key:a.key,cmd:a.key,icon:appIcon(a.key) || a.icon,running:false,instances:[],recent:true})}
+  if(!options.minimizeToAppIcon){
+   const minimized=[]
+   for(const g of groups)for(const c of g.instances)if(c.wsName && c.wsName.indexOf('special:hidden_')===0)minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
+   if(minimized.length){list.push({kind:'separator'});list=list.concat(minimized)}
+  }
+  if(controller.pinnedFiles.length || options.showDownloads || options.showRecentFiles || options.showTrash)list.push({kind:'separator'})
+  for(const f of controller.pinnedFiles)list.push({kind:f.isDir ? 'stack':'file',name:f.path.split('/').pop(),path:f.path,icon:controller.fileIconPath(f),stack:!!f.isDir})
+  if(options.showRecentFiles)list.push({kind:'stack',name:I18n.tr('Recent Files'),path:'recent',stack:true,icon:themeIcon('folder')})
+  if(options.showDownloads)list.push({kind:'stack',name:I18n.tr('Downloads'),path:Quickshell.env('HOME')+'/Downloads',stack:true,icon:themeIcon('folder-download')})
+  if(options.showTrash)list.push({kind:'trash',name:trashCount ? I18n.tr('Trash')+' · '+I18n.tr('%1 items').arg(trashCount) : I18n.tr('Trash'),icon:themeIcon(trashCount ? 'user-trash-full':'user-trash')})
+  if(options.showPinButton)list.push({kind:'pin',name:options.hoverToReveal ? I18n.tr('Keep Dock visible'):I18n.tr('Hide Dock automatically'),icon:IconResolver.byName('view-pin') || IconResolver.byName('view-restore')})
+  for(const entry of list)if(entry.kind==='stack'){entry.previews=folderPreviews[entry.path] || [];entry.display=preference(entry.path,'display')}
+  return list
+ }
+ readonly property real available:vertical ? dock.screen.height-100 : dock.screen.width-24
+ readonly property real actualSize:Math.min(size,Math.max(24,(available-entries.length*7-24)/Math.max(1,entries.length)))
+ readonly property real thickness:actualSize+34
+ readonly property point origin:Qt.point(options.position==='right' ? dock.screen.width-dock.width : 0,vertical ? 0 : dock.screen.height-dock.height)
+ Process {
+  id:worker;running:true;stdinEnabled:true
+  command:['/nix/store/vq4nai7cxppipd3qgirdnma27hxm0m8y-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/tahoedock/backend.py']
+  stdout:SplitParser {onRead:line=>{
+   try{
+    const e=JSON.parse(line)
+    if(e.type==='ready'){root.workerReady=true;root.send({action:'identities',clients:root.identityClients});root.recentApps=e.apps;root.trashCount=e.trash;root.remember();root.refreshPreviews()}
+    else if(e.type==='identities'){if(JSON.stringify(e.clients)!==JSON.stringify(root.processIdentities))root.processIdentities=e.clients}
+    else if(e.type==='apps')root.recentApps=e.apps
+    else if(e.type==='files' && e.folder===root.folder && (root.stackPending || root.stackOpen)){root.files=e.items;root.stackOpen=true;root.stackPending=false}
+    else if(e.type==='preview'){if(JSON.stringify(root.folderPreviews[e.folder] || [])!==JSON.stringify(e.items)){const next=Object.assign({},root.folderPreviews);next[e.folder]=e.items;root.folderPreviews=next}}
+    else if(e.type==='thumbnail')root.updateThumbnail(e.path,e.thumbnail)
+    else if(e.type==='changed'){previewsDelay.restart();if(root.stackOpen && !root.stackMenuOnly && (e.folder===root.folder || root.folder==='recent' || root.folder==='trash'))stackRefresh.restart()}
+    else if(e.type==='trash'){if(root.trashCount!==e.count){root.trashCount=e.count;previewsDelay.restart();if(root.stackOpen && root.folder==='trash')stackRefresh.restart()}}
+    else if(e.type==='thumbnailRetry'){previewsDelay.restart();if(root.stackOpen)stackRefresh.restart()}
+    else if(e.type==='error'){root.stackPending=false;console.warn('Dock:',e.message);Quickshell.execDetached(['notify-send','-a','Dock','Operation failed',e.message])}
+   }catch(err){console.warn(err)}
+  }}
+
+ }
+ property string recentSignature:''
+ function remember(){const apps=controller.groupedClients.filter(g=>!root.blocked(g.key)).map(g=>({key:g.key,name:g.displayName,icon:g.iconPath}));const signature=JSON.stringify(apps);if(signature===root.recentSignature)return;root.recentSignature=signature;send({action:'remember',apps:apps})}
+ Connections {target:controller;function onGroupedClientsChanged(){root.remember()}function onPinnedFilesChanged(){root.refreshPreviews()}function onActiveAppIdChanged(){if(!root.blocked(root.controller.activeAppId))root.send({action:'focus',key:root.controller.activeAppId})}function onMenuVisibleChanged(){if(!root.controller.menuVisible && root.options.hoverToReveal)hideDelay.restart()}function onFullscreenActiveChanged(){if(root.controller.fullscreenActive)root.revealed=false}}
+ Connections{target:QuickLookState;function onFilesChanged(paths,changes,operation){
+  if(changes.length)root.send({action:'renameRecentFiles',changes:changes})
+  if(['duplicate','paste'].includes(operation))for(const path of paths)root.send({action:'recent',path:path})
+  if(operation==='rename' && root.stackOpen)sourceStack.selection=paths.slice()
+  stackRefresh.restart();previewsDelay.restart();root.send({action:'refresh'})
+ }}
+ Connections{target:CaptureState;function onScreenshotSaved(path){root.send({action:'recent',path:path});previewsDelay.restart()}}
+ Timer{id:previewsDelay;interval:120;onTriggered:root.refreshPreviews()}
+ Timer{id:springDismiss;interval:1000;running:root.stackOpen && root.stackDropMode && root.dragHoveredPath==='' && !sourceStack.dropInside;onTriggered:{root.stackOpen=false;root.stackPending=false;root.stackDropMode=false}}
+ Timer{id:stackRefresh;interval:120;onTriggered:root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
+ Timer {interval:30000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
+ Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && !plateHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
+ onStackOpenChanged:if(stackOpen){hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
+ Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
+ PanelWindow {
+  id:dock
+  screen:{const m=Hyprland.focusedMonitor;return Quickshell.screens.find(s=>m && s.name===m.name) || Quickshell.screens[0]}
+  anchors{bottom:!root.vertical;top:root.vertical;left:options.position==='left' || !root.vertical;right:options.position==='right' || !root.vertical}
+  implicitHeight:root.vertical ? screen.height : root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 64:0)
+  implicitWidth:root.vertical ? root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 252:0) : screen.width
+  exclusiveZone:options.hoverToReveal || controller.fullscreenActive ? 0 : root.thickness+8
+  color:'transparent'
+  // Only the plate is glass. Icons and labels retain their original alpha.
+  BackgroundEffect.blurRegion:dockBlurRegion
+  Region{
+   id:dockBlurRegion
+   x:Math.round(plate.x+dockSlide.x)
+   y:Math.round(plate.y+dockSlide.y)
+   width:plate.visible ? Math.ceil(plate.width):0
+   height:plate.visible ? Math.ceil(plate.height):0
+  }
+  function republishGlassRegion(){dock.BackgroundEffect.blurRegion=null;Qt.callLater(()=>{dock.BackgroundEffect.blurRegion=dockBlurRegion})}
+  onVisibleChanged:if(visible){republishGlassRegion();root.nativeProbeAttempts=0;dockNativeRetry.restart()}
+  onScreenChanged:{republishGlassRegion();root.nativeProbeAttempts=0;dockNativeRetry.restart()}
+  Connections{target:Hyprland;function onRawEvent(event){if(event.name==='configreloaded')dock.republishGlassRegion()}}
+
+  WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:WlrLayer.Top;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
+  readonly property bool shown:root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
+  mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:0}Region{item:edge}}
+  Item{
+   id:inputRegion
+   x:root.vertical ? (options.position==='right' ? Math.max(0, plate.x - 12) : 0) : Math.min(plate.x, edge.x)
+   y:root.vertical ? Math.min(plate.y, edge.y) : Math.max(0, plate.y - 12)
+   width:root.vertical ? (options.position==='right' ? dock.width - Math.max(0, plate.x - 12) : plate.x + plate.width + 12) : Math.max(plate.width, edge.width)
+   height:root.vertical ? Math.max(plate.height, edge.height) : dock.height - Math.max(0, plate.y - 12)
+   HoverHandler{id:lensHover
+    onHoveredChanged:{root.lensHovered=hovered;controller.hoverActive=hovered || plateHover.hovered || root.hoveredIndex>=0;if(hovered){root.revealed=true;hideDelay.stop()}else{if(!plateHover.hovered && !root.stackOpen && !root.stackPending){root.hoveredIndex=-1;root.hoverLabel=''}if(!edgeHover.hovered && !plateHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+    onPointChanged:{if(root.stackPending || root.stackOpen || root.controller.menuVisible)return;const p=inputRegion.mapToItem(dock.contentItem,point.position.x,point.position.y);root.lensPointer=root.vertical ? p.y:p.x}
+   }
+  }
+  Item {
+   id:edge
+   readonly property real edgePad: Math.max(110, Math.round((root.vertical ? plate.height : plate.width) * 0.22))
+   width: root.vertical ? 10 : Math.min(dock.width - 16, plate.width + edgePad * 2)
+   height: root.vertical ? Math.min(dock.height - 16, plate.height + edgePad * 2) : 10
+   x: root.vertical ? (options.position==='right' ? dock.width - 10 : 0) : Math.max(8, Math.min(dock.width - width - 8, (dock.width - width) / 2))
+   y: root.vertical ? Math.max(8, Math.min(dock.height - height - 8, (dock.height - height) / 2)) : dock.height - 10
+   HoverHandler{id:edgeHover;onHoveredChanged:{if(hovered){root.revealed=true;hideDelay.stop()}else if(!root.lensHovered && !plateHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+   DropArea{anchors.fill:parent;onEntered:drag=>{if(drag.hasUrls){root.revealed=true;hideDelay.stop()}}onExited:hideDelay.restart();onDropped:hideDelay.restart()}
+  }
+  LiquidGlassBackdrop {
+   id:dockGlass;wallpaperPath:GlassWallpaper.path;screenSize:Qt.size(dock.screen.width,dock.screen.height);windowPosition:root.origin
+   captureRegion:Qt.rect(root.origin.x+plate.x+dockSlide.x,root.origin.y+plate.y+dockSlide.y,plate.width,plate.height)
+   monitorName:dock.screen.name;element:'dock';captureWindows:ShellConfig.options.glass.captureWindows
+   instantReveal:true;ready:!root.nativeDockGlass && !Theme.plainSurfaces && dockGlassPresence.present;windowOpacity:ShellConfig.options.glass.windowOpacity;windowOpacityByClass:ShellConfig.options.glass.windowOpacityByClass
+  }
+  Item {
+   id:plate
+   visible:dockGlassPresence.present
+   HoverHandler{id:plateHover;blocking:false
+    onHoveredChanged:{controller.hoverActive=hovered || root.lensHovered || root.hoveredIndex>=0;if(hovered){root.revealed=true;hideDelay.stop()}else if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}
+    onPointChanged:{if(root.stackPending || root.stackOpen || root.controller.menuVisible)return;const p=plate.mapToItem(dock.contentItem,point.position.x,point.position.y);root.lensPointer=root.vertical ? p.y:p.x}
+   }
+   width:root.vertical ? root.thickness : tiles.implicitWidth+24+root.lensLayout.extra
+   height:root.vertical ? tiles.implicitHeight+24+root.lensLayout.extra : root.thickness
+   x:root.vertical ? (options.position==='right' ? dock.width-width-8 : 8) : (dock.width-width)/2
+   y:root.vertical ? (dock.height-height)/2 : dock.height-height-8
+   transform:Translate{id:dockSlide;x:!root.displayShown && root.vertical ? (options.position==='right' ? plate.width+12 : -plate.width-12) : 0;y:!root.displayShown && !root.vertical ? plate.height+12 : 0;Behavior on x{NumberAnimation{id:dockSlideX;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}Behavior on y{NumberAnimation{id:dockSlideY;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}}
+   TahoeGlass{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null : dockGlass;cornerRadius:24}
+   Rectangle{anchors.fill:parent;radius:24;color:Theme.plainSurfaces ? Theme.surfaceFor('dock') : root.nativeDockGlass ? (Theme.isLight ? Qt.rgba(0.98, 0.98, 1.0, 0.42) : Qt.rgba(0.10, 0.11, 0.14, 0.24)) : (Theme.isLight ? Qt.rgba(0.98, 0.98, 1.0, 0.26) : '#10ffffff');border.width:1;border.color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.22)}
+
+   DropArea{id:lensDrop;anchors.fill:parent;onEntered:drag=>root.trackDrag(lensDrop,drag);onPositionChanged:drag=>root.trackDrag(lensDrop,drag);onExited:root.finishDragLens();onDropped:drop=>{root.finishDragLens();if(drop.hasUrls){for(const url of drop.urls)controller.pinDroppedPath(decodeURIComponent(url.toString().replace(/^file:\/\//,'')));drop.acceptProposedAction()}}}
+   ListModel{id:entryModel;dynamicRoles:true}
+   Connections{target:root;function onEntriesChanged(){plate.syncEntries()}}
+   Component.onCompleted:syncEntries()
+   function syncEntries(){
+    const values=root.entries
+    for(let i=0;i<values.length;i++){const e=values[i];const id=e.kind+':'+(e.key || e.path || '')+':'+(e.kind==='separator' ? String(i) : e.instances && e.instances.length && !e.running ? e.instances[0].address : '')
+     let found=-1;for(let j=i;j<entryModel.count;j++)if(entryModel.get(j).identity===id){found=j;break}
+     if(found<0)entryModel.insert(i,{identity:id,payload:e});else{if(found!==i)entryModel.move(found,i,1);entryModel.setProperty(i,'payload',e)}
+    }
+    while(entryModel.count>values.length)entryModel.remove(entryModel.count-1)
+   }
+   Grid {
+    id:tiles;anchors.centerIn:parent;move:Transition{enabled:root.dockMotionReady;NumberAnimation{properties:'x,y';duration:RenderPolicy.ShellMotion.duration(130);easing.type:Easing.OutCubic}}
+    columns:root.vertical ? 1 : root.entries.length;spacing:5
+    Repeater {model:entryModel
+     Item {
+      id:slot;z:tile.dragging ? 100:root.hoveredIndex===slot.index ? 50:0;required property var payload;required property int index;property var modelData:payload
+      width:slot.modelData.kind!=='separator' ? tile.width : root.vertical ? root.actualSize+16 : 12
+      height:slot.modelData.kind!=='separator' ? tile.height : root.vertical ? 12 : root.actualSize+16
+      transform:Translate{x:root.vertical ? 0:root.lensLayout.offsets[slot.index] || 0;y:root.vertical ? root.lensLayout.offsets[slot.index] || 0:0}
+      Rectangle{visible:slot.modelData.kind==='separator';anchors.centerIn:parent;width:root.vertical ? root.actualSize*.7 : 1;height:root.vertical ? 1 : root.actualSize*.7;color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.30);radius:1}
+      DockTile {
+       id:tile;entry:slot.modelData;visible:entry.kind!=='separator';iconSize:root.actualSize;vertical:root.vertical;indicators:options.showIndicators;animateLaunch:options.animateOpening
+       thumbnailMap:root.thumbnails;dropTarget:stackDrop.containsDrag || trashDrop.containsDrag
+       zoom:root.lensLayout.zooms[slot.index] || 1
+       onHovered:on=>{if(on){root.revealed=true;hideDelay.stop()}if(root.dockDragging || root.stackOpen || root.stackPending)return;if(on){root.hoveredIndex=slot.index;root.hoverLabel=entry.name}else{if(root.hoveredIndex===slot.index){root.hoveredIndex=-1;root.hoverLabel=''}if(!root.lensHovered && !edgeHover.hovered && !plateHover.hovered && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+       onActivated:modifiers=>root.activate(entry,modifiers,tile)
+       onContextRequested:root.menu(entry,tile)
+       onDragMoved:(delta,outside)=>root.dragItem(entry,tile,delta,outside)
+       onDragFinished:(delta,outside)=>root.finishDrag(tile,outside)
+      }
+DropArea{id:appDrop;anchors.fill:parent;enabled:slot.modelData.kind==='app'
+       onEntered:drag=>{root.trackDrag(appDrop,drag);drag.accepted=drag.hasUrls;if(drag.accepted){root.revealed=true;hideDelay.stop();appSpring.restart()}}
+       onPositionChanged:drag=>root.trackDrag(appDrop,drag)
+       onExited:{appSpring.stop();root.finishDragLens()}
+       // Hover only: never consume or launch a file on an application tile.
+       onDropped:drop=>{appSpring.stop();root.finishDragLens();drop.accepted=false}
+       Timer{id:appSpring;interval:900;onTriggered:if(appDrop.containsDrag){const instances=slot.modelData.instances || [];if(instances.length)root.focusWindow(instances[0].address);else root.activate(slot.modelData,0,tile)}}
+      }
+DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
+       onPositionChanged:drag=>root.trackDrag(stackDrop,drag)
+       onEntered:drag=>{root.trackDrag(stackDrop,drag);drag.accepted=drag.hasUrls;if(drag.accepted){root.dragHoveredPath=slot.modelData.path;springOpen.restart();root.revealed=true;hideDelay.stop()}}
+       onExited:{root.finishDragLens();if(root.dragHoveredPath===slot.modelData.path){root.dragHoveredPath='';springOpen.stop()}}
+       onDropped:drop=>{root.finishDragLens();springOpen.stop();const operation=slot.modelData.path==='recent' ? 'copy':root.operationFor(drop);if(operation==='copy' && !(drop.supportedActions & Qt.CopyAction)){drop.accepted=false;return}root.dropFiles(drop.urls.map(String),operation,slot.modelData.path);drop.accept(operation==='copy' ? Qt.CopyAction:operation==='link' ? Qt.LinkAction:Qt.MoveAction);root.stackPending=false;root.stackOpen=false;root.stackDropMode=false}
+       Timer{id:springOpen;interval:500;onTriggered:if(root.dragHoveredPath===slot.modelData.path){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);root.openStack(slot.modelData.path,slot.modelData.name,Qt.point(p.x+root.origin.x,p.y+root.origin.y),true)}}
+      }
+      Rectangle{anchors.centerIn:tile;width:root.actualSize+10;height:width;radius:12;color:'#26ffffff';border.color:'#28ffffff';border.width:1;visible:false}
+      DropArea{id:trashDrop;anchors.fill:parent;enabled:slot.modelData.kind==='trash'
+       onPositionChanged:drag=>root.trackDrag(trashDrop,drag)
+       onExited:root.finishDragLens()
+       onEntered:drag=>{root.trackDrag(trashDrop,drag);drag.accepted=drag.hasUrls && drag.urls.every(u=>String(u).startsWith('file://')) && (drag.supportedActions & Qt.MoveAction)!==0;if(drag.accepted){root.revealed=true;hideDelay.stop()}}
+       onDropped:drop=>{root.finishDragLens();if(drop.hasUrls && drop.urls.every(u=>String(u).startsWith('file://')) && (drop.supportedActions & Qt.MoveAction)!==0){root.send({action:'trash',urls:drop.urls.map(u=>u.toString())});if(drop.formats.indexOf('application/x-quickintosh-desktop')!==-1)DesktopFiles.clearSelection();drop.accept(Qt.MoveAction)}else drop.accepted=false}
+      }
+      Rectangle{anchors.centerIn:tile;width:root.actualSize+10;height:width;radius:12;color:'#26ffffff';border.color:'#28ffffff';border.width:1;visible:false}
+      DockTooltip{visible:root.hoverLabel!=='' && root.hoveredIndex===slot.index && !root.dockDragging && !trashDrop.containsDrag && !tile.bouncing && tile.bounce<=0.5;text:slot.modelData.name || '';position:root.options.position
+       x:root.vertical ? (root.options.position==='right' ? -width-10-tile.bounce:tile.width+10+tile.bounce):(tile.width-width)/2
+       y:root.vertical ? (tile.height-height)/2:tile.height-8-root.actualSize*tile.zoom-tile.bounce-height-12
+      }
+     }
+    }
+   }
+
+  }
+  Item {
+   id:callPill
+   z:900
+   width:236;height:50
+   x:root.vertical ? (options.position==='right' ? 12:plate.x+plate.width+12):(plate.x+(plate.width-width)/2)
+   y:root.vertical ? plate.y+(plate.height-height)/2:plate.y-height-10
+   opacity:root.activeCall ? 1:0
+   visible:opacity>0.001
+   scale:root.activeCall ? 1:0.96
+   Behavior on opacity{NumberAnimation{duration:ShellMotion.fade();easing.type:Easing.OutCubic}}
+   Behavior on scale{NumberAnimation{duration:ShellMotion.spatial();easing.type:Easing.OutCubic}}
+   TahoeGlass{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null:dockGlass;cornerRadius:height/2}
+   Rectangle{anchors.fill:parent;radius:height/2;color:Theme.isLight ? Qt.rgba(0.96, 0.96, 0.98, 0.86) : Qt.rgba(0.09, 0.10, 0.12, 0.72);border.width:1;border.color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.24)}
+   Row{
+    anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:12;spacing:10
+    Rectangle{
+     anchors.verticalCenter:parent.verticalCenter;width:30;height:30;radius:15;color:'#5e75f7'
+     Text{anchors.centerIn:parent;text:MediaCaptureState.activeCallApp.charAt(0).toUpperCase();color:'white';font.family:'SF Pro Display';font.pixelSize:14;font.weight:Font.DemiBold;renderType:Text.NativeRendering}
+    }
+    Column{
+     anchors.verticalCenter:parent.verticalCenter;width:parent.width-64;spacing:2
+     Text{width:parent.width;text:I18n.tr('En appel');color:Theme.textPrimary;font.family:'SF Pro Text';font.pixelSize:12;font.weight:Font.DemiBold;elide:Text.ElideRight;renderType:Text.NativeRendering}
+     Text{width:parent.width;text:MediaCaptureState.activeCallApp;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:11;elide:Text.ElideRight;renderType:Text.NativeRendering}
+    }
+    Image{anchors.verticalCenter:parent.verticalCenter;width:14;height:14;source:'file://'+Quickshell.shellDir+'/assets/icons/notch/phone-call.svg';smooth:true}
+   }
+  }
+ }
+ TrashConfirm{opened:root.clearRecentConfirm;iconSource:IconResolver.byName('document-open-recent') || root.themeIcon('folder');heading:I18n.tr('Clear Recent Files?');message:I18n.tr('Remove the recent file history?\nYour files will stay in their folders.');confirmText:I18n.tr('Clear History');onCancelled:root.clearRecentConfirm=false;onConfirmed:{root.send({action:'removeRecentFiles',clear:true});root.clearRecentConfirm=false;previewsDelay.restart()}}
+ TrashConfirm{opened:root.trashConfirm;count:root.trashCount;onCancelled:root.trashConfirm=false;onConfirmed:{root.trashConfirm=false;root.emptyTrash()}}
+
+ // Keep one surface alive when a manually opened stack becomes a drop target.
+ DockStack {id:sourceStack;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
+  onCloseRequested:if(!DockDrag.stackDragging && !DockDrag.desktopDragging){root.stackOpen=false;root.stackPending=false;root.stackDropMode=false;root.dragHoveredPath=''}
+  onRemoveRequested:{const path=root.folder;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===Quickshell.env('HOME')+'/Downloads')options.showDownloads=false;else controller.unpinFile(path)}
+  onPreferenceRequested:(key,value)=>root.setPreference(root.folder,key,value)
+  onFileActionRequested:(operation,entries,name,destination)=>root.fileAction(operation,entries,name,destination)
+  onClearRecentRequested:{root.stackOpen=false;root.clearRecentConfirm=true}
+  onRestoreRequested:uris=>root.send({action:'restore',uris:uris})
+  onFilesDropped:(urls,operation,destination)=>root.dropFiles(urls,operation,destination)
+  onEmptyRequested:{root.stackOpen=false;root.requestEmptyTrash()}
+  onOpenRequested:paths=>{for(const path of paths)if(root.folder!=='trash')root.send({action:'recent',path:path});QuickLookState.show(paths,0,'stack')}
+  onFileRequested:path=>{if(root.folder!=='trash')root.send({action:'recent',path:path});Quickshell.execDetached(['xdg-open',path]);root.stackOpen=false}
+  onFolderRequested:path=>root.openStack(path,path.split('/').pop(),root.stackPoint,root.stackDropMode || DockDrag.stackDragging)
+ }
+
+
+}

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Battery-only idle actions invoked by Quickshell Wayland IdleMonitor.
+# Never dims, blanks, locks, or sleeps when plugged into AC (ADP1/online == 1).
+set -eu
+
+ACTION="${1:-}"
+AC_FILE="/sys/class/power_supply/ADP1/online"
+PREV_BRIGHT="/tmp/mac-idle-prev-brightness"
+BRIGHTCTL="/usr/bin/brightnessctl"
+HYPRCTL="/home/hotpe/.local/share/quickintosh/bin/hyprctl"
+
+on_ac() {
+    [ -f /tmp/quickintosh-caffeine ] && return 0
+    [ -r "$AC_FILE" ] && [ "$(cat "$AC_FILE" 2>/dev/null || echo 0)" = "1" ]
+}
+
+case "$ACTION" in
+    dim)
+        on_ac && exit 0
+        CUR="$("$BRIGHTCTL" -m 2>/dev/null | cut -d, -f4 | tr -d '%')"
+        if [ -n "$CUR" ] && [ "$CUR" -gt 22 ]; then
+            printf '%s\n' "$CUR" > "$PREV_BRIGHT"
+            "$BRIGHTCTL" set 20% >/dev/null 2>&1 || true
+        fi
+        ;;
+    undim)
+        if [ -r "$PREV_BRIGHT" ]; then
+            PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
+            rm -f "$PREV_BRIGHT"
+            [ -n "$PREV" ] && "$BRIGHTCTL" set "${PREV}%" >/dev/null 2>&1 || true
+        fi
+        ;;
+    lock)
+        on_ac && exit 0
+        if ! pgrep -x hyprlock >/dev/null 2>&1; then
+            /home/hotpe/.config/quickintosh/hypr/lock-screen.sh >/dev/null 2>&1 &
+            sleep 0.5
+        fi
+        "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "disable" }))' >/dev/null 2>&1 || true
+        ;;
+    wake)
+        "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "enable" }))' >/dev/null 2>&1 || true
+        if [ -r "$PREV_BRIGHT" ]; then
+            PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
+            rm -f "$PREV_BRIGHT"
+            [ -n "$PREV" ] && "$BRIGHTCTL" set "${PREV}%" >/dev/null 2>&1 || true
+        fi
+        ;;
+    sleep)
+        on_ac && exit 0
+        systemctl suspend-then-hibernate >/dev/null 2>&1 || true
+        ;;
+esac

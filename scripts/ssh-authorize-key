@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Safely authorize an SSH public key in ~/.ssh/authorized_keys (validates key first & deduplicates).
+# Usage:
+#   ssh-authorize-key "ssh-ed25519 AAAA... user@macbook"
+#   ssh-authorize-key --clip    # reads public key from Wayland / TailClip clipboard
+set -euo pipefail
+
+AUTH_KEYS="$HOME/.ssh/authorized_keys"
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
+touch "$AUTH_KEYS"
+chmod 600 "$AUTH_KEYS"
+
+if [ "${1:-}" = "--clip" ]; then
+    KEY="$(wl-paste --no-newline 2>/dev/null || true)"
+elif [ "$#" -ge 1 ]; then
+    KEY="$*"
+else
+    echo "Usage: ssh-authorize-key \"<ssh-ed25519 ...>\"  OR  ssh-authorize-key --clip" >&2
+    exit 1
+fi
+
+KEY="$(printf '%s' "$KEY" | tr -d '\r' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+if [ -z "$KEY" ]; then
+    echo "Error: empty key." >&2
+    exit 1
+fi
+
+FP="$(printf '%s\n' "$KEY" | ssh-keygen -lf - 2>/dev/null)" || {
+    echo "Error: input is not a valid OpenSSH public key." >&2
+    exit 1
+}
+
+if grep -qxF "$KEY" "$AUTH_KEYS"; then
+    echo "Key already authorized: $FP"
+    exit 0
+fi
+
+printf '%s\n' "$KEY" >> "$AUTH_KEYS"
+chmod 600 "$AUTH_KEYS"
+echo "Authorized key: $FP"

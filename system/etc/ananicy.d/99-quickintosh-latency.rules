@@ -1,0 +1,16 @@
+{"name": "Hyprland", "nice": -10, "ioclass": "realtime", "ionice": 0}
+{"name": ".Hyprland-wrapped", "nice": -10, "ioclass": "realtime", "ionice": 0}
+{"name": "pipewire", "nice": -11, "ioclass": "realtime", "ionice": 0}
+{"name": "wireplumber", "nice": -10, "ioclass": "realtime", "ionice": 1}
+{"name": "tinycast-rs", "nice": -5, "ioclass": "best-effort", "ionice": 0}
+{"name": "sequoia-snap-rs", "nice": -5, "ioclass": "best-effort", "ionice": 0}
+{"name": "tailclip-rs", "nice": -2, "ioclass": "best-effort", "ionice": 2}
+{"name": "quickintosh-helperd", "nice": -2}
+{"name": "ghostty", "nice": -4}
+{"name": "antigravity", "nice": -3}
+{"name": "ardia", "nice": -2}
+{"name": "firefox", "nice": -2}
+{"name": "cargo", "nice": 10, "ioclass": "best-effort", "ionice": 7}
+{"name": "rustc", "nice": 10, "ioclass": "best-effort", "ionice": 7}
+{"name": "cc1", "nice": 12, "ioclass": "idle"}
+{"name": "updatedb", "nice": 19, "ioclass": "idle"}

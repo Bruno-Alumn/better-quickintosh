@@ -1,0 +1,8 @@
+{
+  "trueTone": true,
+  "autoBrightness": true,
+  "nightShift": false,
+  "nightTemperature": 4000,
+  "intervalSecs": 180,
+  "userBias": -0.6
+}

@@ -1,0 +1,112 @@
+singleton AlarmState AlarmState.qml
+singleton BatteryHealthState BatteryHealthState.qml
+singleton BatteryHistoryState BatteryHistoryState.qml
+singleton BluetoothState BluetoothState.qml
+singleton CalendarState CalendarState.qml
+singleton ControlCatalog ControlCatalog.qml
+singleton DesktopFiles DesktopFiles.qml
+singleton GameMode GameMode.qml
+singleton GeneralState GeneralState.qml
+singleton I18n I18n.qml
+singleton IconResolver IconResolver.qml
+singleton InstallerLauncher InstallerLauncher.qml
+singleton InstallerState InstallerState.qml
+singleton KeepAwake KeepAwake.qml
+singleton LauncherState LauncherState.qml
+singleton LockClockStyle LockClockStyle.qml
+singleton LyricsState LyricsState.qml
+singleton MediaCaptureState MediaCaptureState.qml
+singleton MonitorState MonitorState.qml
+singleton MprisState MprisState.qml
+singleton NetworkManager NetworkManager.qml
+singleton AmbientDisplay AmbientDisplay.qml
+singleton NightShift NightShift.qml
+singleton NotchState NotchState.qml
+singleton NotesState NotesState.qml
+singleton PomodoroState PomodoroState.qml
+singleton PowerState PowerState.qml
+singleton QuoteState QuoteState.qml
+singleton RecentFiles RecentFiles.qml
+singleton ResourcesState ResourcesState.qml
+singleton SettingsLauncher SettingsLauncher.qml
+singleton ShellConfig ShellConfig.qml
+singleton ShellMotion ShellMotion.qml
+singleton StopwatchState StopwatchState.qml
+singleton TasksState TasksState.qml
+singleton Theme Theme.qml
+singleton TimerState TimerState.qml
+singleton TopBarStyle TopBarStyle.qml
+singleton TranslationState TranslationState.qml
+singleton WeatherState WeatherState.qml
+singleton WidgetRegistry WidgetRegistry.qml
+singleton WidgetState WidgetState.qml
+singleton WorkspaceWatcher WorkspaceWatcher.qml
+
+singleton CaptureState CaptureState.qml
+
+singleton QuickLookState QuickLookState.qml
+
+singleton WallpaperLibrary WallpaperLibrary.qml
+
+singleton SettingsPreferences SettingsPreferences.qml
+singleton SettingsCatalog SettingsCatalog.qml
+singleton SettingsState SettingsState.qml
+singleton AudioFeedback AudioFeedback.qml
+
+singleton AppearanceState AppearanceState.qml
+
+singleton BrightnessController BrightnessController.qml
+
+singleton ProfileState ProfileState.qml
+
+singleton MenuCoordinator MenuCoordinator.qml
+
+singleton ExtraControls ExtraControls.qml
+
+singleton PrivacyPreferences PrivacyPreferences.qml
+
+singleton LayeredIcons LayeredIcons.qml
+
+singleton NotificationAudio NotificationAudio.qml
+
+singleton PrivacyPresentation PrivacyPresentation.qml
+
+singleton CreativeMedia CreativeMedia.qml
+
+singleton AudioActivity AudioActivity.qml
+
+singleton WidgetFonts WidgetFonts.qml
+
+singleton NativeAppMenus NativeAppMenus.qml
+
+singleton WallpaperSettings WallpaperSettings.qml
+
+singleton RenderingState RenderingState.qml
+
+singleton NativeGlassState NativeGlassState.qml
+
+singleton FocusState FocusState.qml
+
+singleton ShelfState ShelfState.qml
+
+singleton EmojiState EmojiState.qml
+
+singleton WallpaperVideo WallpaperVideo.qml
+
+WallpaperDiagnostics WallpaperDiagnostics.qml
+
+singleton WallpaperFiles WallpaperFiles.qml
+
+singleton StatusMenuState 1.0 StatusMenuState.qml
+
+singleton AppRegistry AppRegistry.qml
+
+singleton IntelligenceState IntelligenceState.qml
+
+singleton IntelligencePopupState IntelligencePopupState.qml
+
+singleton MenuBarMetrics MenuBarMetrics.qml
+
+singleton MenuActions MenuActions.qml
+
+singleton Wired Wired.qml

@@ -1,0 +1,85 @@
+{
+  "mode": "performance",
+  "manual_percent": null,
+  "ec": {
+    "enabled": false,
+    "write_reg": null,
+    "read_reg": null,
+    "mode_reg": null,
+    "mode_manual_val": null,
+    "mode_auto_val": null,
+    "min_val": 0,
+    "max_val": 255,
+    "invert": false
+  },
+  "curves": {
+    "silent": [
+      {
+        "temp_c": 45,
+        "speed_pct": 0
+      },
+      {
+        "temp_c": 58,
+        "speed_pct": 25
+      },
+      {
+        "temp_c": 70,
+        "speed_pct": 45
+      },
+      {
+        "temp_c": 82,
+        "speed_pct": 75
+      },
+      {
+        "temp_c": 90,
+        "speed_pct": 100
+      }
+    ],
+    "balanced": [
+      {
+        "temp_c": 42,
+        "speed_pct": 0
+      },
+      {
+        "temp_c": 52,
+        "speed_pct": 30
+      },
+      {
+        "temp_c": 65,
+        "speed_pct": 55
+      },
+      {
+        "temp_c": 78,
+        "speed_pct": 80
+      },
+      {
+        "temp_c": 86,
+        "speed_pct": 100
+      }
+    ],
+    "performance": [
+      {
+        "temp_c": 38,
+        "speed_pct": 30
+      },
+      {
+        "temp_c": 48,
+        "speed_pct": 50
+      },
+      {
+        "temp_c": 60,
+        "speed_pct": 70
+      },
+      {
+        "temp_c": 72,
+        "speed_pct": 90
+      },
+      {
+        "temp_c": 80,
+        "speed_pct": 100
+      }
+    ]
+  },
+  "hysteresis_c": 3.0,
+  "failsafe_temp_c": 93.0
+}

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Launches Quickintosh's Hyprland with maccurves-patched libinput 1.31.3
+# (authentic Apple momentum/inertial glide scrolling + touch-to-stop).
+# Falls back automatically to stock Hyprland if the preflight check fails.
+REAL_HYPR="/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/bin/Hyprland"
+MAC_LIB="/home/hotpe/.local/lib/libinput-macos/libinput.so.10"
+QUIRKS="/nix/store/py1s1ssdr78k0v1qw294k650fvdrg7jz-libinput-1.31.3/share/libinput"
+SCALE_FILE="/home/hotpe/.config/quickintosh/macos-scroll-scale"
+
+if [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" --version >/dev/null 2>&1; then
+    SCALE="0.45"
+    if [ -r "$SCALE_FILE" ]; then
+        S="$(head -n 1 "$SCALE_FILE" | tr -d '[:space:]')"
+        [ -n "$S" ] && SCALE="$S"
+    fi
+    export LD_PRELOAD="$MAC_LIB"
+    export LIBINPUT_QUIRKS_DIR="$QUIRKS"
+    export LIBINPUT_TOUCHPAD_SCROLL_SCALE="$SCALE"
+    export QUICKINTOSH_MACOS_SCROLL_ACTIVE=1
+fi
+
+exec "$REAL_HYPR" "$@"

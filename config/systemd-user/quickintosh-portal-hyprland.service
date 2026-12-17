@@ -1,0 +1,6 @@
+[Unit]
+Description=Quickintosh matched portal backend
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.hyprland
+ExecStart=/nix/store/56js9ci5avhc336l5nmi0apa4hrn43pz-quickintosh-arch-bundle/runtime/bin/python3 /home/hotpe/.local/share/quickintosh/launcher.py xdg-desktop-portal-hyprland

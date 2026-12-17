@@ -1,0 +1,1601 @@
+//! tinycast-rs — Ultra-fast, native Rust Wayland frosted-glass command palette for Linux.
+//!
+//! Replaces both Tinycast.qml (229 MB Quickshell) + engine.py (31 MB Python) with ONE
+//! single ~5 MB idle native binary:
+//!   - Destroys its Wayland surface & SHM buffer when closed (0 GPU/SHM RAM while idle!)
+//!   - Opens in <4 ms via inotify watch on /tmp/tinycast-linux-cmd.json
+//!   - Full xkbcommon keyboard support (Spanish es layout, Cmd+K, Tab, Up/Down, Paste, Notes)
+//!   - Native Hyprland frosted glass backdrop blur via `quickintosh-tinycast` layer rule
+
+mod engine;
+mod icons;
+mod render;
+
+use engine::{copy_to_clipboard, read_clipboard, run_byok_ai, Engine};
+use icons::IconCache;
+use libc::{
+    flock, ftruncate, inotify_add_watch, inotify_init1, memfd_create, mmap, munmap,
+    IN_CLOEXEC, IN_CLOSE_WRITE, IN_MOVED_TO, IN_NONBLOCK, LOCK_EX, LOCK_NB, MAP_SHARED,
+    MFD_CLOEXEC, PROT_READ, PROT_WRITE,
+};
+use render::{render_palette, ClickTarget, FontPack, ThemePalette, UiState, AI_CHIPS, CARD_H, CARD_W};
+use serde::Deserialize;
+use std::env;
+use std::ffi::CString;
+use std::fs::{self, OpenOptions};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use wayland_client::protocol::{
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface,
+};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use xkbcommon::xkb;
+
+const LEGACY_CMD_LINK: &str = "/tmp/tinycast-linux-cmd.json";
+const CMD_FILENAME: &str = "tinycast-cmd.json";
+
+fn ipc_dir() -> PathBuf {
+    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    PathBuf::from(rt).join("quickintosh-ipc")
+}
+
+fn setup_ipc_dir() -> (PathBuf, PathBuf) {
+    let dir = ipc_dir();
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    let cmd_path = dir.join(CMD_FILENAME);
+    if !cmd_path.exists() {
+        let _ = fs::write(&cmd_path, "{\"seq\":0,\"action\":\"close\"}\n");
+    }
+    // Maintain backward-compatible symlink /tmp/tinycast-linux-cmd.json -> $XDG_RUNTIME_DIR/quickintosh-ipc/tinycast-cmd.json
+    let needs_link = match fs::read_link(LEGACY_CMD_LINK) {
+        Ok(target) => target != cmd_path,
+        Err(_) => true,
+    };
+    if needs_link {
+        let _ = fs::remove_file(LEGACY_CMD_LINK);
+        let _ = symlink(&cmd_path, LEGACY_CMD_LINK);
+    }
+    (dir, cmd_path)
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+struct CmdPayload {
+    #[serde(default)]
+    seq: u64,
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    mode: String,
+}
+
+fn read_cmd_file(path: &Path) -> Option<CmdPayload> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<CmdPayload>(&s).ok())
+}
+
+struct ActiveWindow {
+    surface: wl_surface::WlSurface,
+    layer_surface: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    viewport: Option<wp_viewport::WpViewport>,
+    frac_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    buffer: Option<wl_buffer::WlBuffer>,
+    configured: bool,
+}
+
+impl Drop for ActiveWindow {
+    fn drop(&mut self) {
+        if let Some(b) = self.buffer.take() {
+            b.destroy();
+        }
+        if let Some(fs) = self.frac_scale.take() {
+            fs.destroy();
+        }
+        if let Some(vp) = self.viewport.take() {
+            vp.destroy();
+        }
+        self.layer_surface.destroy();
+        self.surface.destroy();
+    }
+}
+
+struct AiReply {
+    provider: String,
+    answer: String,
+}
+
+struct App {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    xkb_ctx: xkb::Context,
+    xkb_state: Option<xkb::State>,
+
+    win: Option<ActiveWindow>,
+    monitor_h: i32,
+    surface_scale: f32,
+    pointer_x: f32,
+    pointer_y: f32,
+    // Apple UIScrollView 0.55 rubber-band overscroll & critically-damped spring state
+    scroll_raw: f32,
+    scroll_vel: f32,
+    spring_active: bool,
+    last_scroll_at: Option<Instant>,
+    last_frame_at: Instant,
+    open_anim_started: Option<Instant>,
+
+    engine: Engine,
+    fonts: FontPack,
+    icons: IconCache,
+    ui: UiState,
+    dirty: bool,
+    last_seq: u64,
+    toast_until: Option<Instant>,
+    notes_dirty_at: Option<Instant>,
+    last_timer_tick: Instant,
+    last_proc_tick: Instant,
+
+    // Wayland keyboard repeat state
+    repeat_rate: i32,
+    repeat_delay: i32,
+    held_key: Option<u32>,
+    repeat_next_at: Option<Instant>,
+
+    pending_cmd: Arc<Mutex<Option<CmdPayload>>>,
+    ai_result: Arc<Mutex<Option<AiReply>>>,
+    tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
+    wake_write: i32,
+}
+
+impl App {
+    fn reset_scroll(&mut self) {
+        self.ui.scroll_y = 0.0;
+        self.scroll_raw = 0.0;
+        self.scroll_vel = 0.0;
+        self.spring_active = false;
+        self.last_scroll_at = None;
+    }
+
+    fn trigger_tailclip_refresh(&self) {
+        let port = self.engine.tailclip_port;
+        let slot = Arc::clone(&self.tailclip_result);
+        let wake = self.wake_write;
+        thread::spawn(move || {
+            let items = Engine::fetch_tailclip_history(port);
+            *slot.lock().unwrap() = Some(items);
+            let b: u8 = 1;
+            unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+        });
+    }
+
+    fn open_with_mode(&mut self, mode: &str, qh: &QueueHandle<Self>) {
+        // Live Light/Dark mode & highlightColor sync from shell-config.json (0 idle cost)
+        self.ui.theme = ThemePalette::load();
+        self.ui.mode = if mode.is_empty() { "root".into() } else { mode.into() };
+        self.ui.query.clear();
+        self.ui.selected = 0;
+        self.ui.hovered_row = None;
+        self.reset_scroll();
+        self.ui.actions_open = false;
+        self.ui.mode_menu_open = false;
+        self.ui.menu_selected = 0;
+        self.ui.shell_output.clear();
+        self.ui.qr_title.clear();
+        self.ui.qr_payload.clear();
+
+        // Zero-fork Hyprland Unix socket refresh once on palette open
+        self.engine.refresh_clients();
+
+        if self.ui.mode == "notes" {
+            self.ui.notes_text = self.engine.load_notes();
+        } else if self.ui.mode == "clipboard" {
+            self.trigger_tailclip_refresh();
+            self.refresh_search();
+        } else if self.ui.mode == "kill" {
+            self.engine.refresh_processes();
+            self.last_proc_tick = Instant::now();
+            self.refresh_search();
+        } else if self.ui.mode != "ai" {
+            self.refresh_search();
+        }
+
+        if self.win.is_none() {
+            let (Some(comp), Some(ls)) = (&self.compositor, &self.layer_shell) else {
+                return;
+            };
+            let surface = comp.create_surface(qh, ());
+            let layer_surface = ls.get_layer_surface(
+                &surface,
+                None,
+                zwlr_layer_shell_v1::Layer::Overlay,
+                "quickintosh-tinycast".into(),
+                qh,
+                (),
+            );
+            layer_surface.set_anchor(zwlr_layer_surface_v1::Anchor::Top);
+            layer_surface.set_exclusive_zone(-1);
+            layer_surface.set_keyboard_interactivity(
+                zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+            );
+            let logical_h = (self.monitor_h as f32 / self.surface_scale.max(1.0)).round() as i32;
+            let top_margin = ((logical_h - CARD_H as i32) / 2 - 36).max(48);
+            layer_surface.set_margin(top_margin, 0, 0, 0);
+            layer_surface.set_size(CARD_W, CARD_H);
+
+            let viewport = self.viewporter.as_ref().map(|vp| {
+                let v = vp.get_viewport(&surface, qh, ());
+                v.set_destination(CARD_W as i32, CARD_H as i32);
+                v
+            });
+            let frac_scale = self
+                .frac_mgr
+                .as_ref()
+                .map(|fm| fm.get_fractional_scale(&surface, qh, ()));
+            surface.commit();
+
+            self.win = Some(ActiveWindow {
+                surface,
+                layer_surface,
+                viewport,
+                frac_scale,
+                buffer: None,
+                configured: false,
+            });
+        }
+        self.dirty = true;
+    }
+
+    fn close_palette(&mut self) {
+        if self.notes_dirty_at.take().is_some() {
+            self.engine.save_notes(&self.ui.notes_text);
+        }
+        // Dropping ActiveWindow frees 100% of Wayland SHM + compositor surface memory!
+        self.win = None;
+        self.open_anim_started = None;
+        self.held_key = None;
+        self.repeat_next_at = None;
+        self.ui.actions_open = false;
+        self.ui.mode_menu_open = false;
+        self.ui.menu_selected = 0;
+        self.ui.shell_output.clear();
+        self.ui.qr_title.clear();
+        self.ui.qr_payload.clear();
+        self.dirty = false;
+    }
+
+    fn show_toast(&mut self, msg: String) {
+        if msg.is_empty() {
+            return;
+        }
+        self.ui.toast = msg;
+        self.toast_until = Some(Instant::now() + Duration::from_secs(2));
+        self.dirty = true;
+    }
+
+    fn refresh_search(&mut self) {
+        let (calc, rows) = self.engine.search(&self.ui.query, &self.ui.mode);
+        self.ui.calc_focused = calc.is_some();
+        self.ui.calc = calc;
+        self.ui.rows = rows;
+        if self.ui.rows.is_empty() {
+            self.ui.selected = 0;
+        } else if self.ui.selected >= self.ui.rows.len() {
+            self.ui.selected = self.ui.rows.len() - 1;
+        }
+        self.ensure_selected_visible();
+        self.dirty = true;
+    }
+
+    fn ensure_selected_visible(&mut self) {
+        let max_s = self.max_scroll_y();
+        let prev_scroll = self.ui.scroll_y;
+        if self.ui.scroll_y > max_s {
+            self.ui.scroll_y = max_s;
+        }
+        if self.ui.scroll_y < 0.0 {
+            self.ui.scroll_y = 0.0;
+        }
+        // Compute rough y offset of selected row
+        let mut y = 0.0f32;
+        for (i, row) in self.ui.rows.iter().enumerate() {
+            let hdr = i == 0 || self.ui.rows[i - 1].section != row.section;
+            if hdr && !row.section.is_empty() {
+                y += 26.0;
+            }
+            if i == self.ui.selected {
+                let vis_h = if self.ui.calc.is_some() && self.ui.mode == "root" {
+                    280.0
+                } else {
+                    360.0
+                };
+                if y < self.ui.scroll_y {
+                    self.ui.scroll_y = (y - 26.0).max(0.0);
+                } else if y + 44.0 > self.ui.scroll_y + vis_h {
+                    self.ui.scroll_y = (y + 44.0 - vis_h).min(max_s);
+                }
+                break;
+            }
+            y += 44.0;
+        }
+        if (self.ui.scroll_y - prev_scroll).abs() > 0.01 {
+            self.scroll_raw = self.ui.scroll_y;
+            self.scroll_vel = 0.0;
+            self.spring_active = false;
+            self.last_scroll_at = None;
+        }
+    }
+
+    fn trigger_ai(&mut self, prompt: String, include_clip: bool) {
+        if prompt.trim().is_empty() {
+            return;
+        }
+        self.ui.ai_loading = true;
+        self.ui.ai_provider = "Thinking\u{2026}".into();
+        self.ui.ai_answer.clear();
+        self.dirty = true;
+
+        let slot = Arc::clone(&self.ai_result);
+        let wake = self.wake_write;
+        thread::spawn(move || {
+            let (provider, answer) = run_byok_ai(&prompt, include_clip);
+            *slot.lock().unwrap() = Some(AiReply { provider, answer });
+            let b: u8 = 1;
+            unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+        });
+    }
+
+    fn run_selected(&mut self, extra: &str, qh: &QueueHandle<Self>) {
+        if self.ui.mode == "ai" {
+            let p = self.ui.query.clone();
+            self.trigger_ai(p, false);
+            return;
+        }
+        if self.ui.mode == "notes" {
+            return;
+        }
+        if self.ui.calc_focused || self.ui.rows.is_empty() {
+            if let Some(ref c) = self.ui.calc {
+                let raw = c.raw.clone();
+                let out = self.engine.execute("calc:copy", &raw);
+                if out.close {
+                    self.close_palette();
+                }
+                return;
+            }
+            if self.ui.rows.is_empty() {
+                return;
+            }
+        }
+        let Some(item) = self.ui.rows.get(self.ui.selected).cloned() else {
+            return;
+        };
+        let out = self.engine.execute(&item.id, extra);
+        if item.id.starts_with("timer_cancel:") || (item.id.starts_with("win:") && extra == "close_win") {
+            self.refresh_search();
+        } else if item.id.starts_with("kill:") {
+            self.engine.refresh_processes();
+            self.last_proc_tick = Instant::now();
+            self.refresh_search();
+        }
+        if let Some(m) = out.switch_mode {
+            self.open_with_mode(&m, qh);
+            return;
+        }
+        if let Some((qtitle, qpay)) = out.qr_display {
+            self.ui.qr_title = qtitle;
+            self.ui.qr_payload = qpay;
+            self.dirty = true;
+            return;
+        }
+        if let Some(sh) = out.shell_output {
+            self.ui.shell_output = sh;
+            if let Some(t) = out.toast {
+                self.show_toast(t);
+            }
+            self.dirty = true;
+            return;
+        }
+        if let Some(t) = out.toast {
+            self.show_toast(t);
+        }
+        if out.close {
+            self.close_palette();
+        }
+    }
+
+    fn run_action_menu_item(&mut self, idx: usize, qh: &QueueHandle<Self>) {
+        let items = self.ui.active_popup_items();
+        let Some(&(_, code)) = items.get(idx) else {
+            return;
+        };
+        self.ui.actions_open = false;
+        self.ui.mode_menu_open = false;
+        self.ui.menu_selected = 0;
+        if let Some(m) = code.strip_prefix("mode:") {
+            self.open_with_mode(m, qh);
+            return;
+        }
+        match code {
+            "open" => self.run_selected("", qh),
+            "close_win" => self.run_selected("close_win", qh),
+            "sigkill" => self.run_selected("sigkill", qh),
+            "mx250" => self.run_selected("mx250", qh),
+            "copy_path" => self.run_selected("copy_path", qh),
+            "tailclip" => self.run_selected("tailclip", qh),
+            "favorite" => {
+                if let Some(row) = self.ui.rows.get(self.ui.selected).cloned() {
+                    let pinned = self.engine.toggle_favorite(&row.title);
+                    self.show_toast(if pinned {
+                        format!("Pinned {}", row.title)
+                    } else {
+                        format!("Unpinned {}", row.title)
+                    });
+                    self.refresh_search();
+                }
+            }
+            "refresh" => {
+                self.engine.refresh_apps();
+                self.show_toast(format!("Indexed {} apps", self.engine.apps.len()));
+                self.refresh_search();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_click(&mut self, px: f32, py: f32, qh: &QueueHandle<Self>) {
+        // Check hit zones from back to front (popups rendered last take priority)
+        let target = self
+            .ui
+            .hit_zones
+            .iter()
+            .rev()
+            .find(|z| z.rect.contains(px, py))
+            .map(|z| z.target.clone());
+
+        if let Some(t) = target {
+            match t {
+                ClickTarget::ActionMenuItem(i) => self.run_action_menu_item(i, qh),
+                ClickTarget::Row(i) => {
+                    self.ui.actions_open = false;
+                    self.ui.mode_menu_open = false;
+                    self.ui.calc_focused = false;
+                    self.ui.selected = i;
+                    self.run_selected("", qh);
+                }
+                ClickTarget::CalcCopy => {
+                    if let Some(ref c) = self.ui.calc {
+                        let raw = c.raw.clone();
+                        self.engine.execute("calc:copy", &raw);
+                        self.close_palette();
+                    }
+                }
+                ClickTarget::QuickAiToggle => {
+                    let next = if self.ui.mode == "ai" { "root" } else { "ai" };
+                    self.open_with_mode(next, qh);
+                }
+                ClickTarget::ModeBadgeReset => {
+                    self.open_with_mode("root", qh);
+                }
+                ClickTarget::BottomModeMenu => {
+                    self.ui.actions_open = false;
+                    self.ui.mode_menu_open = !self.ui.mode_menu_open;
+                    self.ui.menu_selected = 0;
+                    self.dirty = true;
+                }
+                ClickTarget::BottomPrimaryAction => {
+                    self.run_selected("", qh);
+                }
+                ClickTarget::BottomActionsToggle => {
+                    self.ui.mode_menu_open = false;
+                    self.ui.actions_open = !self.ui.actions_open;
+                    self.ui.menu_selected = 0;
+                    self.dirty = true;
+                }
+                ClickTarget::AiChip(i) => {
+                    if let Some(&(_, prompt)) = AI_CHIPS.get(i) {
+                        self.trigger_ai(prompt.into(), true);
+                    }
+                }
+                ClickTarget::AiCopyAnswer => {
+                    copy_to_clipboard(&self.ui.ai_answer);
+                    self.show_toast("Copied AI response".into());
+                }
+            }
+        } else if self.ui.actions_open || self.ui.mode_menu_open {
+            self.ui.actions_open = false;
+            self.ui.mode_menu_open = false;
+            self.dirty = true;
+        }
+    }
+
+    fn max_scroll_y(&self) -> f32 {
+        let mut content_h = 0.0f32;
+        for (i, row) in self.ui.rows.iter().enumerate() {
+            if i == 0 || self.ui.rows[i - 1].section != row.section {
+                if !row.section.is_empty() {
+                    content_h += 26.0;
+                }
+            }
+            content_h += 44.0;
+        }
+        let view_h = if self.ui.calc.is_some() && self.ui.mode == "root" {
+            280.0
+        } else {
+            364.0
+        };
+        (content_h - view_h).max(0.0)
+    }
+
+    /// Apple UIScrollView / NSScrollView exact 0.55 asymptotic rubber-band clamp
+    fn apply_apple_rubber_band(&mut self) {
+        let max_s = self.max_scroll_y();
+        let dim = 364.0f32;
+        let c = 0.55f32;
+        if self.scroll_raw < 0.0 {
+            let x = -self.scroll_raw;
+            let b = (1.0 - 1.0 / (x * c / dim + 1.0)) * dim;
+            self.ui.scroll_y = -b;
+        } else if self.scroll_raw > max_s {
+            let x = self.scroll_raw - max_s;
+            let b = (1.0 - 1.0 / (x * c / dim + 1.0)) * dim;
+            self.ui.scroll_y = max_s + b;
+        } else {
+            self.ui.scroll_y = self.scroll_raw;
+        }
+    }
+
+    /// Critically-damped (zeta = 1.0) Apple spring snap-back back to [0, max_scroll]
+    fn step_overscroll_spring(&mut self) {
+        let max_s = self.max_scroll_y();
+        // Auto-release spring if no wheel event arrived for 95 ms (covers discrete wheels & touchpads)
+        if !self.spring_active {
+            if let Some(t) = self.last_scroll_at {
+                if t.elapsed() >= Duration::from_millis(95)
+                    && (self.ui.scroll_y < -0.2 || self.ui.scroll_y > max_s + 0.2)
+                {
+                    self.spring_active = true;
+                    self.last_frame_at = Instant::now();
+                }
+            }
+        }
+        if !self.spring_active {
+            return;
+        }
+
+        let now = Instant::now();
+        let dt = now
+            .duration_since(self.last_frame_at)
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        self.last_frame_at = now;
+
+        let target = self.ui.scroll_y.clamp(0.0, max_s);
+        let disp = self.ui.scroll_y - target;
+        // Critically damped spring: omega = 22 rad/s, zeta = 1.0 => k = 484, d = 44
+        let omega = 22.0f32;
+        let accel = -(omega * omega) * disp - (2.0 * omega) * self.scroll_vel;
+        self.scroll_vel += accel * dt;
+        self.ui.scroll_y += self.scroll_vel * dt;
+        self.scroll_raw = self.ui.scroll_y;
+
+        if (self.ui.scroll_y - target).abs() < 0.35 && self.scroll_vel.abs() < 1.5 {
+            self.ui.scroll_y = target;
+            self.scroll_raw = target;
+            self.scroll_vel = 0.0;
+            self.spring_active = false;
+            self.last_scroll_at = None;
+        }
+        self.dirty = true;
+    }
+
+    fn process_cmd_and_timers(&mut self, qh: &QueueHandle<Self>) {
+        let maybe_cmd = self.pending_cmd.lock().unwrap().take();
+        if let Some(cmd) = maybe_cmd {
+            if cmd.seq > 0 && cmd.seq != self.last_seq {
+                self.last_seq = cmd.seq;
+                let mode = if cmd.mode.is_empty() { "root" } else { &cmd.mode };
+                match cmd.action.as_str() {
+                    "toggle" => {
+                        if self.win.is_some() {
+                            self.close_palette();
+                        } else {
+                            self.open_with_mode(mode, qh);
+                        }
+                    }
+                    "open" => self.open_with_mode(mode, qh),
+                    "close" => self.close_palette(),
+                    _ => {}
+                }
+            }
+        }
+        let maybe_reply = self.ai_result.lock().unwrap().take();
+        if let Some(reply) = maybe_reply {
+            self.ui.ai_loading = false;
+            self.ui.ai_provider = reply.provider;
+            self.ui.ai_answer = reply.answer;
+            self.dirty = true;
+        }
+        let maybe_clip = self.tailclip_result.lock().unwrap().take();
+        if let Some(items) = maybe_clip {
+            self.engine.tailclip_cache = items;
+            if self.win.is_some() && self.ui.mode == "clipboard" {
+                self.refresh_search();
+            }
+        }
+        // Wayland key repeat tick (smooth Backspace / Arrow / character repeat)
+        if self.win.is_some() {
+            if let (Some(kc), Some(next_at)) = (self.held_key, self.repeat_next_at) {
+                let now = Instant::now();
+                if now >= next_at {
+                    self.handle_key(kc, qh);
+                    if self.win.is_some() && self.held_key == Some(kc) {
+                        let interval_ms = (1000 / self.repeat_rate.max(1)).max(15) as u64;
+                        self.repeat_next_at = Some(now + Duration::from_millis(interval_ms));
+                    } else {
+                        self.held_key = None;
+                        self.repeat_next_at = None;
+                    }
+                }
+            }
+        }
+        if let Some(until) = self.toast_until {
+            if Instant::now() >= until {
+                self.toast_until = None;
+                self.ui.toast.clear();
+                self.dirty = true;
+            }
+        }
+        if let Some(dirty_at) = self.notes_dirty_at {
+            if Instant::now() >= dirty_at {
+                self.notes_dirty_at = None;
+                self.engine.save_notes(&self.ui.notes_text);
+            }
+        }
+        // Auto-refresh Force Quit process list every 1s while kill mode is open
+        if self.win.is_some()
+            && self.ui.mode == "kill"
+            && self.last_proc_tick.elapsed() >= Duration::from_secs(1)
+        {
+            self.last_proc_tick = Instant::now();
+            self.engine.refresh_processes();
+            self.refresh_search();
+        }
+        // Refresh live ticking Active Timers once per second ONLY while root palette is open
+        if self.win.is_some()
+            && self.ui.mode == "root"
+            && self.ui.query.is_empty()
+            && self.last_timer_tick.elapsed() >= Duration::from_secs(1)
+            && engine::has_active_timers()
+        {
+            self.last_timer_tick = Instant::now();
+            self.refresh_search();
+        }
+        if self.open_anim_started.is_some()
+            && self.win.as_ref().map(|w| w.configured).unwrap_or(false)
+        {
+            self.dirty = true;
+        }
+        self.step_overscroll_spring();
+    }
+
+    fn next_poll_timeout_ms(&self) -> i32 {
+        let mut best: Option<i32> = None;
+        let mut consider = |ms: i32| {
+            let clamped = ms.max(1);
+            best = Some(match best {
+                Some(cur) => cur.min(clamped),
+                None => clamped,
+            });
+        };
+        if self.spring_active
+            || (self.open_anim_started.is_some()
+                && self.win.as_ref().map(|w| w.configured).unwrap_or(false))
+        {
+            consider(16);
+        }
+        if self.win.is_some() {
+            if let Some(next_at) = self.repeat_next_at {
+                let rem = next_at.saturating_duration_since(Instant::now()).as_millis() as i32;
+                consider(rem.clamp(1, 50));
+            }
+        }
+        if self.last_scroll_at.is_some() {
+            consider(30);
+        }
+        if self.toast_until.is_some() || self.notes_dirty_at.is_some() {
+            consider(200);
+        }
+        if self.win.is_some() && self.ui.mode == "kill" {
+            let rem = Duration::from_secs(1)
+                .saturating_sub(self.last_proc_tick.elapsed())
+                .as_millis() as i32;
+            consider(rem.clamp(50, 500));
+        }
+        if self.win.is_some()
+            && self.ui.mode == "root"
+            && self.ui.query.is_empty()
+            && engine::has_active_timers()
+        {
+            consider(500);
+        }
+        best.unwrap_or(-1)
+    }
+
+    fn redraw_if_needed(&mut self, qh: &QueueHandle<Self>) {
+        if !self.dirty {
+            return;
+        }
+        let Some(shm) = &self.shm else { return };
+        let configured = self.win.as_ref().map(|w| w.configured).unwrap_or(false);
+        if !configured {
+            return;
+        }
+
+        // Fast 100ms cubic-out opacity fade-in on palette open (0 idle cost once complete)
+        let fade_alpha = if let Some(started) = self.open_anim_started {
+            let t = (started.elapsed().as_secs_f32() * 1000.0 / 100.0).clamp(0.0, 1.0);
+            if t >= 1.0 {
+                self.open_anim_started = None;
+                1.0
+            } else {
+                let eased = 1.0 - (1.0 - t).powi(3);
+                0.15 + 0.85 * eased
+            }
+        } else {
+            1.0
+        };
+
+        let render_scale = if self.win.as_ref().and_then(|w| w.viewport.as_ref()).is_some() {
+            self.surface_scale.clamp(1.0, 3.0)
+        } else {
+            1.0
+        };
+        let pix = render_palette(&mut self.ui, &mut self.fonts, &mut self.icons, render_scale);
+        let phys_w = pix.width();
+        let phys_h = pix.height();
+        let byte_len = (phys_w * phys_h * 4) as usize;
+        let Some(fd) = create_shm_fd(byte_len) else {
+            return;
+        };
+        unsafe {
+            let ptr = mmap(
+                std::ptr::null_mut(),
+                byte_len,
+                PROT_READ | PROT_WRITE,
+                MAP_SHARED,
+                fd.as_raw_fd(),
+                0,
+            );
+            if ptr == libc::MAP_FAILED {
+                return;
+            }
+            let dst = std::slice::from_raw_parts_mut(ptr as *mut u8, byte_len);
+            let src = pix.data();
+            if fade_alpha < 0.999 {
+                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                    d[0] = (s[2] as f32 * fade_alpha) as u8; // B (premultiplied)
+                    d[1] = (s[1] as f32 * fade_alpha) as u8; // G
+                    d[2] = (s[0] as f32 * fade_alpha) as u8; // R
+                    d[3] = (s[3] as f32 * fade_alpha) as u8; // A
+                }
+            } else {
+                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                    d[0] = s[2]; // B
+                    d[1] = s[1]; // G
+                    d[2] = s[0]; // R
+                    d[3] = s[3]; // A
+                }
+            }
+            munmap(ptr, byte_len);
+        }
+
+        let pool = shm.create_pool(
+            unsafe { BorrowedFd::borrow_raw(fd.as_raw_fd()) },
+            byte_len as i32,
+            qh,
+            (),
+        );
+        let buffer = pool.create_buffer(
+            0,
+            phys_w as i32,
+            phys_h as i32,
+            (phys_w * 4) as i32,
+            wl_shm::Format::Argb8888,
+            qh,
+            (),
+        );
+        pool.destroy();
+
+        if let Some(ref mut w) = self.win {
+            if let Some(ref vp) = w.viewport {
+                vp.set_destination(CARD_W as i32, CARD_H as i32);
+            }
+            if let Some(old) = w.buffer.replace(buffer) {
+                old.destroy();
+            }
+            w.surface.attach(w.buffer.as_ref(), 0, 0);
+            w.surface.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+            w.surface.commit();
+        }
+        self.dirty = false;
+    }
+
+    fn handle_key(&mut self, keycode: u32, qh: &QueueHandle<Self>) {
+        let Some(ref xkb_st) = self.xkb_state else {
+            return;
+        };
+        let sym = xkb_st.key_get_one_sym(keycode.into());
+        let super_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_LOGO, xkb::STATE_MODS_EFFECTIVE);
+        let ctrl_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
+        let shift_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_EFFECTIVE);
+        let utf8 = xkb_st.key_get_utf8(keycode.into());
+
+        // Escape: close popups / shell output / submode / palette
+        if sym == xkb::Keysym::Escape {
+            if self.ui.actions_open || self.ui.mode_menu_open {
+                self.ui.actions_open = false;
+                self.ui.mode_menu_open = false;
+                self.ui.menu_selected = 0;
+                self.dirty = true;
+            } else if !self.ui.qr_payload.is_empty() {
+                self.ui.qr_title.clear();
+                self.ui.qr_payload.clear();
+                self.dirty = true;
+            } else if !self.ui.shell_output.is_empty() {
+                self.ui.shell_output.clear();
+                self.dirty = true;
+            } else if self.ui.mode != "root" {
+                self.open_with_mode("root", qh);
+            } else {
+                self.close_palette();
+            }
+            return;
+        }
+
+        // Cmd+K or Ctrl+K -> toggle Actions menu
+        if (super_down || ctrl_down) && matches!(sym, xkb::Keysym::k | xkb::Keysym::K) {
+            self.ui.mode_menu_open = false;
+            self.ui.actions_open = !self.ui.actions_open;
+            self.ui.menu_selected = 0;
+            self.dirty = true;
+            return;
+        }
+
+        // Keyboard navigation inside open Actions / Mode Switcher popup
+        if self.ui.actions_open || self.ui.mode_menu_open {
+            let move_down = sym == xkb::Keysym::Down
+                || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::n | xkb::Keysym::N));
+            let move_up = sym == xkb::Keysym::Up
+                || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::p | xkb::Keysym::P));
+            let count = self.ui.active_popup_items().len();
+            if move_down && count > 0 {
+                self.ui.menu_selected = (self.ui.menu_selected + 1) % count;
+                self.dirty = true;
+                return;
+            }
+            if move_up && count > 0 {
+                self.ui.menu_selected = if self.ui.menu_selected == 0 {
+                    count - 1
+                } else {
+                    self.ui.menu_selected - 1
+                };
+                self.dirty = true;
+                return;
+            }
+            if matches!(sym, xkb::Keysym::Return | xkb::Keysym::KP_Enter) {
+                let idx = self.ui.menu_selected;
+                self.run_action_menu_item(idx, qh);
+                return;
+            }
+        }
+
+        // Cmd+1..9 -> instant quick-launch of top 9 visible results
+        if super_down && self.ui.mode != "ai" && self.ui.mode != "notes" {
+            let digit_idx = match sym {
+                xkb::Keysym::_1 => Some(0),
+                xkb::Keysym::_2 => Some(1),
+                xkb::Keysym::_3 => Some(2),
+                xkb::Keysym::_4 => Some(3),
+                xkb::Keysym::_5 => Some(4),
+                xkb::Keysym::_6 => Some(5),
+                xkb::Keysym::_7 => Some(6),
+                xkb::Keysym::_8 => Some(7),
+                xkb::Keysym::_9 => Some(8),
+                _ => None,
+            };
+            if let Some(i) = digit_idx {
+                if i < self.ui.rows.len() {
+                    self.ui.selected = i;
+                    self.run_selected("", qh);
+                }
+                return;
+            }
+        }
+
+        // Cmd+R or Ctrl+R -> regenerate live calc/dev tool (uuid / pass / ts)
+        if (super_down || ctrl_down)
+            && matches!(sym, xkb::Keysym::r | xkb::Keysym::R)
+            && self.ui.mode == "root"
+            && self.ui.calc.is_some()
+        {
+            self.refresh_search();
+            self.show_toast("Regenerated".into());
+            return;
+        }
+
+        // Cmd+C -> copy active calc result, QR payload, shell output, or selected row
+        if super_down && matches!(sym, xkb::Keysym::c | xkb::Keysym::C) && self.ui.mode != "notes" {
+            if !self.ui.qr_payload.is_empty() {
+                copy_to_clipboard(&self.ui.qr_payload);
+                self.show_toast("Copied QR payload".into());
+            } else if !self.ui.shell_output.is_empty() {
+                copy_to_clipboard(&self.ui.shell_output);
+                self.show_toast("Copied output".into());
+            } else if self.ui.calc_focused {
+                if let Some(ref c) = self.ui.calc {
+                    copy_to_clipboard(&c.raw);
+                    self.show_toast(format!("Copied {}", c.raw));
+                }
+            } else if let Some(row) = self.ui.rows.get(self.ui.selected) {
+                let txt = if let Some(fp) = row.id.strip_prefix("file:") {
+                    fp.to_string()
+                } else if let Some(rest) = row.id.strip_prefix("emoji:") {
+                    rest.split_once(':').map(|(ch, _)| ch.to_string()).unwrap_or_else(|| row.title.clone())
+                } else {
+                    row.title.clone()
+                };
+                copy_to_clipboard(&txt);
+                self.show_toast(format!("Copied {}", txt.chars().take(36).collect::<String>()));
+            }
+            return;
+        }
+
+        // Cmd+V or Ctrl+V -> paste clipboard into search or notes
+        if (super_down || ctrl_down) && matches!(sym, xkb::Keysym::v | xkb::Keysym::V) {
+            let clip = read_clipboard();
+            if !clip.is_empty() {
+                if self.ui.mode == "notes" {
+                    self.ui.notes_text.push_str(&clip);
+                    self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                    self.dirty = true;
+                } else {
+                    let single = clip.replace('\n', " ");
+                    self.ui.query.push_str(&single);
+                    if self.ui.mode != "ai" {
+                        self.ui.selected = 0;
+                        self.reset_scroll();
+                        self.refresh_search();
+                    } else {
+                        self.dirty = true;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Notes mode text editing
+        if self.ui.mode == "notes" {
+            if sym == xkb::Keysym::BackSpace {
+                self.ui.notes_text.pop();
+                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.dirty = true;
+            } else if matches!(sym, xkb::Keysym::Return | xkb::Keysym::KP_Enter) {
+                self.ui.notes_text.push('\n');
+                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.dirty = true;
+            } else if !super_down && !ctrl_down && !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
+                self.ui.notes_text.push_str(&utf8);
+                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.dirty = true;
+            }
+            return;
+        }
+
+        // Tab -> Toggle Quick AI mode
+        if sym == xkb::Keysym::Tab {
+            let next = if self.ui.mode == "ai" { "root" } else { "ai" };
+            self.open_with_mode(next, qh);
+            return;
+        }
+
+        // Up / Down (plus Emacs/macOS Ctrl+N / Ctrl+P) navigation
+        let move_down = sym == xkb::Keysym::Down
+            || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::n | xkb::Keysym::N));
+        let move_up = sym == xkb::Keysym::Up
+            || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::p | xkb::Keysym::P));
+        if move_down {
+            if self.ui.calc_focused && !self.ui.rows.is_empty() {
+                self.ui.calc_focused = false;
+                self.ui.selected = 0;
+                self.ensure_selected_visible();
+                self.dirty = true;
+            } else if !self.ui.rows.is_empty() && self.ui.selected + 1 < self.ui.rows.len() {
+                self.ui.selected += 1;
+                self.ensure_selected_visible();
+                self.dirty = true;
+            }
+            return;
+        }
+        if move_up {
+            if self.ui.selected > 0 {
+                self.ui.selected -= 1;
+                self.ensure_selected_visible();
+                self.dirty = true;
+            } else if self.ui.calc.is_some() && !self.ui.calc_focused {
+                self.ui.calc_focused = true;
+                self.dirty = true;
+            }
+            return;
+        }
+
+        // Enter -> execute (Shift+Enter sends SIGKILL for kill: items)
+        if matches!(sym, xkb::Keysym::Return | xkb::Keysym::KP_Enter) {
+            let is_kill_row = self
+                .ui
+                .rows
+                .get(self.ui.selected)
+                .map(|r| r.id.starts_with("kill:"))
+                .unwrap_or(false);
+            let extra = if shift_down && is_kill_row {
+                "sigkill"
+            } else {
+                ""
+            };
+            self.run_selected(extra, qh);
+            return;
+        }
+
+        // Backspace
+        if sym == xkb::Keysym::BackSpace {
+            self.ui.qr_title.clear();
+            self.ui.qr_payload.clear();
+            if super_down || ctrl_down {
+                self.ui.query.clear();
+            } else if self.ui.query.is_empty() && self.ui.mode != "root" {
+                self.open_with_mode("root", qh);
+                return;
+            } else {
+                self.ui.query.pop();
+            }
+            self.ui.shell_output.clear();
+            if self.ui.mode != "ai" {
+                self.ui.selected = 0;
+                self.reset_scroll();
+                self.refresh_search();
+            } else {
+                self.dirty = true;
+            }
+            return;
+        }
+
+        // Printable text input
+        if !super_down && !ctrl_down && !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
+            self.ui.query.push_str(&utf8);
+            self.ui.shell_output.clear();
+            self.ui.qr_title.clear();
+            self.ui.qr_payload.clear();
+            self.ui.actions_open = false;
+            self.ui.mode_menu_open = false;
+            self.ui.menu_selected = 0;
+            if self.ui.mode != "ai" {
+                self.ui.selected = 0;
+                self.reset_scroll();
+                self.refresh_search();
+            } else {
+                self.dirty = true;
+            }
+        }
+    }
+}
+
+fn create_shm_fd(size: usize) -> Option<OwnedFd> {
+    let name = CString::new("tinycast-rs-shm").ok()?;
+    let fd = unsafe { memfd_create(name.as_ptr(), MFD_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    if unsafe { ftruncate(fd, size as libc::off_t) } != 0 {
+        unsafe { libc::close(fd) };
+        return None;
+    }
+    Some(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+// ============================================================================
+// Wayland Event Dispatch
+// ============================================================================
+impl Dispatch<wl_registry::WlRegistry, ()> for App {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => {
+                    state.compositor = Some(reg.bind(name, version.min(6), qh, ()));
+                }
+                "wl_shm" => {
+                    state.shm = Some(reg.bind(name, version.min(1), qh, ()));
+                }
+                "zwlr_layer_shell_v1" => {
+                    state.layer_shell = Some(reg.bind(name, version.min(4), qh, ()));
+                }
+                "wp_viewporter" => {
+                    state.viewporter = Some(reg.bind(name, version.min(1), qh, ()));
+                }
+                "wp_fractional_scale_manager_v1" => {
+                    state.frac_mgr = Some(reg.bind(name, version.min(1), qh, ()));
+                }
+                "wl_seat" => {
+                    if state.seat.is_none() {
+                        state.seat = Some(reg.bind(name, version.min(7), qh, ()));
+                    }
+                }
+                "wl_output" => {
+                    let _out: wl_output::WlOutput = reg.bind(name, version.min(4), qh, ());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Mode { flags, height, .. } = event {
+            if let WEnum::Value(f) = flags {
+                if f.contains(wl_output::Mode::Current) && height > 0 {
+                    state.monitor_h = height;
+                }
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for App {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
+            if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap { format, fd, size } => {
+                if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
+                    if let Ok(Some(keymap)) = unsafe {
+                        xkb::Keymap::new_from_fd(
+                            &state.xkb_ctx,
+                            fd,
+                            size as usize,
+                            xkb::KEYMAP_FORMAT_TEXT_V1,
+                            xkb::KEYMAP_COMPILE_NO_FLAGS,
+                        )
+                    } {
+                        state.xkb_state = Some(xkb::State::new(&keymap));
+                    }
+                }
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
+                if let Some(ref mut st) = state.xkb_state {
+                    st.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                }
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                state.repeat_rate = rate;
+                state.repeat_delay = delay;
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                state.held_key = None;
+                state.repeat_next_at = None;
+                if state
+                    .win
+                    .as_ref()
+                    .map(|w| w.surface == surface)
+                    .unwrap_or(false)
+                {
+                    state.close_palette();
+                }
+            }
+            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => {
+                // Wayland keycodes are Linux evdev + 8 for xkbcommon
+                let kc = key + 8;
+                match ks {
+                    wl_keyboard::KeyState::Pressed => {
+                        if state.win.is_some() {
+                            state.handle_key(kc, qh);
+                            let repeats = state.repeat_rate > 0
+                                && state
+                                    .xkb_state
+                                    .as_ref()
+                                    .map(|s| s.get_keymap().key_repeats(kc.into()))
+                                    .unwrap_or(true);
+                            if state.win.is_some() && repeats {
+                                state.held_key = Some(kc);
+                                state.repeat_next_at = Some(
+                                    Instant::now()
+                                        + Duration::from_millis(state.repeat_delay.max(50) as u64),
+                                );
+                            }
+                        }
+                    }
+                    wl_keyboard::KeyState::Released => {
+                        if state.held_key == Some(kc) {
+                            state.held_key = None;
+                            state.repeat_next_at = None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter { surface_x, surface_y, .. }
+            | wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                state.pointer_x = surface_x as f32;
+                state.pointer_y = surface_y as f32;
+                let hit = state
+                    .ui
+                    .hit_zones
+                    .iter()
+                    .rev()
+                    .find(|z| z.rect.contains(state.pointer_x, state.pointer_y))
+                    .map(|z| z.target.clone());
+                let hov = match hit {
+                    Some(ClickTarget::Row(i)) => Some(i),
+                    _ => None,
+                };
+                if let Some(ClickTarget::ActionMenuItem(i)) = hit {
+                    if state.ui.menu_selected != i {
+                        state.ui.menu_selected = i;
+                        state.dirty = true;
+                    }
+                }
+                if hov != state.ui.hovered_row {
+                    state.ui.hovered_row = hov;
+                    state.dirty = true;
+                }
+            }
+            wl_pointer::Event::Leave { .. } => {
+                if state.ui.hovered_row.is_some() {
+                    state.ui.hovered_row = None;
+                    state.dirty = true;
+                }
+            }
+            wl_pointer::Event::Button {
+                button,
+                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } => {
+                if button == 272 && state.win.is_some() {
+                    state.handle_click(state.pointer_x, state.pointer_y, qh);
+                }
+            }
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => {
+                if state.win.is_some() && state.ui.mode != "ai" && state.ui.mode != "notes" {
+                    let delta = (value as f32) * 2.5;
+                    state.spring_active = false;
+                    state.scroll_raw += delta;
+                    state.scroll_vel = delta * 18.0;
+                    state.last_scroll_at = Some(Instant::now());
+                    state.apply_apple_rubber_band();
+                    state.dirty = true;
+                }
+            }
+            wl_pointer::Event::AxisStop {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                ..
+            } => {
+                let max_s = state.max_scroll_y();
+                if state.win.is_some() && (state.ui.scroll_y < -0.2 || state.ui.scroll_y > max_s + 0.2) {
+                    state.spring_active = true;
+                    state.last_frame_at = Instant::now();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
+    fn event(
+        state: &mut Self,
+        ls: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_layer_surface_v1::Event::Configure { serial, .. } => {
+                ls.ack_configure(serial);
+                let mut first_configure = false;
+                if let Some(ref mut w) = state.win {
+                    first_configure = !w.configured;
+                    w.configured = true;
+                }
+                if first_configure && !state.ui.theme.reduce_motion {
+                    state.open_anim_started = Some(Instant::now());
+                }
+                state.dirty = true;
+            }
+            zwlr_layer_surface_v1::Event::Closed => {
+                state.close_palette();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let new_scale = (scale as f32 / 120.0).clamp(1.0, 3.0);
+            if (new_scale - state.surface_scale).abs() > 0.001 {
+                state.surface_scale = new_scale;
+                if let Some(ref w) = state.win {
+                    let logical_h = (state.monitor_h as f32 / new_scale).round() as i32;
+                    let top_margin = ((logical_h - CARD_H as i32) / 2 - 36).max(48);
+                    w.layer_surface.set_margin(top_margin, 0, 0, 0);
+                }
+                state.dirty = true;
+            }
+        }
+    }
+}
+
+wayland_client::delegate_noop!(App: ignore wl_compositor::WlCompositor);
+wayland_client::delegate_noop!(App: ignore wl_surface::WlSurface);
+wayland_client::delegate_noop!(App: ignore wl_shm::WlShm);
+wayland_client::delegate_noop!(App: ignore wl_shm_pool::WlShmPool);
+wayland_client::delegate_noop!(App: ignore wl_buffer::WlBuffer);
+wayland_client::delegate_noop!(App: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
+wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
+wayland_client::delegate_noop!(App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+
+fn acquire_lock(path: &Path) -> Option<fs::File> {
+    let f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    let rc = unsafe { flock(f.as_raw_fd(), LOCK_EX | LOCK_NB) };
+    if rc == 0 { Some(f) } else { None }
+}
+
+fn close_inherited_fds() {
+    unsafe {
+        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+    }
+}
+
+fn main() {
+    close_inherited_fds();
+    let rt = env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let Some(_lock) = acquire_lock(&PathBuf::from(&rt).join("tinycast-rs.lock")) else {
+        return;
+    };
+
+    let (ipc_watch_dir, cmd_path) = setup_ipc_dir();
+    let initial_seq = read_cmd_file(&cmd_path).map(|c| c.seq).unwrap_or(0);
+
+    let conn = Connection::connect_to_env().expect("Cannot connect to Wayland display");
+    let display = conn.display();
+    let mut event_queue = conn.new_event_queue::<App>();
+    let qh = event_queue.handle();
+
+    let mut pipe_fds = [0i32; 2];
+    unsafe { libc::pipe2(pipe_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    let wake_read = pipe_fds[0];
+    let wake_write = pipe_fds[1];
+
+    let pending_cmd: Arc<Mutex<Option<CmdPayload>>> = Arc::new(Mutex::new(None));
+    let ai_result: Arc<Mutex<Option<AiReply>>> = Arc::new(Mutex::new(None));
+    let tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>> = Arc::new(Mutex::new(None));
+
+    let mut app = App {
+        compositor: None,
+        shm: None,
+        layer_shell: None,
+        viewporter: None,
+        frac_mgr: None,
+        seat: None,
+        keyboard: None,
+        pointer: None,
+        xkb_ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+        xkb_state: None,
+        win: None,
+        monitor_h: 1080,
+        surface_scale: 1.2,
+        pointer_x: 0.0,
+        pointer_y: 0.0,
+        scroll_raw: 0.0,
+        scroll_vel: 0.0,
+        spring_active: false,
+        last_scroll_at: None,
+        last_frame_at: Instant::now(),
+        open_anim_started: None,
+        engine: Engine::new(),
+        fonts: FontPack::load(),
+        icons: IconCache::new(),
+        ui: UiState::new(),
+        dirty: false,
+        last_seq: initial_seq,
+        toast_until: None,
+        notes_dirty_at: None,
+        last_timer_tick: Instant::now(),
+        last_proc_tick: Instant::now(),
+        repeat_rate: 25,
+        repeat_delay: 400,
+        held_key: None,
+        repeat_next_at: None,
+        pending_cmd: Arc::clone(&pending_cmd),
+        ai_result: Arc::clone(&ai_result),
+        tailclip_result: Arc::clone(&tailclip_result),
+        wake_write,
+    };
+
+    display.get_registry(&qh, ());
+    let _ = event_queue.roundtrip(&mut app);
+    let _ = event_queue.roundtrip(&mut app);
+    eprintln!(
+        "[Tinycast-RS] Ready ({} apps indexed, IPC {}, native Wayland layer-shell, ~0% idle CPU)",
+        app.engine.apps.len(),
+        cmd_path.display()
+    );
+
+    // Kernel inotify watching ONLY $XDG_RUNTIME_DIR/quickintosh-ipc (zero spurious /tmp wakeups!)
+    let inot_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
+    let watch_c = CString::new(ipc_watch_dir.to_string_lossy().as_bytes()).unwrap();
+    unsafe { inotify_add_watch(inot_fd, watch_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
+
+    let wl_fd = conn.as_fd().as_raw_fd();
+    let mut inot_buf = [0u8; 4096];
+    loop {
+        let _ = event_queue.dispatch_pending(&mut app);
+        app.process_cmd_and_timers(&qh);
+        app.redraw_if_needed(&qh);
+        let _ = conn.flush();
+
+        let guard = match event_queue.prepare_read() {
+            Some(g) => g,
+            None => continue,
+        };
+
+        let timeout_ms = app.next_poll_timeout_ms();
+
+        let mut pfds = [
+            libc::pollfd { fd: wl_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: wake_read, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: inot_fd, events: libc::POLLIN, revents: 0 },
+        ];
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 3, timeout_ms) };
+        if rc < 0 {
+            drop(guard);
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        }
+        if (pfds[0].revents & libc::POLLIN) != 0 {
+            let _ = guard.read();
+        } else {
+            drop(guard);
+        }
+        if (pfds[1].revents & libc::POLLIN) != 0 {
+            let mut drain = [0u8; 64];
+            while unsafe {
+                libc::read(wake_read, drain.as_mut_ptr() as *mut libc::c_void, drain.len())
+            } > 0
+            {}
+        }
+        if (pfds[2].revents & libc::POLLIN) != 0 {
+            let mut matched = false;
+            loop {
+                let n = unsafe {
+                    libc::read(inot_fd, inot_buf.as_mut_ptr() as *mut libc::c_void, inot_buf.len())
+                };
+                if n <= 0 {
+                    break;
+                }
+                let mut off = 0usize;
+                let hdr_sz = std::mem::size_of::<libc::inotify_event>();
+                while off + hdr_sz <= n as usize {
+                    let ev = unsafe { &*(inot_buf.as_ptr().add(off) as *const libc::inotify_event) };
+                    let name_len = ev.len as usize;
+                    if name_len > 0 && off + hdr_sz + name_len <= n as usize {
+                        let raw = &inot_buf[off + hdr_sz..off + hdr_sz + name_len];
+                        let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                        if &raw[..nul] == CMD_FILENAME.as_bytes() {
+                            matched = true;
+                        }
+                    }
+                    off += hdr_sz + name_len;
+                }
+            }
+            if matched {
+                if let Some(c) = read_cmd_file(&cmd_path) {
+                    *pending_cmd.lock().unwrap() = Some(c);
+                }
+            }
+        }
+    }
+}

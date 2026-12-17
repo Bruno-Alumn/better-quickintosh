@@ -1,0 +1,33 @@
+#!/bin/sh
+# Tinycast-RS CLI toggle/control helper (<3 ms latency via dedicated IPC inotify trigger).
+set -eu
+IPC_DIR="${XDG_RUNTIME_DIR:-/tmp}/quickintosh-ipc"
+mkdir -p -m 700 "$IPC_DIR"
+CMD_FILE="$IPC_DIR/tinycast-cmd.json"
+SUB="${1:-toggle}"
+SEQ="$(date +%s%N)"
+
+# Ensure native Rust Tinycast daemon is running
+if ! pgrep -x tinycast-rs >/dev/null 2>&1; then
+    setsid -f /home/hotpe/.local/bin/tinycast-rs </dev/null >/tmp/tinycast-ui.log 2>&1
+    sleep 0.15
+fi
+
+case "$SUB" in
+    toggle)    printf '{"seq":%s,"action":"toggle","mode":"root"}\n' "$SEQ" > "$CMD_FILE" ;;
+    open)      printf '{"seq":%s,"action":"open","mode":"root"}\n' "$SEQ" > "$CMD_FILE" ;;
+    close)     printf '{"seq":%s,"action":"close","mode":"root"}\n' "$SEQ" > "$CMD_FILE" ;;
+    windows)   printf '{"seq":%s,"action":"toggle","mode":"windows"}\n' "$SEQ" > "$CMD_FILE" ;;
+    kill)      printf '{"seq":%s,"action":"toggle","mode":"kill"}\n' "$SEQ" > "$CMD_FILE" ;;
+    clipboard) printf '{"seq":%s,"action":"toggle","mode":"clipboard"}\n' "$SEQ" > "$CMD_FILE" ;;
+    snippets)  printf '{"seq":%s,"action":"toggle","mode":"snippets"}\n' "$SEQ" > "$CMD_FILE" ;;
+    files)     printf '{"seq":%s,"action":"toggle","mode":"files"}\n' "$SEQ" > "$CMD_FILE" ;;
+    notes)     printf '{"seq":%s,"action":"toggle","mode":"notes"}\n' "$SEQ" > "$CMD_FILE" ;;
+    ai)        printf '{"seq":%s,"action":"toggle","mode":"ai"}\n' "$SEQ" > "$CMD_FILE" ;;
+    status)
+        ps -o pid,rss,pcpu,cmd -p "$(pgrep -x tinycast-rs | tr '\n' ',' | sed 's/,$//')" 2>/dev/null || echo "tinycast-rs not running"
+        ;;
+    *)
+        echo "Usage: tinycast [toggle | open | close | windows | kill | clipboard | snippets | files | notes | ai | status]"
+        ;;
+esac

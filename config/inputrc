@@ -1,0 +1,21 @@
+$include /etc/inputrc
+
+# Effortless macOS / Zsh-style Tab Completion in Bash
+set completion-ignore-case on
+set completion-map-case on
+set show-all-if-ambiguous on
+set show-all-if-unmodified on
+set colored-stats on
+set colored-completion-prefix on
+set mark-symlinked-directories on
+set visible-stats on
+set menu-complete-display-prefix on
+set skip-completed-text on
+
+# Tab completes common prefix first, then cycles candidates; Shift+Tab cycles backward
+TAB: menu-complete
+"\e[Z": menu-complete-backward
+
+# Type a prefix + Up/Down to search matching command history
+"\e[A": history-search-backward
+"\e[B": history-search-forward
