@@ -21,6 +21,11 @@ mapfile -t SINKS < <(pactl list sinks 2>/dev/null | awk -v has_bo="$HAS_BO" '
     }
 ' | awk '!seen[$0]++')
 
+if [ "${1:-}" = "--list" ]; then
+    printf '%s\n' "${SINKS[@]}"
+    exit 0
+fi
+
 if [ "${#SINKS[@]}" -eq 0 ]; then
     exit 0
 fi

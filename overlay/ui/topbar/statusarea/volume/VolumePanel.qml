@@ -2,6 +2,8 @@ import qs.services as RenderPolicy
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.VectorImage
+import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Pipewire
 import qs.components
 import qs.services
@@ -13,13 +15,62 @@ Item {
     implicitHeight: content.implicitHeight + 24
 
     readonly property var sink: Pipewire.defaultAudioSink
+    // Filtered sink names from switch-audio-output.sh --list (hides unplugged HDMI ports,
+    // echo-cancel virtual sink, and raw speaker when HP ENVY B&O EQ sink is present).
+    property var availableSinkNames: null
+
+    Process {
+        id: sinkFilterProc
+        command: [Quickshell.env("HOME") + "/.config/quickintosh/hypr/switch-audio-output.sh", "--list"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var set = {}
+                var lines = text.split("\n")
+                var count = 0
+                for (var i = 0; i < lines.length; i++) {
+                    var name = lines[i].trim()
+                    if (name.length > 0) {
+                        set[name] = true
+                        count++
+                    }
+                }
+                root.availableSinkNames = count > 0 ? set : null
+            }
+        }
+    }
+
+    function refreshAvailableSinks() {
+        if (!sinkFilterProc.running) sinkFilterProc.running = true
+    }
+
+    Component.onCompleted: root.refreshAvailableSinks()
+
+    readonly property int _nodeCount: Pipewire.nodes.values.length
+    on_NodeCountChanged: root.refreshAvailableSinks()
+
     readonly property var outputs: {
-        var list = []
+        var all = []
         var nodes = Pipewire.nodes.values
+        var hasBo = false
         for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i]
             if (n.audio && !n.isStream && n.isSink) {
-                list.push(n)
+                if (n.name === "effect_input.hp_envy_bo_speakers") hasBo = true
+                all.push(n)
+            }
+        }
+        var allowed = root.availableSinkNames
+        var list = []
+        for (var j = 0; j < all.length; j++) {
+            var s = all[j]
+            var isCurrent = root.sink && s.id === root.sink.id
+            if (allowed) {
+                if (allowed[s.name] || isCurrent) list.push(s)
+            } else {
+                // Immediate pre-probe filter: always hide echo-cancel & raw speaker when B&O EQ exists
+                if (s.name.indexOf("echo_cancel_sink.") === 0) continue
+                if (hasBo && s.name.indexOf("HiFi__Speaker__sink") >= 0 && !isCurrent) continue
+                list.push(s)
             }
         }
         return list

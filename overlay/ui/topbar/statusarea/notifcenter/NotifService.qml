@@ -286,30 +286,36 @@ Singleton {
 
         if (requestedAction) {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             root.showNotificationTarget(target, false, requestedAction)
             return true
         }
         if (action) {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             root.showNotificationTarget(target, false, action)
             return true
         }
         if (fileTarget) {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             return root.openFileTarget(fileTarget)
         }
         if (target.window) {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             root.showNotificationTarget(target, false, null)
             return true
         }
         if (urlTarget !== "") {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             Quickshell.execDetached(["xdg-open", urlTarget])
             return true
         }
         if (target.entry) {
             root.notificationActivated()
+            root.removeFromCenter(notification)
             root.showNotificationTarget(target, true, null)
             return true
         }
@@ -375,8 +381,9 @@ Singleton {
         return Date.now()
     }
     function pushPopup(notification) {
-        if(notification.closed)notification.closed.connect(function(){
-            root.archiveClosed(notification)
+        if(notification.closed)notification.closed.connect(function(reason){
+            if (reason === NotificationCloseReason.Dismissed) root.removeFromCenter(notification)
+            else root.archiveClosed(notification)
             root.removePopup(notification,true)
         })
         const prefs=SettingsPreferences,rule=prefs.appRule(notification.appName || '')

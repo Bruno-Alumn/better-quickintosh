@@ -73,7 +73,7 @@ spacing:10
       function invoke(action){const notification=notifObj;hide(false);NotifService.activateNotification(notification,action)}
       Component.onCompleted:{root.inputRegions=root.inputRegions.concat([cardInput]);arrival.start()}
       NumberAnimation{id:arrival;target:wrap;property:'progress';from:0;to:1;duration:ShellMotion.enter(.56);easing.type:Easing.OutCubic}
-      NumberAnimation{id:departure;target:wrap;property:'progress';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{const n=wrap.notifObj,dismiss=wrap.dismissAfter;NotifService.finishPopup(wrap.popupToken);if(dismiss)Qt.callLater(()=>{if(n?.tracked)n.dismiss()})}}
+      NumberAnimation{id:departure;target:wrap;property:'progress';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{const n=wrap.notifObj,dismiss=wrap.dismissAfter;NotifService.finishPopup(wrap.popupToken);if(dismiss)Qt.callLater(()=>{if(n)NotifService.dismissNotification(n)})}}
       Connections{target:NotifService;function onDismissGenChanged(){wrap.hide(false)}function onPopupRemovalRequested(notification){if(notification===wrap.notifObj)wrap.hide(false)}}
       HoverHandler{id:hover;parent:card;enabled:wrap.inputActive}
       Timer{interval:SettingsPreferences.notifications.duration;running:!wrap.leaving && !wrap.bannerHovered;onTriggered:wrap.hide(false)}
@@ -109,8 +109,8 @@ text:I18n.tr('Now');color:Theme.textSecondary;font.family:'SF Pro Text';font.pix
          Text{visible:!!wrap.body;Layout.fillWidth:true;text:wrap.body;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:12;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;textFormat:Text.PlainText}
          Flow{visible:wrap.actions.length>0 || !!wrap.fileTarget;Layout.fillWidth:true;spacing:6
           Repeater{model:wrap.actions;delegate:TahoeButton{required property var modelData;text:modelData.text;onClicked:wrap.invoke(modelData)}}
-          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Open');onClicked:{const ft=wrap.fileTarget;wrap.hide(false);NotifService.openFileTarget(ft)}}
-          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Show in Finder');onClicked:{const ft=wrap.fileTarget;wrap.hide(false);NotifService.revealFileTarget(ft)}}
+          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Open');onClicked:{const ft=wrap.fileTarget,n=wrap.notifObj;wrap.hide(false);NotifService.removeFromCenter(n);NotifService.openFileTarget(ft)}}
+          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Show in Finder');onClicked:{const ft=wrap.fileTarget,n=wrap.notifObj;wrap.hide(false);NotifService.removeFromCenter(n);NotifService.revealFileTarget(ft)}}
          }
         }
        }

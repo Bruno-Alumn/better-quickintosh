@@ -1219,17 +1219,63 @@ impl Engine {
         }
 
         if let Some(addr) = item_id.strip_prefix("win:") {
-            if extra == "close_win" {
-                let _ = hypr_ipc_cmd(&format!("dispatch closewindow address:{}", addr));
-                self.remove_client_by_addr(addr);
+            let addr_valid = addr.starts_with("0x")
+                && addr.len() > 2
+                && addr[2..].bytes().all(|b| b.is_ascii_hexdigit());
+            if !addr_valid {
                 return ExecOutcome {
-                    close: false,
-                    toast: Some("Closed window".into()),
+                    toast: Some("Invalid window address".into()),
                     ..Default::default()
                 };
             }
-            let _ = hypr_ipc_cmd(&format!("dispatch focuswindow address:{}", addr));
-            return ExecOutcome { close: true, ..Default::default() };
+            let sel_json = serde_json::to_string(&format!("address:{addr}")).unwrap_or_default();
+            if extra == "close_win" {
+                if hypr_dispatch_lua(&format!("hl.dsp.window.close({{ window = {sel_json} }})")) {
+                    self.remove_client_by_addr(addr);
+                    return ExecOutcome {
+                        close: false,
+                        toast: Some("Closed window".into()),
+                        ..Default::default()
+                    };
+                }
+                return ExecOutcome {
+                    close: false,
+                    toast: Some("Failed to close window".into()),
+                    ..Default::default()
+                };
+            }
+            let addr_json = serde_json::to_string(addr).unwrap_or_default();
+            let focus_lua = format!(
+                r#"local target = nil
+for _, w in ipairs(hl.get_windows()) do
+    if w and w.address and w.address:lower() == {addr_json}:lower() then target = w; break end
+end
+if not target then error("window not found", 0) end
+local sel = "address:" .. target.address
+local ws = target.workspace
+local m = hl.get_active_monitor()
+local activeWs = (m and m.active_workspace and m.active_workspace.id) or 1
+if ws and ws.name == "special:desktop_reveal" and MACOS_REVEAL and MACOS_REVEAL.is_active() then
+    MACOS_REVEAL.exit(target.address)
+    return
+end
+if ws and ws.id and ws.id < 0 then
+    hl.dispatch(hl.dsp.window.tag({{ tag = "-quickintosh-hidden", window = sel }}))
+    hl.dispatch(hl.dsp.window.move({{ workspace = tostring(activeWs), window = sel, follow = false }}))
+elseif ws and ws.id and ws.id > 0 and ws.id ~= activeWs then
+    hl.dispatch(hl.dsp.focus({{ workspace = tostring(ws.id) }}))
+end
+hl.dispatch(hl.dsp.focus({{ window = sel }}))
+hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
+            );
+            if hypr_eval_lua(&focus_lua) {
+                return ExecOutcome { close: true, ..Default::default() };
+            }
+            return ExecOutcome {
+                close: false,
+                toast: Some("Could not focus window".into()),
+                ..Default::default()
+            };
         }
 
         if let Some(pid_s) = item_id.strip_prefix("kill:") {
@@ -1648,26 +1694,27 @@ impl Engine {
                 _ => None,
             };
             if act == "reload_hypr" {
-                let _ = hypr_ipc_cmd("reload");
+                let ok = hypr_ipc_cmd("reload")
+                    .is_some_and(|r| !r.trim_start().starts_with("error"));
                 return ExecOutcome {
-                    close: true,
-                    toast: Some("Reloaded Hyprland".into()),
+                    close: ok,
+                    toast: Some(if ok { "Reloaded Hyprland" } else { "Hyprland reload failed" }.into()),
                     ..Default::default()
                 };
             }
             if act == "dock_autohide" {
-                let _ = hypr_ipc_cmd("dispatch global quickintosh:dock-autohide");
+                let ok = hypr_dispatch_lua(r#"hl.dsp.global("quickintosh:dock-autohide")"#);
                 return ExecOutcome {
-                    close: true,
-                    toast: Some("Toggled Dock Auto-Hide".into()),
+                    close: ok,
+                    toast: Some(if ok { "Toggled Dock Auto-Hide" } else { "Failed to toggle Dock Auto-Hide" }.into()),
                     ..Default::default()
                 };
             }
             if act == "reload_shell" {
-                let _ = hypr_ipc_cmd("dispatch global quickintosh:reload");
+                let ok = hypr_dispatch_lua(r#"hl.dsp.global("quickintosh:reload")"#);
                 return ExecOutcome {
-                    close: true,
-                    toast: Some("Reloaded Quickintosh Shell".into()),
+                    close: ok,
+                    toast: Some(if ok { "Reloaded Quickintosh Shell" } else { "Failed to reload shell" }.into()),
                     ..Default::default()
                 };
             }
@@ -2021,6 +2068,24 @@ pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     Some(out)
 }
 
+fn hypr_reply_ok(reply: Option<String>) -> bool {
+    match reply {
+        Some(r) => {
+            let t = r.trim();
+            !t.is_empty() && !t.starts_with("error")
+        }
+        None => false,
+    }
+}
+
+fn hypr_dispatch_lua(expr: &str) -> bool {
+    hypr_reply_ok(hypr_ipc_cmd(&format!("dispatch {expr}")))
+}
+
+fn hypr_eval_lua(code: &str) -> bool {
+    hypr_reply_ok(hypr_ipc_cmd(&format!("eval {code}")))
+}
+
 fn hypr_clients() -> Vec<Value> {
     hypr_ipc_cmd("j/clients")
         .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
@@ -2277,23 +2342,29 @@ pub fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
 fn snap_window(mode: &str) {
     match mode {
         "close" => {
-            let _ = hypr_ipc_cmd("dispatch killactive");
+            let _ = hypr_dispatch_lua("hl.dsp.window.close()");
             return;
         }
         "float" => {
-            let _ = hypr_ipc_cmd("dispatch togglefloating");
+            let _ = hypr_dispatch_lua(r#"hl.dsp.window.float({ action = "toggle" })"#);
             return;
         }
         "fullscreen" => {
-            let _ = hypr_ipc_cmd("dispatch fullscreen 0");
+            let _ = hypr_dispatch_lua("hl.dsp.window.fullscreen()");
             return;
         }
         "minimize" => {
-            let _ = hypr_ipc_cmd("dispatch movetoworkspacesilent special:minimized");
+            let _ = hypr_eval_lua(
+                r#"local w = hl.get_active_window()
+if w and w.address then
+    if MACOS_MINIMIZE and MACOS_MINIMIZE.push then MACOS_MINIMIZE.push(w.address) end
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
+end"#,
+            );
             return;
         }
         "restore_min" => {
-            let _ = hypr_ipc_cmd("dispatch togglespecialworkspace minimized");
+            let _ = hypr_dispatch_lua(r#"hl.dsp.workspace.toggle_special("minimized")"#);
             return;
         }
         _ => {}
@@ -2400,17 +2471,28 @@ fn format_num(val: f64) -> String {
         return String::new();
     }
     if val.fract().abs() < 1e-9 && val.abs() < 1e15 {
-        return format_with_commas(val.round() as i64);
+        let rounded = val.round();
+        let n = if rounded == 0.0 { 0 } else { rounded as i64 };
+        return format_with_commas(n);
     }
     if val.abs() >= 1e-4 && val.abs() < 1e12 {
-        let s = format!("{:.6}", val);
+        let neg = val < 0.0;
+        let s = format!("{:.6}", val.abs());
         let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-        if let Some((int_p, dec_p)) = trimmed.split_once('.') {
+        let formatted = if let Some((int_p, dec_p)) = trimmed.split_once('.') {
             if let Ok(iv) = int_p.parse::<i64>() {
-                return format!("{}.{}", format_with_commas(iv), dec_p);
+                format!("{}.{}", format_with_commas(iv), dec_p)
+            } else {
+                trimmed.to_string()
             }
-        }
-        return trimmed.to_string();
+        } else {
+            trimmed.to_string()
+        };
+        return if neg && formatted != "0" {
+            format!("-{}", formatted)
+        } else {
+            formatted
+        };
     }
     format!("{:.6e}", val)
 }
@@ -3221,11 +3303,11 @@ impl<'a> ExprParser<'a> {
         Some(lhs)
     }
     fn parse_term(&mut self) -> Option<f64> {
-        let mut lhs = self.parse_pow()?;
+        let mut lhs = self.parse_unary()?;
         while let Some(c) = self.peek() {
             if c == b'*' || c == b'/' || c == b'%' {
                 self.pos += 1;
-                let rhs = self.parse_pow()?;
+                let rhs = self.parse_unary()?;
                 lhs = match c {
                     b'*' => lhs * rhs,
                     b'/' => lhs / rhs,
@@ -3233,25 +3315,13 @@ impl<'a> ExprParser<'a> {
                 };
             } else if c == b'(' || c.is_ascii_alphabetic() {
                 // Implicit multiplication: 2pi, 2(3+4), (1+2)(3+4), 2sqrt(9)
-                let rhs = self.parse_pow()?;
+                let rhs = self.parse_unary()?;
                 lhs *= rhs;
             } else {
                 break;
             }
         }
         Some(lhs)
-    }
-    fn parse_pow(&mut self) -> Option<f64> {
-        let base = self.parse_unary()?;
-        if self.peek() == Some(b'^') {
-            self.pos += 1;
-            let exp = self.parse_pow()?;
-            if exp.abs() > 500.0 {
-                return None;
-            }
-            return Some(base.powf(exp));
-        }
-        Some(base)
     }
     fn parse_unary(&mut self) -> Option<f64> {
         match self.peek() {
@@ -3263,8 +3333,20 @@ impl<'a> ExprParser<'a> {
                 self.pos += 1;
                 self.parse_unary()
             }
-            _ => self.parse_postfix(),
+            _ => self.parse_pow(),
         }
+    }
+    fn parse_pow(&mut self) -> Option<f64> {
+        let base = self.parse_postfix()?;
+        if self.peek() == Some(b'^') {
+            self.pos += 1;
+            let exp = self.parse_unary()?;
+            if exp.abs() > 500.0 {
+                return None;
+            }
+            return Some(base.powf(exp));
+        }
+        Some(base)
     }
     fn parse_postfix(&mut self) -> Option<f64> {
         let mut val = self.parse_primary()?;
@@ -4039,6 +4121,16 @@ mod tests {
         assert_eq!(try_calculate("min(9, 3, 7)").unwrap().raw, "3");
         assert_eq!(try_calculate("max(9, 3, 7)").unwrap().raw, "9");
         assert_eq!(try_calculate("pow(2, 10)").unwrap().raw, "1024");
+        // Negative decimals in (-1, 0) must keep minus sign, and unary '-' binds after '^'
+        assert_eq!(try_calculate("1 - 1.5").unwrap().result, "-0.5");
+        assert_eq!(try_calculate("31 f to c").unwrap().result, "-0.555556 °C");
+        assert_eq!(try_calculate("-2^2").unwrap().result, "-4");
+        assert_eq!(try_calculate("(-2)^2").unwrap().result, "4");
+        assert_eq!(try_calculate("2^-3").unwrap().result, "0.125");
+        assert_eq!(try_calculate("2^3^2").unwrap().result, "512");
+        assert!(hypr_reply_ok(Some("ok\n".into())));
+        assert!(!hypr_reply_ok(Some("error: syntax\n".into())));
+        assert!(!hypr_reply_ok(None));
         // Colors & world clock
         let col = try_calculate("#a7c080").unwrap();
         assert_eq!(col.swatch, Some([0xa7, 0xc0, 0x80]));

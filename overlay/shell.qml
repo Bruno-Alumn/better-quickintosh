@@ -152,7 +152,7 @@ ShellRoot {
             else if(action==="missionControl")Quickshell.execDetached(["hyprctl","eval","if MACOS_EXPOSE then MACOS_EXPOSE.toggle() end"])
             else if(action==="desktop")Quickshell.execDetached(["hyprctl","eval","if MACOS_REVEAL then MACOS_REVEAL.toggle() end"])
             else if(action==="lock")appRoot.lockWithTouchId()
-            else if(action==="sleep")Quickshell.execDetached(["hyprctl","dispatch","dpms","off"])
+            else if(action==="sleep")Quickshell.execDetached(["hyprctl","eval","hl.dispatch(hl.dsp.dpms({ action = \"disable\" }))"])
         }
     }
     RosaIntegration {
