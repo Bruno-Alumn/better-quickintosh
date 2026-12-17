@@ -57,6 +57,9 @@ if not fan_max:
     if "Max" in fb:
         fan_max = True
 
+caffeine_path = os.path.join(runtime, "quickintosh-caffeine")
+caffeine_on = os.path.exists(caffeine_path)
+
 items = [
     {"type": "header", "label": "Display", "detail": f"{res_str} · {hz_label}"},
     {
@@ -97,6 +100,15 @@ items = [
         "label": "Cooler Boost (Max Fan)",
         "checked": fan_max,
         "command": [fan_sh, "auto" if fan_max else "max"]
+    },
+    {
+        "type": "item",
+        "label": "Keep Awake (Prevent Sleep)",
+        "checked": caffeine_on,
+        "command": [
+            "sh", "-c",
+            f'if [ -f "{caffeine_path}" ]; then rm -f "{caffeine_path}"; notify-send -a "Energy" -t 1800 "Keep Awake Off" "Normal battery sleep restored"; else : > "{caffeine_path}"; notify-send -a "Energy" -t 1800 "Keep Awake On" "Display will stay awake on battery"; fi'
+        ]
     },
     {"type": "separator"},
     {

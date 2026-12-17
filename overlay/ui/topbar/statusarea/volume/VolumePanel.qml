@@ -104,6 +104,13 @@ Item {
 
     function setDefaultOutput(node) {
         Pipewire.preferredDefaultAudioSink = node
+        if (node && node.name) {
+            Quickshell.execDetached([
+                Quickshell.env("HOME") + "/.config/quickintosh/menubar.d/scripts/audio-set-sink.sh",
+                node.name,
+                "--quiet"
+            ])
+        }
     }
 
     function outputLabel(node) {

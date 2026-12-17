@@ -18,17 +18,17 @@ on_ac() {
 case "$ACTION" in
     dim)
         on_ac && exit 0
-        CUR="$("$BRIGHTCTL" -m 2>/dev/null | cut -d, -f4 | tr -d '%')"
+        CUR="$("$BRIGHTCTL" -c backlight -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%')"
         if [ -n "$CUR" ] && [ "$CUR" -gt 22 ]; then
             printf '%s\n' "$CUR" > "$PREV_BRIGHT"
-            "$BRIGHTCTL" set 20% >/dev/null 2>&1 || true
+            "$BRIGHTCTL" -c backlight set 20% >/dev/null 2>&1 || true
         fi
         ;;
     undim)
         if [ -r "$PREV_BRIGHT" ]; then
             PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
             rm -f "$PREV_BRIGHT"
-            [ -n "$PREV" ] && "$BRIGHTCTL" set "${PREV}%" >/dev/null 2>&1 || true
+            [ -n "$PREV" ] && "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true
         fi
         ;;
     lock)
@@ -44,7 +44,7 @@ case "$ACTION" in
         if [ -r "$PREV_BRIGHT" ]; then
             PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
             rm -f "$PREV_BRIGHT"
-            [ -n "$PREV" ] && "$BRIGHTCTL" set "${PREV}%" >/dev/null 2>&1 || true
+            [ -n "$PREV" ] && "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true
         fi
         ;;
     sleep)

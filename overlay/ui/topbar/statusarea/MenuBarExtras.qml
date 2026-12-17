@@ -481,6 +481,10 @@ Item {
                     color: MenuBarMetrics.menuFill
                     border.color: MenuBarMetrics.menuBorder
                     border.width: 1
+                    property bool entered: false
+                    opacity: entered ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: ShellMotion.duration(120); easing.type: Easing.OutCubic } }
+                    Component.onCompleted: entered = true
 
                     RectangularShadow {
                         visible: !MenuBarMetrics.glassEnabled
@@ -618,10 +622,10 @@ Item {
                                             fillMode: Image.PreserveAspectFit
                                             smooth: true
                                             mipmap: true
-                                            layer.enabled: !(entryRow.hovered || !Theme.isLight)
+                                            layer.enabled: true
                                             layer.effect: ShaderEffect {
                                                 property var source
-                                                property color tint: entryRow.hovered ? "#ffffff" : Theme.textPrimary
+                                                property color tint: entryRow.hovered ? Theme.onAccent : Theme.textPrimary
                                                 fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
                                             }
                                         }
@@ -643,7 +647,7 @@ Item {
                                                 font.weight: entryRow.isChecked ? Font.Medium : Font.Normal
                                                 color: !entryRow.isInteractive
                                                     ? Theme.textSecondary
-                                                    : (entryRow.hovered ? "#ffffff" : Theme.textPrimary)
+                                                    : (entryRow.hovered ? Theme.onAccent : Theme.textPrimary)
                                                 renderType: Text.NativeRendering
                                             }
 
@@ -654,7 +658,8 @@ Item {
                                                 elide: Text.ElideRight
                                                 font.family: "SF Pro Text"
                                                 font.pixelSize: 11
-                                                color: entryRow.hovered ? Qt.rgba(1, 1, 1, 0.82) : Theme.textSecondary
+                                                color: entryRow.hovered ? Theme.onAccent : Theme.textSecondary
+                                                opacity: entryRow.hovered ? 0.82 : 1.0
                                                 renderType: Text.NativeRendering
                                             }
                                         }
@@ -668,7 +673,8 @@ Item {
                                             text: String(entryRow.modelData.shortcut || entryRow.modelData.detail || entryRow.modelData.badge || "")
                                             font.family: "SF Pro Text"
                                             font.pixelSize: 12
-                                            color: entryRow.hovered ? Qt.rgba(1, 1, 1, 0.85) : Theme.textSecondary
+                                            color: entryRow.hovered ? Theme.onAccent : Theme.textSecondary
+                                            opacity: entryRow.hovered ? 0.85 : 1.0
                                             renderType: Text.NativeRendering
                                         }
 
