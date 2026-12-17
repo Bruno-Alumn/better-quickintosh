@@ -142,6 +142,10 @@ local function monitorMetrics(m)
     local my = (m and m.y) or 0
     local mw = math.floor(((m and m.width) or 1920) / sc + 0.5)
     local mh = math.floor(((m and m.height) or 1080) / sc + 0.5)
+    local tr = (m and m.transform) or 0
+    if tr % 2 == 1 then
+        mw, mh = mh, mw
+    end
     local resL, topBarH, resR, resB = getReserved(m)
     return mx, my, mw, mh, topBarH, resL, resR, resB
 end

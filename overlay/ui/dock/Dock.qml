@@ -122,20 +122,32 @@ Scope {
 
     function _findDesktopEntry(name) {
         var entries = DesktopEntries.applications.values
-        var lower   = name.toLowerCase()
+        var lower   = name.toLowerCase().trim()
         for (var i = 0; i < entries.length; i++) {
             if (entries[i].name && entries[i].name.toLowerCase() === lower) return entries[i]
         }
+        // Electron titles follow "<document> - <App>" (e.g. "Settings - Obsidian").
+        // Check the last segment (app name) first, then the first segment, before falling back.
+        var parts = lower.split(/\s[—–-]\s/)
+        if (parts.length > 1) {
+            var lastSeg = parts[parts.length - 1].trim()
+            if (lastSeg !== "") {
+                for (var j = 0; j < entries.length; j++) {
+                    if (entries[j].name && entries[j].name.toLowerCase() === lastSeg) return entries[j]
+                }
+            }
+            var firstSeg = parts[0].trim()
+            if (firstSeg !== "") {
+                for (var k = 0; k < entries.length; k++) {
+                    if (entries[k].name && entries[k].name.toLowerCase() === firstSeg) return entries[k]
+                }
+            }
+        }
         var firstWord = lower.split(/\s/)[0]
-        for (var j = 0; j < entries.length; j++) {
-            if (entries[j].name && entries[j].name.toLowerCase() === firstWord) return entries[j]
-        }
-        var seg = lower.split(/\s[—–-]\s/)[0].trim()
-        for (var k = 0; k < entries.length; k++) {
-            if (entries[k].name && entries[k].name.toLowerCase() === seg) return entries[k]
-        }
-        for (var m = 0; m < entries.length; m++) {
-            if (entries[m].name && entries[m].name.toLowerCase().indexOf(firstWord) === 0) return entries[m]
+        if (firstWord !== "") {
+            for (var m = 0; m < entries.length; m++) {
+                if (entries[m].name && entries[m].name.toLowerCase() === firstWord) return entries[m]
+            }
         }
         return null
     }
@@ -158,7 +170,8 @@ Scope {
         if (ititle && ititle !== "") {
             var entry = dockRoot._findDesktopEntry(ititle)
             if (entry && entry.name) return entry.name
-            var seg = ititle.split(/\s[—–-]\s/)[0].trim()
+            var parts = ititle.split(/\s[—–-]\s/)
+            var seg = parts[parts.length - 1].trim()
             if (seg.length > 1) return seg
         }
         return cls

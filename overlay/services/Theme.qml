@@ -301,7 +301,7 @@ Singleton {
     readonly property color textQuaternary: root.current.textQuaternary
     readonly property color separator:      root.current.separator
     readonly property color accent:         ShellConfig.options.appearance.accentOverride !== "" ? ShellConfig.options.appearance.accentOverride : root.current.accent
-    readonly property color onAccent:       root.current.onAccent
+    readonly property color onAccent:       root.luma(root.accent) > 0.56 ? "#111318" : root.current.onAccent
     readonly property color window:         root.current.window
     readonly property color panel:          root.current.panel
     readonly property color panelRim:       root.current.panelRim

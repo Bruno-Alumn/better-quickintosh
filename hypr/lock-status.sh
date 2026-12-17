@@ -1,55 +1,64 @@
 #!/usr/bin/env bash
-# Authentic macOS Lock Screen top-right status strip: Input Source · Wi-Fi · Battery
+# Authentic macOS Lock Screen top-right status helpers (Apple icons + SF Pro labels)
+# Usage: lock-status.sh [kb|pct|wifi-icon|bat-icon]
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 [ -x "$HYPRCTL" ] || HYPRCTL="$(command -v hyprctl || echo hyprctl)"
+ICON_DIR="$HOME/.local/share/quickintosh/lock-icons"
+MODE="${1:-kb}"
 
-cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "")
-st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo "")
-ac=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null || echo "0")
-
-# Live active keyboard layout from Hyprland
-keymap="$("$HYPRCTL" devices -j 2>/dev/null | jq -r '[.keyboards[] | select(.main == true) | .active_keymap][0] // empty' 2>/dev/null || true)"
-case "$keymap" in
-    *Spanish*|*Español*) kb="ES" ;;
-    *English*US*)        kb="US" ;;
-    *English*UK*)        kb="UK" ;;
-    *French*)            kb="FR" ;;
-    *German*)            kb="DE" ;;
-    "")                  kb="ES" ;;
-    *)                   kb="$(printf '%.2s' "$keymap" | tr '[:lower:]' '[:upper:]')" ;;
+case "$MODE" in
+    kb)
+        keymap="$("$HYPRCTL" devices -j 2>/dev/null | jq -r '[.keyboards[] | select(.main == true) | .active_keymap][0] // empty' 2>/dev/null || true)"
+        case "$keymap" in
+            *Spanish*|*Español*) kb="ES" ;;
+            *English*US*)        kb="US" ;;
+            *English*UK*)        kb="UK" ;;
+            *French*)            kb="FR" ;;
+            *German*)            kb="DE" ;;
+            "")                  kb="ES" ;;
+            *)                   kb="$(printf '%.2s' "$keymap" | tr '[:lower:]' '[:upper:]')" ;;
+        esac
+        printf '<span weight="semibold">%s</span>\n' "$kb"
+        ;;
+    pct)
+        cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "")
+        [ -n "$cap" ] && printf '<span weight="medium">%s%%</span>\n' "$cap"
+        ;;
+    wifi-icon)
+        wifi_up=0
+        for iface in /sys/class/net/wl*; do
+            [ -e "$iface/operstate" ] || continue
+            if [ "$(cat "$iface/operstate" 2>/dev/null)" = "up" ]; then
+                wifi_up=1
+            fi
+            break
+        done
+        if [ "$wifi_up" = "1" ]; then
+            printf '%s/wifi-on.png\n' "$ICON_DIR"
+        else
+            printf '%s/wifi-off.png\n' "$ICON_DIR"
+        fi
+        ;;
+    bat-icon)
+        cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "100")
+        st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo "")
+        ac=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null || echo "0")
+        if   [ "$cap" -ge 95 ]; then lvl="100"
+        elif [ "$cap" -ge 85 ]; then lvl="090"
+        elif [ "$cap" -ge 75 ]; then lvl="080"
+        elif [ "$cap" -ge 65 ]; then lvl="070"
+        elif [ "$cap" -ge 55 ]; then lvl="060"
+        elif [ "$cap" -ge 45 ]; then lvl="050"
+        elif [ "$cap" -ge 35 ]; then lvl="040"
+        elif [ "$cap" -ge 25 ]; then lvl="030"
+        elif [ "$cap" -ge 15 ]; then lvl="020"
+        elif [ "$cap" -ge 5 ];  then lvl="010"
+        else                         lvl="000"
+        fi
+        if [ "$st" = "Charging" ] || [ "$ac" = "1" ]; then
+            printf '%s/battery-%s-charging.png\n' "$ICON_DIR" "$lvl"
+        else
+            printf '%s/battery-%s.png\n' "$ICON_DIR" "$lvl"
+        fi
+        ;;
 esac
-
-# Wi-Fi link state (fast zero-fork sysfs check)
-wifi_icon=""
-for iface in /sys/class/net/wl*; do
-    [ -e "$iface/operstate" ] || continue
-    if [ "$(cat "$iface/operstate" 2>/dev/null)" = "up" ]; then
-        wifi_icon="󰤨"
-    else
-        wifi_icon="󰤭"
-    fi
-    break
-done
-
-# Battery glyph matching macOS horizontal battery silhouette
-bat_icon=""
-if [ -n "$cap" ]; then
-    if [ "$st" = "Charging" ] || [ "$ac" = "1" ]; then
-        bat_icon="󰂄"
-    elif [ "$cap" -ge 95 ]; then bat_icon="󰁹"
-    elif [ "$cap" -ge 80 ]; then bat_icon="󰂁"
-    elif [ "$cap" -ge 60 ]; then bat_icon="󰁿"
-    elif [ "$cap" -ge 40 ]; then bat_icon="󰁽"
-    elif [ "$cap" -ge 20 ]; then bat_icon="󰁻"
-    else                         bat_icon="󰁺"
-    fi
-fi
-
-parts="<span weight=\"semibold\">${kb}</span>"
-if [ -n "$wifi_icon" ]; then
-    parts="${parts}   <span font_family=\"JetBrainsMono Nerd Font Propo\" size=\"115%\">${wifi_icon}</span>"
-fi
-if [ -n "$cap" ]; then
-    parts="${parts}   <span weight=\"medium\">${cap}%</span> <span font_family=\"JetBrainsMono Nerd Font Propo\" size=\"118%\">${bat_icon}</span>"
-fi
-printf '%s\n' "$parts"

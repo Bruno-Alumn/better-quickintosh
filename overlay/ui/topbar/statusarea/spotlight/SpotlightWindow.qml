@@ -580,11 +580,28 @@ Scope {
         })
     }
 
+    function isLaunchpadClutter(entry) {
+        if (!entry) return true
+        var id = String(entry.id || "").toLowerCase()
+        var name = String(entry.name || "").toLowerCase()
+        if (/^(xfce|eos-|lstopo|nm-connection-editor|thunar-bulk-rename|avahi-|bssh|bvnc|qv4l2|qvidcap|blueman-adapters|qt5ct|qt6ct|kvantum|nwg-)/.test(id)) return true
+        if (/^(about xfce|application finder|bulk rename|color profiles|default applications|endeavouros |hardware locality|advanced network con|bluetooth adapters)/.test(name)) return true
+        return false
+    }
+
     readonly property var alphabeticalApps: DesktopEntries.applications.values.slice().sort(function(a, b) { return a.name.localeCompare(b.name) })
     readonly property var cachedAppItems: {
         var sorted = root.sortAppsByUsage(root.alphabeticalApps)
+        var seen = {}
         var out = []
-        for (var i = 0; i < sorted.length; i++) out.push(root.wrapApp(sorted[i], root.categoryForApp(sorted[i])))
+        for (var i = 0; i < sorted.length; i++) {
+            var e = sorted[i]
+            if (root.isLaunchpadClutter(e)) continue
+            var key = String(e.name || "").trim().toLowerCase()
+            if (!key || seen[key]) continue
+            seen[key] = true
+            out.push(root.wrapApp(e, root.categoryForApp(e)))
+        }
         return out
     }
 
@@ -1451,7 +1468,7 @@ Scope {
                                 Layout.preferredHeight: win.showingShellOutput
                                     ? 320
                                     : win.gridMode
-                                        ? 480
+                                        ? 454
                                         : (win.answers.length > 0 ? Math.min(400, results.implicitHeight + 20) : 0)
                                 Behavior on Layout.preferredHeight { enabled: root.opened && !win.gridMode; NumberAnimation { duration: ShellMotion.spatial(0.8); easing.type: Easing.BezierSpline; easing.bezierCurve: ShellMotion.spatialCurve } }
                                 clip: true

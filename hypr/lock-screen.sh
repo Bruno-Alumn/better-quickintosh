@@ -14,6 +14,12 @@ elif [ ! -e "$HOME/.cache/quickintosh/lock-wallpaper" ] && [ -f "$HOME/Pictures/
 fi
 
 if [ -x /usr/bin/hyprlock ]; then
+    # Pre-seed Frame-0 Apple Wi-Fi and Battery icon symlinks so hyprlock shows live icons immediately
+    STATUS_SH="$HOME/.config/quickintosh/hypr/lock-status.sh"
+    if [ -x "$STATUS_SH" ]; then
+        ln -sf "$("$STATUS_SH" wifi-icon)" "$HOME/.cache/quickintosh/lock-wifi-icon.png" 2>/dev/null || true
+        ln -sf "$("$STATUS_SH" bat-icon)" "$HOME/.cache/quickintosh/lock-bat-icon.png" 2>/dev/null || true
+    fi
     RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     touch "$RUNTIME/quickintosh-lock-active"
     printf '<span weight="medium">Touch ID or Enter Password</span>\n' > "$RUNTIME/quickintosh-touchid-status"
