@@ -39,7 +39,10 @@ if REC_PID="$(live_pid)"; then
         kill -0 "$REC_PID" 2>/dev/null || break
         sleep 0.1
     done
-    [ -x "$PAPLAY" ] && [ -r /usr/share/sounds/freedesktop/stereo/complete.oga ] && "$PAPLAY" /usr/share/sounds/freedesktop/stereo/complete.oga >/dev/null 2>&1 &
+    SND="$HOME/.local/share/quickintosh/sounds/record-stop.wav"
+    if [ -r "$SND" ]; then
+        (pw-play --volume 0.55 "$SND" >/dev/null 2>&1 || "$PAPLAY" "$SND" >/dev/null 2>&1 || true) &
+    fi
     if [ -n "$FILE" ] && [ -s "$FILE" ]; then
         printf 'file://%s\r\n' "$FILE" | "$WL_COPY" --type text/uri-list 2>/dev/null || true
         notify-send -a "Screen Recorder" -t 3500 "Recording Saved & Copied" "$(basename "$FILE") (~/Videos/Screencasts)" >/dev/null 2>&1 || true
@@ -66,6 +69,10 @@ if [ "${MODE:-region}" = "region" ]; then
 fi
 
 echo "$FILE" > "$STATE"
+START_SND="$HOME/.local/share/quickintosh/sounds/record-start.wav"
+if [ -r "$START_SND" ]; then
+    (pw-play --volume 0.55 "$START_SND" >/dev/null 2>&1 || "$PAPLAY" "$START_SND" >/dev/null 2>&1 || true) &
+fi
 # Prefer Intel VA-API hardware encoder; fall back to libx264 only if VA-API failed to start.
 "$WFREC" "${GEOM_ARGS[@]}" -c h264_vaapi -d /dev/dri/renderD128 -f "$FILE" >/dev/null 2>&1 &
 WPID=$!

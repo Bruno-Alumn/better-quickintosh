@@ -539,15 +539,30 @@ fn run_brightness_socket_loop(runtime: String) {
 // 4. Low Battery Alerts (15% / 7%) + Auto 60Hz<->40Hz + AC Chime
 //    (Intel RAPL limits are owned exclusively by run_fan_curve_loop below.)
 // ============================================================================
-const POWER_PLUG_CHIME: &str = "/usr/share/sounds/freedesktop/stereo/power-plug.oga";
+const POWER_PLUG_CHIME_FALLBACK: &str = "/usr/share/sounds/freedesktop/stereo/power-plug.oga";
+
+fn resolve_sound_path(name: &str, fallback: &str) -> Option<String> {
+    let custom = home_dir().join(".local/share/quickintosh/sounds").join(name);
+    if custom.exists() {
+        return Some(custom.to_string_lossy().into_owned());
+    }
+    if Path::new(fallback).exists() {
+        return Some(fallback.to_string());
+    }
+    None
+}
+
+fn play_sound(name: &str, fallback: &str, volume: &str) {
+    let Some(path) = resolve_sound_path(name, fallback) else {
+        return;
+    };
+    if !spawn_detached("pw-play", &["--volume", volume, &path]) {
+        let _ = spawn_detached("paplay", &[&path]);
+    }
+}
 
 fn play_ac_plug_chime() {
-    if !Path::new(POWER_PLUG_CHIME).exists() {
-        return;
-    }
-    if !spawn_detached("pw-play", &[POWER_PLUG_CHIME]) {
-        let _ = spawn_detached("paplay", &[POWER_PLUG_CHIME]);
-    }
+    play_sound("power-plug.wav", POWER_PLUG_CHIME_FALLBACK, "0.65");
 }
 
 fn run_power_and_battery_loop() {
@@ -607,7 +622,7 @@ fn run_power_and_battery_loop() {
                         "-a",
                         "Battery",
                         "Low Battery",
-                        &format!("{}% remaining on battery (40 Hz Eco active).", cap),
+                        &format!("{}% remaining — plug in power adapter or enable Low Power Mode.", cap),
                     ],
                 );
             }
@@ -952,9 +967,10 @@ fn run_timer_watcher_loop() {
                             let _ = std::fs::write(path, s);
                         }
                         for lbl in fired {
-                            spawn_detached(
-                                "paplay",
-                                &["/usr/share/sounds/freedesktop/stereo/complete.oga"],
+                            play_sound(
+                                "alarm.wav",
+                                "/usr/share/sounds/freedesktop/stereo/complete.oga",
+                                "0.70",
                             );
                             spawn_detached(
                                 "notify-send",
@@ -1043,7 +1059,11 @@ impl Default for FanCurveConfig {
 /// PL1 is strictly capped at 25 W (Intel cTDP-up ceiling).
 fn target_rapl_uw(on_ac: bool, mode: &str, failsafe_active: bool) -> (u32, u32) {
     if !on_ac {
-        return (12_000_000, 18_000_000);
+        return if mode == "silent" {
+            (9_000_000, 15_000_000)
+        } else {
+            (12_000_000, 18_000_000)
+        };
     }
     if failsafe_active {
         return (15_000_000, 22_000_000);
@@ -1846,6 +1866,7 @@ mod tests {
 
     #[test]
     fn test_target_rapl_uw_single_owner() {
+        assert_eq!(target_rapl_uw(false, "silent", false), (9_000_000, 15_000_000));
         assert_eq!(target_rapl_uw(false, "performance", false), (12_000_000, 18_000_000));
         assert_eq!(target_rapl_uw(true, "performance", true), (15_000_000, 22_000_000));
         assert_eq!(target_rapl_uw(true, "silent", false), (15_000_000, 22_000_000));

@@ -712,8 +712,8 @@ hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTAN
 -- macOS Ctrl+Cmd+Q -> hyprlock (native parallel Touch ID + password, falls back to Quickintosh lock).
 hl.bind("SUPER + CTRL + Q", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/lock-screen.sh"), { description = "Mac: Lock screen (Touch ID)" })
 
--- macOS Volume & Perceptual Brightness keys (fast direct wpctl clamped 0..100% + authentic macOS volume pop + instant OSD!)
-local VOL_POP = " && (pw-play --volume 0.35 /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga >/dev/null 2>&1 &)"
+-- macOS Volume & Perceptual Brightness keys (fast direct wpctl clamped 0..100% + authentic Apple macOS volume pop + instant OSD!)
+local VOL_POP = " && (pw-play --volume 0.55 " .. HOME .. "/.local/share/quickintosh/sounds/volume-pop.wav >/dev/null 2>&1 &)"
 hl.unbind("XF86AudioRaiseVolume")
 hl.unbind("XF86AudioLowerVolume")
 hl.unbind("XF86AudioMute")

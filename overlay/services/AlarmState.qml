@@ -92,8 +92,9 @@ Singleton {
     Process {
         id: _alarmSoundProc
         command: ["sh", "-c",
-            "command -v canberra-gtk-play >/dev/null 2>&1 && canberra-gtk-play -i alarm-clock-elapsed 2>/dev/null || " +
-            "command -v paplay >/dev/null 2>&1 && paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || true"]
+            "S=\"$HOME/.local/share/quickintosh/sounds/alarm.wav\"; " +
+            "if [ -r \"$S\" ]; then (pw-play --volume 0.70 \"$S\" 2>/dev/null || paplay \"$S\" 2>/dev/null || true); " +
+            "else (paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || true); fi"]
     }
 
     Timer {

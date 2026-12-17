@@ -23,5 +23,8 @@ if [ -z "$DECODED" ]; then
 fi
 
 printf '%s' "$DECODED" | "$WL_COPY" --type "text/plain;charset=utf-8"
-[ -x "$PAPLAY" ] && [ -r /usr/share/sounds/freedesktop/stereo/complete.oga ] && "$PAPLAY" /usr/share/sounds/freedesktop/stereo/complete.oga >/dev/null 2>&1 &
+SND="$HOME/.local/share/quickintosh/sounds/complete.wav"
+if [ -r "$SND" ]; then
+    (pw-play --volume 0.55 "$SND" >/dev/null 2>&1 || "$PAPLAY" "$SND" >/dev/null 2>&1 || true) &
+fi
 notify-send -a "QR Scanner" -t 3500 "QR Code Copied" "$DECODED" >/dev/null 2>&1 || true

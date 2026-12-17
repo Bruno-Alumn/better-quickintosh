@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
-#   tools/deploy.sh overlay|hypr|rust|units|scripts|c|config|all
+#   tools/deploy.sh overlay|hypr|sounds|rust|units|scripts|c|config|all
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -65,6 +65,21 @@ deploy_rust() {
             install -m755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
             mv -f "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b"
             echo "bin: $b (restart it to take effect)"
+        fi
+    done
+}
+
+deploy_sounds() {
+    local dst_dir="$HOME/.local/share/quickintosh/sounds"
+    [ -d "$REPO/sounds" ] || return 0
+    for f in "$REPO"/sounds/*; do
+        [ -f "$f" ] || continue
+        local n
+        n="$(basename "$f")"
+        if ! cmp -s "$f" "$dst_dir/$n"; then
+            backup "$dst_dir/$n" "sounds/$n"
+            install -Dm644 "$f" "$dst_dir/$n"
+            echo "sound: $n"
         fi
     done
 }
@@ -159,14 +174,15 @@ restart_shell() {
 reload_hypr() { hyprctl reload >/dev/null && echo "hyprland: reloaded"; }
 
 case "${1:-all}" in
-    overlay) deploy_overlay; restart_shell ;;
-    hypr) deploy_hypr; reload_hypr ;;
+    overlay) deploy_sounds; deploy_overlay; restart_shell ;;
+    hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
+    sounds) deploy_sounds ;;
     rust) deploy_rust ;;
     units) deploy_units ;;
     scripts) deploy_scripts ;;
     c) deploy_c ;;
     config) deploy_config ;;
-    all) deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
-    *) echo "usage: $0 overlay|hypr|rust|units|scripts|c|config|all" >&2; exit 2 ;;
+    all) deploy_sounds; deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
+    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|config|all" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi

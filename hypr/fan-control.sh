@@ -23,6 +23,11 @@ update_cfg() {
     jq --arg m "$mode" --argjson p "$pct" '.mode = $m | .manual_percent = $p' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
 }
 
+notify() {
+    [ "${FANCTL_QUIET:-0}" = "1" ] && return 0
+    notify-send "$@" >/dev/null 2>&1 || true
+}
+
 CMD="${1:-status}"
 case "$CMD" in
     status)
@@ -34,18 +39,18 @@ case "$CMD" in
         ;;
     auto)
         update_cfg "auto" "null"
-        notify-send -a "Fan Control" -t 2200 "Fan Mode · BIOS Auto" "Hardware automatic fan control restored."
+        notify -a "Fan Control" -t 2200 "Fan Mode · BIOS Auto" "Hardware automatic fan control restored."
         ;;
     max|boost)
         update_cfg "max" "100"
-        notify-send -a "Fan Control" -t 2200 "Fan Mode · Cooler Boost (100%)" "Maximum HP hardware cooling engaged."
+        notify -a "Fan Control" -t 2200 "Fan Mode · Cooler Boost (100%)" "Maximum HP hardware cooling engaged."
         ;;
     curve)
         CNAME="${2:-balanced}"
         case "$CNAME" in
             silent|balanced|performance)
                 update_cfg "$CNAME" "null"
-                notify-send -a "Fan Control" -t 2200 "Fan Curve · ${CNAME^}" "Active temperature curve switched to ${CNAME}."
+                notify -a "Fan Control" -t 2200 "Fan Curve · ${CNAME^}" "Active temperature curve switched to ${CNAME}."
                 ;;
             *)
                 echo "Unknown curve: $CNAME (use silent, balanced, or performance)" >&2
@@ -55,16 +60,16 @@ case "$CMD" in
         ;;
     silent|balanced|performance)
         update_cfg "$CMD" "null"
-        notify-send -a "Fan Control" -t 2200 "Fan Curve · ${CMD^}" "Active temperature curve switched to ${CMD}."
+        notify -a "Fan Control" -t 2200 "Fan Curve · ${CMD^}" "Active temperature curve switched to ${CMD}."
         ;;
     *)
         if [[ "$CMD" =~ ^[0-9]+$ ]] && (( CMD >= 0 && CMD <= 100 )); then
             update_cfg "manual" "$CMD"
             EC_ON=$(jq -r '.ec.enabled' "$CFG")
             if [[ "$EC_ON" == "true" ]]; then
-                notify-send -a "Fan Control" -t 2200 "Fan Speed · ${CMD}%" "Manual EC fan speed locked to ${CMD}% (93°C safety override active)."
+                notify -a "Fan Control" -t 2200 "Fan Speed · ${CMD}%" "Manual EC fan speed locked to ${CMD}% (93°C safety override active)."
             else
-                notify-send -a "Fan Control" -t 2800 "Fan Target · ${CMD}%" "Saved ${CMD}% target (run apply-hardware-unlock.sh to unlock granular EC PWM; hp-wmi active now)."
+                notify -a "Fan Control" -t 2800 "Fan Target · ${CMD}%" "Saved ${CMD}% target (run apply-hardware-unlock.sh to unlock granular EC PWM; hp-wmi active now)."
             fi
         else
             echo "Usage: $0 [auto|max|silent|balanced|performance|0..100|status]" >&2

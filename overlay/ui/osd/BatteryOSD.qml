@@ -15,7 +15,9 @@ Scope {
 
     property bool   _visible:     false
     property bool   _ready:       false
-    property string _deviceName:  I18n.tr("Batterie")
+    property bool   _initialized: false
+    property bool   _lastOnAC:    false
+    property string _deviceName:  I18n.tr("Battery")
     property real   _percentage:  0.0
     property bool   _isCharging:  false
 
@@ -25,10 +27,13 @@ Scope {
 
     Timer {
         id: _bootGuard
-        interval: 5000
+        interval: 15000
         repeat:   false
         running:  true
-        onTriggered: root._ready = true
+        onTriggered: {
+            root._seedInitialState()
+            root._ready = true
+        }
     }
 
     IpcHandler {
@@ -51,9 +56,37 @@ Scope {
         }
     }
 
+    function _isOnAC(dev) {
+        if (!dev) return false
+        return dev.state === UPowerDeviceState.Charging
+            || dev.state === UPowerDeviceState.FullyCharged
+            || dev.state === UPowerDeviceState.PendingCharge
+    }
+
+    function _seedInitialState() {
+        var dev = root._laptopBattery
+        if (!dev) return
+        root._lastOnAC = root._isOnAC(dev)
+        root._initialized = true
+        // Pre-mark current low-battery threshold if booted already low so startup stays quiet.
+        var pct100 = dev.percentage * 100
+        var thresholds = [20, 15, 10, 5]
+        for (var i = 0; i < thresholds.length; i++) {
+            if (pct100 <= thresholds[i] + 0.5) {
+                root._notifiedLevels["laptop"] = thresholds[i]
+            }
+        }
+    }
+
     function _shouldNotify(key, pct, notifiedMap, isCharging) {
+        // Match macOS: never pop a battery banner when charging / at 80% / at 100%.
+        // Only warn when discharging through real low-battery thresholds.
+        if (isCharging) {
+            delete notifiedMap[key]
+            return false
+        }
         var pct100     = pct * 100
-        var thresholds = isCharging ? [100, 80] : [20, 15, 10, 5]
+        var thresholds = [20, 15, 10, 5]
         var crossed    = -1
         for (var i = 0; i < thresholds.length; i++) {
             var t = thresholds[i]
@@ -112,13 +145,11 @@ Scope {
 
     function _checkBattery() {
         var dev = root._laptopBattery
-        if (!dev) return
+        if (!dev || !root._ready || !root._initialized) return
         var pct        = dev.percentage
-        var isCharging = dev.state === UPowerDeviceState.Charging
-                         || dev.state === UPowerDeviceState.FullyCharged
-        if (!root._ready) return
+        var isCharging = root._isOnAC(dev)
         if (!root._shouldNotify("laptop", pct, root._notifiedLevels, isCharging)) return
-        root._deviceName  = I18n.tr("Batterie")
+        root._deviceName  = I18n.tr("Battery")
         root._percentage  = pct * 100
         root._isCharging  = isCharging
         root._trigger()
@@ -129,6 +160,7 @@ Scope {
         function on_LaptopBatteryChanged() {
             if (!root._laptopBattery) return
             _battConn.target = root._laptopBattery
+            root._seedInitialState()
         }
     }
 
@@ -140,12 +172,23 @@ Scope {
         }
         function onStateChanged() {
             var dev = root._laptopBattery
-            if (!dev || !root._ready) return
-            root._deviceName  = I18n.tr("Batterie")
-            root._percentage  = dev.percentage * 100
-            root._isCharging  = dev.state === UPowerDeviceState.Charging
-                                 || dev.state === UPowerDeviceState.FullyCharged
-            root._trigger()
+            if (!dev) return
+            var nowOnAC = root._isOnAC(dev)
+            if (!root._initialized) {
+                root._seedInitialState()
+                return
+            }
+            var wasOnAC = root._lastOnAC
+            root._lastOnAC = nowOnAC
+            if (!root._ready) return
+            // Only show charging OSD on a real battery -> AC plug-in transition
+            // (never on boot, and never on Charging <-> PendingCharge <-> FullyCharged bounces).
+            if (!wasOnAC && nowOnAC) {
+                root._deviceName  = I18n.tr("Battery")
+                root._percentage  = dev.percentage * 100
+                root._isCharging  = true
+                root._trigger()
+            }
         }
     }
 

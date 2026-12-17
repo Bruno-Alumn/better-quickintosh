@@ -30,7 +30,7 @@ Scope {
   const now=Date.now()
   if(now-lastShutterAt<250)return
   lastShutterAt=now
-  Quickshell.execDetached(['pw-play','--volume','0.45','/usr/share/sounds/freedesktop/stereo/camera-shutter.oga'])
+  Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/screen-capture.wav'])
  }
  Connections {target:CaptureState;function onScreenshotSaved(path){
    if(CaptureState.mode==='fullscreen')root.playShutter()
