@@ -709,7 +709,9 @@ fn main() {
                 let mut off = 0usize;
                 let hdr_sz = std::mem::size_of::<libc::inotify_event>();
                 while off + hdr_sz <= n as usize {
-                    let ev = unsafe { &*(inot_buf.as_ptr().add(off) as *const libc::inotify_event) };
+                    let ev = unsafe {
+                        std::ptr::read_unaligned(inot_buf.as_ptr().add(off) as *const libc::inotify_event)
+                    };
                     let name_len = ev.len as usize;
                     if name_len > 0 && off + hdr_sz + name_len <= n as usize {
                         let raw = &inot_buf[off + hdr_sz..off + hdr_sz + name_len];

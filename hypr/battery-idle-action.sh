@@ -35,9 +35,19 @@ case "$ACTION" in
         on_ac && exit 0
         if ! pgrep -x hyprlock >/dev/null 2>&1; then
             "$HOME/.config/quickintosh/hypr/lock-screen.sh" >/dev/null 2>&1 &
-            sleep 0.5
         fi
-        "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "disable" }))' >/dev/null 2>&1 || true
+        HELPERD="$HOME/.local/bin/quickintosh-helperd"
+        LOCKED=0
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if ([ -x "$HELPERD" ] && "$HELPERD" --session-locked >/dev/null 2>&1) || pgrep -x hyprlock >/dev/null 2>&1; then
+                LOCKED=1
+                break
+            fi
+            sleep 0.25
+        done
+        if [ "$LOCKED" = "1" ]; then
+            "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "disable" }))' >/dev/null 2>&1 || true
+        fi
         ;;
     wake)
         "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "enable" }))' >/dev/null 2>&1 || true

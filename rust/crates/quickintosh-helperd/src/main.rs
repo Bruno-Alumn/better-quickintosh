@@ -670,7 +670,21 @@ fn run_headphone_autopause_loop() {
                     if line.contains("on server") || line.contains("remove' on sink") {
                         let cur = get_default_sink();
                         if cur != prev_sink {
-                            if is_headphone(&prev_sink) && !is_headphone(&cur) {
+                            let prev_still_present = if !prev_sink.is_empty() {
+                                Command::new("pactl")
+                                    .args(["list", "short", "sinks"])
+                                    .output()
+                                    .ok()
+                                    .map(|o| {
+                                        String::from_utf8_lossy(&o.stdout)
+                                            .lines()
+                                            .any(|l| l.split_whitespace().nth(1) == Some(prev_sink.as_str()))
+                                    })
+                                    .unwrap_or(false)
+                            } else {
+                                false
+                            };
+                            if is_headphone(&prev_sink) && !is_headphone(&cur) && !prev_still_present {
                                 // Check if anything is currently playing before pausing
                                 let playing = Command::new("playerctl")
                                     .args(["-a", "status"])
@@ -729,7 +743,7 @@ fn run_timer_watcher_loop() {
                                 .unwrap_or("Timer")
                                 .to_string();
                             fired.push(lbl);
-                        } else if ends > 0 {
+                        } else {
                             remaining.push(item);
                         }
                     }
@@ -737,7 +751,10 @@ fn run_timer_watcher_loop() {
                         if remaining.is_empty() {
                             let _ = std::fs::remove_file(path);
                         } else if let Ok(s) = serde_json::to_string(&remaining) {
-                            let _ = std::fs::write(path, s);
+                            let tmp = runtime_dir().join("tinycast-timers.json.tmp");
+                            if std::fs::write(&tmp, s).is_ok() {
+                                let _ = std::fs::rename(&tmp, path);
+                            }
                         }
                         for lbl in fired {
                             play_sound(

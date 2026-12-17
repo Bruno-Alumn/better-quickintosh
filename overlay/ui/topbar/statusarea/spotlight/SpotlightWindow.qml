@@ -136,7 +136,17 @@ Scope {
                 indexProc.running = true
             } else {
                 root.applyIndexOutput(text)
+                startupReindexTimer.restart()
             }
+        }
+    }
+
+    Timer {
+        id: startupReindexTimer
+        interval: 8000
+        repeat: false
+        onTriggered: {
+            if (!indexProc.running) indexProc.running = true
         }
     }
 
@@ -154,7 +164,7 @@ Scope {
         id: incrementalIndexProc
         command: ["bash", "-c",
             "idx=" + root.fileIndexCache + "; mkdir -p ~/.cache/quickintosh; touch \"$idx\"; " +
-            "new=$(find ~ " + root.findExcludes + " -type f -mmin -6 -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
+            "new=$(find ~ " + root.findExcludes + " -type f -mmin -" + (Math.max(1, ShellConfig.options.spotlight.indexing.incrementalMinutes) + 1) + " -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
             "if [ -n \"$new\" ]; then " +
             "tmp=$(mktemp); printf '%s\\n' \"$new\" > \"$tmp\"; " +
             "grep -vFxf <(printf '%s\\n' \"$new\") \"$idx\" >> \"$tmp\"; " +
@@ -252,11 +262,13 @@ Scope {
             "geom=$(slurp)\n" +
             "echo \"resultat slurp: [$geom]\"\n" +
             "if [ -z \"$geom\" ]; then echo \"slurp annule ou echoue\"; exit 1; fi\n" +
-            "grim -g \"$geom\" /tmp/lens.png\n" +
+            "tmp_lens=$(mktemp /tmp/spotlight-lens-XXXXXX.png)\n" +
+            "trap 'rm -f \"$tmp_lens\"' EXIT\n" +
+            "grim -g \"$geom\" \"$tmp_lens\"\n" +
             "echo \"code retour grim: $?\"\n" +
-            "if [ ! -s /tmp/lens.png ]; then echo \"capture manquante ou vide\"; exit 1; fi\n" +
+            "if [ ! -s \"$tmp_lens\" ]; then echo \"capture manquante ou vide\"; exit 1; fi\n" +
             "echo \"upload vers uguu.se...\"\n" +
-            "response=$(curl -sS --max-time 20 -F \"files[]=@/tmp/lens.png\" https://uguu.se/upload)\n" +
+            "response=$(curl -sS --max-time 20 -F \"files[]=@${tmp_lens}\" https://uguu.se/upload)\n" +
             "echo \"code retour curl: $?\"\n" +
             "echo \"reponse upload: $response\"\n" +
             "imageLink=$(echo \"$response\" | grep -o '\"url\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' | head -1 | sed -e 's/.*\"url\"[[:space:]]*:[[:space:]]*\"//' -e 's/\"$//' -e 's#\\\\/#/#g')\n" +
@@ -264,14 +276,13 @@ Scope {
             "if [ -z \"$imageLink\" ] || [ \"$imageLink\" = \"null\" ]; then echo \"upload echoue, abandon\"; exit 1; fi\n" +
             "xdg-open \"https://lens.google.com/uploadbyurl?url=${imageLink}\"\n" +
             "echo \"code retour xdg-open: $?\"\n" +
-            "rm -f /tmp/lens.png\n" +
             "echo \"termine\"\n"
 
         var textB64  = root.toBase64(textScript)
         var imageB64 = root.toBase64(imageScript)
         var lensB64  = root.toBase64(lensScript)
         clipScriptWriteProc.command = ["bash", "-c",
-            "mkdir -p ~/.cache/quickintosh && " +
+            "mkdir -p ~/.cache/quickshell ~/.cache/quickintosh && " +
             "echo " + textB64 + " | base64 -d > ~/.cache/quickshell/spotlight_clip_watch.sh && " +
             "echo " + imageB64 + " | base64 -d > ~/.cache/quickshell/spotlight_clip_watch_img.sh && " +
             "echo " + lensB64 + " | base64 -d > ~/.cache/quickshell/spotlight_lens.sh && " +
@@ -306,7 +317,7 @@ Scope {
     property var clipHistory: []
 
     function refreshClipHistory(){
-        clipListProc.command=['/nix/store/b5bpi6zfajzzrwwpgba2q6li3nnya4bs-python3-3.14.7/bin/python3',Quickshell.shellDir+'/tools/clipboard-history.py',root.clipDir,String(ShellConfig.options.spotlight.clipboard.maxEntries)]
+        clipListProc.command=['python3',Quickshell.shellDir+'/tools/clipboard-history.py',root.clipDir,String(ShellConfig.options.spotlight.clipboard.maxEntries)]
         clipListProc.running=true
     }
 
@@ -334,7 +345,7 @@ Scope {
         { title: I18n.tr("Screenshot fenêtre"),   description: I18n.tr("Prefix: > | Capture fenêtre active"),   cmd: "sleep 0.5 && geom=$(hyprctl activewindow -j | jq -r '\"\\(.at[0]),\\(.at[1]) \\(.size[0])x\\(.size[1])\"'); grim -g \"$geom\" ~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png", icon: "screenshot/monitor.svg", keywords: ["screenshot", "capture", "fenetre", "window", "active"], instantClose: true },
         { title: I18n.tr("Sélecteur de couleur"), description: I18n.tr("Prefix: > | Copier une couleur (hex)"), cmd: "sleep 0.5 && hyprpicker -a", icon: "color-picker", keywords: ["color", "couleur", "picker", "hex", "pipette"], instantClose: true },
         { title: I18n.tr("Google Lens"),          description: I18n.tr("Prefix: > | Recherche visuelle"),       cmd: "~/.cache/quickshell/spotlight_lens.sh", icon: "search.svg", keywords: ["lens", "image", "visuelle"], instantClose: true },
-        { title: I18n.tr("Lock"),                 description: I18n.tr("Prefix: > | Verrouiller"),              cmd: "hyprlock", icon: "lock.svg", keywords: ["lock", "verrouiller", "verrou"] },
+        { title: I18n.tr("Lock"),                 description: I18n.tr("Prefix: > | Verrouiller"),              cmd: "~/.config/quickintosh/hypr/lock-screen.sh", icon: "lock.svg", keywords: ["lock", "verrouiller", "verrou"] },
         { title: I18n.tr("Sleep"),                description: I18n.tr("Prefix: > | Veille"),                   cmd: "systemctl suspend", icon: "indicator.svg", keywords: ["sleep", "veille", "suspend"] },
         { title: I18n.tr("Hibernate"),            description: I18n.tr("Prefix: > | Veille prolongée"),         cmd: "systemctl hibernate", icon: "system-suspend-hibernate", keywords: ["hibernate", "hiberner", "veille prolongee"] },
         { title: I18n.tr("Reboot"),               description: I18n.tr("Prefix: > | Redémarrer (fermeture propre des apps)"), cmd: I18n.tr("hyprshutdown -t 'Redémarrage...' --post-cmd 'systemctl reboot'"), icon: "arrow-counterclockwise.svg", keywords: ["reboot", "redemarrer", "restart"], powerAction: "reboot" },
@@ -360,7 +371,7 @@ Scope {
                 var fname = lines[i]
                 if (!fname) continue
                 var name = fname.replace(/\.[^.]+$/, "")
-                out.push({ title: name, description: I18n.tr("Action perso: >") + name.toLowerCase(), icon: "system-run", cmd: "~/.config/quickintosh/spotlight/actions/" + fname, keywords: [name.toLowerCase()] })
+                out.push({ title: name, description: I18n.tr("Action perso: >") + name.toLowerCase(), icon: "system-run", cmd: "\"$HOME/.config/quickintosh/spotlight/actions/\"'" + fname.replace(/'/g, "'\\''") + "'", keywords: [name.toLowerCase()] })
             }
             root.userActions = out
         }
@@ -551,8 +562,8 @@ Scope {
         var script = "#!/usr/bin/env bash\n" + cmd + "\nstatus=$?\necho\nif [ $status -eq 0 ]; then echo '[done]'; else echo \"[error, code $status]\"; fi\nread -p 'Press Enter to close'\n"
         var scriptB64 = root.toBase64(script)
         shellExecProc.command = ["bash", "-c",
-            "mkdir -p ~/.cache/quickintosh && echo " + scriptB64 + " | base64 -d > ~/.cache/quickshell/spotlight_shell_run.sh && chmod +x ~/.cache/quickshell/spotlight_shell_run.sh && " +
-            "term=$(command -v foot || command -v kitty || command -v alacritty || command -v wezterm || command -v xterm); " +
+            "mkdir -p ~/.cache/quickshell ~/.cache/quickintosh && echo " + scriptB64 + " | base64 -d > ~/.cache/quickshell/spotlight_shell_run.sh && chmod +x ~/.cache/quickshell/spotlight_shell_run.sh && " +
+            "term=$(command -v ghostty || command -v foot || command -v kitty || command -v alacritty || command -v wezterm || command -v xterm); " +
             "\"$term\" -e ~/.cache/quickshell/spotlight_shell_run.sh"
         ]
         shellExecProc.running = true
@@ -1196,8 +1207,9 @@ Scope {
                 property bool   showingShellOutput: false
 
                 function runInlineShell(cmd) {
+                    if (shellCaptureProc.running) shellCaptureProc.running = false
                     win.shellOutputCmd = cmd
-                    shellCaptureProc.command = ["bash", "-c", cmd]
+                    shellCaptureProc.command = ["timeout", "15", "bash", "-c", cmd]
                     shellCaptureProc.running = true
                 }
 

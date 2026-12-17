@@ -1022,13 +1022,15 @@ populate_and_show(MacosPrompt *self, bool password_mode)
     gtk_widget_set_visible(GTK_WIDGET(self->enroll_check), FALSE);
 
     bool had_warning = (self->warning && *self->warning);
+    bool touchid_failed = false;
     if (had_warning) {
         secure_free_string(&self->pending_seal_pw);
         if (self->used_touchid) {
             self->used_touchid = false;
-            cred_file_delete();
+            touchid_failed = true;
+            /* Keep sealed credential intact so unlocking a non-login keyring
+             * never destroys the user's Login Keyring Touch ID pairing. */
         }
-        trigger_shake(self);
     }
 
     if (!password_mode) {
@@ -1045,7 +1047,9 @@ populate_and_show(MacosPrompt *self, bool password_mode)
         set_icon_file(self, self->touchid_eligible ? "touchid-scan.svg" : "keychain-app.png");
         bool offer_enroll = self->touchid_eligible && !cred_file_exists() && !g_demo_mode;
         expand_password_entry(self, offer_enroll);
-        if (had_warning) {
+        if (touchid_failed) {
+            set_hint(self, "Touch ID password didn't match this keyring. Enter its password.", "mac-hint-warn");
+        } else if (had_warning) {
             set_hint(self, self->warning, "mac-hint-warn");
         } else if (offer_enroll) {
             set_hint(self, "Enter your password once to unlock and enable Touch ID.", NULL);
@@ -1053,6 +1057,9 @@ populate_and_show(MacosPrompt *self, bool password_mode)
             set_hint(self, "Enter your password to allow this.", NULL);
         }
     }
+
+    if (had_warning)
+        trigger_shake(self);
 
     gtk_window_present(self->window);
     if (self->password_expanded)
