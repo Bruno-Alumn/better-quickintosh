@@ -44,8 +44,8 @@ Scope {
   margins.bottom:30;implicitWidth:260;implicitHeight:46;exclusiveZone:-1;color:'transparent'
   WlrLayershell.namespace:'quickintosh:recording-control';WlrLayershell.layer:WlrLayer.Overlay;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
   Rectangle {anchors.fill:parent;radius:14;color:'#f01c1c1f';border.color:'#444449';border.width:1
-   Text {anchors.left:parent.left;anchors.leftMargin:15;anchors.verticalCenter:parent.verticalCenter;text:I18n.tr('●  ')+CaptureState.recordTime;color:Theme.accent;font.pixelSize:15}
-   Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:105;height:32;radius:9;color:Theme.accent;Text{anchors.centerIn:parent;text:I18n.tr('Stop recording');color:'white';font.pixelSize:12}MouseArea{anchors.fill:parent;onClicked:CaptureState.send({action:'stopRecord'})}}
+   Text {anchors.left:parent.left;anchors.leftMargin:15;anchors.verticalCenter:parent.verticalCenter;text:I18n.tr('●  ')+CaptureState.recordTime;color:'#FF453A';font.family:'SF Pro Text';font.weight:Font.Medium;font.pixelSize:14}
+   Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:105;height:32;radius:9;color:'#FF453A';Text{anchors.centerIn:parent;text:I18n.tr('Stop recording');color:'#ffffff';font.family:'SF Pro Text';font.weight:Font.DemiBold;font.pixelSize:12}MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:CaptureState.send({action:'stopRecord'})}}
   }
  }
  CaptureWindow {id:editor;visible:CaptureState.opened && editor.frameReady}

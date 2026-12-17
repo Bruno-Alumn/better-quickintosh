@@ -59,6 +59,14 @@ if not fan_max:
 
 caffeine_path = os.path.join(runtime, "quickintosh-caffeine")
 caffeine_on = os.path.exists(caffeine_path)
+if not caffeine_on:
+    try:
+        scfg = json.load(open(os.path.join(home, ".config/quickintosh/shell-config.json")))
+        caffeine_on = bool(scfg.get("session", {}).get("keepAwake", False))
+    except Exception:
+        pass
+qs_bin = (sorted(__import__("glob").glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell")) or [""])[0]
+shell_dir = os.path.join(home, ".local/share/quickintosh/overlay-quickintosh-source-custom")
 
 items = [
     {"type": "header", "label": "Display", "detail": f"{res_str} · {hz_label}"},
@@ -107,7 +115,8 @@ items = [
         "checked": caffeine_on,
         "command": [
             "sh", "-c",
-            f'if [ -f "{caffeine_path}" ]; then rm -f "{caffeine_path}"; notify-send -a "Energy" -t 1800 "Keep Awake Off" "Normal battery sleep restored"; else : > "{caffeine_path}"; notify-send -a "Energy" -t 1800 "Keep Awake On" "Display will stay awake on battery"; fi'
+            f'if [ -x "{qs_bin}" ] && "{qs_bin}" -p "{shell_dir}" ipc call rice keepAwake >/dev/null 2>&1; then exit 0; fi; '
+            f'if [ -f "{caffeine_path}" ]; then rm -f "{caffeine_path}"; else : > "{caffeine_path}"; fi'
         ]
     },
     {"type": "separator"},

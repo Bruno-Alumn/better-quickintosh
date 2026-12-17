@@ -16,10 +16,22 @@ Singleton {
  property bool restoring:false
  property bool workerReady:false
  property bool systemInhibited:false
+ property int _caffeineSynced:-1
  property string error:''
  readonly property int remainingMinutes:enabled && until>0 ? Math.max(0,Math.ceil((until-now)/60000)):0
  function persist(){if(!restoring && ShellConfig.ready){restoring=true;ShellConfig.options.session.keepAwakeUntil=until;ShellConfig.options.session.keepAwake=enabled;restoring=false}}
- function sync(){if(workerReady && ownsInhibition)worker.write(JSON.stringify({action:enabled ? 'enable':'disable'})+'\n')}
+ function _syncCaffeineFlag(){
+  if(!ownsInhibition)return
+  const want=enabled ? 1 : 0
+  if(_caffeineSynced===want)return
+  _caffeineSynced=want
+  const rt=Quickshell.env('XDG_RUNTIME_DIR')
+  if(!rt)return
+  const flag=rt+'/quickintosh-caffeine'
+  if(enabled)Quickshell.execDetached(['sh','-c',': > "$1"','_',flag])
+  else Quickshell.execDetached(['rm','-f',flag])
+ }
+ function sync(){_syncCaffeineFlag();if(workerReady && ownsInhibition)worker.write(JSON.stringify({action:enabled ? 'enable':'disable'})+'\n')}
  function start(minutes){
   if(!Number.isFinite(minutes) || !Number.isInteger(minutes) || minutes < -1 || minutes>480)return
   if(minutes===0){stop();return}
