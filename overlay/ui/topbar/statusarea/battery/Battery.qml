@@ -22,16 +22,20 @@ Item {
         : (UPower.displayDevice.state !== 2 && UPower.displayDevice.state !== 6)
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+    readonly property bool darkInk: (fgColor.r * 0.299 + fgColor.g * 0.587 + fgColor.b * 0.114) > 0.5
+    readonly property string appleIconsDir: "file://" + Quickshell.env("HOME") + "/.local/share/quickintosh/apple-icons/"
 
+    // Matched pixel-for-pixel to real macOS menu bar battery capsule (23x12pt for 2-digit+bolt)
     readonly property real bodyW: {
-        if (!showText) return 24
-        if (pctInt >= 100) return charging ? 33 : 28
-        return charging ? 28 : 25
+        if (!showText) return 22.0
+        if (pctInt >= 100) return charging ? 27.5 : 24.5
+        return charging ? 23.5 : 21.5
     }
-    readonly property real bodyH: 13
-    readonly property real nubGap: 1.2
-    readonly property real nubW: 1.8
-    readonly property real nubH: 4.6
+    readonly property real bodyH: 12.5
+    readonly property real cornerR: 4.0
+    readonly property real nubGap: 1.3
+    readonly property real nubW: 1.6
+    readonly property real nubH: 4.2
 
     implicitWidth: Math.ceil(bodyW + nubGap + nubW)
     implicitHeight: 16
@@ -44,7 +48,7 @@ Item {
 
         Canvas {
             id: _canvas
-            readonly property real ss: 2
+            readonly property real ss: 4
             width: parent.width * ss
             height: parent.height * ss
             scale: 1 / ss
@@ -67,18 +71,6 @@ Item {
                 ctx.closePath()
             }
 
-            function drawBolt(ctx, x, y, w, h) {
-                ctx.beginPath()
-                ctx.moveTo(x + w * 0.64, y)
-                ctx.lineTo(x + w * 0.04, y + h * 0.56)
-                ctx.lineTo(x + w * 0.48, y + h * 0.56)
-                ctx.lineTo(x + w * 0.36, y + h)
-                ctx.lineTo(x + w * 0.96, y + h * 0.44)
-                ctx.lineTo(x + w * 0.52, y + h * 0.44)
-                ctx.closePath()
-                ctx.fill()
-            }
-
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -87,7 +79,7 @@ Item {
 
                 const bw = root.bodyW
                 const bh = root.bodyH
-                const r = 3.5
+                const r = root.cornerR
                 const pct = root.batPercentage
                 const fg = root.fgColor
                 const rCol = Math.round(fg.r * 255)
@@ -96,26 +88,23 @@ Item {
 
                 // 1. Unfilled translucent capsule body
                 drawRoundedRect(ctx, 0, 0, bw, bh, r)
-                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",0.38)"
+                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",0.44)"
                 ctx.fill()
 
-                // 2. Battery terminal nub on right
+                // 2. Smooth D-shaped half-oval battery terminal nub on right
                 const nx = bw + root.nubGap
-                const ny = (bh - root.nubH) / 2
-                const nw = root.nubW
-                const nh = root.nubH
+                const ny = bh / 2
+                ctx.save()
+                ctx.translate(nx, ny)
+                ctx.scale(root.nubW, root.nubH / 2)
                 ctx.beginPath()
-                ctx.moveTo(nx, ny)
-                ctx.lineTo(nx + nw * 0.35, ny)
-                ctx.quadraticCurveTo(nx + nw, ny, nx + nw, ny + nh * 0.35)
-                ctx.lineTo(nx + nw, ny + nh * 0.65)
-                ctx.quadraticCurveTo(nx + nw, ny + nh, nx + nw * 0.35, ny + nh)
-                ctx.lineTo(nx, ny + nh)
+                ctx.arc(0, 0, 1.0, -Math.PI / 2, Math.PI / 2, false)
                 ctx.closePath()
-                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + "," + (pct >= 0.995 ? "0.85" : "0.42") + ")"
+                ctx.restore()
+                ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + "," + (pct >= 0.995 ? "0.90" : "0.46") + ")"
                 ctx.fill()
 
-                // 3. Proportional charge fill clipped to capsule
+                // 3. Proportional charge fill clipped cleanly to squircle capsule
                 if (pct > 0.005) {
                     ctx.save()
                     drawRoundedRect(ctx, 0, 0, bw, bh, r)
@@ -125,46 +114,52 @@ Item {
                     } else if (!root.charging && pct <= 0.20) {
                         ctx.fillStyle = "#FF9F0A"
                     } else {
-                        ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",1.0)"
+                        ctx.fillStyle = "rgba(" + rCol + "," + gCol + "," + bCol + ",0.98)"
                     }
                     ctx.fillRect(0, 0, pct * bw, bh)
                     ctx.restore()
                 }
-
-                // 4. Cutout percentage digits + Apple bolt inside capsule
-                ctx.save()
-                ctx.globalCompositeOperation = "destination-out"
-                ctx.fillStyle = "rgba(0,0,0,1.0)"
-
-                if (root.showText) {
-                    const pctStr = String(root.pctInt)
-                    const fontPx = (root.pctInt >= 100 && root.charging) ? 8.6 : (root.pctInt >= 100 ? 9.0 : 9.4)
-                    ctx.font = "700 " + fontPx + "px 'SF Pro Text', 'Inter', sans-serif"
-                    ctx.textAlign = "left"
-                    ctx.textBaseline = "middle"
-                    const textW = ctx.measureText(pctStr).width
-                    if (root.charging) {
-                        const boltH = 8.4
-                        const boltW = 5.0
-                        const gap = 0.7
-                        const contentW = textW + gap + boltW
-                        const startX = (bw - contentW) / 2
-                        ctx.fillText(pctStr, startX, bh / 2 + 0.45)
-                        drawBolt(ctx, startX + textW + gap, (bh - boltH) / 2, boltW, boltH)
-                    } else {
-                        const startX = (bw - textW) / 2
-                        ctx.fillText(pctStr, startX, bh / 2 + 0.45)
-                    }
-                } else if (root.charging) {
-                    const boltH = 8.8
-                    const boltW = 5.2
-                    drawBolt(ctx, (bw - boltW) / 2, (bh - boltH) / 2, boltW, boltH)
-                }
-
-                ctx.restore()
             }
 
             Component.onCompleted: requestPaint()
+        }
+
+        // Crisp native SF Pro Text digits + official Apple SF Symbol bolt.fill centered inside body
+        Item {
+            x: 0
+            y: 0
+            width: root.bodyW
+            height: root.bodyH
+
+            Row {
+                anchors.centerIn: parent
+                spacing: root.pctInt >= 100 ? 0.3 : 0.7
+
+                Text {
+                    visible: root.showText
+                    text: String(root.pctInt)
+                    color: root.darkInk ? Qt.rgba(0.08, 0.08, 0.10, 0.90) : Qt.rgba(1, 1, 1, 0.95)
+                    font.family: "SF Pro Text"
+                    font.weight: Font.Bold
+                    font.pixelSize: root.pctInt >= 100 ? (root.charging ? 9.0 : 9.4) : 10.2
+                    font.letterSpacing: root.pctInt >= 100 ? -0.55 : -0.35
+                    renderType: Text.QtRendering
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: 0.2
+                }
+
+                Image {
+                    visible: root.charging
+                    source: Qt.url(root.appleIconsDir + (root.darkInk ? "bolt-fill-dark.png" : "bolt-fill.png"))
+                    height: root.showText ? (root.pctInt >= 100 ? 8.2 : 8.8) : 9.0
+                    width: height * 0.64
+                    sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
         }
     }
 

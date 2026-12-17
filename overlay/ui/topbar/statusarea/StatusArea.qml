@@ -31,6 +31,8 @@ RowLayout {
     property int notifUnreadCount: 0
     property real barWidth: 0
     readonly property string appleIconsDir: "file://" + Quickshell.env("HOME") + "/.local/share/quickintosh/apple-icons/"
+    readonly property color rightTint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+    readonly property bool needsTintLayer: !(rightTint.r > 0.96 && rightTint.g > 0.96 && rightTint.b > 0.96)
 
     Item {
         id: systemTrayItem
@@ -132,31 +134,29 @@ RowLayout {
                 id: wifiIcon
                 z: 1
                 anchors.centerIn: parent
-                implicitWidth: 16
+                implicitWidth: 17
                 implicitHeight: 16
 
                 readonly property bool warning: NetworkManager.wifiEnabled && !NetworkManager.simulating && Wired.wifiError
                 readonly property bool online: !!NetworkManager.active && (NetworkManager.simulating || !Wired.wifi || Wired.wifi.connected)
                 readonly property bool wifiOff: !NetworkManager.wifiEnabled && !NetworkManager.simulating
-                readonly property color iconTint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
 
                 Image {
                     anchors.centerIn: parent
-                    width: 18
-                    height: 18
+                    width: 16.5
+                    height: 12.2
                     source: Qt.url(root.appleIconsDir + (wifiIcon.wifiOff ? "wifi-off.png" : "wifi-on.png"))
-                    sourceSize: Qt.size(96, 96)
+                    sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
                     opacity: wifiIcon.wifiOff ? 0.55 : ((wifiIcon.online || wifiIcon.warning) ? 1.0 : 0.4)
-                    layer.enabled: true
+                    layer.enabled: root.needsTintLayer
                     layer.smooth: true
-                    layer.mipmap: true
-                    layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                    layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                     layer.effect: ShaderEffect {
                         property var source
-                        property color tint: wifiIcon.iconTint
+                        property color tint: root.rightTint
                         fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
                     }
                 }
@@ -168,7 +168,7 @@ RowLayout {
                     anchors.verticalCenterOffset: 4
                     icon: "link-error.png"
                     size: 8
-                    color: wifiIcon.iconTint
+                    color: root.rightTint
                 }
             }
         }
@@ -187,7 +187,7 @@ RowLayout {
                 anchors.centerIn: parent
                 icon: "ethernet.png"
                 size: 14
-                color: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null,"right")
+                color: root.rightTint
                 opacity: Wired.first?.connected || Wired.cableError ? 1 : 0.4
                 anchors.horizontalCenterOffset: Wired.cableError ? -2 : 0
             }
@@ -198,7 +198,7 @@ RowLayout {
                 anchors.verticalCenterOffset: 4
                 icon: "link-error.png"
                 size: 8
-                color: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null,"right")
+                color: root.rightTint
             }
             MouseArea {
                 anchors.fill: parent
@@ -209,29 +209,28 @@ RowLayout {
 
         Item {
             id: spotlightBtn
-            width:16 + 2 * MenuBarMetrics.controlPadding
-            height:MenuBarMetrics.controlHeight
+            width: 14 + 2 * MenuBarMetrics.controlPadding
+            height: MenuBarMetrics.controlHeight
             Layout.alignment: Qt.AlignVCenter
             visible: ShellConfig.options.topbar.showSpotlight
 
             property bool hovered: false
 
             Image {
-                layer.mipmap: true
                 anchors.centerIn: parent
-                width: 15
-                height: 15
+                width: 13.5
+                height: 13.5
                 source: Qt.url(root.appleIconsDir + "search.png")
-                sourceSize: Qt.size(96, 96)
+                sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
-                layer.enabled: true
+                layer.enabled: root.needsTintLayer
                 layer.smooth: true
-                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                 layer.effect: ShaderEffect {
                     property var source
-                    property color tint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+                    property color tint: root.rightTint
                     fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
                 }
             }
@@ -249,7 +248,7 @@ RowLayout {
         MouseArea {
             id: controlCenterButton
             objectName: "menubar-target-ccOpened"
-            width: 16 + 2 * MenuBarMetrics.controlPadding
+            width: 14 + 2 * MenuBarMetrics.controlPadding
             height: MenuBarMetrics.controlHeight
             BarMenuHighlight { active: StatusMenuState.openedPanels.ccOpened === true }
             Layout.alignment: Qt.AlignVCenter
@@ -259,21 +258,20 @@ RowLayout {
             onClicked: root.toggleCC()
 
             Image {
-                layer.mipmap: true
                 anchors.centerIn: parent
-                width: 16
-                height: 16
+                width: 13.5
+                height: 13.5
                 source: Qt.url(root.appleIconsDir + "controlcenter.png")
-                sourceSize: Qt.size(96, 96)
+                sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
-                layer.enabled: true
+                layer.enabled: root.needsTintLayer
                 layer.smooth: true
-                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 4), Math.ceil(height * Screen.devicePixelRatio * 4))
+                layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
                 layer.effect: ShaderEffect {
                     property var source
-                    property color tint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
+                    property color tint: root.rightTint
                     fragmentShader: Quickshell.shellDir + "/components/bar-tint.frag.qsb"
                 }
             }

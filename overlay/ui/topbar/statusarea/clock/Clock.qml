@@ -28,6 +28,7 @@ Item {
         font.family: "SF Pro Text"
         font.pixelSize: 13
         font.weight: Font.Medium
-        renderType: Text.NativeRendering
+        font.letterSpacing: -0.15
+        renderType: Text.QtRendering
     }
 }
