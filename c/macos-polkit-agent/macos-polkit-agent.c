@@ -9,6 +9,11 @@
  *  - Stacked full-width AppKit buttons (27px tall, 6px radius, 6px gap)
  *  - Horizontal macOS shake on authentication mismatch / retry
  *  - Seamless pam_fprintd.so (Touch ID first) + pam_unix.so (password fallback)
+ *
+ * PAM runs its modules one after the other, so while pam_fprintd waits for a finger a
+ * typed password would sit there for up to 15 s. To accept either at any time, like
+ * macOS, the password gets a second helper session of its own: the first one holds the
+ * sensor, so pam_fprintd bows out of the second at once and pam_unix asks right away.
  */
 
 #define _GNU_SOURCE
@@ -29,266 +34,21 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "../common/bq-auth.h"
+#include "../common/mac-alert.h"
+
 #define APP_ID            "org.quickintosh.PolkitAgent"
 #define APP_ID_DEMO       "org.quickintosh.PolkitAgentDemo"
 #define AGENT_OBJECT_PATH "/org/freedesktop/PolicyKit1/AuthenticationAgent"
 /* pam_faillock's default is deny=3; stopping at 2 keeps one typo in reserve so a
  * mistyped dialog never locks sudo, login and the lock screen for 10 minutes. */
 #define MAX_PASSWORD_ATTEMPTS 2
-
-/* ---------- Authentic macOS Dark & Light Aqua AppKit CSS ---------- */
-
-static const char *CSS_DARK =
-"window.touchid-sheet {\n"
-"  background-color: transparent;\n"
-"}\n"
-".mac-alert {\n"
-"  background-color: rgba(42, 42, 45, 0.80);\n"
-"  border: 1px solid rgba(255, 255, 255, 0.20);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);\n"
-"  border-radius: 12px;\n"
-"  padding: 22px 16px 16px 16px;\n"
-"}\n"
-".mac-title {\n"
-"  font-family: 'SF Pro Text', 'SF Pro Display', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 700;\n"
-"  color: rgba(255, 255, 255, 0.96);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-subtitle {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.8px;\n"
-"  font-weight: 600;\n"
-"  color: rgba(255, 255, 255, 0.88);\n"
-"  margin-top: 4px;\n"
-"}\n"
-".mac-hint {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  font-weight: 400;\n"
-"  color: rgba(255, 255, 255, 0.62);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-hint-warn {\n"
-"  color: #FF6961;\n"
-"  font-weight: 600;\n"
-"}\n"
-".mac-hint-ok {\n"
-"  color: #30D158;\n"
-"  font-weight: 600;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry,\n"
-"window.touchid-sheet entry.mac-entry {\n"
-"  background-color: rgba(255, 255, 255, 0.08);\n"
-"  border: 1px solid rgba(255, 255, 255, 0.18);\n"
-"  border-radius: 6px;\n"
-"  color: #ffffff;\n"
-"  min-height: 26px;\n"
-"  padding: 0 6px;\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text,\n"
-"window.touchid-sheet entry.mac-entry text {\n"
-"  color: #ffffff;\n"
-"  caret-color: #0A84FF;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text placeholder,\n"
-"window.touchid-sheet entry.mac-entry text placeholder {\n"
-"  color: rgba(255, 255, 255, 0.45);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:focus-within,\n"
-"window.touchid-sheet entry.mac-entry:focus-within {\n"
-"  border-color: #0A84FF;\n"
-"  box-shadow: 0 0 0 2.5px rgba(10, 132, 255, 0.35);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:disabled,\n"
-"window.touchid-sheet entry.mac-entry:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n"
-"window.touchid-sheet dropdown.mac-user-select {\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet dropdown.mac-user-select > button {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 12px;\n"
-"  border-radius: 6px;\n"
-"  min-height: 25px;\n"
-"  padding: 1px 8px;\n"
-"  background-color: rgba(255, 255, 255, 0.10);\n"
-"  color: rgba(255, 255, 255, 0.90);\n"
-"  border: 0.5px solid rgba(255, 255, 255, 0.14);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 500;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: linear-gradient(180deg, #1E8FFF 0%, #007AFF 100%);\n"
-"  background-color: #007AFF;\n"
-"  color: #FFFFFF;\n"
-"  border: 0.5px solid rgba(255, 255, 255, 0.14);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:hover {\n"
-"  background-image: linear-gradient(180deg, #339BFF 0%, #0A84FF 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:active {\n"
-"  background-image: linear-gradient(180deg, #0071EB 0%, #0062CC 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 400;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: none;\n"
-"  background-color: rgba(255, 255, 255, 0.16);\n"
-"  color: rgba(255, 255, 255, 0.92);\n"
-"  border: 0.5px solid rgba(255, 255, 255, 0.08);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:hover {\n"
-"  background-color: rgba(255, 255, 255, 0.22);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:active {\n"
-"  background-color: rgba(255, 255, 255, 0.11);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n";
-
-static const char *CSS_LIGHT =
-"window.touchid-sheet {\n"
-"  background-color: transparent;\n"
-"}\n"
-".mac-alert {\n"
-"  background-color: rgba(236, 236, 238, 0.84);\n"
-"  border: 1px solid rgba(0, 0, 0, 0.14);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);\n"
-"  border-radius: 12px;\n"
-"  padding: 22px 16px 16px 16px;\n"
-"}\n"
-".mac-title {\n"
-"  font-family: 'SF Pro Text', 'SF Pro Display', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 700;\n"
-"  color: rgba(0, 0, 0, 0.90);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-subtitle {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.8px;\n"
-"  font-weight: 600;\n"
-"  color: rgba(0, 0, 0, 0.82);\n"
-"  margin-top: 4px;\n"
-"}\n"
-".mac-hint {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  font-weight: 400;\n"
-"  color: rgba(0, 0, 0, 0.56);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-hint-warn {\n"
-"  color: #D70015;\n"
-"  font-weight: 600;\n"
-"}\n"
-".mac-hint-ok {\n"
-"  color: #1A8F36;\n"
-"  font-weight: 600;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry,\n"
-"window.touchid-sheet entry.mac-entry {\n"
-"  background-color: rgba(255, 255, 255, 0.88);\n"
-"  border: 1px solid rgba(0, 0, 0, 0.18);\n"
-"  border-radius: 6px;\n"
-"  color: #111111;\n"
-"  min-height: 26px;\n"
-"  padding: 0 6px;\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text,\n"
-"window.touchid-sheet entry.mac-entry text {\n"
-"  color: #111111;\n"
-"  caret-color: #007AFF;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text placeholder,\n"
-"window.touchid-sheet entry.mac-entry text placeholder {\n"
-"  color: rgba(0, 0, 0, 0.42);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:focus-within,\n"
-"window.touchid-sheet entry.mac-entry:focus-within {\n"
-"  border-color: #007AFF;\n"
-"  box-shadow: 0 0 0 2.5px rgba(0, 122, 255, 0.30);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:disabled,\n"
-"window.touchid-sheet entry.mac-entry:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n"
-"window.touchid-sheet dropdown.mac-user-select {\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet dropdown.mac-user-select > button {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 12px;\n"
-"  border-radius: 6px;\n"
-"  min-height: 25px;\n"
-"  padding: 1px 8px;\n"
-"  background-color: rgba(255, 255, 255, 0.72);\n"
-"  color: rgba(0, 0, 0, 0.86);\n"
-"  border: 0.5px solid rgba(0, 0, 0, 0.14);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 500;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: linear-gradient(180deg, #2594FF 0%, #007AFF 100%);\n"
-"  background-color: #007AFF;\n"
-"  color: #FFFFFF;\n"
-"  border: 0.5px solid rgba(0, 88, 208, 0.45);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:hover {\n"
-"  background-image: linear-gradient(180deg, #3BA0FF 0%, #0A84FF 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:active {\n"
-"  background-image: linear-gradient(180deg, #0071EB 0%, #0062CC 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 400;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: none;\n"
-"  background-color: rgba(0, 0, 0, 0.10);\n"
-"  color: rgba(0, 0, 0, 0.86);\n"
-"  border: 0.5px solid rgba(0, 0, 0, 0.08);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:hover {\n"
-"  background-color: rgba(0, 0, 0, 0.15);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:active {\n"
-"  background-color: rgba(0, 0, 0, 0.20);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:disabled {\n"
-"  opacity: 0.55;\n"
-"}\n";
+#define FAILLOCK_CONF     "/etc/security/faillock.conf"
+#define REGISTER_RETRIES  15
+#ifndef HELPER_SOCKET /* overridden by tests */
+#define HELPER_SOCKET     "/run/polkit/agent-helper.socket"
+#endif
+#define DRAIN_SECONDS     60
 
 /* ---------- Global Application State ---------- */
 
@@ -299,18 +59,6 @@ static bool g_demo_expanded = false;
 static bool g_force_light = false;
 
 /* ---------- Helpers ---------- */
-
-static bool
-is_light_mode(void)
-{
-    g_autofree char *cfg_path = g_build_filename(
-        g_get_user_config_dir(), "quickintosh", "shell-config.json", NULL);
-    g_autofree char *raw = NULL;
-    if (!g_file_get_contents(cfg_path, &raw, NULL, NULL) || !raw)
-        return false;
-    return strstr(raw, "\"mode\": \"light\"") != NULL ||
-           strstr(raw, "\"mode\":\"light\"") != NULL;
-}
 
 static void
 apply_theme(void)
@@ -331,24 +79,6 @@ apply_theme(void)
         }
     }
     gtk_css_provider_load_from_string(g_css_provider, light ? CSS_LIGHT : CSS_DARK);
-}
-
-static char *
-get_icon_path(const char *filename)
-{
-    return g_build_filename(g_get_user_data_dir(), "quickintosh", "icons", filename, NULL);
-}
-
-static void
-secure_free_string(char **ptr)
-{
-    if (ptr && *ptr) {
-        size_t n = strlen(*ptr);
-        if (n > 0)
-            explicit_bzero(*ptr, n);
-        g_free(*ptr);
-        *ptr = NULL;
-    }
 }
 
 static bool
@@ -417,6 +147,17 @@ G_DEFINE_TYPE(MacosPolkitListener, macos_polkit_listener, POLKIT_AGENT_TYPE_LIST
 
 /* ---------- Authentication Request / Dialog Context ---------- */
 
+/* One polkit-agent-helper conversation. */
+typedef struct {
+    AuthRequest         *req;
+    PolkitAgentSession  *session;          /* NULL when not running */
+    bool                 awaiting_request; /* PAM is waiting for an answer */
+    bool                 received_any_request;
+    bool                 touchid_active;   /* pam_fprintd holds the sensor */
+    gint64               start_us;
+    char                *sent_password;    /* last answer, for drain_session() */
+} AuthSession;
+
 struct _AuthRequest {
     MacosPolkitListener *listener;
     GTask               *task;
@@ -429,24 +170,18 @@ struct _AuthRequest {
     GList               *identities;        /* element-type PolkitIdentity* */
     PolkitIdentity      *selected_identity; /* borrowed from identities */
 
-    PolkitAgentSession  *session;
-    bool                 active;
+    AuthSession          main;              /* Touch ID first, then password */
+    AuthSession          typed;             /* started for a password typed during Touch ID */
     bool                 finished;
     bool                 gained_auth;
-    bool                 awaiting_request;
     bool                 request_echo_on;
-    bool                 touchid_active;
     bool                 password_expanded;
     bool                 has_error_hint;
-    bool                 received_any_request;
-    gint64               session_start_us;
     int                  rapid_fail_count;
     int                  failed_attempts;   /* wrong-password count for this dialog */
     char                *pending_password;
 
     guint                success_delay_id;
-    guint                shake_source_id;
-    int                  shake_step;
 
     /* GTK4 UI */
     GtkWindow           *window;
@@ -498,34 +233,11 @@ set_hint(AuthRequest *req, const char *text, const char *css_class)
     }
 }
 
-static gboolean
-on_shake_tick(gpointer user_data)
-{
-    AuthRequest *req = user_data;
-    static const int offsets[] = { -8, 8, -6, 6, -3, 3, 0 };
-    if (!req->icon_img || req->shake_step >= (int)(sizeof(offsets) / sizeof(offsets[0]))) {
-        if (req->icon_img) {
-            gtk_widget_set_margin_start(GTK_WIDGET(req->icon_img), 0);
-            gtk_widget_set_margin_end(GTK_WIDGET(req->icon_img), 0);
-        }
-        req->shake_source_id = 0;
-        return G_SOURCE_REMOVE;
-    }
-    int dx = offsets[req->shake_step++];
-    gtk_widget_set_margin_start(GTK_WIDGET(req->icon_img), dx > 0 ? dx * 2 : 0);
-    gtk_widget_set_margin_end(GTK_WIDGET(req->icon_img), dx < 0 ? (-dx) * 2 : 0);
-    return G_SOURCE_CONTINUE;
-}
-
 static void
 trigger_shake(AuthRequest *req)
 {
-    if (req->shake_source_id) {
-        g_source_remove(req->shake_source_id);
-        req->shake_source_id = 0;
-    }
-    req->shake_step = 0;
-    req->shake_source_id = g_timeout_add(38, on_shake_tick, req);
+    if (req->icon_img)
+        shake_widget(GTK_WIDGET(req->icon_img));
 }
 
 static GtkWidget *
@@ -569,26 +281,242 @@ expand_password_entry(AuthRequest *req, bool echo_on)
     gtk_button_set_label(req->primary_btn, "Authenticate");
 
     set_inputs_sensitive(req, TRUE);
-    gtk_widget_grab_focus(active_input_widget(req));
+    focus_entry(active_input_widget(req));
+}
+
+/* ---------- pam_faillock ---------- */
+
+/* pam_faillock's view of the selected user. Its tally also contains failures this dialog
+ * never saw (sudo, the lock screen, earlier dialogs). Only readable for ourselves. */
+static struct bq_faillock_state
+faillock_state(AuthRequest *req)
+{
+    const struct bq_faillock_state unknown = { .known = false };
+    if (!POLKIT_IS_UNIX_USER(req->selected_identity))
+        return unknown;
+    uid_t uid = (uid_t)polkit_unix_user_get_uid(POLKIT_UNIX_USER(req->selected_identity));
+    struct passwd *pw = uid == getuid() ? getpwuid(uid) : NULL;
+    return pw ? bq_faillock_read(FAILLOCK_CONF, NULL, pw->pw_name, (uint64_t)time(NULL))
+              : unknown;
+}
+
+/* If the account is locked, say so and return true: PAM would reject any password. */
+static bool
+warn_if_locked(AuthRequest *req)
+{
+    struct bq_faillock_state fl = faillock_state(req);
+    if (!fl.known || !fl.locked)
+        return false;
+    g_autofree char *text = NULL;
+    unsigned minutes = (unsigned)((fl.unlock_in + 59) / 60);
+    if (fl.unlock_in > 0)
+        text = g_strdup_printf("Too many failed attempts. Use Touch ID or try again in %u minute%s.",
+                               minutes, minutes == 1 ? "" : "s");
+    else
+        text = g_strdup("Too many failed attempts. This account is locked.");
+    req->has_error_hint = true;
+    set_hint(req, text, "mac-hint-warn");
+    return true;
+}
+
+/* Called when the password field appears. Returns true if it set a hint. */
+static bool
+warn_password_budget(AuthRequest *req)
+{
+    if (g_demo_mode)
+        return false;
+    if (warn_if_locked(req))
+        return true;
+    struct bq_faillock_state fl = faillock_state(req);
+    if (!fl.known || fl.remaining != 1)
+        return false;
+    set_hint(req, "One more incorrect password will lock your account.", "mac-hint-warn");
+    return true;
 }
 
 /* ---------- PolkitAgentSession Lifecycle ---------- */
 
-static void
-teardown_session(AuthRequest *req, bool cancel)
+static void on_session_request(PolkitAgentSession *, const gchar *, gboolean, gpointer);
+static void on_session_show_info(PolkitAgentSession *, const gchar *, gpointer);
+static void on_session_show_error(PolkitAgentSession *, const gchar *, gpointer);
+static void on_session_completed(PolkitAgentSession *, gboolean, gpointer);
+
+static gboolean
+unref_later(gpointer session)
 {
-    if (!req->session)
+    g_object_unref(session);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+teardown_session(AuthSession *as, bool cancel)
+{
+    PolkitAgentSession *sess = as->session;
+    secure_free_string(&as->sent_password);
+    *as = (AuthSession){ .req = as->req };
+    if (!sess)
         return;
 
-    PolkitAgentSession *sess = req->session;
-    req->session = NULL;
-    req->awaiting_request = false;
-    req->touchid_active = false;
-
-    g_signal_handlers_disconnect_by_data(sess, req);
+    g_signal_handlers_disconnect_by_data(sess, as);
     if (cancel)
         polkit_agent_session_cancel(sess);
-    g_object_unref(sess);
+    /* Often called from one of the session's own signals. libpolkit-agent touches the
+     * session again after emitting some of them, so let it unwind first. */
+    g_idle_add(unref_later, sess);
+}
+
+/* A setuid helper dies with polkit_agent_session_cancel(). A socket-activated one (polkit
+ * 127+) cannot be killed: it waits out pam_fprintd, finds nobody to ask for a password, and
+ * pam_faillock then records a failure the user never made. So with the socket every
+ * abandoned session costs one attempt, unless drain_session() can prevent it. */
+static bool
+helper_survives_cancel(void)
+{
+    return access(HELPER_SOCKET, F_OK) == 0;
+}
+
+typedef struct {
+    PolkitAgentSession *session;
+    char               *password;
+    guint               timeout_id;
+} Drain;
+
+static void
+drain_end(Drain *d, bool cancel)
+{
+    g_signal_handlers_disconnect_by_data(d->session, d);
+    if (cancel)
+        polkit_agent_session_cancel(d->session);
+    g_idle_add(unref_later, d->session);
+    g_clear_handle_id(&d->timeout_id, g_source_remove);
+    secure_free_string(&d->password);
+    g_free(d);
+}
+
+static void
+on_drain_request(PolkitAgentSession *session, const gchar *request, gboolean echo_on, gpointer data)
+{
+    (void)request;
+    Drain *d = data;
+    if (echo_on || !d->password) {
+        drain_end(d, true);
+        return;
+    }
+    polkit_agent_session_response(session, d->password);
+    secure_free_string(&d->password);
+}
+
+static void
+on_drain_completed(PolkitAgentSession *session, gboolean gained, gpointer data)
+{
+    (void)session; (void)gained; /* polkitd has already closed this request */
+    drain_end(data, false);
+}
+
+static gboolean
+on_drain_timeout(gpointer data)
+{
+    Drain *d = data;
+    d->timeout_id = 0;
+    drain_end(d, true);
+    return G_SOURCE_REMOVE;
+}
+
+/* The request was granted by the other session, with `password`. Let this one finish in
+ * the background with the same correct password, so that PAM succeeds and clears the
+ * tally instead of adding to it. */
+static void
+drain_session(AuthSession *as, const char *password)
+{
+    PolkitAgentSession *sess = as->session;
+    if (!sess || !password || !helper_survives_cancel()) {
+        teardown_session(as, true);
+        return;
+    }
+    bool awaiting = as->awaiting_request;
+    g_signal_handlers_disconnect_by_data(sess, as);
+    secure_free_string(&as->sent_password);
+    *as = (AuthSession){ .req = as->req };
+
+    Drain *d = g_new0(Drain, 1);
+    d->session = sess;
+    d->password = g_strdup(password);
+    d->timeout_id = g_timeout_add_seconds(DRAIN_SECONDS, on_drain_timeout, d);
+    g_signal_connect(sess, "request",   G_CALLBACK(on_drain_request),   d);
+    g_signal_connect(sess, "completed", G_CALLBACK(on_drain_completed), d);
+    if (awaiting)
+        on_drain_request(sess, NULL, FALSE, d);
+}
+
+static void
+start_session(AuthRequest *req, AuthSession *as)
+{
+    teardown_session(as, true);
+    as->req = req;
+    as->start_us = g_get_monotonic_time();
+    as->session = polkit_agent_session_new(req->selected_identity, req->cookie);
+    g_signal_connect(as->session, "request",    G_CALLBACK(on_session_request),    as);
+    g_signal_connect(as->session, "show-info",  G_CALLBACK(on_session_show_info),  as);
+    g_signal_connect(as->session, "show-error", G_CALLBACK(on_session_show_error), as);
+    g_signal_connect(as->session, "completed",  G_CALLBACK(on_session_completed),  as);
+
+    /* Reports failure to start through "completed", possibly before returning, which may
+     * finish and free the request: don't touch it afterwards. */
+    polkit_agent_session_initiate(as->session);
+}
+
+static void
+start_polkit_session(AuthRequest *req)
+{
+    teardown_session(&req->typed, true);
+    teardown_session(&req->main, true);
+    secure_free_string(&req->pending_password);
+
+    if (g_demo_mode)
+        return;
+
+    if (!req->selected_identity || !req->cookie) {
+        auth_request_finish(req, false, POLKIT_ERROR_FAILED,
+                            "Missing identity or cookie");
+        return;
+    }
+    start_session(req, &req->main);
+}
+
+/* May a password be checked while the Touch ID session is still running? If that session
+ * cannot be killed and the password is wrong, giving up costs a second attempt. Do it once
+ * per dialog, and only when both together cannot lock the account; after that the password
+ * waits for pam_fprintd to finish. */
+static bool
+may_check_in_parallel(AuthRequest *req)
+{
+    if (!helper_survives_cancel())
+        return true;
+    struct bq_faillock_state fl = faillock_state(req);
+    return req->failed_attempts == 0 && (!fl.known || fl.remaining >= 3);
+}
+
+/* A password is waiting while pam_fprintd holds the sensor: give it its own session. */
+static void
+start_typed_session_if_needed(AuthRequest *req)
+{
+    if (!req->pending_password || !req->main.touchid_active || req->typed.session)
+        return;
+    if (may_check_in_parallel(req))
+        start_session(req, &req->typed);
+    else
+        set_hint(req, "Waiting for Touch ID to finish…", NULL);
+}
+
+static void
+answer_request(AuthSession *as, char *response)
+{
+    as->awaiting_request = false;
+    as->req->has_error_hint = false;
+    set_hint(as->req, "Authenticating…", NULL);
+    polkit_agent_session_response(as->session, response);
+    secure_free_string(&as->sent_password);
+    as->sent_password = response;
 }
 
 static gboolean
@@ -601,23 +529,44 @@ on_success_delay_done(gpointer user_data)
 }
 
 static void
+show_success(AuthRequest *req, const char *text)
+{
+    req->gained_auth = true;
+    set_inputs_sensitive(req, FALSE);
+    if (req->cancel_btn)
+        gtk_widget_set_sensitive(GTK_WIDGET(req->cancel_btn), FALSE);
+    set_icon_file(req, "touchid-ok.svg");
+    set_hint(req, text, "mac-hint-ok");
+    req->success_delay_id = g_timeout_add(140, on_success_delay_done, req);
+}
+
+static void
 on_session_show_info(PolkitAgentSession *session,
                      const gchar        *text,
                      gpointer            user_data)
 {
     (void)session;
-    AuthRequest *req = user_data;
+    AuthSession *as = user_data;
+    AuthRequest *req = as->req;
     if (req->finished || req->gained_auth)
         return;
 
     if (str_contains_ci(text, "finger") ||
         str_contains_ci(text, "touch") ||
         str_contains_ci(text, "swipe")) {
-        req->touchid_active = true;
+        as->touchid_active = true;
         set_icon_file(req, "touchid-scan.svg");
         if (!req->has_error_hint && !req->pending_password)
             set_hint(req, "Touch ID or enter your password to allow this.", NULL);
-    } else if (text && *text && !req->pending_password) {
+        start_typed_session_if_needed(req);
+    } else if (str_contains_ci(text, "locked") || str_contains_ci(text, "to unlock")) {
+        /* pam_faillock: must survive the password request that follows it. */
+        if (!warn_if_locked(req)) {
+            req->has_error_hint = true;
+            set_hint(req, text, "mac-hint-warn");
+        }
+    } else if (as == &req->main && text && *text &&
+               !req->has_error_hint && !req->pending_password && !req->typed.session) {
         set_hint(req, text, NULL);
     }
 }
@@ -628,7 +577,7 @@ on_session_show_error(PolkitAgentSession *session,
                       gpointer            user_data)
 {
     (void)session;
-    AuthRequest *req = user_data;
+    AuthRequest *req = ((AuthSession *)user_data)->req;
     if (req->finished || req->gained_auth)
         return;
 
@@ -657,26 +606,23 @@ on_session_request(PolkitAgentSession *session,
                    gboolean            echo_on,
                    gpointer            user_data)
 {
-    AuthRequest *req = user_data;
-    if (req->finished || req->gained_auth || session != req->session)
+    AuthSession *as = user_data;
+    AuthRequest *req = as->req;
+    if (req->finished || req->gained_auth || session != as->session)
         return;
 
-    req->awaiting_request = true;
-    req->received_any_request = true;
-    req->touchid_active = false;
-    req->request_echo_on = echo_on ? true : false;
+    as->awaiting_request = true;
+    as->received_any_request = true;
+    as->touchid_active = false;
 
-    /* If user already submitted password while pam_fprintd was winding down, send now */
-    if (req->pending_password) {
-        char *pw = req->pending_password;
-        req->pending_password = NULL;
-        req->awaiting_request = false;
-        req->has_error_hint = false;
-        set_hint(req, "Authenticating…", NULL);
-        polkit_agent_session_response(session, pw);
-        secure_free_string(&pw);
+    /* The user already submitted a password: send it now */
+    if (req->pending_password && !echo_on) {
+        answer_request(as, g_steal_pointer(&req->pending_password));
         return;
     }
+    /* Touch ID ran out while a typed password is being checked: leave the UI alone. */
+    if (as == &req->main && req->typed.session && !req->typed.awaiting_request)
+        return;
 
     g_autofree char *ph = clean_prompt_placeholder(request);
     if (echo_on)
@@ -685,7 +631,7 @@ on_session_request(PolkitAgentSession *session,
         g_object_set(req->pw_entry, "placeholder-text", ph, NULL);
 
     expand_password_entry(req, echo_on ? true : false);
-    if (!req->has_error_hint)
+    if (!warn_password_budget(req) && !req->has_error_hint)
         set_hint(req, "Enter your password to allow this.", NULL);
 }
 
@@ -694,30 +640,30 @@ on_session_completed(PolkitAgentSession *session,
                      gboolean            gained_authorization,
                      gpointer            user_data)
 {
-    AuthRequest *req = user_data;
-    if (req->finished || session != req->session)
+    AuthSession *as = user_data;
+    AuthRequest *req = as->req;
+    if (req->finished || req->gained_auth || session != as->session)
         return;
 
-    bool via_touchid = req->touchid_active;
-    gint64 elapsed_us = g_get_monotonic_time() - req->session_start_us;
-    bool had_request = req->received_any_request;
+    bool via_touchid = as->touchid_active;
+    gint64 elapsed_us = g_get_monotonic_time() - as->start_us;
+    bool had_request = as->received_any_request;
+    char *password = g_steal_pointer(&as->sent_password);
+    AuthSession *other = as == &req->main ? &req->typed : &req->main;
 
-    teardown_session(req, false);
-    secure_free_string(&req->pending_password);
+    teardown_session(as, false);
+
+    if (gained_authorization)
+        drain_session(other, password);
+    secure_free_string(&password);
 
     if (gained_authorization) {
-        req->gained_auth = true;
+        secure_free_string(&req->pending_password);
         if (req->cancellable && req->cancel_handler_id) {
             g_cancellable_disconnect(req->cancellable, req->cancel_handler_id);
             req->cancel_handler_id = 0;
         }
-        set_inputs_sensitive(req, FALSE);
-        if (req->cancel_btn)
-            gtk_widget_set_sensitive(GTK_WIDGET(req->cancel_btn), FALSE);
-
-        set_icon_file(req, "touchid-ok.svg");
-        set_hint(req, via_touchid ? "Touch ID Verified" : "Authenticated", "mac-hint-ok");
-        req->success_delay_id = g_timeout_add(140, on_success_delay_done, req);
+        show_success(req, via_touchid ? "Touch ID Verified" : "Authenticated");
         return;
     }
 
@@ -734,14 +680,27 @@ on_session_completed(PolkitAgentSession *session,
     }
 
     /* Stop before pam_faillock (deny=3 by default on Arch) locks the whole account:
-     * each failed session counts against sudo/login/hyprlock as well. */
-    if (had_request && ++req->failed_attempts >= MAX_PASSWORD_ATTEMPTS) {
-        auth_request_finish(req, false, POLKIT_ERROR_FAILED,
-                            "Too many failed attempts");
+     * each failed session counts against sudo/login/hyprlock as well. Earlier failures
+     * elsewhere shrink the allowance further. */
+    if (had_request) {
+        struct bq_faillock_state fl = faillock_state(req);
+        if (++req->failed_attempts >= MAX_PASSWORD_ATTEMPTS ||
+            (fl.known && fl.remaining <= 1)) {
+            auth_request_finish(req, false, POLKIT_ERROR_FAILED,
+                                "Too many failed attempts");
+            return;
+        }
+    } else if (other->session) {
+        /* This one never got to ask; a waiting password goes to the other session. */
         return;
     }
 
-    /* Authentication failed (e.g. wrong password) -> shake + retry fresh session */
+    /* The typed password is still being checked. */
+    if (other == &req->typed && other->session && !other->awaiting_request)
+        return;
+
+    /* Authentication failed (e.g. wrong password) -> shake + retry. Touch ID keeps
+     * running if it still is; otherwise start over. */
     clear_inputs(req);
     set_inputs_sensitive(req, TRUE);
     req->has_error_hint = true;
@@ -749,37 +708,10 @@ on_session_completed(PolkitAgentSession *session,
     set_hint(req, "Try Again", "mac-hint-warn");
 
     if (req->password_expanded)
-        gtk_widget_grab_focus(active_input_widget(req));
+        focus_entry(active_input_widget(req));
 
-    start_polkit_session(req);
-}
-
-static void
-start_polkit_session(AuthRequest *req)
-{
-    teardown_session(req, true);
-    secure_free_string(&req->pending_password);
-
-    if (g_demo_mode)
-        return;
-
-    if (!req->selected_identity || !req->cookie) {
-        auth_request_finish(req, false, POLKIT_ERROR_FAILED,
-                            "Missing identity or cookie");
-        return;
-    }
-
-    req->awaiting_request = false;
-    req->received_any_request = false;
-    req->session_start_us = g_get_monotonic_time();
-
-    req->session = polkit_agent_session_new(req->selected_identity, req->cookie);
-    g_signal_connect(req->session, "request",    G_CALLBACK(on_session_request),    req);
-    g_signal_connect(req->session, "show-info",  G_CALLBACK(on_session_show_info),  req);
-    g_signal_connect(req->session, "show-error", G_CALLBACK(on_session_show_error), req);
-    g_signal_connect(req->session, "completed",  G_CALLBACK(on_session_completed),  req);
-
-    polkit_agent_session_initiate(req->session);
+    if (!other->session)
+        start_polkit_session(req);
 }
 
 /* ---------- User Actions ---------- */
@@ -795,41 +727,45 @@ submit_response(AuthRequest *req)
                           : GTK_EDITABLE(req->pw_entry);
     const char *text = gtk_editable_get_text(ed);
 
-    if (g_demo_mode) {
-        if (!text || !*text) {
-            trigger_shake(req);
-            set_hint(req, "Try Again", "mac-hint-warn");
-            gtk_widget_grab_focus(GTK_WIDGET(ed));
-            return;
-        }
-        req->gained_auth = true;
-        set_inputs_sensitive(req, FALSE);
-        if (req->cancel_btn)
-            gtk_widget_set_sensitive(GTK_WIDGET(req->cancel_btn), FALSE);
-        set_icon_file(req, "touchid-ok.svg");
-        set_hint(req, "Authenticated", "mac-hint-ok");
-        req->success_delay_id = g_timeout_add(140, on_success_delay_done, req);
+    /* pam_unix never asks when there is no password, so an empty one is a stray Return.
+     * Sending it would only burn a pam_faillock attempt. */
+    if ((!text || !*text) && !req->request_echo_on) {
+        trigger_shake(req);
+        focus_entry(GTK_WIDGET(ed));
         return;
     }
 
-    if (!req->session)
+    if (g_demo_mode) {
+        show_success(req, "Authenticated");
+        return;
+    }
+
+    if (!req->main.session && !req->typed.session)
         return;
 
-    char *pw = g_strdup(text ? text : "");
+    if (warn_if_locked(req)) {
+        trigger_shake(req);
+        clear_inputs(req);
+        focus_entry(GTK_WIDGET(ed));
+        return;
+    }
+
+    char *pw = g_strdup(text);
     clear_inputs(req);
     set_inputs_sensitive(req, FALSE);
 
-    if (req->awaiting_request) {
-        req->awaiting_request = false;
-        req->has_error_hint = false;
-        set_hint(req, "Authenticating…", NULL);
-        polkit_agent_session_response(req->session, pw);
-        secure_free_string(&pw);
+    if (req->main.awaiting_request) {
+        answer_request(&req->main, pw);
+    } else if (req->typed.awaiting_request) {
+        answer_request(&req->typed, pw);
     } else {
-        /* pam_fprintd is still waiting for sensor/timeout; queue for instant submission on request */
         secure_free_string(&req->pending_password);
         req->pending_password = pw;
-        set_hint(req, "Waiting for password prompt…", NULL);
+        req->has_error_hint = false;
+        set_hint(req, "Authenticating…", NULL);
+        /* If pam_fprintd has not claimed the sensor yet, on_session_show_info() or
+         * on_session_request() picks the password up as soon as PAM gets that far. */
+        start_typed_session_if_needed(req);
     }
 }
 
@@ -840,6 +776,7 @@ on_primary_clicked(GtkButton *btn, gpointer user_data)
     AuthRequest *req = user_data;
     if (!req->password_expanded) {
         expand_password_entry(req, false);
+        warn_password_budget(req);
         return;
     }
     submit_response(req);
@@ -897,9 +834,11 @@ on_key_pressed(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
         gunichar ch = gdk_keyval_to_unicode(keyval);
         if (ch >= 0x20 && g_unichar_isprint(ch)) {
             expand_password_entry(req, false);
+            warn_password_budget(req);
             char buf[8] = {0};
             g_unichar_to_utf8(ch, buf);
             gtk_editable_set_text(GTK_EDITABLE(req->pw_entry), buf);
+            explicit_bzero(buf, sizeof buf);
             gtk_editable_set_position(GTK_EDITABLE(req->pw_entry), -1);
             return TRUE;
         }
@@ -948,6 +887,7 @@ build_dialog(AuthRequest *req)
     GtkEventController *keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key_pressed), req);
     gtk_widget_add_controller(win, keys);
+    install_key_guard(req->window);
 
     GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     req->card_box = card;
@@ -969,9 +909,7 @@ build_dialog(AuthRequest *req)
     GtkWidget *title = gtk_label_new("Authentication Required");
     req->title_lbl = GTK_LABEL(title);
     gtk_widget_add_css_class(title, "mac-title");
-    gtk_label_set_wrap(req->title_lbl, TRUE);
-    gtk_label_set_max_width_chars(req->title_lbl, 28);
-    gtk_label_set_justify(req->title_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(req->title_lbl, 28, 3);
     gtk_box_append(GTK_BOX(card), title);
 
     /* Semibold centered Polkit action message */
@@ -981,9 +919,8 @@ build_dialog(AuthRequest *req)
     GtkWidget *desc = gtk_label_new(msg);
     req->desc_lbl = GTK_LABEL(desc);
     gtk_widget_add_css_class(desc, "mac-subtitle");
-    gtk_label_set_wrap(req->desc_lbl, TRUE);
-    gtk_label_set_max_width_chars(req->desc_lbl, 31);
-    gtk_label_set_justify(req->desc_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(req->desc_lbl, 31, 12);
+    gtk_widget_set_tooltip_text(desc, msg); /* full command line if ellipsized */
     gtk_box_append(GTK_BOX(card), desc);
 
     /* Multi-identity selector (only shown if more than 1 admin identity is offered) */
@@ -1011,9 +948,7 @@ build_dialog(AuthRequest *req)
     GtkWidget *hint = gtk_label_new("");
     req->hint_lbl = GTK_LABEL(hint);
     gtk_widget_add_css_class(hint, "mac-hint");
-    gtk_label_set_wrap(req->hint_lbl, TRUE);
-    gtk_label_set_max_width_chars(req->hint_lbl, 32);
-    gtk_label_set_justify(req->hint_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(req->hint_lbl, 32, 0);
     gtk_box_append(GTK_BOX(card), hint);
     set_hint(req, "Touch ID or enter your password to allow this.", NULL);
 
@@ -1062,7 +997,7 @@ build_dialog(AuthRequest *req)
 
     gtk_window_present(req->window);
     if (req->password_expanded)
-        gtk_widget_grab_focus(active_input_widget(req));
+        focus_entry(active_input_widget(req));
     else
         gtk_widget_grab_focus(GTK_WIDGET(req->primary_btn));
 }
@@ -1088,7 +1023,6 @@ auth_request_start(AuthRequest *req)
 {
     if (req->finished)
         return;
-    req->active = true;
     build_dialog(req);
     start_polkit_session(req);
 }
@@ -1107,12 +1041,9 @@ auth_request_finish(AuthRequest *req,
         g_source_remove(req->success_delay_id);
         req->success_delay_id = 0;
     }
-    if (req->shake_source_id) {
-        g_source_remove(req->shake_source_id);
-        req->shake_source_id = 0;
-    }
 
-    teardown_session(req, !gained);
+    teardown_session(&req->typed, true);
+    teardown_session(&req->main, true);
     secure_free_string(&req->pending_password);
 
     if (req->cancellable && req->cancel_handler_id) {
@@ -1259,24 +1190,18 @@ macos_polkit_listener_initiate_authentication_finish(PolkitAgentListener  *liste
     return g_task_propagate_boolean(G_TASK(res), error);
 }
 
+/* Every running request holds a reference to the listener (through its GTask), so this
+ * has to be called explicitly at shutdown; dispose alone would never see any. */
 static void
-macos_polkit_listener_dispose(GObject *obj)
+macos_polkit_listener_cancel_all(MacosPolkitListener *self)
 {
-    MacosPolkitListener *self = MACOS_POLKIT_LISTENER(obj);
-
-    if (self->pending_queue) {
-        while (!g_queue_is_empty(self->pending_queue)) {
-            AuthRequest *req = g_queue_peek_head(self->pending_queue);
-            auth_request_finish(req, false, POLKIT_ERROR_CANCELLED,
-                                "Authentication agent shutting down");
-        }
-    }
-    if (self->active_req) {
+    AuthRequest *req;
+    while ((req = g_queue_peek_tail(self->pending_queue)))
+        auth_request_finish(req, false, POLKIT_ERROR_CANCELLED,
+                            "Authentication agent shutting down");
+    if (self->active_req)
         auth_request_finish(self->active_req, false, POLKIT_ERROR_CANCELLED,
                             "Authentication agent shutting down");
-    }
-
-    G_OBJECT_CLASS(macos_polkit_listener_parent_class)->dispose(obj);
 }
 
 static void
@@ -1297,7 +1222,6 @@ static void
 macos_polkit_listener_class_init(MacosPolkitListenerClass *klass)
 {
     GObjectClass *oc = G_OBJECT_CLASS(klass);
-    oc->dispose  = macos_polkit_listener_dispose;
     oc->finalize = macos_polkit_listener_finalize;
 
     PolkitAgentListenerClass *lc = POLKIT_AGENT_LISTENER_CLASS(klass);
@@ -1309,7 +1233,36 @@ macos_polkit_listener_class_init(MacosPolkitListenerClass *klass)
 
 static MacosPolkitListener *g_listener = NULL;
 static gpointer             g_reg_handle = NULL;
+static PolkitSubject       *g_subject = NULL;
 static int                  g_exit_status = 0;
+
+/* Nothing restarts this agent, and without one every polkit action fails. So keep trying
+ * for a while if polkitd is not up yet or the previous agent has not gone away. */
+static gboolean
+try_register(gpointer user_data)
+{
+    static int attempts = 0;
+    g_autoptr(GError) err = NULL;
+    g_reg_handle = polkit_agent_listener_register(
+        POLKIT_AGENT_LISTENER(g_listener),
+        POLKIT_AGENT_REGISTER_FLAGS_NONE,
+        g_subject,
+        AGENT_OBJECT_PATH,
+        NULL,
+        &err);
+    if (g_reg_handle)
+        return G_SOURCE_REMOVE;
+
+    bool give_up = ++attempts >= REGISTER_RETRIES;
+    if (attempts == 1 || give_up)
+        g_printerr("macos-polkit-agent: failed to register Polkit agent listener%s: %s\n",
+                   give_up ? "" : ", retrying", err ? err->message : "unknown");
+    if (!give_up)
+        return G_SOURCE_CONTINUE;
+    g_exit_status = 1;
+    g_application_quit(G_APPLICATION(user_data));
+    return G_SOURCE_REMOVE;
+}
 
 static gboolean
 on_unix_signal(gpointer user_data)
@@ -1357,23 +1310,18 @@ on_startup(GApplication *app, gpointer user_data)
     }
 
     g_listener = g_object_new(MACOS_TYPE_POLKIT_LISTENER, NULL);
-    g_reg_handle = polkit_agent_listener_register(
-        POLKIT_AGENT_LISTENER(g_listener),
-        POLKIT_AGENT_REGISTER_FLAGS_NONE,
-        session,
-        AGENT_OBJECT_PATH,
-        NULL,
-        &err);
-    if (!g_reg_handle) {
-        g_printerr("macos-polkit-agent: failed to register Polkit agent listener: %s\n",
-                   err ? err->message : "unknown");
-        g_clear_object(&g_listener);
-        g_exit_status = 1;
-        g_application_quit(app);
-        return;
-    }
-
+    g_subject = g_steal_pointer(&session);
     g_application_hold(app);
+    if (try_register(app))
+        g_timeout_add_seconds(2, try_register, app);
+}
+
+static void
+on_shutdown(GApplication *app, gpointer user_data)
+{
+    (void)app; (void)user_data;
+    if (g_listener)
+        macos_polkit_listener_cancel_all(g_listener);
 }
 
 static void
@@ -1386,6 +1334,9 @@ on_activate(GApplication *app, gpointer user_data)
 int
 main(int argc, char **argv)
 {
+    signal(SIGPIPE, SIG_IGN); /* a helper that dies early must not take the agent along */
+    disable_core_dumps();
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--demo") == 0) {
             g_demo_mode = true;
@@ -1402,6 +1353,7 @@ main(int argc, char **argv)
         G_APPLICATION_NON_UNIQUE);
     g_signal_connect(app, "startup",  G_CALLBACK(on_startup),  NULL);
     g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+    g_signal_connect(app, "shutdown", G_CALLBACK(on_shutdown), NULL);
 
     int status = g_application_run(G_APPLICATION(app), 1, argv);
 
@@ -1410,6 +1362,7 @@ main(int argc, char **argv)
         g_reg_handle = NULL;
     }
     g_clear_object(&g_listener);
+    g_clear_object(&g_subject);
     g_clear_object(&g_css_provider);
 
     return g_exit_status != 0 ? g_exit_status : status;

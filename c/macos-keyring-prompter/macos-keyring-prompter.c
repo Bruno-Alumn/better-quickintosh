@@ -6,6 +6,9 @@
  * exact macOS NSAlert vertical proportions (260px, 12px radius, AppKit gradient
  * stacked buttons), Light/Dark mode sync from Quickintosh shell-config.json,
  * horizontal macOS shake on Touch ID mismatch, and systemd-creds --user sealing.
+ *
+ * Nothing on the GTK main thread waits for a child process: unix_chkpwd and
+ * systemd-creds run in worker threads (see "Credential Sealing").
  */
 
 #define _GNU_SOURCE
@@ -14,9 +17,6 @@
 #include <gcr/gcr.h>
 #include <gio/gio.h>
 #include <gtk/gtk.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <math.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -26,270 +26,137 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../common/bq-auth.h"
+#include "../common/mac-alert.h"
+
 #define APP_ID            "org.quickintosh.KeyringPrompter"
 #define CRED_NAME         "touchid-keyring"
 #define IDLE_QUIT_SECONDS 15
+#define CRED_OP_SECONDS   10   /* give up on a stuck systemd-creds / unix_chkpwd */
+#define MAX_SECRET        4096
+#define MATCH_SHOW_US     (160 * 1000) /* how long "Touch ID Verified" stays visible */
 
-/* ---------- Authentic macOS Dark & Light Aqua AppKit CSS ---------- */
+/* ---------- Credential Sealing ---------- */
 
-static const char *CSS_DARK =
-"window.touchid-sheet {\n"
-"  background-color: transparent;\n"
-"}\n"
-".mac-alert {\n"
-"  background-color: rgba(42, 42, 45, 0.80);\n"
-"  border: 1px solid rgba(255, 255, 255, 0.20);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);\n"
-"  border-radius: 12px;\n"
-"  padding: 22px 16px 16px 16px;\n"
-"}\n"
-".mac-title {\n"
-"  font-family: 'SF Pro Text', 'SF Pro Display', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 700;\n"
-"  color: rgba(255, 255, 255, 0.96);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-subtitle {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.8px;\n"
-"  font-weight: 600;\n"
-"  color: rgba(255, 255, 255, 0.88);\n"
-"  margin-top: 4px;\n"
-"}\n"
-".mac-hint {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  font-weight: 400;\n"
-"  color: rgba(255, 255, 255, 0.62);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-hint-warn {\n"
-"  color: #FF6961;\n"
-"  font-weight: 600;\n"
-"}\n"
-".mac-hint-ok {\n"
-"  color: #30D158;\n"
-"  font-weight: 600;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry {\n"
-"  background-color: rgba(255, 255, 255, 0.08);\n"
-"  border: 1px solid rgba(255, 255, 255, 0.18);\n"
-"  border-radius: 6px;\n"
-"  color: #ffffff;\n"
-"  min-height: 26px;\n"
-"  padding: 0 6px;\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text {\n"
-"  color: #ffffff;\n"
-"  caret-color: #0A84FF;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text placeholder {\n"
-"  color: rgba(255, 255, 255, 0.45);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:focus-within {\n"
-"  border-color: #0A84FF;\n"
-"  box-shadow: 0 0 0 2.5px rgba(10, 132, 255, 0.35);\n"
-"}\n"
-"window.touchid-sheet checkbutton.mac-check {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  color: rgba(255, 255, 255, 0.78);\n"
-"  margin-top: 4px;\n"
-"}\n"
-"window.touchid-sheet button.mac-primary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 500;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: linear-gradient(180deg, #1E8FFF 0%, #007AFF 100%);\n"
-"  background-color: #007AFF;\n"
-"  color: #FFFFFF;\n"
-"  border: 0.5px solid rgba(255, 255, 255, 0.14);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:hover {\n"
-"  background-image: linear-gradient(180deg, #339BFF 0%, #0A84FF 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:active {\n"
-"  background-image: linear-gradient(180deg, #0071EB 0%, #0062CC 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 400;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: none;\n"
-"  background-color: rgba(255, 255, 255, 0.16);\n"
-"  color: rgba(255, 255, 255, 0.92);\n"
-"  border: 0.5px solid rgba(255, 255, 255, 0.08);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:hover {\n"
-"  background-color: rgba(255, 255, 255, 0.22);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:active {\n"
-"  background-color: rgba(255, 255, 255, 0.11);\n"
-"}\n";
+/* Each keyring has its own sealed password: the login keyring keeps the original
+ * touchid-keyring.cred, any other one gets a file named after a hash of its name. Next to
+ * it, "<cred>.check" remembers the result of comparing the password with the login
+ * password: "ok <stamp>" or "login <stamp>". */
 
-static const char *CSS_LIGHT =
-"window.touchid-sheet {\n"
-"  background-color: transparent;\n"
-"}\n"
-".mac-alert {\n"
-"  background-color: rgba(236, 236, 238, 0.84);\n"
-"  border: 1px solid rgba(0, 0, 0, 0.14);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);\n"
-"  border-radius: 12px;\n"
-"  padding: 22px 16px 16px 16px;\n"
-"}\n"
-".mac-title {\n"
-"  font-family: 'SF Pro Text', 'SF Pro Display', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 700;\n"
-"  color: rgba(0, 0, 0, 0.90);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-subtitle {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.8px;\n"
-"  font-weight: 600;\n"
-"  color: rgba(0, 0, 0, 0.82);\n"
-"  margin-top: 4px;\n"
-"}\n"
-".mac-hint {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  font-weight: 400;\n"
-"  color: rgba(0, 0, 0, 0.56);\n"
-"  margin-top: 10px;\n"
-"}\n"
-".mac-hint-warn {\n"
-"  color: #D70015;\n"
-"  font-weight: 600;\n"
-"}\n"
-".mac-hint-ok {\n"
-"  color: #1A8F36;\n"
-"  font-weight: 600;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry {\n"
-"  background-color: rgba(255, 255, 255, 0.88);\n"
-"  border: 1px solid rgba(0, 0, 0, 0.18);\n"
-"  border-radius: 6px;\n"
-"  color: #111111;\n"
-"  min-height: 26px;\n"
-"  padding: 0 6px;\n"
-"  margin-top: 8px;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text {\n"
-"  color: #111111;\n"
-"  caret-color: #007AFF;\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry text placeholder {\n"
-"  color: rgba(0, 0, 0, 0.42);\n"
-"}\n"
-"window.touchid-sheet passwordentry.mac-entry:focus-within {\n"
-"  border-color: #007AFF;\n"
-"  box-shadow: 0 0 0 2.5px rgba(0, 122, 255, 0.30);\n"
-"}\n"
-"window.touchid-sheet checkbutton.mac-check {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 11.5px;\n"
-"  color: rgba(0, 0, 0, 0.76);\n"
-"  margin-top: 4px;\n"
-"}\n"
-"window.touchid-sheet button.mac-primary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 500;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: linear-gradient(180deg, #2594FF 0%, #007AFF 100%);\n"
-"  background-color: #007AFF;\n"
-"  color: #FFFFFF;\n"
-"  border: 0.5px solid rgba(0, 88, 208, 0.45);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);\n"
-"}\n"
-"window.touchid-sheet button.mac-primary:hover {\n"
-"  background-image: linear-gradient(180deg, #3BA0FF 0%, #0A84FF 100%);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary {\n"
-"  font-family: 'SF Pro Text', 'Inter', sans-serif;\n"
-"  font-size: 13px;\n"
-"  font-weight: 400;\n"
-"  border-radius: 6px;\n"
-"  min-height: 27px;\n"
-"  padding: 2px 12px;\n"
-"  background-image: none;\n"
-"  background-color: rgba(0, 0, 0, 0.10);\n"
-"  color: rgba(0, 0, 0, 0.86);\n"
-"  border: 0.5px solid rgba(0, 0, 0, 0.08);\n"
-"  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);\n"
-"}\n"
-"window.touchid-sheet button.mac-secondary:hover {\n"
-"  background-color: rgba(0, 0, 0, 0.15);\n"
-"}\n";
-
-/* ---------- Theme & Credential Sealing Helpers ---------- */
-
-static bool
-is_light_mode(void)
+static char *
+get_cred_dir(void)
 {
-    g_autofree char *cfg_path = g_build_filename(
-        g_get_user_config_dir(), "quickintosh", "shell-config.json", NULL);
-    g_autofree char *raw = NULL;
-    if (!g_file_get_contents(cfg_path, &raw, NULL, NULL) || !raw)
-        return false;
-    return strstr(raw, "\"mode\": \"light\"") != NULL ||
-           strstr(raw, "\"mode\":\"light\"") != NULL;
+    return g_build_filename(g_get_user_data_dir(), "quickintosh", NULL);
 }
 
 static char *
-get_icon_path(const char *filename)
+get_cred_path(const char *keyring)
 {
-    return g_build_filename(g_get_user_data_dir(), "quickintosh", "icons", filename, NULL);
-}
-
-static char *
-get_cred_path(void)
-{
-    return g_build_filename(g_get_user_data_dir(), "quickintosh", "touchid-keyring.cred", NULL);
+    g_autofree char *dir = get_cred_dir();
+    if (!keyring)
+        return g_build_filename(dir, CRED_NAME ".cred", NULL);
+    g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, keyring, -1);
+    g_autofree char *file = g_strdup_printf(CRED_NAME "-%.16s.cred", hash);
+    return g_build_filename(dir, file, NULL);
 }
 
 static bool
-cred_file_exists(void)
+cred_file_exists(const char *path)
 {
-    g_autofree char *path = get_cred_path();
     struct stat st;
     return stat(path, &st) == 0 && st.st_size > 0;
 }
 
-static void
-cred_file_delete(void)
+static int
+cred_delete_all(void)
 {
-    g_autofree char *path = get_cred_path();
-    unlink(path);
-}
-
-static void
-secure_free_string(char **ptr)
-{
-    if (ptr && *ptr) {
-        size_t n = strlen(*ptr);
-        if (n > 0)
-            explicit_bzero(*ptr, n);
-        g_free(*ptr);
-        *ptr = NULL;
+    g_autofree char *dir_path = get_cred_dir();
+    g_autoptr(GDir) dir = g_dir_open(dir_path, 0, NULL);
+    int n = 0;
+    const char *name;
+    while (dir && (name = g_dir_read_name(dir))) {
+        if (!g_str_has_prefix(name, CRED_NAME) || !strstr(name, ".cred"))
+            continue;
+        g_autofree char *path = g_build_filename(dir_path, name, NULL);
+        if (unlink(path) == 0)
+            n++;
     }
+    return n;
 }
 
-/* True if `password` is this user's login (PAM/shadow) password.
+/* Changes whenever the login password may have (passwd replaces /etc/shadow; stat needs
+ * no read permission) or the sealed credential is replaced. NULL if unavailable. */
+static char *
+check_stamp(const char *cred_path)
+{
+    struct stat sh, cr;
+    if (stat("/etc/shadow", &sh) != 0)
+        return NULL;
+    if (stat(cred_path, &cr) != 0)
+        memset(&cr, 0, sizeof cr);
+    return g_strdup_printf("%lu.%ld.%09ld-%lu.%ld.%09ld",
+                           (unsigned long)sh.st_ino, (long)sh.st_ctim.tv_sec, sh.st_ctim.tv_nsec,
+                           (unsigned long)cr.st_ino, (long)cr.st_ctim.tv_sec, cr.st_ctim.tv_nsec);
+}
+
+static bool
+check_result_is(const char *cred_path, const char *verdict)
+{
+    g_autofree char *file = g_strconcat(cred_path, ".check", NULL);
+    g_autofree char *raw = NULL;
+    g_autofree char *stamp = check_stamp(cred_path);
+    if (!stamp || !g_file_get_contents(file, &raw, NULL, NULL))
+        return false;
+    g_autofree char *want = g_strdup_printf("%s %s", verdict, stamp);
+    return strcmp(raw, want) == 0;
+}
+
+/* `stamp` must have been taken before the password check it vouches for. */
+static void
+check_result_save(const char *cred_path, const char *verdict, const char *stamp)
+{
+    if (!stamp)
+        return;
+    g_autofree char *file = g_strconcat(cred_path, ".check", NULL);
+    g_autofree char *line = g_strdup_printf("%s %s", verdict, stamp);
+    g_file_set_contents_full(file, line, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+}
+
+/* Run a helper with a secret on stdin and/or a secret coming back on stdout. Blocks:
+ * worker threads only. Reads and writes the pipes directly, so no GLib buffer keeps an
+ * unwiped copy. Returns the exit status, or -1 if it could not run, was killed or was
+ * cancelled. */
+static int
+run_with_secret(const char *const *argv, const char *in, gsize in_len,
+                char *out, gsize out_cap, gsize *out_len, GCancellable *cancel)
+{
+    g_autoptr(GSubprocess) proc = g_subprocess_newv(
+        argv,
+        (in ? G_SUBPROCESS_FLAGS_STDIN_PIPE : G_SUBPROCESS_FLAGS_NONE) |
+            (out ? G_SUBPROCESS_FLAGS_STDOUT_PIPE : G_SUBPROCESS_FLAGS_STDOUT_SILENCE),
+        NULL);
+    if (!proc)
+        return -1;
+
+    bool ok = true;
+    if (in) {
+        GOutputStream *pipe = g_subprocess_get_stdin_pipe(proc);
+        /* The helper may exit without reading everything; its status decides. */
+        (void)g_output_stream_write_all(pipe, in, in_len, NULL, cancel, NULL);
+        (void)g_output_stream_close(pipe, NULL, NULL);
+    }
+    if (out)
+        ok = g_input_stream_read_all(g_subprocess_get_stdout_pipe(proc), out, out_cap,
+                                     out_len, cancel, NULL) &&
+             *out_len < out_cap;
+    if (!ok || !g_subprocess_wait(proc, cancel, NULL)) {
+        g_subprocess_force_exit(proc);
+        return -1;
+    }
+    return g_subprocess_get_if_exited(proc) ? g_subprocess_get_exit_status(proc) : -1;
+}
+
+/* Is `password` this user's login (PAM/shadow) password?
  *
  * The sealed credential can be decrypted by any process running as this user
  * (`systemd-creds --user decrypt` needs no fingerprint). That is acceptable for
@@ -297,92 +164,136 @@ secure_free_string(char **ptr)
  * keyring over D-Bus -- but not for the login password, which also unlocks
  * sudo. So we refuse to store the login password. unix_chkpwd is the setgid
  * shadow helper PAM itself uses; it only verifies the calling user. */
-static bool
-is_login_password(const char *password)
+static enum bq_login_check
+check_login_password(const char *password, GCancellable *cancel)
 {
-    if (!password || !*password)
-        return false;
-    const char *user = g_get_user_name();
-    g_autoptr(GError) err = NULL;
-    g_autoptr(GSubprocess) proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
-            G_SUBPROCESS_FLAGS_STDERR_SILENCE,
-        &err, "/usr/bin/unix_chkpwd", user, "nullok", NULL);
-    if (!proc)
-        return true; /* cannot tell: fail closed (don't store) */
+    const char *argv[] = { "/usr/bin/unix_chkpwd", g_get_user_name(), "nullok", NULL };
     /* unix_chkpwd reads a NUL-terminated password from stdin */
-    g_autoptr(GBytes) in = g_bytes_new(password, strlen(password) + 1);
-    if (!g_subprocess_communicate(proc, in, NULL, NULL, NULL, &err))
-        return true;
-    return g_subprocess_get_if_exited(proc) && g_subprocess_get_exit_status(proc) == 0;
+    return bq_login_check_from_status(
+        run_with_secret(argv, password, strlen(password) + 1, NULL, 0, NULL, cancel));
 }
 
-static bool
-cred_seal_password(const char *password)
-{
-    if (!password || !*password)
-        return false;
-    if (is_login_password(password)) {
-        g_message("not pairing Touch ID: keyring password equals the login password");
-        return false;
-    }
+typedef struct {
+    char *path;
+    char *password;   /* seal only */
+} CredJob;
 
-    g_autofree char *path = get_cred_path();
-    g_autofree char *dir = g_path_get_dirname(path);
+static void
+cred_job_free(gpointer data)
+{
+    CredJob *job = data;
+    g_free(job->path);
+    secure_free_string(&job->password);
+    g_free(job);
+}
+
+/* Worker: store job->password unless it is the login password. Returns whether Touch ID
+ * is now paired; G_IO_ERROR_PERMISSION_DENIED means it was the login password. */
+static void
+seal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
+{
+    (void)source;
+    CredJob *job = task_data;
+    g_autofree char *dir = g_path_get_dirname(job->path);
     g_mkdir_with_parents(dir, 0700);
-    g_autofree char *tmp = g_strconcat(path, ".tmp", NULL);
 
-    g_autoptr(GError) err = NULL;
-    g_autoptr(GSubprocess) proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
-        &err,
-        "/usr/bin/systemd-creds", "--user", "encrypt",
-        "--name=" CRED_NAME, "-", tmp, NULL);
-    if (!proc)
-        return false;
-
-    g_autoptr(GBytes) in_bytes = g_bytes_new(password, strlen(password));
-    g_autoptr(GBytes) out_stderr = NULL;
-    if (!g_subprocess_communicate(proc, in_bytes, NULL, NULL, &out_stderr, &err) ||
-        !g_subprocess_get_successful(proc)) {
-        unlink(tmp);
-        return false;
+    enum bq_login_check check = check_login_password(job->password, cancel);
+    if (check == BQ_LOGIN_YES) {
+        unlink(job->path); /* it holds an outdated password at best */
+        g_autofree char *stamp = check_stamp(job->path);
+        check_result_save(job->path, "login", stamp);
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                                "keyring password equals the login password");
+        return;
+    }
+    if (check != BQ_LOGIN_NO) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                                "could not compare it with the login password");
+        return;
     }
 
-    chmod(tmp, 0600);
-    if (rename(tmp, path) != 0) {
+    g_autofree char *tmp = g_strdup_printf("%s.%d.tmp", job->path, (int)getpid());
+    const char *argv[] = { "/usr/bin/systemd-creds", "--user", "encrypt",
+                           "--name=" CRED_NAME, "-", tmp, NULL };
+    unlink(tmp);
+    int status = run_with_secret(argv, job->password, strlen(job->password), NULL, 0, NULL, cancel);
+    if (status != 0 || chmod(tmp, 0600) != 0 || rename(tmp, job->path) != 0) {
         unlink(tmp);
-        return false;
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                                "systemd-creds encrypt failed (status %d)", status);
+        return;
     }
-    chmod(path, 0600);
-    return true;
+    /* No "ok" stamp yet: the first Touch ID unlock checks against the login password once
+     * more, which also covers a password change racing with this. */
+    g_task_return_boolean(task, TRUE);
 }
 
-static char *
-cred_unseal_password(void)
+/* Worker: decrypt the sealed password. Before releasing it, make sure it is still not the
+ * login password. unix_chkpwd logs an authentication failure whenever the answer is the
+ * normal "no", so the answer is reused until /etc/shadow or the credential changes. */
+static void
+unseal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
 {
-    g_autofree char *path = get_cred_path();
-    g_autoptr(GError) err = NULL;
-    g_autoptr(GSubprocess) proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE,
-        &err,
-        "/usr/bin/systemd-creds", "--user", "decrypt",
-        "--name=" CRED_NAME, path, "-", NULL);
-    if (!proc)
-        return NULL;
-
-    g_autoptr(GBytes) out_stdout = NULL;
-    g_autoptr(GBytes) out_stderr = NULL;
-    if (!g_subprocess_communicate(proc, NULL, NULL, &out_stdout, &out_stderr, &err) ||
-        !g_subprocess_get_successful(proc) || !out_stdout)
-        return NULL;
-
+    (void)source;
+    CredJob *job = task_data;
+    g_autofree char *stamp = check_stamp(job->path);
+    char *buf = g_malloc0(MAX_SECRET + 1);
     gsize len = 0;
-    const char *raw = g_bytes_get_data(out_stdout, &len);
-    if (!raw || len == 0)
-        return NULL;
+    const char *argv[] = { "/usr/bin/systemd-creds", "--user", "decrypt",
+                           "--name=" CRED_NAME, job->path, "-", NULL };
+    if (run_with_secret(argv, NULL, 0, buf, MAX_SECRET, &len, cancel) != 0 ||
+        len == 0 || strlen(buf) != len) {
+        /* Keep the file: a transient systemd-creds failure must not unpair. */
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "systemd-creds decrypt failed");
+        goto out;
+    }
 
-    return g_strndup(raw, len);
+    if (!check_result_is(job->path, "ok")) {
+        enum bq_login_check check = check_login_password(buf, cancel);
+        if (check == BQ_LOGIN_YES) {
+            unlink(job->path);
+            g_autofree char *gone = check_stamp(job->path);
+            check_result_save(job->path, "login", gone);
+            g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
+                                    "stored password is the login password");
+            goto out;
+        }
+        if (check != BQ_LOGIN_NO) {
+            g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED,
+                                    "could not compare it with the login password");
+            goto out;
+        }
+        check_result_save(job->path, "ok", stamp);
+    }
+    g_task_return_pointer(task, g_strndup(buf, len), secure_free);
+out:
+    explicit_bzero(buf, MAX_SECRET + 1);
+    g_free(buf);
+}
+
+static gboolean
+on_cred_op_timeout(gpointer user_data)
+{
+    g_cancellable_cancel(G_CANCELLABLE(user_data));
+    return G_SOURCE_REMOVE;
+}
+
+/* Runs `worker` in a thread. Takes ownership of `password`. Returns a new reference to the
+ * operation's cancellable, which also fires by itself after CRED_OP_SECONDS. */
+static GCancellable *
+cred_op_start(gpointer source, const char *path, char *password,
+              GTaskThreadFunc worker, GAsyncReadyCallback done)
+{
+    GCancellable *cancel = g_cancellable_new();
+    g_autoptr(GTask) task = g_task_new(source, cancel, done, NULL);
+    CredJob *job = g_new0(CredJob, 1);
+    job->path = g_strdup(path);
+    job->password = password;
+    g_task_set_task_data(task, job, cred_job_free);
+    g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, CRED_OP_SECONDS, on_cred_op_timeout,
+                               g_object_ref(cancel), g_object_unref);
+    g_task_run_in_thread(task, worker);
+    return cancel;
 }
 
 static bool
@@ -443,10 +354,17 @@ struct _MacosPrompt {
     GSubprocess      *fprint_proc;
     GDataInputStream *fprint_stream;
     GCancellable     *fprint_cancel;
+    guint             fprint_retry_id;
+    enum bq_fp_end    fprint_last;     /* why the running fprintd-verify will have ended */
+    int               fprint_mismatches;
+    int               fprint_busy;
+    GCancellable     *unseal_cancel;   /* identifies the current unseal, if any */
+    char             *unsealed_pw;
+    gint64            match_us;
     guint             match_delay_id;
-    guint             shake_source_id;
-    int               shake_step;
+    char             *cred_path;       /* sealed password of the keyring being unlocked */
     bool              touchid_eligible;
+    bool              offer_enroll;
     bool              used_touchid;
     char             *pending_seal_pw;
 
@@ -476,9 +394,11 @@ G_DEFINE_TYPE_WITH_CODE(MacosPrompt, macos_prompt, G_TYPE_OBJECT,
                         G_IMPLEMENT_INTERFACE(GCR_TYPE_PROMPT, macos_prompt_iface_init))
 
 static void stop_fprint(MacosPrompt *self);
-static void start_fprint(MacosPrompt *self);
+static void spawn_fprint(MacosPrompt *self);
+static void cred_op_hold(void);
+static void cred_op_release(void);
 static void finish_active_task(MacosPrompt *self, bool ok, const char *password, GcrPromptReply reply);
-static void expand_password_entry(MacosPrompt *self, bool show_enroll);
+static void expand_password_entry(MacosPrompt *self);
 
 static bool
 is_keyring_unlock_prompt(MacosPrompt *self)
@@ -519,58 +439,40 @@ set_hint(MacosPrompt *self, const char *text, const char *css_class)
     }
 }
 
-/* Authentic macOS horizontal shake animation on failed Touch ID / wrong password */
-static gboolean
-on_shake_tick(gpointer user_data)
-{
-    MacosPrompt *self = MACOS_PROMPT(user_data);
-    static const int offsets[] = { -8, 8, -6, 6, -3, 3, 0 };
-    if (!self->icon_img || self->shake_step >= (int)(sizeof(offsets) / sizeof(offsets[0]))) {
-        if (self->icon_img) {
-            gtk_widget_set_margin_start(GTK_WIDGET(self->icon_img), 0);
-            gtk_widget_set_margin_end(GTK_WIDGET(self->icon_img), 0);
-        }
-        self->shake_source_id = 0;
-        return G_SOURCE_REMOVE;
-    }
-    int dx = offsets[self->shake_step++];
-    gtk_widget_set_margin_start(GTK_WIDGET(self->icon_img), dx > 0 ? dx * 2 : 0);
-    gtk_widget_set_margin_end(GTK_WIDGET(self->icon_img), dx < 0 ? (-dx) * 2 : 0);
-    return G_SOURCE_CONTINUE;
-}
-
 static void
 trigger_shake(MacosPrompt *self)
 {
-    if (self->shake_source_id) {
-        g_source_remove(self->shake_source_id);
-        self->shake_source_id = 0;
-    }
-    self->shake_step = 0;
-    self->shake_source_id = g_timeout_add(38, on_shake_tick, self);
+    if (self->icon_img)
+        shake_widget(GTK_WIDGET(self->icon_img));
 }
 
+/* Let go of the running fprintd-verify. fprintd releases the sensor when it disappears. */
 static void
-stop_fprint(MacosPrompt *self)
+reap_fprint(MacosPrompt *self)
 {
-    if (self->match_delay_id) {
-        g_source_remove(self->match_delay_id);
-        self->match_delay_id = 0;
-    }
-    if (self->shake_source_id) {
-        g_source_remove(self->shake_source_id);
-        self->shake_source_id = 0;
-    }
     if (self->fprint_cancel) {
         g_cancellable_cancel(self->fprint_cancel);
         g_clear_object(&self->fprint_cancel);
     }
     g_clear_object(&self->fprint_stream);
     if (self->fprint_proc) {
-        g_subprocess_send_signal(self->fprint_proc, SIGTERM);
         g_subprocess_force_exit(self->fprint_proc);
         g_clear_object(&self->fprint_proc);
     }
+}
+
+/* Stop everything Touch ID is doing: scanning, waiting to retry, and unsealing. */
+static void
+stop_fprint(MacosPrompt *self)
+{
+    g_clear_handle_id(&self->match_delay_id, g_source_remove);
+    g_clear_handle_id(&self->fprint_retry_id, g_source_remove);
+    if (self->unseal_cancel) {
+        g_cancellable_cancel(self->unseal_cancel);
+        g_clear_object(&self->unseal_cancel);
+    }
+    secure_free_string(&self->unsealed_pw);
+    reap_fprint(self);
 }
 
 static gboolean
@@ -578,36 +480,96 @@ on_touchid_complete_delay(gpointer user_data)
 {
     MacosPrompt *self = MACOS_PROMPT(user_data);
     self->match_delay_id = 0;
-
     if (!self->active_task)
         return G_SOURCE_REMOVE;
 
-    if (g_demo_mode) {
-        finish_active_task(self, true, "demo-ok", GCR_PROMPT_REPLY_CONTINUE);
-        return G_SOURCE_REMOVE;
-    }
-
-    char *pw = cred_unseal_password();
-    if (!pw) {
-        /* Keep the file: a transient systemd-creds failure must not unpair. */
-        expand_password_entry(self, false);
-        set_hint(self, "Touch ID unavailable. Enter your keyring password.", "mac-hint-warn");
-        return G_SOURCE_REMOVE;
-    }
-    if (is_login_password(pw)) {
-        /* Legacy pairing that stored the login password: drop it. */
-        secure_free_string(&pw);
-        cred_file_delete();
-        expand_password_entry(self, false);
-        set_hint(self, "Touch ID needs a keyring password different from your login password.",
-                 "mac-hint-warn");
-        return G_SOURCE_REMOVE;
-    }
-
+    char *pw = g_demo_mode ? g_strdup("demo-ok") : g_steal_pointer(&self->unsealed_pw);
     self->used_touchid = true;
     finish_active_task(self, true, pw, GCR_PROMPT_REPLY_CONTINUE);
     secure_free_string(&pw);
     return G_SOURCE_REMOVE;
+}
+
+static void
+finish_after_match(MacosPrompt *self)
+{
+    gint64 left_us = self->match_us + MATCH_SHOW_US - g_get_monotonic_time();
+    self->match_delay_id = g_timeout_add(left_us > 0 ? (guint)(left_us / 1000) : 0,
+                                         on_touchid_complete_delay, self);
+}
+
+static void
+on_unsealed(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    (void)user_data;
+    MacosPrompt *self = MACOS_PROMPT(source);
+    g_autoptr(GError) err = NULL;
+    char *pw = g_task_propagate_pointer(G_TASK(res), &err);
+
+    if (g_task_get_cancellable(G_TASK(res)) != self->unseal_cancel) {
+        secure_free_string(&pw); /* the prompt moved on without us */
+        return;
+    }
+    g_clear_object(&self->unseal_cancel);
+
+    if (pw) {
+        self->unsealed_pw = pw;
+        finish_after_match(self);
+        return;
+    }
+
+    g_message("Touch ID unlock: %s", err->message);
+    bool was_login = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+    expand_password_entry(self);
+    set_hint(self,
+             was_login ? "Touch ID needs a keyring password different from your login password."
+                       : "Touch ID unavailable. Enter your keyring password.",
+             "mac-hint-warn");
+}
+
+static void
+on_fingerprint_match(MacosPrompt *self)
+{
+    stop_fprint(self);
+    set_icon_file(self, "touchid-ok.svg");
+    set_hint(self, "Touch ID Verified", "mac-hint-ok");
+    self->match_us = g_get_monotonic_time();
+    if (g_demo_mode) {
+        finish_after_match(self);
+        return;
+    }
+    /* Decrypt while the checkmark is showing. */
+    self->unseal_cancel =
+        cred_op_start(self, self->cred_path, NULL, unseal_thread, on_unsealed);
+}
+
+static gboolean
+on_fprint_retry(gpointer user_data)
+{
+    MacosPrompt *self = MACOS_PROMPT(user_data);
+    self->fprint_retry_id = 0;
+    if (self->active_task)
+        spawn_fprint(self);
+    return G_SOURCE_REMOVE;
+}
+
+/* fprintd-verify exited without a match. */
+static void
+on_fprint_ended(MacosPrompt *self)
+{
+    reap_fprint(self);
+    if (!self->active_task)
+        return;
+
+    int delay = bq_fp_retry_delay(self->fprint_last, self->fprint_mismatches, self->fprint_busy);
+    if (delay >= 0) {
+        self->fprint_retry_id = g_timeout_add((guint)delay, on_fprint_retry, self);
+        return;
+    }
+    expand_password_entry(self);
+    set_hint(self, self->fprint_mismatches > 0 ? "Touch ID requires your password."
+                                               : "Touch ID unavailable. Enter your password.",
+             "mac-hint-warn");
 }
 
 static void read_next_fprint_line(MacosPrompt *self);
@@ -633,32 +595,26 @@ on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res)
     g_autofree char *line = g_data_input_stream_read_line_finish_utf8(
         G_DATA_INPUT_STREAM(source), res, &len, &err);
 
-    if (err)
+    /* A read that belongs to an fprintd-verify we already let go of. */
+    if (G_DATA_INPUT_STREAM(source) != self->fprint_stream ||
+        g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
         return;
 
     if (!line) {
-        g_clear_object(&self->fprint_stream);
-        g_clear_object(&self->fprint_proc);
-        if (self->active_task && !self->match_delay_id) {
-            expand_password_entry(self, false);
-            set_hint(self, "Touch ID requires your password.", "mac-hint-warn");
-        }
-        return;
-    }
-
-    if (strstr(line, "AlreadyInUse") || strstr(line, "ClaimDevice")) {
-        /* Previous caller is still releasing the Synaptics sensor; wait briefly */
-        read_next_fprint_line(self);
+        on_fprint_ended(self);
         return;
     }
 
     if (strstr(line, "verify-match")) {
-        stop_fprint(self);
-        set_icon_file(self, "touchid-ok.svg");
-        set_hint(self, "Touch ID Verified", "mac-hint-ok");
-        self->match_delay_id = g_timeout_add(160, on_touchid_complete_delay, self);
+        on_fingerprint_match(self);
         return;
+    } else if (strstr(line, "AlreadyInUse")) {
+        /* The previous caller is still releasing the Synaptics sensor. */
+        self->fprint_last = BQ_FP_END_BUSY;
+        self->fprint_busy++;
     } else if (strstr(line, "verify-no-match")) {
+        self->fprint_last = BQ_FP_END_MISMATCH;
+        self->fprint_mismatches++;
         trigger_shake(self);
         set_hint(self, "Try Again", "mac-hint-warn");
     } else if (strstr(line, "verify-retry-scan") ||
@@ -666,9 +622,6 @@ on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res)
                strstr(line, "verify-swipe-too-short") ||
                strstr(line, "verify-remove-and-retry")) {
         set_hint(self, "Place finger firmly on Touch ID.", "mac-hint-warn");
-    } else if (strstr(line, "verify-disconnected") || strstr(line, "verify-unknown-error")) {
-        expand_password_entry(self, false);
-        set_hint(self, "Touch ID unavailable. Enter your password.", "mac-hint-warn");
     }
 
     read_next_fprint_line(self);
@@ -687,17 +640,16 @@ read_next_fprint_line(MacosPrompt *self)
 }
 
 static void
-start_fprint(MacosPrompt *self)
+spawn_fprint(MacosPrompt *self)
 {
-    stop_fprint(self);
-
-    g_autoptr(GError) err = NULL;
+    reap_fprint(self);
+    self->fprint_last = BQ_FP_END_OTHER;
     self->fprint_proc = g_subprocess_new(
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE,
-        &err,
+        NULL,
         "/usr/bin/fprintd-verify", NULL);
     if (!self->fprint_proc) {
-        expand_password_entry(self, false);
+        expand_password_entry(self);
         set_hint(self, "Enter your password to allow this.", NULL);
         return;
     }
@@ -705,29 +657,38 @@ start_fprint(MacosPrompt *self)
     GInputStream *stdout_pipe = g_subprocess_get_stdout_pipe(self->fprint_proc);
     self->fprint_stream = g_data_input_stream_new(stdout_pipe);
     self->fprint_cancel = g_cancellable_new();
+    read_next_fprint_line(self);
+}
 
+static void
+start_fprint(MacosPrompt *self)
+{
+    stop_fprint(self);
+    self->fprint_mismatches = 0;
+    self->fprint_busy = 0;
     set_icon_file(self, "touchid-scan.svg");
     set_hint(self, "Touch ID or enter your password to allow this.", NULL);
-    read_next_fprint_line(self);
+    spawn_fprint(self);
 }
 
 /* ---------- UI Transitions & Task Completion ---------- */
 
 static void
-expand_password_entry(MacosPrompt *self, bool show_enroll)
+expand_password_entry(MacosPrompt *self)
 {
-    self->password_expanded = true;
-    gtk_widget_set_visible(GTK_WIDGET(self->pw_entry), TRUE);
-    gtk_widget_set_visible(GTK_WIDGET(self->pw_confirm), self->password_new);
-    gtk_widget_set_visible(GTK_WIDGET(self->enroll_check), show_enroll);
-    if (show_enroll)
-        gtk_check_button_set_active(self->enroll_check, TRUE);
-
-    const char *ok_lbl = (self->continue_label && *self->continue_label)
-                             ? self->continue_label
-                             : "Unlock";
-    gtk_button_set_label(self->primary_btn, ok_lbl);
-    gtk_widget_grab_focus(GTK_WIDGET(self->pw_entry));
+    if (!self->password_expanded) {
+        self->password_expanded = true;
+        gtk_widget_set_visible(GTK_WIDGET(self->pw_entry), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->pw_confirm), self->password_new);
+        gtk_widget_set_visible(GTK_WIDGET(self->enroll_check), self->offer_enroll);
+        gtk_check_button_set_active(self->enroll_check, self->offer_enroll);
+        gtk_button_set_label(self->primary_btn,
+                             (self->continue_label && *self->continue_label)
+                                 ? self->continue_label
+                                 : "Unlock");
+    }
+    if (!gtk_widget_get_focus_child(GTK_WIDGET(self->pw_confirm)))
+        focus_entry(GTK_WIDGET(self->pw_entry));
 }
 
 static void
@@ -754,10 +715,10 @@ finish_active_task(MacosPrompt *self, bool ok, const char *password, GcrPromptRe
         self->result_reply = ok ? reply : GCR_PROMPT_REPLY_CANCEL;
     }
 
-    if (self->pw_entry)
+    if (self->window) {
         gtk_editable_set_text(GTK_EDITABLE(self->pw_entry), "");
-    if (self->pw_confirm)
         gtk_editable_set_text(GTK_EDITABLE(self->pw_confirm), "");
+    }
 
     g_task_return_boolean(task, TRUE);
     g_object_unref(task);
@@ -780,15 +741,20 @@ submit_password(MacosPrompt *self)
         if (g_strcmp0(pw, pw2) != 0) {
             trigger_shake(self);
             set_hint(self, "Passwords do not match.", "mac-hint-warn");
+            gtk_editable_set_text(GTK_EDITABLE(self->pw_confirm), "");
+            focus_entry(GTK_WIDGET(self->pw_confirm));
             return;
         }
+    } else if (self->touchid_eligible && !*pw) {
+        /* A keyring without a password never prompts, so this is a stray Return. */
+        trigger_shake(self);
+        focus_entry(GTK_WIDGET(self->pw_entry));
+        return;
     }
 
     self->used_touchid = false;
     secure_free_string(&self->pending_seal_pw);
-    if (self->touchid_eligible && pw && *pw &&
-        self->enroll_check && gtk_widget_get_visible(GTK_WIDGET(self->enroll_check)) &&
-        gtk_check_button_get_active(self->enroll_check)) {
+    if (self->offer_enroll && *pw && gtk_check_button_get_active(self->enroll_check)) {
         self->pending_seal_pw = g_strdup(pw);
     }
 
@@ -801,7 +767,7 @@ on_primary_clicked(GtkButton *btn, gpointer user_data)
     (void)btn;
     MacosPrompt *self = MACOS_PROMPT(user_data);
     if (self->is_password_mode && !self->password_expanded) {
-        expand_password_entry(self, !cred_file_exists() && !g_demo_mode);
+        expand_password_entry(self);
         return;
     }
     submit_password(self);
@@ -810,8 +776,15 @@ on_primary_clicked(GtkButton *btn, gpointer user_data)
 static void
 on_entry_activate(GtkPasswordEntry *entry, gpointer user_data)
 {
-    (void)entry;
-    submit_password(MACOS_PROMPT(user_data));
+    MacosPrompt *self = MACOS_PROMPT(user_data);
+    /* Return in the first of two fields moves on to "Confirm Password". */
+    if (self->password_new && entry == self->pw_entry &&
+        !*gtk_editable_get_text(GTK_EDITABLE(self->pw_confirm)) &&
+        *gtk_editable_get_text(GTK_EDITABLE(entry))) {
+        focus_entry(GTK_WIDGET(self->pw_confirm));
+        return;
+    }
+    submit_password(self);
 }
 
 static void
@@ -849,10 +822,11 @@ on_key_pressed(GtkEventControllerKey *ctrl, guint keyval, guint keycode,
         !(state & (GDK_CONTROL_MASK | GDK_ALT_MASK | GDK_SUPER_MASK))) {
         gunichar ch = gdk_keyval_to_unicode(keyval);
         if (ch >= 0x20 && g_unichar_isprint(ch)) {
-            expand_password_entry(self, !cred_file_exists() && !g_demo_mode);
+            expand_password_entry(self);
             char buf[8] = {0};
             g_unichar_to_utf8(ch, buf);
             gtk_editable_set_text(GTK_EDITABLE(self->pw_entry), buf);
+            explicit_bzero(buf, sizeof buf);
             gtk_editable_set_position(GTK_EDITABLE(self->pw_entry), -1);
             return TRUE;
         }
@@ -886,6 +860,7 @@ ensure_window(MacosPrompt *self)
     GtkEventController *keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key_pressed), self);
     gtk_widget_add_controller(win, keys);
+    install_key_guard(self->window);
 
     GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     self->card_box = card;
@@ -906,27 +881,21 @@ ensure_window(MacosPrompt *self)
     GtkWidget *title = gtk_label_new("Login Keyring");
     self->title_lbl = GTK_LABEL(title);
     gtk_widget_add_css_class(title, "mac-title");
-    gtk_label_set_wrap(self->title_lbl, TRUE);
-    gtk_label_set_max_width_chars(self->title_lbl, 28);
-    gtk_label_set_justify(self->title_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(self->title_lbl, 28, 3);
     gtk_box_append(GTK_BOX(card), title);
 
     /* Semibold centered reason */
     GtkWidget *desc = gtk_label_new("");
     self->desc_lbl = GTK_LABEL(desc);
     gtk_widget_add_css_class(desc, "mac-subtitle");
-    gtk_label_set_wrap(self->desc_lbl, TRUE);
-    gtk_label_set_max_width_chars(self->desc_lbl, 31);
-    gtk_label_set_justify(self->desc_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(self->desc_lbl, 31, 12);
     gtk_box_append(GTK_BOX(card), desc);
 
     /* Subtle centered Touch ID / error caption */
     GtkWidget *hint = gtk_label_new("");
     self->hint_lbl = GTK_LABEL(hint);
     gtk_widget_add_css_class(hint, "mac-hint");
-    gtk_label_set_wrap(self->hint_lbl, TRUE);
-    gtk_label_set_max_width_chars(self->hint_lbl, 32);
-    gtk_label_set_justify(self->hint_lbl, GTK_JUSTIFY_CENTER);
+    setup_sheet_label(self->hint_lbl, 32, 0);
     gtk_box_append(GTK_BOX(card), hint);
 
     /* Password entry (hidden in Touch ID mode until "Use Password..." or typing) */
@@ -958,7 +927,7 @@ ensure_window(MacosPrompt *self)
     gtk_box_append(GTK_BOX(card), choice);
 
     /* First-time Touch ID pairing checkbox */
-    GtkWidget *enroll = gtk_check_button_new_with_label("Enable Touch ID");
+    GtkWidget *enroll = gtk_check_button_new_with_label("");
     self->enroll_check = GTK_CHECK_BUTTON(enroll);
     gtk_widget_add_css_class(enroll, "mac-check");
     gtk_check_button_set_active(self->enroll_check, TRUE);
@@ -974,6 +943,7 @@ ensure_window(MacosPrompt *self)
     self->primary_btn = GTK_BUTTON(primary);
     gtk_widget_add_css_class(primary, "mac-primary");
     gtk_widget_set_hexpand(primary, TRUE);
+    gtk_button_set_use_underline(self->primary_btn, TRUE); /* callers send "_OK" */
     g_signal_connect(primary, "clicked", G_CALLBACK(on_primary_clicked), self);
     gtk_box_append(GTK_BOX(btns), primary);
 
@@ -981,6 +951,7 @@ ensure_window(MacosPrompt *self)
     self->cancel_btn = GTK_BUTTON(cancel);
     gtk_widget_add_css_class(cancel, "mac-secondary");
     gtk_widget_set_hexpand(cancel, TRUE);
+    gtk_button_set_use_underline(self->cancel_btn, TRUE);
     g_signal_connect(cancel, "clicked", G_CALLBACK(on_cancel_clicked), self);
     gtk_box_append(GTK_BOX(btns), cancel);
 }
@@ -990,10 +961,15 @@ populate_and_show(MacosPrompt *self, bool password_mode)
 {
     ensure_window(self);
 
+    char other[256];
+    bool is_other = bq_other_keyring_name(self->description, other, sizeof other) ||
+                    bq_other_keyring_name(self->message, other, sizeof other);
     self->touchid_eligible = password_mode && is_keyring_unlock_prompt(self);
+    g_free(self->cred_path);
+    self->cred_path = get_cred_path(is_other ? other : NULL);
 
     const char *title_txt = self->touchid_eligible
-                                ? "Login Keyring"
+                                ? (is_other ? other : "Login Keyring")
                                 : ((self->message && *self->message) ? self->message
                                    : ((self->title && *self->title) ? self->title : "Authentication Required"));
     gtk_label_set_text(self->title_lbl, title_txt);
@@ -1028,10 +1004,18 @@ populate_and_show(MacosPrompt *self, bool password_mode)
         if (self->used_touchid) {
             self->used_touchid = false;
             touchid_failed = true;
-            /* Keep sealed credential intact so unlocking a non-login keyring
-             * never destroys the user's Login Keyring Touch ID pairing. */
+            /* Keep the sealed credential until the right password replaces it. */
         }
     }
+
+    bool paired = g_demo_mode || cred_file_exists(self->cred_path);
+    /* Offer pairing when there is none, or when the stored password turned out to be
+     * outdated; not when it was already refused for being the login password. */
+    self->offer_enroll = self->touchid_eligible && !g_demo_mode &&
+                         (!paired || touchid_failed) &&
+                         !check_result_is(self->cred_path, "login");
+    gtk_check_button_set_label(self->enroll_check,
+                               touchid_failed ? "Update Touch ID" : "Enable Touch ID");
 
     if (!password_mode) {
         stop_fprint(self);
@@ -1039,19 +1023,20 @@ populate_and_show(MacosPrompt *self, bool password_mode)
         set_hint(self, had_warning ? self->warning : NULL, had_warning ? "mac-hint-warn" : NULL);
         gtk_button_set_label(self->primary_btn,
                              (self->continue_label && *self->continue_label) ? self->continue_label : "Continue");
-    } else if (self->touchid_eligible && (cred_file_exists() || g_demo_mode) && !had_warning && !g_demo_expanded) {
+    } else if (self->touchid_eligible && paired && !had_warning && !g_demo_expanded) {
         gtk_button_set_label(self->primary_btn, "Use Password…");
         start_fprint(self);
     } else {
         stop_fprint(self);
         set_icon_file(self, self->touchid_eligible ? "touchid-scan.svg" : "keychain-app.png");
-        bool offer_enroll = self->touchid_eligible && !cred_file_exists() && !g_demo_mode;
-        expand_password_entry(self, offer_enroll);
+        expand_password_entry(self);
         if (touchid_failed) {
             set_hint(self, "Touch ID password didn't match this keyring. Enter its password.", "mac-hint-warn");
         } else if (had_warning) {
             set_hint(self, self->warning, "mac-hint-warn");
-        } else if (offer_enroll) {
+        } else if (self->password_new) {
+            set_hint(self, "Choose a password and enter it twice.", NULL);
+        } else if (self->offer_enroll) {
             set_hint(self, "Enter your password once to unlock and enable Touch ID.", NULL);
         } else {
             set_hint(self, "Enter your password to allow this.", NULL);
@@ -1063,7 +1048,7 @@ populate_and_show(MacosPrompt *self, bool password_mode)
 
     gtk_window_present(self->window);
     if (self->password_expanded)
-        gtk_widget_grab_focus(GTK_WIDGET(self->pw_entry));
+        focus_entry(GTK_WIDGET(self->pw_entry));
     else
         gtk_widget_grab_focus(GTK_WIDGET(self->primary_btn));
 }
@@ -1083,24 +1068,35 @@ on_cancellable_cancelled(GCancellable *c, gpointer user_data)
 /* ---------- GcrPromptInterface Methods ---------- */
 
 static void
+begin_prompt(MacosPrompt *self, bool password_mode, GCancellable *cancellable,
+             GAsyncReadyCallback callback, gpointer user_data)
+{
+    if (self->active_task)
+        finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
+
+    self->is_password_mode = password_mode;
+    self->active_task = g_task_new(self, cancellable, callback, user_data);
+    if (cancellable) {
+        /* Connecting to an already cancelled cancellable would run the handler on the
+         * spot, and we would go on to show a sheet nobody is waiting for. */
+        if (g_cancellable_is_cancelled(cancellable)) {
+            finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
+            return;
+        }
+        self->cancellable = g_object_ref(cancellable);
+        self->cancel_handler_id = g_cancellable_connect(
+            cancellable, G_CALLBACK(on_cancellable_cancelled), self, NULL);
+    }
+    populate_and_show(self, password_mode);
+}
+
+static void
 macos_prompt_password_async(GcrPrompt           *prompt,
                             GCancellable        *cancellable,
                             GAsyncReadyCallback  callback,
                             gpointer             user_data)
 {
-    MacosPrompt *self = MACOS_PROMPT(prompt);
-    if (self->active_task)
-        finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
-
-    self->is_password_mode = true;
-    self->active_task = g_task_new(self, cancellable, callback, user_data);
-    if (cancellable) {
-        self->cancellable = g_object_ref(cancellable);
-        self->cancel_handler_id = g_cancellable_connect(
-            cancellable, G_CALLBACK(on_cancellable_cancelled), self, NULL);
-    }
-
-    populate_and_show(self, true);
+    begin_prompt(MACOS_PROMPT(prompt), true, cancellable, callback, user_data);
 }
 
 static const gchar *
@@ -1120,19 +1116,7 @@ macos_prompt_confirm_async(GcrPrompt           *prompt,
                            GAsyncReadyCallback  callback,
                            gpointer             user_data)
 {
-    MacosPrompt *self = MACOS_PROMPT(prompt);
-    if (self->active_task)
-        finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
-
-    self->is_password_mode = false;
-    self->active_task = g_task_new(self, cancellable, callback, user_data);
-    if (cancellable) {
-        self->cancellable = g_object_ref(cancellable);
-        self->cancel_handler_id = g_cancellable_connect(
-            cancellable, G_CALLBACK(on_cancellable_cancelled), self, NULL);
-    }
-
-    populate_and_show(self, false);
+    begin_prompt(MACOS_PROMPT(prompt), false, cancellable, callback, user_data);
 }
 
 static GcrPromptReply
@@ -1147,19 +1131,39 @@ macos_prompt_confirm_finish(GcrPrompt     *prompt,
 }
 
 static void
+on_sealed(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    (void)source; (void)user_data;
+    g_autoptr(GError) err = NULL;
+    if (!g_task_propagate_boolean(G_TASK(res), &err)) {
+        g_message("not pairing Touch ID: %s", err->message);
+        if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
+            /* The sheet is gone, but the user ticked "Enable Touch ID": say why not. */
+            g_autoptr(GNotification) n = g_notification_new("Touch ID Not Enabled");
+            g_notification_set_body(n, "This keyring uses your login password. Give it a "
+                                       "different password to unlock it with Touch ID.");
+            g_application_send_notification(G_APPLICATION(g_gtk_app), "touchid-refused", n);
+        }
+    }
+    cred_op_release();
+}
+
+static void
 macos_prompt_close(GcrPrompt *prompt)
 {
     MacosPrompt *self = MACOS_PROMPT(prompt);
-    stop_fprint(self);
 
-    if (self->pending_seal_pw && *self->pending_seal_pw &&
-        self->result_reply == GCR_PROMPT_REPLY_CONTINUE) {
-        cred_seal_password(self->pending_seal_pw);
+    /* gnome-keyring closes the prompt without another warning once the password worked. */
+    if (self->pending_seal_pw && self->result_reply == GCR_PROMPT_REPLY_CONTINUE) {
+        cred_op_hold();
+        g_autoptr(GCancellable) cancel =
+            cred_op_start(NULL, self->cred_path, g_steal_pointer(&self->pending_seal_pw),
+                          seal_thread, on_sealed);
     }
     secure_free_string(&self->pending_seal_pw);
 
-    if (self->active_task)
-        finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
+    finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
+    secure_free_string(&self->result_password);
 
     if (self->window) {
         gtk_window_destroy(self->window);
@@ -1222,7 +1226,7 @@ static void
 macos_prompt_dispose(GObject *obj)
 {
     MacosPrompt *self = MACOS_PROMPT(obj);
-    stop_fprint(self);
+    finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
     if (self->window) {
         gtk_window_destroy(self->window);
         self->window = NULL;
@@ -1242,6 +1246,7 @@ macos_prompt_finalize(GObject *obj)
     g_free(self->caller_window);
     g_free(self->continue_label);
     g_free(self->cancel_label);
+    g_free(self->cred_path);
     secure_free_string(&self->result_password);
     secure_free_string(&self->pending_seal_pw);
     G_OBJECT_CLASS(macos_prompt_parent_class)->finalize(obj);
@@ -1279,6 +1284,7 @@ macos_prompt_class_init(MacosPromptClass *klass)
 
 static GcrSystemPrompter *g_prompter = NULL;
 static guint g_idle_quit_id = 0;
+static guint g_cred_ops = 0;     /* background seals; don't quit under them */
 static guint g_bus_own_sys_id = 0;
 static guint g_bus_own_priv_id = 0;
 
@@ -1287,8 +1293,8 @@ on_idle_timeout(gpointer user_data)
 {
     GApplication *app = G_APPLICATION(user_data);
     g_idle_quit_id = 0;
-    if (g_prompter && gcr_system_prompter_get_prompting(g_prompter))
-        return G_SOURCE_REMOVE;
+    if (g_cred_ops > 0 || (g_prompter && gcr_system_prompter_get_prompting(g_prompter)))
+        return G_SOURCE_REMOVE; /* re-armed when that ends */
     g_application_quit(app);
     return G_SOURCE_REMOVE;
 }
@@ -1302,6 +1308,19 @@ reset_idle_timer(GApplication *app)
     }
     if (!g_prompter || !gcr_system_prompter_get_prompting(g_prompter))
         g_idle_quit_id = g_timeout_add_seconds(IDLE_QUIT_SECONDS, on_idle_timeout, app);
+}
+
+static void
+cred_op_hold(void)
+{
+    g_cred_ops++;
+}
+
+static void
+cred_op_release(void)
+{
+    if (--g_cred_ops == 0 && !g_demo_mode)
+        reset_idle_timer(G_APPLICATION(g_gtk_app));
 }
 
 static void
@@ -1396,6 +1415,9 @@ on_activate(GApplication *app, gpointer user_data)
 int
 main(int argc, char **argv)
 {
+    signal(SIGPIPE, SIG_IGN); /* a helper that exits early must not kill the prompt */
+    disable_core_dumps();
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--demo") == 0) {
             g_demo_mode = true;
@@ -1405,11 +1427,11 @@ main(int argc, char **argv)
         } else if (strcmp(argv[i], "--light") == 0) {
             g_force_light = true;
         } else if (strcmp(argv[i], "--reset-touchid") == 0) {
-            cred_file_delete();
-            g_print("Cleared saved Touch ID keyring credential.\n");
+            g_print("Cleared saved Touch ID keyring credentials (%d files).\n", cred_delete_all());
             return 0;
         } else if (strcmp(argv[i], "--status") == 0) {
-            g_print("Touch ID keyring paired: %s\n", cred_file_exists() ? "yes" : "no");
+            g_autofree char *path = get_cred_path(NULL);
+            g_print("Touch ID keyring paired: %s\n", cred_file_exists(path) ? "yes" : "no");
             return 0;
         }
     }
