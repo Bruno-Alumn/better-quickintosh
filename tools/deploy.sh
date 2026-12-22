@@ -324,6 +324,8 @@ deploy_plugin() {
     local src="$REPO/plugin/macos-topbar-ceiling" dst="$HOME/.local/lib/quickintosh-plugins/$so"
     make -C "$src" test
     make -C "$src" all
+    # A hook on a function this Hyprland build inlined installs fine and never runs.
+    make -C "$src" check-hooks || echo "plugin: WARNING: see above, a hook will not work with this Hyprland" >&2
     if cmp -s "$REPO/build/$so" "$dst"; then echo "plugin: unchanged"; return 0; fi
     backup "$dst" "plugins/$so"
     make -C "$src" install
@@ -469,44 +471,83 @@ restart_shell() {
     fi
 }
 
-# Error messages without their line numbers, which shift with every edit.
-config_errors() { "$HYPRCTL" configerrors 2>/dev/null | sed 's/[0-9][0-9]*/N/g' | grep -v '^[[:space:]]*$' | sort -u || true; }
+# reload_errors FILE: reload the config and write the errors of exactly that load to FILE.
+# Both are asked in ONE request. Every `hyprctl eval` and `hyprctl dispatch` empties Hyprland's
+# error list (the syntax check above does, and the shell and the daemons dispatch all the time),
+# so a `configerrors` call of its own can come back empty for a config that is broken.
+reload_errors() {
+    local out
+    : > "$1"
+    out="$("$HYPRCTL" --batch 'reload ; configerrors' 2>/dev/null)" || return 1
+    [ "${out%%$'\n'*}" = ok ] || return 1
+    printf '%s\n' "${out#ok}" | grep -v '^[[:space:]]*$' > "$1" || true
+}
+
+# added_errors OLD NEW: the errors in the file NEW that OLD does not hold, without their line
+# numbers, which shift with every edit.
+added_errors() {
+    comm -13 <(sed 's/[0-9][0-9]*/N/g' "$1" | sort -u) <(sed 's/[0-9][0-9]*/N/g' "$2" | sort -u)
+}
+
+# hypr_files DIR: put DIR's copy of every file deploy_hypr replaced in its place. A file DIR does
+# not hold was not there before the deploy, and goes.
+hypr_files() {
+    local entry n dst
+    for entry in "${HYPR_CHANGED[@]}"; do
+        n="${entry%%$'\t'*}"; dst="${entry#*$'\t'}"
+        if [ -e "$1/$n" ]; then cp -a "$1/$n" "$dst"; else rm -f "$dst"; fi
+    done
+}
 
 # Hyprland does not re-read the Lua config by itself. If the new config brings errors, put the
 # previous files back: a broken one leaves the session without key bindings.
 reload_hypr() {
-    local before after
+    local new="$STAGE/errors-new" old="$STAGE/errors-old" entry
     if [ "$LIVE" != 1 ]; then
         echo "hyprland: no running session found; the config applies at the next login"
         return 0
     fi
-    before="$STAGE/errors-before"; after="$STAGE/errors-after"
-    config_errors > "$before"
-    if ! "$HYPRCTL" reload >/dev/null; then
+    if ! reload_errors "$new"; then
         echo "hyprland: reload FAILED" >&2
         restore_hypr
         return 0
     fi
-    sleep 1.5
-    config_errors > "$after"
-    if [ -z "$(comm -13 "$before" "$after")" ]; then
+    if [ ! -s "$new" ]; then
         echo "hyprland: reloaded"
-        [ ! -s "$after" ] || { echo "hyprland: errors that were there before:"; "$HYPRCTL" configerrors; }
         return 0
     fi
+    if [ "${#HYPR_CHANGED[@]}" -eq 0 ]; then
+        echo "hyprland: reloaded; the config has errors, none of them from this deploy:"
+        cat "$new"
+        return 0
+    fi
+    # Back to the previous files first. Loading them is also the only way to learn which of the
+    # errors they had too: those are no reason to refuse the new files.
+    mkdir -p "$STAGE/hypr-new"
+    for entry in "${HYPR_CHANGED[@]}"; do cp -a "${entry#*$'\t'}" "$STAGE/hypr-new/${entry%%$'\t'*}"; done
+    hypr_files "$BK/hypr"
+    if ! reload_errors "$old"; then
+        "$HYPRCTL" reload >/dev/null || true
+    elif [ -z "$(added_errors "$old" "$new")" ]; then
+        hypr_files "$STAGE/hypr-new"
+        if reload_errors "$new" && [ -z "$(added_errors "$old" "$new")" ]; then
+            echo "hyprland: reloaded; errors that were there before:"
+            cat "$new"
+            return 0
+        fi
+        hypr_files "$BK/hypr"
+        reload_errors "$old" || "$HYPRCTL" reload >/dev/null || true
+    fi
+    RC=1
     echo "hyprland: the new config has errors:" >&2
-    "$HYPRCTL" configerrors >&2
-    restore_hypr
+    cat "$new" >&2
+    echo "hyprland: previous config restored" >&2
 }
 
 restore_hypr() {
-    local entry n dst
     RC=1
     [ "${#HYPR_CHANGED[@]}" -gt 0 ] || return 0
-    for entry in "${HYPR_CHANGED[@]}"; do
-        n="${entry%%$'\t'*}"; dst="${entry#*$'\t'}"
-        if [ -e "$BK/hypr/$n" ]; then cp -a "$BK/hypr/$n" "$dst"; else rm -f "$dst"; fi
-    done
+    hypr_files "$BK/hypr"
     "$HYPRCTL" reload >/dev/null || true
     echo "hyprland: previous config restored" >&2
 }

@@ -79,6 +79,19 @@ local function fwdBind(chord, fn, opts)
     end, opts)
 end
 
+-- For the binds that act on the active window itself (quit, minimize, hide). While a panel
+-- has the keyboard, that window is the one behind it: Cmd+Q in Spotlight must not quit the
+-- app underneath with its unsaved work. As on macOS the key is the panel's: Tinycast gets
+-- the chord as typed, the shell's panels have no use for it. True if a panel took the key.
+local function panelTakes(mods, key)
+    local layer = keyboardLayer()
+    if not layer then return false end
+    if layer.namespace == TINYCAST_NS then
+        hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
+    end
+    return true
+end
+
 local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts)
     local bindOpts = { description = desc }
     if opts then
@@ -147,6 +160,7 @@ hl.bind("SUPER + Q", function()
         hl.dispatch(hl.dsp.global("quickshell:switcher-quit"))
         return
     end
+    if panelTakes("SUPER", "Q") then return end
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local cls = winClass(w)
@@ -821,6 +835,7 @@ end
 _G.MACOS_MINIMIZE = { push = pushMinimized }
 
 hl.bind("SUPER + M", function()
+    if panelTakes("SUPER", "M") then return end
     local w = hl.get_active_window()
     if not w or not w.address then return end
     if isStashed(w) and w.workspace.name == "special:minimized" then return end
@@ -833,6 +848,7 @@ hl.bind("SUPER + H", function()
         hl.dispatch(hl.dsp.global("quickshell:switcher-hide"))
         return
     end
+    if panelTakes("SUPER", "H") then return end
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local cls = winClass(w)
@@ -988,6 +1004,19 @@ hl.unbind("SUPER + ALT + Escape")
 hl.unbind("SUPER + ALT + Tab")
 hl.unbind("SUPER + CTRL + W")
 hl.bind("SUPER + SPACE", function() triggerTinycast("root") end,      { description = "Tinycast: Toggle command palette" })
+-- Cmd+1..9 runs the row with that number while Tinycast's palette has the keyboard. It is
+-- bound to the Spaces (hyprland.lua), so until now the Space behind the palette changed.
+for i = 1, 9 do
+    hl.unbind("SUPER + " .. i)
+    hl.bind("SUPER + " .. i, function()
+        local layer = keyboardLayer()
+        if layer and layer.namespace == TINYCAST_NS then
+            hl.dispatch(hl.dsp.send_shortcut({ mods = "SUPER", key = tostring(i) }))
+        else
+            hl.dispatch(hl.dsp.focus({ workspace = i }))
+        end
+    end, { description = "Workspace " .. i .. " (Tinycast: run row " .. i .. ")" })
+end
 hl.bind("SUPER + ALT + V", function() triggerTinycast("clipboard") end, { description = "Tinycast: TailClip Clipboard History" })
 hl.bind("SUPER + ALT + N", function() triggerTinycast("notes") end,     { description = "Tinycast: Floating Markdown Notes" })
 hl.bind("SUPER + ALT + Escape", function() triggerTinycast("kill") end, { description = "Mac: Force Quit Applications (Tinycast)" })
@@ -995,7 +1024,14 @@ hl.bind("SUPER + ALT + Tab", function() triggerTinycast("windows") end, { descri
 hl.bind("SUPER + CTRL + W",  function() triggerTinycast("windows") end, { description = "Mac: Fuzzy Open Windows Switcher" })
 hl.bind("SUPER + ALT + P", togglePictureInPicture,                      { description = "Mac: Toggle Floating Picture-in-Picture" })
 hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/macos-lookup.sh"), { description = "Mac: Look Up selected word" })
-hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh"), { description = "Mac: Paste as Plain Text" })
+-- The script makes the clipboard plain text and then types the paste chord. Which chord, and
+-- whether a window may be named, depends on what has the keyboard; `hyprctl activewindow`
+-- cannot tell the script (it names the window behind a panel), so it is told here.
+hl.bind("SUPER + SHIFT + V", function()
+    local w = shortcutTarget()
+    local target = (w == POPUP and "panel") or (isTerminal(w) and "terminal") or "window"
+    hl.dispatch(hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh " .. target))
+end, { description = "Mac: Paste as Plain Text" })
 hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/switch-audio-output.sh"), { description = "Mac: Switch Audio Output" })
 hl.bind("SUPER + SHIFT + O", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/live-text-ocr.sh"), { description = "Mac: Live Text OCR Screen Region" })
 hl.unbind("SUPER + SHIFT + Q")

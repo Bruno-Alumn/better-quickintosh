@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check the repo without the laptop: runs on macOS (bash 3.2) and Linux, installs nothing and
 # writes only to a temporary directory.
-#   tools/verify-offline.sh [shell|python|json|lua|qml|native|rules ...]     (default: all)
+#   tools/verify-offline.sh [shell|python|json|lua|api|qml|native|rules ...]     (default: all)
 # Exits 1 if a check fails. A check whose tool is missing is reported as SKIP; with
 # VERIFY_STRICT=1 that is a failure too.
 set -uo pipefail
@@ -133,7 +133,10 @@ check_lua() {
     done < <(grep '\.lua$' "$TMP/files")
     if [ -z "$errors" ]; then ok "lua syntax ($n files, $("$lua" -e 'io.write(_VERSION)'))"; else bad "lua syntax" "$errors"; return; fi
 
-    # The real config, in a throwaway home, against a fake Hyprland API.
+    # The fake Hyprland API must refuse what the real one refuses, or the next check proves nothing.
+    if out="$("$lua" tools/tests/test_hl_mock.lua "$REPO" 2>&1)"; then ok "$out"; else bad "hl_mock.lua against Hyprland's rules" "$out"; return; fi
+
+    # The real config, in a throwaway home, against that fake API.
     mkdir -p "$home/.config/quickintosh" "$home/.local/state/quickintosh-arch/rice" "$home/run"
     cp -R hypr "$home/.config/quickintosh/hypr"
     echo quickintosh > "$home/.local/state/quickintosh-arch/rice/active-shell"
@@ -142,6 +145,15 @@ check_lua() {
     else
         bad "hypr config tests" "$out"
     fi
+}
+
+# Every hl.* call, dispatcher table, event name and hyprctl command in every file of the repo,
+# against the API of the Hyprland release the laptop runs (tools/hypr-api.json). This reaches
+# the Lua that QML, Python, Rust and shell files build as strings, which nothing runs offline.
+check_api() {
+    have python3 || { skip "hyprland api"; return; }
+    local out
+    if out="$(python3 tools/check-hypr-api.py --list "$TMP/files" 2>&1)"; then ok "hyprland api ($out)"; else bad "hyprland api" "$out"; fi
 }
 
 check_qml() {
@@ -183,8 +195,9 @@ check_rules() {
         if [ -z "$out" ]; then ok "no new /nix/store paths"; else bad "new /nix/store paths (AGENTS.md 5)" "$out"; fi
     fi
 
-    # 6: thermals and battery.
-    out="$(grep -HnE '^[A-Z_]+_ON_BAT=' system/etc/tlp.d/02-mx250-runtimepm.conf
+    # 6: thermals and battery. TLP 1.11 calls the battery profile _ON_BAL and still reads _ON_BAT
+    # as the same parameter, so either spelling in 02 replaces what 01 sets.
+    out="$(grep -HnE '^[A-Z_0-9]+_ON_(BAT|BAL)=' system/etc/tlp.d/02-mx250-runtimepm.conf
         grep -rnE '^[^#]*ec_sys.*write_support=1' system 2>/dev/null)"
     if [ -z "$out" ]; then ok "TLP battery settings and EC access"; else bad "TLP/EC rule (AGENTS.md 6)" "$out"; fi
 
@@ -193,16 +206,23 @@ check_rules() {
         xargs -0 grep -nIE '(pkill|killall|exec|setsid|Popen|run)[^#]*hyprsunset' 2>/dev/null)"
     if [ -z "$out" ]; then ok "hyprsunset has one owner"; else bad "hyprsunset is started or killed outside ambientd (AGENTS.md 7)" "$out"; fi
 
+    # 8: polkit-1 repeats system-auth's auth lines with authtok_err=die on pam_unix, so that a
+    # dismissed dialog is not counted by pam_faillock. The copy must follow the original.
+    pam_auth() { grep -E '^-?auth[[:space:]]' "$1" | grep -v pam_fprintd | tr -s '[:blank:]' ' ' | sed 's/ $//'; }
+    out="$(diff <(pam_auth system/etc/pam.d/system-auth) <(pam_auth system/etc/pam.d/polkit-1 | sed 's/ authtok_err=die//') 2>&1)"
+    if [ -z "$out" ] && grep -q 'authtok_err=die.*pam_unix' system/etc/pam.d/polkit-1; then ok "polkit PAM follows system-auth"
+    else bad "system/etc/pam.d/polkit-1 no longer matches system-auth (AGENTS.md 8)" "$out"; fi
+
     # `silent = true` is not a Hyprland 0.57 option: the move opens the special workspace.
     out="$(grep '^hypr/' "$TMP/files" | tr '\n' '\0' | xargs -0 grep -nE 'silent *= *true' 2>/dev/null)"
     if [ -z "$out" ]; then ok "window moves use follow = false"; else bad "window.move ignores silent = true" "$out"; fi
 }
 
-[ $# -gt 0 ] || set -- shell python json lua qml native rules
+[ $# -gt 0 ] || set -- shell python json lua api qml native rules
 for group in "$@"; do
     case "$group" in
-        shell|python|json|lua|qml|native|rules) "check_$group" ;;
-        *) echo "usage: $0 [shell|python|json|lua|qml|native|rules ...]" >&2; exit 2 ;;
+        shell|python|json|lua|api|qml|native|rules) "check_$group" ;;
+        *) echo "usage: $0 [shell|python|json|lua|api|qml|native|rules ...]" >&2; exit 2 ;;
     esac
 done
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

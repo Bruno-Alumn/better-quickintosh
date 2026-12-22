@@ -36,6 +36,12 @@ hl.config({
 })
 
 local function disableHyprimateWarp()
+    -- hl.config does not raise on a key it does not know: it files a config error (the red
+    -- bar at load, a "Runtime error in lua" notification on every later reload), so pcall
+    -- alone does not make this optional. The keys exist only while the plugin is loaded.
+    for _, key in ipairs({ "enabled", "movement.enabled", "movement.workspace_movement" }) do
+        if hl.get_config("plugin.hyprimate.window." .. key) == nil then return end
+    end
     pcall(hl.config, {
         plugin = {
             hyprimate = {

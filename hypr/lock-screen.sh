@@ -79,5 +79,8 @@ while :; do
     fi
     sleep 0.3
 done
+# quickintosh-ambientd does not look through the camera while the lock screen is up and tries
+# again only every 30 s: ask now, or the room that changed meanwhile shows that long.
+"$HOME/.local/bin/quickintosh-ambientd" --send sample >/dev/null 2>&1 || true
 "$QI_BIN/hyprctl" eval 'hl.dispatch(hl.dsp.dpms({ action = "enable" }))' >/dev/null 2>&1 || true
 exit "$status"

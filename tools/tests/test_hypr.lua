@@ -77,6 +77,61 @@ test("no chord is bound twice", function()
     end
 end)
 
+-- What each one does is checked below; this is about what they hand to Hyprland. A dispatcher,
+-- field or value it does not take is a "Runtime error in lua" notification on the laptop, and a
+-- shortcut that silently does nothing.
+test("every binding, gesture and event handler runs without a rejected call", function()
+    local steps = {}
+    for _, b in ipairs(mock.binds) do
+        local id, release = b.id, b.opts.release and true or nil
+        steps[#steps + 1] = { name = "bind " .. b.key .. (release and " (release)" or ""), run = function() mock.press(id, release) end }
+    end
+    for id, g in pairs(mock.gestures) do
+        if type(g.action) == "function" then
+            steps[#steps + 1] = { name = "gesture " .. id, run = function() mock.gesture(id) end }
+        end
+    end
+    for _, name in ipairs({ "config.reloaded", "hyprland.start", "hyprland.shutdown", "config.unload" }) do
+        steps[#steps + 1] = { name = "event " .. name, run = function() mock.emit(name) end }
+    end
+    steps[#steps + 1] = { name = "a new workspace", run = function() mock.emit("workspace.created", mock.workspace("7")) end }
+    steps[#steps + 1] = { name = "a special workspace opens and closes", run = function()
+        mock.emit("workspace.special_active", mock.workspace("special:minimized"), laptop)
+        mock.emit("workspace.special_active", nil, laptop)
+    end }
+    steps[#steps + 1] = { name = "a panel maps and unmaps", run = function()
+        local l = mock.open_layer({ namespace = "quickshell:spotlight", keyboard_interactivity = 1 })
+        mock.advance(400)
+        mock.close_layer(l)
+    end }
+    assert(#steps > 150, "only " .. #steps .. " bindings and handlers found")
+    table.sort(steps, function(a, b) return a.name < b.name end)
+
+    local scenes = {
+        { name = "an empty desktop", set = function() end },
+        { name = "a terminal in front of a browser", set = function()
+            mock.open({ class = "firefox", title = "A" })
+            mock.open({ class = "kitty", title = "K" })
+        end },
+        { name = "a tiled window on the second display", set = function()
+            mock.open({ class = "kitty", title = "K" })
+            mock.focus(mock.open({ class = "firefox", title = "A", floating = false, workspace = "5" }))
+        end },
+    }
+    for _, scene in ipairs(scenes) do
+        for _, step in ipairs(steps) do
+            boot()
+            scene.set()
+            local ok, err = pcall(function()
+                step.run()
+                mock.advance(1000)
+            end)
+            local why = not ok and tostring(err) or mock.problems[1]
+            if why then error(step.name .. " with " .. scene.name .. ":\n" .. why, 0) end
+        end
+    end
+end)
+
 test("Cmd+` flips between the two most recent windows", function()
     local a = mock.open({ class = "kitty" })
     local b = mock.open({ class = "kitty" })
@@ -275,6 +330,28 @@ test("Show Desktop hides silently, restores, and does not pull you back from ano
     eq(wsOf(a), "1"); eq(laptop.active_workspace.name, "2")
 end)
 
+test("Exposé, Show Desktop and the wallpaper click act on the display they are used on", function()
+    local l = openAt({ class = "laptop" }, 100, 100)
+    local a = openAt({ class = "a", workspace = "5" }, 1700, 300)
+    local b = openAt({ class = "b", workspace = "5" }, 1900, 600, 1000, 900)
+    mock.state.cursor = { x = 2000, y = 800 }
+    MACOS_EXPOSE.enter()
+    for _, w in ipairs({ a, b }) do -- DP-1 is 1440x2560 at 1600,0
+        assert(w.at.x >= 1600 and w.at.y >= 35 and w.at.x + w.size.x <= 3040 and w.at.y + w.size.y <= 2560, frame(w))
+    end
+    eq(frame(l), "100,100 800x600")
+    MACOS_EXPOSE.exit()
+    eq(frame(a), "1700,300 800x600"); eq(frame(b), "1900,600 1000x900")
+    mock.press("F11")
+    eq(wsOf(a), "special:desktop_reveal"); eq(wsOf(b), "special:desktop_reveal"); eq(wsOf(l), "1")
+    mock.press("F11")
+    eq(wsOf(a), "5"); eq(frame(b), "1900,600 1000x900")
+    click(2600, 2000)
+    assert(MACOS_REVEAL.is_active()); eq(wsOf(a), "special:desktop_reveal"); eq(wsOf(l), "1")
+    click(2600, 2000)
+    assert(not MACOS_REVEAL.is_active()); eq(wsOf(a), "5")
+end)
+
 test("a click focuses the front window under it; the wallpaper reveals the desktop", function()
     openAt({ class = "never", focus = false }, 100, 100)
     local a = openAt({ class = "a" }, 100, 100)
@@ -385,6 +462,53 @@ test("Tinycast gets Mac chords as typed", function()
     panel("quickintosh-tinycast")
     mock.press("SUPER + BackSpace"); mock.press("ALT + BackSpace"); mock.press("SUPER + SHIFT + Z"); mock.press("SUPER + K")
     eq(sent(), "SUPER+BackSpace -> keyboard; ALT+BackSpace -> keyboard; SUPER + SHIFT+Z -> keyboard; SUPER+K -> keyboard")
+end)
+
+test("Cmd+number runs a Tinycast row, and switches Space when its palette is closed", function()
+    mock.open({ class = "firefox" })
+    mock.press("SUPER + 3")
+    eq(hl.get_active_workspace().name, "3"); eq(sent(), "")
+    panel("quickintosh-tinycast")
+    mock.press("SUPER + 2")
+    eq(sent(), "SUPER+2 -> keyboard"); eq(hl.get_active_workspace().name, "3", "the Space behind the palette")
+    -- Another panel has no numbered rows: the Space changes, which also closes it.
+    panel("quickshell:spotlight")
+    mock.press("SUPER + 1")
+    eq(hl.get_active_workspace().name, "1")
+end)
+
+test("Cmd+Q, Cmd+M and Cmd+H leave the app behind a panel alone", function()
+    local a = mock.open({ class = "firefox" })
+    local b = mock.open({ class = "firefox" })
+    panel("quickshell:spotlight")
+    mock.press("SUPER + Q"); mock.press("SUPER + M"); mock.press("SUPER + H")
+    mock.advance(1000)
+    eq(#hl.get_windows(), 2, "windows behind Spotlight after Cmd+Q")
+    eq(wsOf(a), "1"); eq(wsOf(b), "1"); eq(sent(), "", "a shell panel has no use for these keys")
+    panel("quickintosh-tinycast")
+    mock.press("SUPER + Q"); mock.press("SUPER + M"); mock.press("SUPER + H")
+    mock.advance(1000)
+    eq(#hl.get_windows(), 2, "windows behind Tinycast after Cmd+Q")
+    eq(wsOf(a), "1"); eq(wsOf(b), "1")
+    eq(sent(), "SUPER+Q -> keyboard; SUPER+M -> keyboard; SUPER+H -> keyboard")
+    -- A panel that does not hold the keyboard (the Dock) changes nothing.
+    panel("quickshell:dock", 2)
+    mock.press("SUPER + M"); eq(wsOf(b), "special:minimized")
+    mock.press("SUPER + Q")
+    mock.advance(1000)
+    eq(#hl.get_windows(), 0, "Cmd+Q quits the app in front")
+end)
+
+test("Paste as Plain Text is told what has the keyboard", function()
+    local function target()
+        mock.press("SUPER + SHIFT + V")
+        return mock.state.commands[#mock.state.commands]:match("/paste%-plain%-text%.sh (%a+)$")
+    end
+    eq(target(), "window", "an empty desktop")
+    mock.open({ class = "firefox" }); eq(target(), "window")
+    mock.open({ class = "kitty" }); eq(target(), "terminal")
+    panel("quickshell:spotlight"); eq(target(), "panel", "Spotlight over a terminal")
+    panel("quickshell:dock", 2); eq(target(), "terminal")
 end)
 
 local failed = 0
