@@ -1,6 +1,18 @@
 #%PAM-1.0
+# The auth lines are system-auth's, with one word added to pam_unix: authtok_err=die.
+# polkit 127+ runs its helper from a socket, where the agent cannot stop it. A dismissed
+# dialog ends there as "no password given", and pam_faillock counted that as a wrong
+# password: three dismissed dialogs locked password login for ten minutes. With the word,
+# the stack ends before pam_faillock when no password came; a wrong one still counts.
+# Keep these lines in step with system-auth (tools/verify-offline.sh checks it).
 auth        sufficient  pam_fprintd.so max-tries=5 timeout=15
-auth        include     system-auth
+auth        required                    pam_faillock.so      preauth
+-auth       [success=2 default=ignore]  pam_systemd_home.so
+auth        [success=1 authtok_err=die default=bad]  pam_unix.so  try_first_pass nullok
+auth        [default=die]               pam_faillock.so      authfail
+auth        optional                    pam_permit.so
+auth        required                    pam_env.so
+auth        required                    pam_faillock.so      authsucc
 account     include     system-auth
 password    include     system-auth
 session     include     system-auth
