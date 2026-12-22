@@ -1427,30 +1427,7 @@ impl Engine {
                     ..Default::default()
                 };
             }
-            let addr_json = serde_json::to_string(addr).unwrap_or_default();
-            let focus_lua = format!(
-                r#"local target = nil
-for _, w in ipairs(hl.get_windows()) do
-    if w and w.address and w.address:lower() == {addr_json}:lower() then target = w; break end
-end
-if not target then error("window not found", 0) end
-local sel = "address:" .. target.address
-local ws = target.workspace
-local m = hl.get_active_monitor()
-local activeWs = (m and m.active_workspace and m.active_workspace.id) or 1
-if ws and ws.name == "special:desktop_reveal" and MACOS_REVEAL and MACOS_REVEAL.is_active() then
-    MACOS_REVEAL.exit(target.address)
-    return
-end
-if ws and ws.id and ws.id < 0 then
-    hl.dispatch(hl.dsp.window.tag({{ tag = "-quickintosh-hidden", window = sel }}))
-    hl.dispatch(hl.dsp.window.move({{ workspace = tostring(activeWs), window = sel, follow = false }}))
-elseif ws and ws.id and ws.id > 0 and ws.id ~= activeWs then
-    hl.dispatch(hl.dsp.focus({{ workspace = tostring(ws.id) }}))
-end
-hl.dispatch(hl.dsp.focus({{ window = sel }}))
-hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
-            );
+            let focus_lua = focus_window_lua(addr);
             if hypr_eval_lua(&focus_lua) {
                 return ExecOutcome { close: true, ..Default::default() };
             }
@@ -2401,14 +2378,11 @@ fn logical_height_of_focused(monitors_json: &str) -> Option<i32> {
     Some((px / scale).round() as i32)
 }
 
+/// Hyprland answers exactly "ok" when the whole request worked. Anything else is a reason
+/// why it did not: "error: ...", "warning: ..." (a window that may not be closed yet), or a
+/// sentence (the Lua config is not the one in use).
 fn hypr_reply_ok(reply: Option<String>) -> bool {
-    match reply {
-        Some(r) => {
-            let t = r.trim();
-            !t.is_empty() && !t.starts_with("error")
-        }
-        None => false,
-    }
+    reply.is_some_and(|r| r.trim() == "ok")
 }
 
 /// The shell owns Keep Awake: it also holds the sleep inhibitor, shows the state
@@ -2766,22 +2740,58 @@ fn window_outcome(ok: bool) -> ExecOutcome {
     }
 }
 
+/// Bring a window to the front, wherever it is: on another Space, minimized or hidden.
+fn focus_window_lua(addr: &str) -> String {
+    format!(
+        r#"local target = nil
+for _, w in ipairs(hl.get_windows()) do
+    if w and w.address and w.address:lower() == {addr_json} then target = w; break end
+end
+if not target then error("window not found", 0) end
+local sel = "address:" .. target.address
+local ws = target.workspace
+if ws and ws.name == "special:desktop_reveal" and MACOS_REVEAL and MACOS_REVEAL.is_active() then
+    MACOS_REVEAL.exit(target.address)
+    return
+end
+if ws and ws.special then
+    -- Minimized or hidden. A special workspace has no id, so it cannot be told by one.
+    local m = hl.get_active_monitor()
+    local cur = m and m.active_workspace
+    local dest = "1"
+    if cur and cur.id then
+        dest = tostring(cur.id)
+    elseif cur and not cur.special then
+        dest = "name:" .. (cur.addressable_name or cur.name)
+    end
+    hl.dispatch(hl.dsp.window.move({{ workspace = dest, follow = false, window = sel }}))
+    hl.dispatch(hl.dsp.window.tag({{ tag = "-quickintosh-hidden", window = sel }}))
+end
+-- Focusing a window on another Space switches to it.
+hl.dispatch(hl.dsp.focus({{ window = sel }}))
+hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#,
+        // Lowered here: Lua cannot call a method on a bare string literal.
+        addr_json = serde_json::to_string(&addr.to_ascii_lowercase()).unwrap_or_default()
+    )
+}
+
 fn snap_window(mode: &str) -> bool {
     match mode {
         "close" => hypr_dispatch_lua("hl.dsp.window.close()"),
         "float" => hypr_dispatch_lua(r#"hl.dsp.window.float({ action = "toggle" })"#),
         "fullscreen" => hypr_dispatch_lua("hl.dsp.window.fullscreen()"),
-        "minimize" => hypr_eval_lua(
-                r#"local w = hl.get_active_window()
-if w and w.address then
-    if MACOS_MINIMIZE and MACOS_MINIMIZE.push then MACOS_MINIMIZE.push(w.address) end
-    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. w.address }))
-end"#,
-        ),
+        "minimize" => hypr_eval_lua(MINIMIZE_LUA),
         "restore_min" => hypr_dispatch_lua(r#"hl.dsp.workspace.toggle_special("minimized")"#),
         _ => hypr_eval_lua(&snap_lua(mode)),
     }
 }
+
+/// `follow = false` keeps the shelf of minimized windows from opening over the desktop.
+const MINIMIZE_LUA: &str = r#"local w = hl.get_active_window()
+if w and w.address then
+    if MACOS_MINIMIZE and MACOS_MINIMIZE.push then MACOS_MINIMIZE.push(w.address) end
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. w.address }))
+end"#;
 
 fn snap_lua(mode: &str) -> String {
     format!(
@@ -5131,6 +5141,86 @@ mod tests {
             assert!(!lua.contains("get_focused_monitor") && lua.contains("hl.get_active_monitor()"));
             assert!(!lua.contains("{{"), "{lua}");
         }
+        // A special workspace (minimized, hidden) has no id in Hyprland 0.57.
+        let lua = focus_window_lua("0x1A2b");
+        assert!(lua.contains("ws.special") && !lua.contains("ws.id"), "{lua}");
+        // `"0x1a2b":lower()` does not compile in Lua.
+        assert!(lua.contains(r#":lower() == "0x1a2b" then"#) && !lua.contains(r#"":"#), "{lua}");
+        assert!(!lua.contains("{{"), "{lua}");
+    }
+
+    #[test]
+    fn only_a_plain_ok_from_hyprland_counts_as_done() {
+        assert!(hypr_reply_ok(Some("ok".into())) && hypr_reply_ok(Some("ok\n".into())));
+        for reply in [
+            "",
+            "error: window not found",
+            "warning: can't close window, it's not closeable yet (noclosefor)",
+            "info: Nothing to focus to in direction l",
+            "current config provider doesn't support dispatch",
+            "eval is only supported with the lua config manager",
+            "unknown request",
+        ] {
+            assert!(!hypr_reply_ok(Some(reply.into())), "{reply:?}");
+        }
+        assert!(!hypr_reply_ok(None));
+    }
+
+    const SNAP_MODES: [&str; 11] = [
+        "maximize", "left", "right", "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right",
+        "almost_max", "center",
+    ];
+
+    /// A Lua 5.4 interpreter, if this machine has one.
+    fn lua_5_4() -> Option<&'static str> {
+        ["lua5.4", "lua", "lua5.5", "lua54"].into_iter().find(|bin| {
+            Command::new(bin)
+                .args(["-e", r#"assert(tonumber(_VERSION:match("%d%.%d")) >= 5.4)"#])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+    }
+
+    #[test]
+    fn window_scripts_do_their_job_on_a_fake_hyprland() {
+        let mock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/tests/hl_mock.lua");
+        let (Some(lua), true) = (lua_5_4(), mock.is_file()) else {
+            eprintln!("skipped: needs Lua 5.4 and tools/tests/hl_mock.lua");
+            return;
+        };
+        // The fake numbers its windows from 0x1001.
+        let mut prelude = String::from("S = { focus = {}, snap = {} }\n");
+        let mut add = |name: String, code: String| {
+            assert!(!code.contains("]==]"));
+            prelude.push_str(&format!("S.{name} = [==[{code}]==]\n"));
+        };
+        for addr in ["0x1001", "0x1002", "0x1003"] {
+            add(format!("focus[{addr:?}]"), focus_window_lua(addr));
+        }
+        add("focus_missing".into(), focus_window_lua("0xdead"));
+        for mode in SNAP_MODES {
+            add(format!("snap.{mode}"), snap_lua(mode));
+        }
+        add("layout".into(), layout_lua(0.5));
+        add("minimize".into(), MINIMIZE_LUA.into());
+
+        let mut child = Command::new(lua)
+            .arg("-")
+            .arg(&mock)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(prelude.as_bytes()).unwrap();
+        stdin.write_all(include_bytes!("window_scripts_test.lua")).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

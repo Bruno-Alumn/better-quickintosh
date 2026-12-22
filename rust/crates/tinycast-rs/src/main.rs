@@ -112,15 +112,110 @@ const MAX_NOTES: usize = 256 * 1024;
 /// Does holding this key down repeat it? Only for editing and moving around:
 /// a held Return would quit one process after another in Force Quit, and a held
 /// shortcut would toggle menus back and forth.
-fn key_may_repeat(sym: xkb::Keysym, super_down: bool, ctrl_down: bool, notes: bool, prints: bool) -> bool {
+fn key_may_repeat(
+    sym: xkb::Keysym,
+    super_down: bool,
+    ctrl_down: bool,
+    alt_down: bool,
+    notes: bool,
+    prints: bool,
+) -> bool {
     use xkb::Keysym as K;
     match sym {
         K::Return | K::KP_Enter => notes && !super_down && !ctrl_down,
         K::Escape | K::Tab => false,
-        K::BackSpace => !super_down && !ctrl_down,
+        // Option+Delete is a chord that Hyprland forwards and repeats itself; a second
+        // repeat from here would take two words at a time.
+        K::BackSpace => !super_down && !ctrl_down && !alt_down,
         K::Up | K::Down | K::Left | K::Right | K::Prior | K::Next => true,
         K::n | K::N | K::p | K::P if ctrl_down => !super_down,
         _ => prints && !super_down && !ctrl_down,
+    }
+}
+
+/// Modifier state as one `modifiers` event of the compositor gives it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Mods {
+    depressed: u32,
+    latched: u32,
+    locked: u32,
+    group: u32,
+}
+
+/// Undoes the wrong "no modifiers" that ends a chord forwarded by Hyprland.
+///
+/// `hl.dsp.send_shortcut` delivers Cmd+V as three events in a row: the modifiers of the
+/// chord, the key, and then no modifiers at all, with Caps Lock, Num Lock and the layout
+/// cleared as well. Cmd is usually still down at that point, and Hyprland says nothing
+/// more until a modifier key really changes, so the next key would count as typed text.
+/// The state from before such a burst is put back when the burst ends.
+///
+/// A real change of the modifiers never looks like a burst: Hyprland sends the modifier
+/// key itself right before it.
+#[derive(Default)]
+struct ModTracker {
+    current: Mods,
+    /// State before the last `modifiers` event, if that event may have opened a burst.
+    before_burst: Option<Mods>,
+    /// Ordinary key events since the last `modifiers` event.
+    keys: u8,
+    /// The next `modifiers` event is the compositor's real state.
+    next_is_real: bool,
+}
+
+impl ModTracker {
+    /// A `modifiers` event arrived. Returns the state that is true from now on.
+    fn modifiers(&mut self, new: Mods) -> Mods {
+        let real = std::mem::take(&mut self.next_is_real);
+        let before = self.before_burst.take();
+        let keys = std::mem::take(&mut self.keys);
+        // A burst knows no latch, lock or layout, and holds a press, a release or both.
+        let bare = new.latched == 0 && new.locked == 0 && new.group == 0;
+        match before {
+            Some(b) if !real && bare && new.depressed == 0 && (1..=2).contains(&keys) => self.current = b,
+            _ => {
+                if !real && bare {
+                    self.before_burst = Some(self.current);
+                }
+                self.current = new;
+            }
+        }
+        self.current
+    }
+
+    /// A key was pressed or released.
+    fn key(&mut self, is_modifier: bool) {
+        self.next_is_real = is_modifier;
+        if is_modifier {
+            self.before_burst = None;
+        } else {
+            self.keys = self.keys.saturating_add(1);
+        }
+    }
+
+    /// The keyboard came, went or changed: the next state is sent in full.
+    fn resync(&mut self) {
+        self.before_burst = None;
+        self.keys = 0;
+        self.next_is_real = true;
+    }
+}
+
+/// Is this a modifier key: Shift, Cmd, Caps Lock, AltGr, a layout switch?
+fn is_modifier_key(st: &xkb::State, keycode: u32) -> bool {
+    st.key_get_one_sym(keycode.into()).is_modifier_key()
+        // Whatever it is called, pressing it changes the modifiers or the layout.
+        || xkb::State::new(&st.get_keymap()).update_key(keycode.into(), xkb::KeyDirection::Down) != 0
+}
+
+/// Remove back to the start of the line (Cmd+Delete); at the start, the line break before it.
+fn delete_line(s: &mut String) {
+    match s.rfind('\n') {
+        Some(i) if i + 1 < s.len() => s.truncate(i + 1),
+        _ if s.ends_with('\n') => {
+            s.pop();
+        }
+        _ => s.clear(),
     }
 }
 
@@ -220,6 +315,7 @@ struct App {
     cursor: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     xkb_ctx: xkb::Context,
     xkb_state: Option<xkb::State>,
+    mods: ModTracker,
     compose: Option<compose::State>,
 
     win: Option<ActiveWindow>,
@@ -253,6 +349,8 @@ struct App {
     repeat_delay: i32,
     held_key: Option<u32>,
     repeat_next_at: Option<Instant>,
+    /// The key that went down last and has not come up yet.
+    down_key: Option<u32>,
 
     pending_cmd: Arc<Mutex<Option<CmdPayload>>>,
     ai_result: Arc<Mutex<Option<AiReply>>>,
@@ -1460,7 +1558,9 @@ impl App {
         // Notes mode text editing
         if self.ui.mode == "notes" {
             if sym == xkb::Keysym::BackSpace {
-                if alt_down {
+                if super_down {
+                    delete_line(&mut self.ui.notes_text);
+                } else if alt_down {
                     delete_word(&mut self.ui.notes_text);
                 } else {
                     self.ui.notes_text.pop();
@@ -1595,6 +1695,7 @@ impl App {
             st.key_get_one_sym(keycode.into()),
             active(xkb::MOD_NAME_LOGO),
             active(xkb::MOD_NAME_CTRL),
+            active(xkb::MOD_NAME_ALT),
             self.ui.mode == "notes",
             utf8.chars().any(|c| !c.is_control()),
         )
@@ -1744,6 +1845,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                         )
                     } {
                         state.xkb_state = Some(xkb::State::new(&keymap));
+                        state.mods.resync();
                     }
                 }
             }
@@ -1754,17 +1856,29 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                 group,
                 ..
             } => {
+                let m = state.mods.modifiers(Mods {
+                    depressed: mods_depressed,
+                    latched: mods_latched,
+                    locked: mods_locked,
+                    group,
+                });
                 if let Some(ref mut st) = state.xkb_state {
-                    st.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
+                    st.update_mask(m.depressed, m.latched, m.locked, 0, 0, m.group);
                 }
+            }
+            wl_keyboard::Event::Enter { .. } => {
+                state.mods.resync();
+                state.down_key = None;
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
                 state.repeat_rate = rate;
                 state.repeat_delay = delay;
             }
             wl_keyboard::Event::Leave { surface, .. } => {
+                state.mods.resync();
                 state.held_key = None;
                 state.repeat_next_at = None;
+                state.down_key = None;
                 if state
                     .win
                     .as_ref()
@@ -1777,9 +1891,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
             wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => {
                 // Wayland keycodes are Linux evdev + 8 for xkbcommon
                 let kc = key + 8;
+                let is_modifier = state.xkb_state.as_ref().is_some_and(|st| is_modifier_key(st, kc));
+                state.mods.key(is_modifier);
                 match ks {
                     wl_keyboard::KeyState::Pressed => {
-                        if state.win.is_some() {
+                        // Down again without having come up: Hyprland repeats a forwarded
+                        // chord (Option+Delete) that way. Like our own repeat, it ends at
+                        // the empty field.
+                        let repeated = state.down_key.replace(kc) == Some(kc);
+                        if state.win.is_some() && !(repeated && state.erased_all(kc)) {
                             state.handle_key(kc, qh);
                             // Any new key ends the repeat of the previous one.
                             state.held_key = None;
@@ -1793,9 +1913,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                             }
                         }
                     }
-                    wl_keyboard::KeyState::Released if state.held_key == Some(kc) => {
-                        state.held_key = None;
-                        state.repeat_next_at = None;
+                    wl_keyboard::KeyState::Released => {
+                        if state.down_key == Some(kc) {
+                            state.down_key = None;
+                        }
+                        if state.held_key == Some(kc) {
+                            state.held_key = None;
+                            state.repeat_next_at = None;
+                        }
                     }
                     _ => {}
                 }
@@ -2024,6 +2149,7 @@ fn main() {
         cursor: None,
         xkb_ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
         xkb_state: None,
+        mods: ModTracker::default(),
         compose: None,
         win: None,
         monitor_h: 1080,
@@ -2050,6 +2176,7 @@ fn main() {
         repeat_rate: 25,
         repeat_delay: 400,
         held_key: None,
+        down_key: None,
         repeat_next_at: None,
         pending_cmd: Arc::clone(&pending_cmd),
         ai_result: Arc::clone(&ai_result),
@@ -2196,7 +2323,7 @@ mod tests {
 
     #[test]
     fn return_and_shortcuts_never_repeat() {
-        let rep = |k, sup, ctrl, notes, prints| key_may_repeat(k, sup, ctrl, notes, prints);
+        let rep = |k, sup, ctrl, notes, prints| key_may_repeat(k, sup, ctrl, false, notes, prints);
         assert!(!rep(K::Return, false, false, false, false));
         assert!(!rep(K::KP_Enter, false, false, false, false));
         assert!(rep(K::Return, false, false, true, false)); // new lines in notes
@@ -2210,6 +2337,172 @@ mod tests {
         assert!(rep(K::n, false, true, false, false));
         assert!(rep(K::a, false, false, false, true));
         assert!(!rep(K::Shift_L, false, false, false, false));
+        // Option+Delete: Hyprland repeats the forwarded chord, plain Delete repeats here.
+        assert!(!key_may_repeat(K::BackSpace, false, false, true, false, false));
+        assert!(!key_may_repeat(K::BackSpace, false, false, true, true, false));
+        assert!(key_may_repeat(K::Down, false, false, true, false, false));
+    }
+
+    const SHIFT: u32 = 1 << 0;
+    const CAPS: u32 = 1 << 1;
+    const CMD: u32 = 1 << 6;
+
+    fn mods(depressed: u32, locked: u32, group: u32) -> Mods {
+        Mods { depressed, latched: 0, locked, group }
+    }
+
+    /// What `hl.dsp.send_shortcut` sends for one chord: its modifiers, the key, nothing.
+    fn burst(t: &mut ModTracker, chord: u32, key_events: usize) -> Mods {
+        t.modifiers(mods(chord, 0, 0));
+        for _ in 0..key_events {
+            t.key(false);
+        }
+        t.modifiers(mods(0, 0, 0))
+    }
+
+    /// A modifier key goes down or up: Hyprland sends the key, then the state.
+    fn modifier_key(t: &mut ModTracker, state: Mods) -> Mods {
+        t.key(true);
+        t.modifiers(state)
+    }
+
+    #[test]
+    fn a_forwarded_chord_leaves_cmd_caps_lock_and_layout_as_they_were() {
+        let mut t = ModTracker::default();
+        t.resync(); // keyboard focus arrives with Cmd already down (Cmd+Space)
+        let held = mods(CMD, CAPS, 1);
+        assert_eq!(t.modifiers(held), held);
+        assert_eq!(burst(&mut t, CMD, 1), held, "press");
+        assert_eq!(burst(&mut t, CMD, 1), held, "repeat by Hyprland");
+        assert_eq!(burst(&mut t, CMD, 1), held, "release");
+        assert_eq!(burst(&mut t, CMD, 2), held, "press and release in one");
+        assert_eq!(burst(&mut t, 0, 1), held, "a chord without modifiers");
+        // During the burst the chord itself is what counts.
+        assert_eq!(t.modifiers(mods(CMD | SHIFT, 0, 0)), mods(CMD | SHIFT, 0, 0));
+        t.key(false);
+        assert_eq!(t.modifiers(mods(0, 0, 0)), held);
+        // An unbound key while Cmd stays down changes nothing.
+        t.key(false);
+        assert_eq!(t.current, held);
+        // Cmd goes up, the key of the chord after it.
+        let up = mods(0, CAPS, 1);
+        assert_eq!(modifier_key(&mut t, up), up);
+        assert_eq!(burst(&mut t, CMD, 1), up, "release after Cmd");
+    }
+
+    #[test]
+    fn real_modifier_changes_are_never_taken_for_a_forwarded_chord() {
+        let zero = mods(0, 0, 0);
+        // Shift, a letter, Shift up.
+        let mut t = ModTracker::default();
+        assert_eq!(modifier_key(&mut t, mods(SHIFT, 0, 0)), mods(SHIFT, 0, 0));
+        t.key(false);
+        assert_eq!(modifier_key(&mut t, zero), zero);
+        // Two letters later something sends "no modifiers": Shift must not come back.
+        t.key(false);
+        t.key(false);
+        assert_eq!(t.modifiers(zero), zero);
+
+        // Cmd+Shift+Z, Shift up, an unbound key, Cmd up: nothing may stay held.
+        let mut t = ModTracker::default();
+        modifier_key(&mut t, mods(CMD, 0, 0));
+        modifier_key(&mut t, mods(CMD | SHIFT, 0, 0));
+        assert_eq!(burst(&mut t, CMD | SHIFT, 1), mods(CMD | SHIFT, 0, 0));
+        assert_eq!(modifier_key(&mut t, mods(CMD, 0, 0)), mods(CMD, 0, 0));
+        t.key(false);
+        assert_eq!(modifier_key(&mut t, zero), zero);
+
+        // Focus arrives with Cmd down; its release is all Hyprland reports.
+        let mut t = ModTracker::default();
+        t.resync();
+        t.modifiers(mods(CMD, 0, 0));
+        t.key(false);
+        assert_eq!(t.modifiers(zero), zero);
+
+        // More key events than one chord has.
+        let mut t = ModTracker::default();
+        modifier_key(&mut t, mods(CMD, 0, 0));
+        assert_eq!(burst(&mut t, CMD, 3), zero);
+
+        // Caps Lock or another layout is never part of a forwarded chord.
+        let mut t = ModTracker::default();
+        modifier_key(&mut t, mods(CMD, 0, 0));
+        t.modifiers(mods(CMD, CAPS, 0));
+        t.key(false);
+        assert_eq!(t.modifiers(zero), zero);
+    }
+
+    #[test]
+    fn a_key_after_a_forwarded_chord_still_sees_cmd() {
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        // Needs the keyboard layouts of xkeyboard-config; not every build machine has them.
+        let Some(keymap) = xkb::Keymap::new_from_names(&ctx, "evdev", "pc105", "us", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS)
+        else {
+            return;
+        };
+        const SUPER_L: u32 = 133;
+        const CAPS_LOCK: u32 = 66;
+        const KEY_J: u32 = 44;
+        const KEY_V: u32 = 55;
+        // `server` is Hyprland's keyboard, `client` is ours.
+        let mut server = xkb::State::new(&keymap);
+        let mut client = xkb::State::new(&keymap);
+        let mut t = ModTracker::default();
+        let real_key = |server: &mut xkb::State, client: &mut xkb::State, t: &mut ModTracker, kc: u32, down: bool| {
+            t.key(is_modifier_key(client, kc));
+            let dir = if down { xkb::KeyDirection::Down } else { xkb::KeyDirection::Up };
+            if server.update_key(kc.into(), dir) != 0 {
+                let m = t.modifiers(Mods {
+                    depressed: server.serialize_mods(xkb::STATE_MODS_DEPRESSED),
+                    latched: server.serialize_mods(xkb::STATE_MODS_LATCHED),
+                    locked: server.serialize_mods(xkb::STATE_MODS_LOCKED),
+                    group: server.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
+                });
+                client.update_mask(m.depressed, m.latched, m.locked, 0, 0, m.group);
+            }
+        };
+        let cmd = |st: &xkb::State| st.mod_name_is_active(xkb::MOD_NAME_LOGO, xkb::STATE_MODS_EFFECTIVE);
+
+        assert!(is_modifier_key(&client, SUPER_L) && is_modifier_key(&client, CAPS_LOCK));
+        assert!(!is_modifier_key(&client, KEY_J) && !is_modifier_key(&client, KEY_V));
+
+        real_key(&mut server, &mut client, &mut t, CAPS_LOCK, true);
+        real_key(&mut server, &mut client, &mut t, CAPS_LOCK, false);
+        real_key(&mut server, &mut client, &mut t, SUPER_L, true);
+        assert!(cmd(&client));
+
+        // Cmd+V, forwarded: Hyprland sends the chord and then clears everything.
+        let chord = 1 << keymap.mod_get_index(xkb::MOD_NAME_LOGO);
+        for clear in [false, true] {
+            let m = t.modifiers(Mods { depressed: if clear { 0 } else { chord }, ..Default::default() });
+            client.update_mask(m.depressed, m.latched, m.locked, 0, 0, m.group);
+            if !clear {
+                t.key(is_modifier_key(&client, KEY_V));
+                assert!(cmd(&client));
+                assert_eq!(client.key_get_one_sym(KEY_V.into()), K::v);
+            }
+        }
+        // Cmd is still down: J is a shortcut, not the letter. Caps Lock is still on.
+        assert!(cmd(&client));
+        assert_eq!(client.key_get_utf8(KEY_J.into()), "J");
+
+        real_key(&mut server, &mut client, &mut t, SUPER_L, false);
+        assert!(!cmd(&client));
+        assert_eq!(client.key_get_utf8(KEY_J.into()), "J");
+    }
+
+    #[test]
+    fn cmd_delete_removes_one_line() {
+        let del = |s: &str| {
+            let mut s = s.to_string();
+            delete_line(&mut s);
+            s
+        };
+        assert_eq!(del("one\ntwo words"), "one\n");
+        assert_eq!(del("one\n"), "one");
+        assert_eq!(del("one\n\n"), "one\n");
+        assert_eq!(del("only ñandú"), "");
+        assert_eq!(del(""), "");
     }
 
     #[test]
