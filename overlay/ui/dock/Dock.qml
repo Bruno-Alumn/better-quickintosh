@@ -831,7 +831,8 @@ Scope {
             if (!dockRoot.menuInstances[i].pinned) {
                 var addr = String(dockRoot.menuInstances[i].address || "")
                 if (!/^0x[0-9a-fA-F]+$/.test(addr)) continue
-                dockRoot.dispatchLua('hl.dsp.window.float({ action = "set", window = "address:' + addr + '" })')
+                // "enable", not "set": Hyprland reads an unknown action as toggle, which would tile a floating window.
+                dockRoot.dispatchLua('hl.dsp.window.float({ action = "enable", window = "address:' + addr + '" })')
                 dockRoot.dispatchLua('hl.dsp.window.pin({ window = "address:' + addr + '" })')
             }
         }

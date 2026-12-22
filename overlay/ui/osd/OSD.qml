@@ -13,6 +13,10 @@ Scope {
     id: root
 
     property real brtValue:       BrightnessController.value
+    // What the island flashes while it stands in for this HUD (see shell.qml): the brightness,
+    // or -1 (flash nothing) after a change marked automatic, which is ambient light or a poll.
+    property real islandBrtValue: -1
+    property bool _brtChangedNow: false
     property real kbdBrtValue:    0.0
     property bool blocked:        false
     Presence { id: osdPresence; wanted: root._visible; exitDuration: Math.min(110, ShellMotion.fade()) }
@@ -142,11 +146,20 @@ Scope {
         _trigger()
     }
 
-    onBrtValueChanged: root._showBrightness()
+    onBrtValueChanged: {
+        root._brtChangedNow = true
+        Qt.callLater(function() { root._brtChangedNow = false })
+        root.islandBrtValue = BrightnessController.lastChangeAutomatic ? -1 : root.brtValue
+        root._showBrightness()
+    }
     // A key press at either end of the range changes nothing, but macOS still shows the HUD.
     Connections {
         target: BrightnessController
-        function onKeyPressed() { root._showBrightness() }
+        function onKeyPressed() {
+            // Nothing changed, so the island has not been told: offer it the value again.
+            if (!root._brtChangedNow) { root.islandBrtValue = -1; root.islandBrtValue = root.brtValue }
+            root._showBrightness()
+        }
     }
 
     function _showBrightness() {

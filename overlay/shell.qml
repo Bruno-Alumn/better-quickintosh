@@ -160,7 +160,8 @@ ShellRoot {
         enabled: !appRoot.startupCovered && appRoot.interfaceShown && appRoot.riceBarVisible && ShellConfig.options.topbar.notchVisible
                  && ShellConfig.options.topbar.islandProvider === "rosa"
         locked: lockScreen.locked
-        brightness: _osd.brtValue
+        // Not brtValue: ambient and polled changes must not flash the island either.
+        brightness: _osd.islandBrtValue
         onSettingsOpening: { appRoot.ccOpened = false; appRoot.notifCenterOpened = false; appRoot.spotlightOpened = false; NotchState.close() }
     }
 
