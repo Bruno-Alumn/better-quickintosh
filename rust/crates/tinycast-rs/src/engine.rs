@@ -1,6 +1,6 @@
 //! Native Rust search, calculator, snippets, clipboard, file search, WM, system actions & BYOK AI engine.
 
-use chrono::{DateTime, Local, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -8,12 +8,14 @@ use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::Shutdown;
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 // "~/" paths are expanded by spawn_detached_cmd (and by /bin/sh for app exec lines).
 const HYPRCTL: &str = "~/.local/share/quickintosh/bin/hyprctl";
@@ -66,10 +68,12 @@ pub fn copy_to_clipboard(text: &str) {
         .stderr(Stdio::null())
         .spawn()
     {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
+        // Large text does not fit the pipe buffer: never block the UI on wl-copy.
+        let text = text.to_string();
         std::thread::spawn(move || {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
             let _ = child.wait();
         });
     }
@@ -232,79 +236,158 @@ pub struct ExecOutcome {
 pub enum BackgroundJob {
     Shell(String),
     Define(String),
+    EmptyTrash,
 }
 
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_OUTPUT: usize = 1 << 20;
 
-/// Run a typed shell command with no stdin and a 30 s limit.
-fn run_shell_bounded(cmd_str: &str) -> String {
-    let child = Command::new("/bin/sh")
-        .args(["-c", cmd_str])
-        .stdin(Stdio::null())
+struct BoundedOutput {
+    success: bool,
+    timed_out: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// Run a command with a time limit and a cap on the output kept in memory.
+fn run_bounded(mut cmd: Command, input: Option<String>, limit: Duration) -> std::io::Result<BoundedOutput> {
+    let mut child = cmd
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => return e.to_string(),
-    };
+        .spawn()?;
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(text.as_bytes());
+        });
+    }
     // Drain the pipes on helper threads so a chatty command can't fill them and stall.
-    let mut so = child.stdout.take();
-    let mut se = child.stderr.take();
-    let out_t = std::thread::spawn(move || {
-        let mut v = Vec::new();
-        if let Some(ref mut r) = so {
-            let _ = std::io::Read::read_to_end(r, &mut v);
-        }
-        v
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut v = Vec::new();
-        if let Some(ref mut r) = se {
-            let _ = std::io::Read::read_to_end(r, &mut v);
-        }
-        v
-    });
+    fn drain(mut pipe: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, std::thread::JoinHandle<()>) {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&kept);
+        let t = std::thread::spawn(move || {
+            let mut buf = [0u8; 16 * 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut v = sink.lock().unwrap();
+                let room = MAX_OUTPUT.saturating_sub(v.len());
+                v.extend_from_slice(&buf[..n.min(room)]);
+            }
+        });
+        (kept, t)
+    }
+    let (out, out_t) = drain(child.stdout.take().expect("piped"));
+    let (err, err_t) = drain(child.stderr.take().expect("piped"));
     let started = Instant::now();
     let mut timed_out = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() >= SHELL_TIMEOUT => {
+    let success = loop {
+        match child.try_wait()? {
+            Some(st) => break st.success(),
+            None if started.elapsed() >= limit => {
                 // Kill the whole process group (the shell and anything it started).
                 unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                 let _ = child.wait();
                 timed_out = true;
-                break;
+                break false;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return e.to_string(),
+            None => std::thread::sleep(Duration::from_millis(15)),
+        }
+    };
+    // Something the command left in the background ("server &") may keep the
+    // pipes open for ever: show what arrived so far.
+    let grace = Instant::now() + Duration::from_millis(400);
+    while !(out_t.is_finished() && err_t.is_finished()) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let text = |v: &Mutex<Vec<u8>>| String::from_utf8_lossy(&v.lock().unwrap()).trim().to_string();
+    Ok(BoundedOutput { success, timed_out, stdout: text(&out), stderr: text(&err) })
+}
+
+/// Remove ANSI escape sequences and control characters a terminal would act on.
+fn strip_terminal_codes(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x1b' => match it.next() {
+                // CSI: parameters, then one final byte in '@'..='~'
+                Some('[') => while it.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                // OSC (titles, links): until BEL or ESC backslash
+                Some(']') => {
+                    while let Some(c) = it.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' {
+                            it.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
         }
     }
-    let stdout = out_t.join().unwrap_or_default();
-    let stderr = err_t.join().unwrap_or_default();
-    let s = String::from_utf8_lossy(&stdout).trim().to_string();
-    let mut out = if s.is_empty() {
-        let e = String::from_utf8_lossy(&stderr).trim().to_string();
-        if e.is_empty() { "(no output)".into() } else { e }
-    } else {
-        s
+    out
+}
+
+/// Run a typed shell command with no stdin and a 30 s limit.
+fn run_shell_bounded(cmd_str: &str, limit: Duration) -> String {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", cmd_str]);
+    let res = match run_bounded(cmd, None, limit) {
+        Ok(o) => o,
+        Err(e) => return e.to_string(),
     };
-    if timed_out {
-        out.push_str("\n(stopped after 30 s)");
+    let raw = if res.stdout.is_empty() { &res.stderr } else { &res.stdout };
+    let mut out = strip_terminal_codes(raw);
+    if out.is_empty() {
+        out = "(no output)".into();
+    }
+    if res.timed_out {
+        out.push_str(&format!("\n(stopped after {} s)", limit.as_secs()));
     }
     out
+}
+
+/// Question to ask before running something that cannot be undone.
+pub fn confirm_prompt(item_id: &str) -> Option<&'static str> {
+    match item_id {
+        "sys:empty_trash" => Some("Press Enter again to erase the Trash"),
+        "sys:reboot" => Some("Press Enter again to restart"),
+        "sys:poweroff" => Some("Press Enter again to shut down"),
+        _ => None,
+    }
+}
+
+/// Returns how many entries could not be removed.
+fn empty_trash(trash: &Path) -> usize {
+    let mut failed = 0;
+    for sub in ["files", "info"] {
+        for e in fs::read_dir(trash.join(sub)).into_iter().flatten().flatten() {
+            // file_type() does not follow links: a trashed link to a folder is only a link.
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            let done = if is_dir { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
+            failed += done.is_err() as usize;
+        }
+    }
+    failed
 }
 
 /// Runs on a worker thread (see main.rs).
 pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
     match job {
         BackgroundJob::Shell(cmd) => {
-            let out = run_shell_bounded(&cmd);
+            let out = run_shell_bounded(&cmd, SHELL_TIMEOUT);
             copy_to_clipboard(&out);
             ExecOutcome {
-                shell_output: Some(out.chars().take(4000).collect()),
+                shell_output: Some(out.chars().take(64_000).collect()),
                 toast: Some("Output copied to clipboard".into()),
                 ..Default::default()
             }
@@ -315,6 +398,16 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
             ExecOutcome {
                 shell_output: Some(def),
                 toast: Some("Definition copied".into()),
+                ..Default::default()
+            }
+        }
+        BackgroundJob::EmptyTrash => {
+            let failed = empty_trash(&home_dir().join(".local/share/Trash"));
+            ExecOutcome {
+                toast: Some(match failed {
+                    0 => "Trash emptied".into(),
+                    n => format!("{n} item(s) could not be erased"),
+                }),
                 ..Default::default()
             }
         }
@@ -345,8 +438,12 @@ pub struct ProcInfo {
     pub icon_path: String,
 }
 
+/// Directories with .desktop files and when each last changed.
+type AppDirStamp = Vec<(PathBuf, Option<SystemTime>)>;
+
 pub struct Engine {
     pub apps: Vec<AppEntry>,
+    app_dirs: AppDirStamp,
     icon_cache: HashMap<String, String>,
     pub tailclip_port: u16,
     pub clients: Vec<Value>,
@@ -366,6 +463,7 @@ impl Engine {
             .unwrap_or(8787);
         let mut eng = Self {
             apps: Vec::new(),
+            app_dirs: Vec::new(),
             icon_cache: HashMap::new(),
             tailclip_port,
             clients: Vec::new(),
@@ -495,34 +593,25 @@ impl Engine {
         String::new()
     }
 
-    pub fn refresh_apps(&mut self) {
-        let home = home_dir();
-        let dirs = [
-            home.join(".local/share/applications"),
-            PathBuf::from("/usr/share/applications"),
-        ];
-        // Plus <prefix>/share/applications for every <prefix>/bin on PATH (this picks up the
-        // Quickintosh bundle and its optimized builds without hard-coding store hashes) and
-        // every XDG_DATA_DIRS entry.
-        let mut dirs: Vec<PathBuf> = dirs.into();
-        let path_prefixes = env::var("PATH")
-            .unwrap_or_default()
-            .split(':')
-            .filter_map(|d| Path::new(d).parent().map(|p| p.join("share/applications")))
-            .collect::<Vec<_>>();
-        let xdg = env::var("XDG_DATA_DIRS")
-            .unwrap_or_default()
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .map(|d| Path::new(d).join("applications"))
-            .collect::<Vec<_>>();
-        for d in path_prefixes.into_iter().chain(xdg) {
-            if !dirs.contains(&d) && d.is_dir() {
-                dirs.push(d);
-            }
+    /// Notice installed and removed applications: compares a dozen directory
+    /// times and only re-reads the .desktop files when one of them changed.
+    pub fn refresh_apps_if_changed(&mut self) {
+        if stamp_dirs(app_dirs()) != self.app_dirs {
+            self.refresh_apps();
         }
+    }
+
+    pub fn refresh_apps(&mut self) {
+        self.app_dirs = stamp_dirs(app_dirs());
+        // An icon that was missing before may have been installed since.
+        self.icon_cache.retain(|_, path| !path.is_empty());
+
         let mut seen: HashMap<String, AppEntry> = HashMap::new();
-        for d in &dirs {
+        // The same file name in a directory with higher precedence replaces the
+        // whole entry, also when it only says "NoDisplay=true".
+        let mut seen_files: HashSet<std::ffi::OsString> = HashSet::new();
+        let dirs = self.app_dirs.clone();
+        for (d, _) in &dirs {
             let Ok(rd) = fs::read_dir(d) else { continue };
             let mut files: Vec<PathBuf> = rd
                 .flatten()
@@ -531,7 +620,10 @@ impl Engine {
                 .collect();
             files.sort();
             for f in files {
-                let Ok(content) = fs::read_to_string(&f) else {
+                if !f.file_name().is_some_and(|n| seen_files.insert(n.to_owned())) {
+                    continue;
+                }
+                let Ok(content) = fs::read(&f).map(|b| String::from_utf8_lossy(&b).into_owned()) else {
                     continue;
                 };
                 if let Some(mut entry) = parse_desktop_file(&f, &content) {
@@ -588,11 +680,13 @@ impl Engine {
     }
 
     pub fn load_notes(&self) -> String {
-        fs::read_to_string(config_dir().join("notes.md")).unwrap_or_default()
+        fs::read(config_dir().join("notes.md"))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
     }
 
     pub fn save_notes(&self, text: &str) {
-        let _ = fs::write(config_dir().join("notes.md"), text);
+        let _ = write_atomic(&config_dir().join("notes.md"), text.as_bytes());
     }
 
     pub fn toggle_favorite(&self, app_name: &str) -> bool {
@@ -663,7 +757,7 @@ impl Engine {
         }
 
         if mode == "snippets" {
-            let snips: Vec<Snippet> = read_json(&config_dir().join("snippets.json")).unwrap_or_default();
+            let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
             let mut rows = Vec::new();
             for s in snips {
                 let hay = format!("{} {} {}", s.name, s.keyword, s.content);
@@ -775,12 +869,7 @@ impl Engine {
             }
             let mut rows = Vec::new();
             for p in &self.processes {
-                if !kq.is_empty()
-                    && fuzzy_score(
-                        kq,
-                        &format!("{} {} {} {}", p.display_name, p.comm, p.pid, p.cmdline),
-                    ) == 0
-                {
+                if !process_matches(p, kq) {
                     continue;
                 }
                 let rss_mb = p.rss_kb / 1024;
@@ -1132,7 +1221,7 @@ impl Engine {
         }
 
         // 5. Snippets
-        let snips: Vec<Snippet> = read_json(&config_dir().join("snippets.json")).unwrap_or_default();
+        let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
         for s in snips {
             let kw_sc = if !s.keyword.is_empty() && fuzzy_score(qs, &s.keyword) > 0 {
                 fuzzy_score(qs, &s.keyword) + 50
@@ -1159,8 +1248,7 @@ impl Engine {
         }
 
         // 6. Quicklinks
-        let qlinks: Vec<Quicklink> =
-            read_json(&config_dir().join("quicklinks.json")).unwrap_or_default();
+        let qlinks: Vec<Quicklink> = read_json_list(&config_dir().join("quicklinks.json"));
         let split_kw = qs.split_once(' ');
         for ql in qlinks {
             let kw = ql.keyword.to_lowercase();
@@ -1200,6 +1288,23 @@ impl Engine {
                     },
                 ));
             }
+        }
+
+        if let Some((url, certain)) = as_web_address(qs) {
+            scored.push((
+                if certain { 2000 } else { 300 },
+                RowItem {
+                    id: format!("url:{url}"),
+                    section: "Web".into(),
+                    title: format!("Open {qs}"),
+                    subtitle: "Opens in default browser".into(),
+                    badge: "Web".into(),
+                    icon_path: String::new(),
+                    glyph: "WEB".into(),
+                    running: false,
+                    action_label: "Open Link".into(),
+                },
+            ));
         }
 
         if calc.is_none() && qs.len() >= 2 {
@@ -1339,9 +1444,15 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                 // Killing the compositor or the shell ends the whole session.
                 let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
                 let comm = comm.trim();
-                if matches!(comm, "Hyprland" | ".Hyprland-wrapp" | "quickshell" | ".quickshell-wra" | "systemd")
-                    || pid == std::process::id()
-                {
+                let listed = self.processes.iter().find(|p| p.pid == pid);
+                if comm.is_empty() || listed.is_some_and(|p| p.comm != comm) {
+                    // Exited since the list was drawn; the PID may belong to someone else now.
+                    return ExecOutcome {
+                        toast: Some("That process has already quit".into()),
+                        ..Default::default()
+                    };
+                }
+                if pid <= 1 || pid == std::process::id() || is_session_process(comm) {
                     return ExecOutcome {
                         toast: Some(format!("{} is part of the desktop and can't be force quit", comm)),
                         ..Default::default()
@@ -1386,14 +1497,18 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
         }
 
         if let Some(sid) = item_id.strip_prefix("snip:") {
-            let snips: Vec<Snippet> = read_json(&config_dir().join("snippets.json")).unwrap_or_default();
+            let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
             if let Some(s) = snips.into_iter().find(|x| x.id == sid) {
                 let now = Local::now();
                 let expanded = s
                     .content
                     .replace("{date}", &now.format("%Y-%m-%d").to_string())
-                    .replace("{time}", &now.format("%H:%M").to_string())
-                    .replace("{clipboard}", &read_clipboard());
+                    .replace("{time}", &now.format("%H:%M").to_string());
+                let expanded = if expanded.contains("{clipboard}") {
+                    expanded.replace("{clipboard}", &read_clipboard())
+                } else {
+                    expanded
+                };
                 copy_to_clipboard(&expanded);
                 return ExecOutcome {
                     close: true,
@@ -1414,6 +1529,12 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                     let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("text");
                     if kind == "text" {
                         let txt = it.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                        if txt.is_empty() {
+                            return ExecOutcome {
+                                toast: Some("This clip has no text".into()),
+                                ..Default::default()
+                            };
+                        }
                         copy_to_clipboard(txt);
                         return ExecOutcome {
                             close: true,
@@ -1447,7 +1568,11 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                     let kind_owned = kind.to_string();
                     let fname_owned = fname.clone();
                     std::thread::spawn(move || {
-                        let cfg = format!("header = \"X-TailClip-Token: {}\"\n", curl_escape(&tok));
+                        let cfg = format!(
+                            "header = \"X-TailClip-Token: {}\"\noutput = \"{}\"\n",
+                            curl_escape(&tok),
+                            curl_escape(&dest.to_string_lossy())
+                        );
                         let ok = curl_with_stdin_config(
                             &[
                                 "-fsSL",
@@ -1455,8 +1580,6 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                                 "3",
                                 "--max-time",
                                 "60",
-                                "-o",
-                                dest.to_str().unwrap_or("/tmp/tc.bin"),
                                 &url,
                             ],
                             &cfg,
@@ -1533,15 +1656,24 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
             return ExecOutcome { close: true, ..Default::default() };
         }
 
+        if let Some(url) = item_id.strip_prefix("url:") {
+            spawn_detached_cmd("xdg-open", &[url]);
+            return ExecOutcome { close: true, ..Default::default() };
+        }
+
         if let Some(rest) = item_id.strip_prefix("ql:") {
             if let Some((ql_id, qval)) = rest.split_once(':') {
-                let qlinks: Vec<Quicklink> =
-                    read_json(&config_dir().join("quicklinks.json")).unwrap_or_default();
-                if let Some(ql) = qlinks.into_iter().find(|x| x.id == ql_id) {
-                    if ql.url == "tailclip://open" {
+                let qlinks: Vec<Quicklink> = read_json_list(&config_dir().join("quicklinks.json"));
+                let link = qlinks.into_iter().find(|x| x.id == ql_id).map(|x| x.url);
+                // "Search Google" is always offered, also after its quicklink was deleted.
+                let link = link.or_else(|| {
+                    (ql_id == "ql-google").then(|| "https://www.google.com/search?q={query}".to_string())
+                });
+                if let Some(link) = link {
+                    if link == "tailclip://open" {
                         spawn_detached_cmd("~/.local/bin/tailclip", &["open"]);
                     } else {
-                        let url = ql.url.replace("{query}", &urlencoding::encode(qval));
+                        let url = link.replace("{query}", &urlencoding::encode(qval));
                         spawn_detached_cmd("xdg-open", &[&url]);
                     }
                     return ExecOutcome { close: true, ..Default::default() };
@@ -1652,12 +1784,8 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                     .unwrap_or_default()
                     .trim()
                     .to_string();
-                let ts_ip = Command::new("tailscale")
-                    .args(["ip", "-4"])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("127.0.0.1").trim().to_string())
+                let ts_ip = iface_ipv4("tailscale0")
+                    .or_else(lan_ipv4)
                     .unwrap_or_else(|| "127.0.0.1".into());
                 let pair_url = format!("http://{}:{}/?token={}", ts_ip, self.tailclip_port, urlencoding::encode(&tok));
                 return ExecOutcome {
@@ -1718,22 +1846,9 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                 };
             }
             if act == "empty_trash" {
-                for sub in ["files", "info"] {
-                    let d = home_dir().join(".local/share/Trash").join(sub);
-                    if let Ok(rd) = fs::read_dir(&d) {
-                        for e in rd.flatten() {
-                            let p = e.path();
-                            if p.is_dir() {
-                                let _ = fs::remove_dir_all(&p);
-                            } else {
-                                let _ = fs::remove_file(&p);
-                            }
-                        }
-                    }
-                }
                 return ExecOutcome {
-                    close: true,
-                    toast: Some("Trash emptied".into()),
+                    toast: Some("Emptying Trash\u{2026}".into()),
+                    background: Some(BackgroundJob::EmptyTrash),
                     ..Default::default()
                 };
             }
@@ -1827,160 +1942,211 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
     }
 }
 
+/// Which service to use when the settings say "auto".
+fn guess_provider(api_key: &str, env_key: impl Fn(&str) -> Option<String>, has_claude: bool) -> &'static str {
+    for p in ["gemini", "anthropic", "openai"] {
+        if env_key(p).is_some() {
+            return p;
+        }
+    }
+    match api_key {
+        k if k.starts_with("sk-ant-") => "anthropic",
+        k if k.starts_with("AIza") => "gemini",
+        k if k.starts_with("sk-") => "openai",
+        _ if has_claude => "claude_cli",
+        _ => "ollama",
+    }
+}
+
+fn ai_env_key(provider: &str) -> Option<String> {
+    let var = match provider {
+        "gemini" => "GEMINI_API_KEY",
+        "anthropic" => "ANTHROPIC_API_KEY",
+        "openai" => "OPENAI_API_KEY",
+        _ => return None,
+    };
+    env::var(var).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+/// Text of a successful reply, or the service's own error message.
+fn parse_ai_reply(provider: &str, v: &Value) -> Result<String, String> {
+    let joined = |parts: &Value| -> Option<String> {
+        let text: String = parts.as_array()?.iter().filter_map(|p| p["text"].as_str()).collect();
+        Some(text)
+    };
+    let text = match provider {
+        "gemini" => joined(&v["candidates"][0]["content"]["parts"]),
+        "anthropic" => joined(&v["content"]),
+        "openai" => v["choices"][0]["message"]["content"].as_str().map(str::to_string),
+        _ => v["response"].as_str().map(str::to_string),
+    };
+    if let Some(t) = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        return Ok(t);
+    }
+    let err = &v["error"];
+    Err(err["message"].as_str().or(err.as_str()).unwrap_or("The reply was empty.").to_string())
+}
+
+/// POST a JSON body. Everything private (key, prompt, clipboard) goes through
+/// stdin: command line arguments are visible to every process on the machine.
+fn post_json(url: &str, headers: &[String], body: &Value, max_secs: u32) -> Result<Value, String> {
+    let mut cfg = format!(
+        "url = \"{}\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"{}\"\n",
+        curl_escape(url),
+        curl_escape(&body.to_string())
+    );
+    for h in headers {
+        cfg.push_str(&format!("header = \"{}\"\n", curl_escape(h)));
+    }
+    let max = max_secs.to_string();
+    let out = curl_with_stdin_config(&["-sS", "--connect-timeout", "8", "--max-time", &max], &cfg)
+        .map_err(|e| format!("Could not run curl: {e}"))?;
+    if !out.status.success() {
+        let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if e.is_empty() { "The request failed.".into() } else { e });
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| "The service sent an unexpected reply.".to_string())
+}
+
+/// Returns (heading, answer or explanation of what went wrong).
 pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
     let cfg: Value = read_json(&config_dir().join("config.json")).unwrap_or(Value::Null);
-    let ai = cfg.get("ai").cloned().unwrap_or(Value::Null);
-    let mut provider = ai
-        .get("provider")
-        .and_then(|v| v.as_str())
-        .unwrap_or("auto")
-        .to_lowercase();
-    let mut api_key = ai
-        .get("api_key")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let model = ai
-        .get("model")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    let ai = &cfg["ai"];
+    let setting = |key: &str| ai[key].as_str().unwrap_or("").trim().to_string();
+    let or = |s: String, default: &str| if s.is_empty() { default.to_string() } else { s };
 
     let mut full_prompt = prompt.trim().to_string();
     if include_clip {
         let clip = read_clipboard();
-        if !clip.is_empty() {
-            let trimmed: String = clip.chars().take(4000).collect();
-            full_prompt = format!("{}\n\nClipboard content:\n{}", full_prompt, trimmed);
+        if clip.trim().is_empty() {
+            return ("Clipboard is empty".into(), "Copy some text first, then try again.".into());
         }
+        let trimmed: String = clip.chars().take(4000).collect();
+        full_prompt = format!("{}\n\nClipboard content:\n{}", full_prompt, trimmed);
     }
 
+    let mut provider = or(setting("provider").to_lowercase(), "auto");
+    let mut api_key = setting("api_key");
     if provider == "auto" {
-        if let Ok(k) = env::var("GEMINI_API_KEY") {
-            if !k.is_empty() {
-                provider = "gemini".into();
-                api_key = k;
-            }
-        } else if let Ok(k) = env::var("ANTHROPIC_API_KEY") {
-            if !k.is_empty() {
-                provider = "anthropic".into();
-                api_key = k;
-            }
-        } else if let Ok(k) = env::var("OPENAI_API_KEY") {
-            if !k.is_empty() {
-                provider = "openai".into();
-                api_key = k;
-            }
-        } else if Path::new(&which_or("claude", "")).is_file() {
-            provider = "claude_cli".into();
-        } else {
-            provider = "ollama".into();
+        let has_claude = Path::new(&which_or("claude", "")).is_file();
+        provider = guess_provider(&api_key, ai_env_key, has_claude).into();
+        // The key in the settings may belong to another service than the one
+        // the environment selected.
+        if let Some(k) = ai_env_key(&provider) {
+            api_key = k;
+        }
+    } else if api_key.is_empty() {
+        api_key = ai_env_key(&provider).unwrap_or_default();
+    }
+    let model = setting("model");
+
+    let (name, result) = match provider.as_str() {
+        "gemini" | "openai" | "anthropic" if api_key.is_empty() => (
+            "No API key".to_string(),
+            Err(format!("Add your {} key to ~/.config/tinycast-linux/config.json.", capitalize(&provider))),
+        ),
+        "gemini" => {
+            let mdl = or(model, "gemini-2.5-flash");
+            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent");
+            let body = serde_json::json!({"contents":[{"parts":[{"text": full_prompt}]}]});
+            let res = post_json(&url, &[format!("x-goog-api-key: {api_key}")], &body, 30);
+            (format!("Gemini ({mdl})"), res.and_then(|v| parse_ai_reply("gemini", &v)))
+        }
+        "openai" => {
+            let mdl = or(model, "gpt-4o-mini");
+            let body = serde_json::json!({"model": mdl, "messages": [{"role":"user","content": full_prompt}]});
+            let auth = format!("Authorization: Bearer {api_key}");
+            let res = post_json("https://api.openai.com/v1/chat/completions", &[auth], &body, 30);
+            (format!("OpenAI ({mdl})"), res.and_then(|v| parse_ai_reply("openai", &v)))
+        }
+        "anthropic" => {
+            let mdl = or(model, "claude-haiku-5-5");
+            let body = serde_json::json!({
+                "model": mdl, "max_tokens": 2048,
+                "messages": [{"role":"user","content": full_prompt}]
+            });
+            let headers = [format!("x-api-key: {api_key}"), "anthropic-version: 2023-06-01".to_string()];
+            let res = post_json("https://api.anthropic.com/v1/messages", &headers, &body, 30);
+            (format!("Anthropic ({mdl})"), res.and_then(|v| parse_ai_reply("anthropic", &v)))
+        }
+        "claude_cli" => {
+            let mut cmd = Command::new("claude");
+            cmd.arg("-p");
+            let res = match run_bounded(cmd, Some(full_prompt), Duration::from_secs(90)) {
+                Ok(o) if o.success && !o.stdout.is_empty() => Ok(o.stdout),
+                Ok(o) if o.timed_out => Err("Claude did not answer within 90 seconds.".into()),
+                Ok(o) => Err([o.stderr, o.stdout].into_iter().find(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Claude sent no answer. Run `claude` once to sign in.".into())),
+                Err(e) => Err(format!("Could not run the claude command: {e}")),
+            };
+            ("Claude CLI (BYO Sub)".to_string(), res)
+        }
+        "ollama" => {
+            let base = or(setting("ollama_url"), "http://127.0.0.1:11434");
+            let mdl = or(setting("ollama_model"), "llama3.2");
+            let body = serde_json::json!({"model": mdl, "prompt": full_prompt, "stream": false});
+            let res = post_json(&format!("{}/api/generate", base.trim_end_matches('/')), &[], &body, 45);
+            let res = res.and_then(|v| parse_ai_reply("ollama", &v)).map_err(|e| {
+                format!("{e}\n\nTo use another service, add your own API key (Gemini, OpenAI or Anthropic) to ~/.config/tinycast-linux/config.json, or sign in to the `claude` CLI.")
+            });
+            (format!("Ollama ({mdl})"), res)
+        }
+        other => (
+            "Not configured".to_string(),
+            Err(format!("Unknown AI provider \"{other}\" in ~/.config/tinycast-linux/config.json. Use auto, gemini, openai, anthropic, claude_cli or ollama.")),
+        ),
+    };
+    match result {
+        Ok(answer) => (name, strip_terminal_codes(&answer)),
+        Err(e) => (format!("{name} · failed"), strip_terminal_codes(&e)),
+    }
+}
+
+fn stamp_dirs(dirs: Vec<PathBuf>) -> AppDirStamp {
+    dirs.into_iter()
+        .map(|d| {
+            let t = fs::metadata(&d).and_then(|m| m.modified()).ok();
+            (d, t)
+        })
+        .collect()
+}
+
+fn app_dirs() -> Vec<PathBuf> {
+    let home = home_dir();
+    let dirs = [
+        home.join(".local/share/applications"),
+        PathBuf::from("/usr/share/applications"),
+    ];
+    // Plus <prefix>/share/applications for every <prefix>/bin on PATH (this picks up the
+    // Quickintosh bundle and its optimized builds without hard-coding store hashes) and
+    // every XDG_DATA_DIRS entry.
+    let mut dirs: Vec<PathBuf> = dirs.into();
+    let path_prefixes = env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter_map(|d| Path::new(d).parent().map(|p| p.join("share/applications")))
+        .collect::<Vec<_>>();
+    let xdg = env::var("XDG_DATA_DIRS")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join("applications"))
+        .collect::<Vec<_>>();
+    for d in path_prefixes.into_iter().chain(xdg) {
+        if !dirs.contains(&d) && d.is_dir() {
+            dirs.push(d);
         }
     }
-
-    if provider == "gemini" && !api_key.is_empty() {
-        let mdl = if model.is_empty() { "gemini-2.5-flash" } else { &model };
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
-            mdl
-        );
-        let body = serde_json::json!({"contents":[{"parts":[{"text": full_prompt}]}]}).to_string();
-        let cfg = format!("header = \"x-goog-api-key: {}\"\n", curl_escape(&api_key));
-        if let Ok(out) = curl_with_stdin_config(
-            &["-fsS", "--max-time", "30", "-H", "Content-Type: application/json", "-d", &body, &url],
-            &cfg,
-        ) {
-            if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
-                if let Some(ans) = v["candidates"][0]["content"]["parts"][0]["text"].as_str() {
-                    return (format!("Gemini ({})", mdl), ans.trim().to_string());
-                }
-            }
-        }
-    } else if provider == "openai" && !api_key.is_empty() {
-        let mdl = if model.is_empty() { "gpt-4o-mini" } else { &model };
-        let body = serde_json::json!({"model": mdl, "messages": [{"role":"user","content": full_prompt}]}).to_string();
-        let cfg = format!("header = \"Authorization: Bearer {}\"\n", curl_escape(&api_key));
-        if let Ok(out) = curl_with_stdin_config(
-            &[
-                "-fsS", "--max-time", "30",
-                "-H", "Content-Type: application/json",
-                "-d", &body,
-                "https://api.openai.com/v1/chat/completions",
-            ],
-            &cfg,
-        ) {
-            if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
-                if let Some(ans) = v["choices"][0]["message"]["content"].as_str() {
-                    return (format!("OpenAI ({})", mdl), ans.trim().to_string());
-                }
-            }
-        }
-    } else if provider == "anthropic" && !api_key.is_empty() {
-        let mdl = if model.is_empty() { "claude-3-5-haiku-latest" } else { &model };
-        let body = serde_json::json!({"model": mdl, "max_tokens": 1024, "messages": [{"role":"user","content": full_prompt}]}).to_string();
-        let cfg = format!("header = \"x-api-key: {}\"\n", curl_escape(&api_key));
-        if let Ok(out) = curl_with_stdin_config(
-            &[
-                "-fsS", "--max-time", "30",
-                "-H", "Content-Type: application/json",
-                "-H", "anthropic-version: 2023-06-01",
-                "-d", &body,
-                "https://api.anthropic.com/v1/messages",
-            ],
-            &cfg,
-        ) {
-            if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
-                if let Some(ans) = v["content"][0]["text"].as_str() {
-                    return (format!("Anthropic ({})", mdl), ans.trim().to_string());
-                }
-            }
-        }
-    } else if provider == "claude_cli" {
-        if let Ok(out) = Command::new("claude").args(["-p", &full_prompt]).output() {
-            if out.status.success() {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !s.is_empty() {
-                    return ("Claude CLI (BYO Sub)".into(), s);
-                }
-            }
-        }
-    } else if provider == "ollama" {
-        let ourl = ai
-            .get("ollama_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("http://127.0.0.1:11434")
-            .trim_end_matches('/');
-        let omdl = ai
-            .get("ollama_model")
-            .and_then(|v| v.as_str())
-            .unwrap_or("llama3.2");
-        let body = serde_json::json!({"model": omdl, "prompt": full_prompt, "stream": false}).to_string();
-        if let Ok(out) = Command::new("curl")
-            .args(["-fsS", "--max-time", "45", "-H", "Content-Type: application/json", "-d", &body, &format!("{}/api/generate", ourl)])
-            .output()
-        {
-            if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
-                if let Some(ans) = v["response"].as_str() {
-                    return (format!("Ollama ({})", omdl), ans.trim().to_string());
-                }
-            }
-        }
-    }
-
-    (
-        "Not configured".into(),
-        "Configure your own API key in ~/.config/tinycast-linux/config.json (Gemini, OpenAI, Anthropic, or local Ollama) or sign in to `claude` CLI for zero-key BYOK AI.".into(),
-    )
+    dirs
 }
 
 fn ensure_defaults() {
     let dir = config_dir();
     let _ = fs::create_dir_all(&dir);
     let cfg = dir.join("config.json");
+    // It can hold API keys: private from the first byte, also if the user made it.
     if !cfg.exists() {
-        let _ = fs::write(
-            &cfg,
-            serde_json::to_string_pretty(&serde_json::json!({
+        let text = serde_json::to_string_pretty(&serde_json::json!({
                 "ai": {
                     "provider": "auto",
                     "model": "",
@@ -1988,10 +2154,14 @@ fn ensure_defaults() {
                     "ollama_url": "http://127.0.0.1:11434",
                     "ollama_model": "llama3.2"
                 }
-            }))
-            .unwrap()
-                + "\n",
-        );
+        }))
+        .unwrap_or_default();
+        let file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&cfg);
+        if let Ok(mut file) = file {
+            let _ = file.write_all(format!("{text}\n").as_bytes());
+        }
+    }
+    if fs::metadata(&cfg).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
         let _ = fs::set_permissions(&cfg, fs::Permissions::from_mode(0o600));
     }
     let fav = dir.join("favorites.json");
@@ -2042,13 +2212,38 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
+/// Like read_json for a list, but one bad entry does not hide all the others.
+fn read_json_list<T: for<'de> Deserialize<'de>>(path: &Path) -> Vec<T> {
+    read_json::<Vec<Value>>(path)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect()
+}
+
 fn write_json<T: Serialize>(path: &Path, val: &T) {
-    let tmp = path.with_extension("tmp");
     if let Ok(s) = serde_json::to_string_pretty(val) {
-        if fs::write(&tmp, format!("{}\n", s)).is_ok() {
-            let _ = fs::rename(&tmp, path);
-        }
+        let _ = write_atomic(path, format!("{}\n", s).as_bytes());
     }
+}
+
+/// Replace a file in one step, so a crash or a full disk never leaves half of
+/// it. Follows a symlink (dotfiles repo) and keeps the permissions.
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".tinycast-tmp");
+    let tmp = target.with_file_name(name);
+    let res = fs::write(&tmp, data).and_then(|_| {
+        if let Ok(m) = fs::metadata(&target) {
+            fs::set_permissions(&tmp, m.permissions())?;
+        }
+        fs::rename(&tmp, &target)
+    });
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
 }
 
 fn capitalize(s: &str) -> String {
@@ -2108,18 +2303,31 @@ fn parse_desktop_file(path: &Path, content: &str) -> Option<AppEntry> {
     })
 }
 
+/// Remove %f, %U etc. from an Exec line, also inside a word ("--url=%u").
+/// "%%" is a literal percent sign.
 fn strip_field_codes(cmd: &str) -> String {
-    cmd.split_whitespace()
-        .filter(|tok| {
-            !(tok.len() == 2
-                && tok.starts_with('%')
-                && matches!(
-                    tok.as_bytes()[1],
-                    b'f' | b'F' | b'u' | b'U' | b'd' | b'D' | b'n' | b'N' | b'i' | b'c' | b'k' | b'v' | b'm'
-                ))
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut words = Vec::new();
+    for word in cmd.split_whitespace() {
+        let mut out = String::with_capacity(word.len());
+        let mut it = word.chars();
+        while let Some(c) = it.next() {
+            if c != '%' {
+                out.push(c);
+                continue;
+            }
+            match it.next() {
+                Some('%') => out.push('%'),
+                Some(c) if c.is_ascii_alphabetic() => {}
+                Some(c) => out.extend(['%', c]),
+                None => out.push('%'),
+            }
+        }
+        // Drop words that were nothing but a field code, quoted or not.
+        if out == word || !out.trim_matches(['"', '\'']).is_empty() {
+            words.push(out);
+        }
+    }
+    words.join(" ")
 }
 
 pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
@@ -2135,9 +2343,25 @@ pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     let _ = stream.set_write_timeout(timeout);
     stream.write_all(cmd.as_bytes()).ok()?;
     let _ = stream.shutdown(Shutdown::Write);
-    let mut out = String::new();
-    stream.read_to_string(&mut out).ok()?;
-    Some(out)
+    // Window titles are whatever the application sent, not always valid UTF-8.
+    let mut out = Vec::new();
+    stream.read_to_end(&mut out).ok()?;
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Logical height of the focused monitor, where the palette will open.
+pub fn focused_monitor_height() -> Option<i32> {
+    logical_height_of_focused(&hypr_ipc_cmd("j/monitors")?)
+}
+
+fn logical_height_of_focused(monitors_json: &str) -> Option<i32> {
+    let list: Vec<Value> = serde_json::from_str(monitors_json).ok()?;
+    let m = list.iter().find(|m| m["focused"].as_bool() == Some(true)).or(list.first())?;
+    // Odd transforms are rotated by 90 or 270 degrees.
+    let rotated = m["transform"].as_i64().unwrap_or(0) % 2 == 1;
+    let px = m[if rotated { "width" } else { "height" }].as_f64()?;
+    let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+    Some((px / scale).round() as i32)
 }
 
 fn hypr_reply_ok(reply: Option<String>) -> bool {
@@ -2352,7 +2576,7 @@ pub fn scan_processes(
 pub fn file_search_query<'a>(query: &'a str, mode: &str) -> Option<&'a str> {
     let qs = query.trim();
     let low = qs.to_lowercase();
-    if mode == "files" || qs.starts_with('/') || low.starts_with("f ") {
+    if mode == "files" || qs.starts_with('/') || qs.starts_with("~/") || low.starts_with("f ") {
         let fq = if low.starts_with("f ") {
             qs[2..].trim()
         } else {
@@ -2364,37 +2588,98 @@ pub fn file_search_query<'a>(query: &'a str, mode: &str) -> Option<&'a str> {
     }
 }
 
+/// Entries of the folder being typed ("/etc/ho", "~/Docu"), like Tab completion.
+fn complete_path(query: &str, limit: usize) -> Option<Vec<PathBuf>> {
+    let full = if query == "~" { home_dir().to_string_lossy().into_owned() + "/" } else { expand_home(query) };
+    let (dir, prefix) = full.rsplit_once('/')?;
+    if !full.starts_with('/') {
+        return None;
+    }
+    let dir = if dir.is_empty() { "/" } else { dir };
+    let prefix = fold(prefix);
+    let mut hits: Vec<(bool, String, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = fold(&e.file_name().to_string_lossy());
+            let hidden_ok = !name.starts_with('.') || prefix.starts_with('.');
+            (hidden_ok && name.starts_with(&prefix)).then(|| (!e.path().is_dir(), name, e.path()))
+        })
+        .collect();
+    hits.sort();
+    Some(hits.into_iter().take(limit).map(|h| h.2).collect())
+}
+
+/// Words may be typed in part and with anything between them: "tax 24" finds
+/// "Tax-return-2024.pdf". Everything else is literal, not a regex.
+fn file_pattern(query: &str) -> String {
+    let word = |w: &str| {
+        let mut out = String::new();
+        for c in w.chars() {
+            if !c.is_alphanumeric() && c.is_ascii() && c != '/' {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    query.split_whitespace().map(word).collect::<Vec<_>>().join(".*")
+}
+
+/// Best name match first, then the least deeply nested.
+fn rank_files(query: &str, mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort_by_cached_key(|p| {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let score = fuzzy_score(query, &name).max(fuzzy_score(query, &stem));
+        (-score, p.components().count(), name.len(), name)
+    });
+    paths
+}
+
 pub fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
     let home = home_dir();
     let home_str = home.to_string_lossy().into_owned();
-    let mut paths = Vec::new();
-    if let Ok(out) = Command::new("fd")
-        .stdin(Stdio::null())
-        .args([
+    let typed_path = query.starts_with('/') || query == "~" || query.starts_with("~/");
+    let mut paths = if typed_path { complete_path(query, limit).unwrap_or_default() } else { Vec::new() };
+    // "/report" in the launcher means "find a file called report".
+    let words = query.trim_start_matches(['~', '/']);
+    if paths.is_empty() && !(typed_path && words.contains('/')) {
+        let mut cmd = Command::new("fd");
+        cmd.args([
+            "--print0", "--ignore-case", "--color", "never",
             "--max-depth", "5",
-            "--max-results", &limit.to_string(),
+            "--max-results", "400",
             "-E", "node_modules", "-E", ".git", "-E", ".cache", "-E", ".nix-profile",
-            // "--": a query like "-xrm" must stay a pattern, not become --exec.
-            "--", query, &home_str,
-        ])
-        .output()
-    {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let p = PathBuf::from(line.trim());
-                if p.exists() {
-                    paths.push(p);
-                }
-            }
+        ]);
+        if words.contains('/') {
+            cmd.arg("--full-path"); // fd rejects a "/" in a file name pattern
+        }
+        // "--": a query like "-xrm" must stay a pattern, not become --exec.
+        cmd.args(["--", &file_pattern(words), &home_str]);
+        if let Ok(out) = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            use std::os::unix::ffi::OsStrExt;
+            let found = out
+                .stdout
+                .split(|&b| b == 0)
+                .filter(|p| !p.is_empty())
+                .map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p)))
+                .collect();
+            paths = rank_files(words, found);
         }
     }
     paths
         .into_iter()
+        // Row ids are text; a name that isn't valid UTF-8 could not be opened by them.
+        .filter(|p| p.to_str().is_some())
         .take(limit)
         .map(|p| {
             let is_dir = p.is_dir();
             let full = p.to_string_lossy().into_owned();
-            let rel = full.replacen(&home_str, "~", 1);
+            let rel = match full.strip_prefix(&home_str) {
+                Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+                _ => full.clone(),
+            };
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or(&full).to_string();
             RowItem {
                 id: format!("file:{}", full),
@@ -2430,7 +2715,7 @@ fn snap_window(mode: &str) {
                 r#"local w = hl.get_active_window()
 if w and w.address then
     if MACOS_MINIMIZE and MACOS_MINIMIZE.push then MACOS_MINIMIZE.push(w.address) end
-    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. w.address }))
 end"#,
             );
             return;
@@ -2469,7 +2754,7 @@ if w.fullscreen and w.fullscreen ~= 0 then
     hl.dispatch(hl.dsp.window.fullscreen_state({{ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }}))
 end
 if not w.floating then
-    hl.dispatch(hl.dsp.window.float({{ action = "set", window = sel }}))
+    hl.dispatch(hl.dsp.window.float({{ action = "enable", window = sel }}))
 end
 local tx, ty, tw, th = wx, wy, ww, wh
 if mode == "maximize" then
@@ -2499,9 +2784,71 @@ hl.dispatch(hl.dsp.window.move({{ x = tx, y = ty, exact = true, window = sel }})
 // ============================================================================
 // Fuzzy Matcher
 // ============================================================================
+/// Lowercase without accents, so "camara" finds "Cámara".
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c)) // combining accents
+        .map(|c| match c {
+            'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+            'ç' | 'ć' | 'č' => 'c',
+            'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+            'ì'..='ï' | 'ī' | 'į' | 'ı' => 'i',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ò'..='ö' | 'ø' | 'ō' | 'ő' => 'o',
+            'ś' | 'š' | 'ş' => 's',
+            'ù'..='ü' | 'ū' | 'ů' | 'ű' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            c => c,
+        })
+        .collect()
+}
+
+/// Programs without which the session ends or breaks.
+fn is_session_process(comm: &str) -> bool {
+    matches!(
+        comm,
+        "Hyprland" | ".Hyprland-wrapp" | "quickshell" | ".quickshell-wra" | "systemd" | "(sd-pam)"
+            | "dbus-daemon" | "dbus-broker" | "dbus-broker-lau" | "hyprlock"
+    )
+}
+
+/// Names match loosely; PID and command line only as typed. Command lines are
+/// so long that almost any few letters would "fuzzily" match all of them.
+fn process_matches(p: &ProcInfo, query: &str) -> bool {
+    let q = query.trim();
+    q.is_empty()
+        || fuzzy_score(q, &p.display_name) > 0
+        || fuzzy_score(q, &p.comm) > 0
+        || p.pid.to_string().starts_with(q)
+        || (q.len() >= 3 && fold(&p.cmdline).contains(&fold(q)))
+}
+
+/// Something to open in the browser: (URL, is it certainly an address?).
+fn as_web_address(q: &str) -> Option<(String, bool)> {
+    if q.contains(char::is_whitespace) {
+        return None;
+    }
+    let low = q.to_ascii_lowercase();
+    if let Some(rest) = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")) {
+        return (!rest.is_empty()).then(|| (q.to_string(), true));
+    }
+    let host = low.split(['/', '?', '#']).next()?;
+    let labels: Vec<&str> = host.split('.').collect();
+    let tld = labels.last()?;
+    let ok = labels.len() >= 2
+        && tld.len() >= 2
+        && tld.bytes().all(|b| b.is_ascii_alphabetic())
+        && labels.iter().all(|l| {
+            !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !l.starts_with('-')
+        });
+    ok.then(|| (format!("https://{q}"), labels[0] == "www"))
+}
+
 pub fn fuzzy_score(query: &str, target: &str) -> i32 {
-    let q = query.trim().to_lowercase();
-    let t = target.to_lowercase();
+    let q = fold(query.trim());
+    let t = fold(target);
     if q.is_empty() {
         return 1;
     }
@@ -2514,7 +2861,7 @@ pub fn fuzzy_score(query: &str, target: &str) -> i32 {
     if let Some(idx) = t.find(&q) {
         let prev_sep = idx == 0 || matches!(t.as_bytes()[idx - 1], b' ' | b'-' | b'_' | b'.' | b'/' | b':');
         let bonus = if prev_sep { 80 } else { 0 };
-        return 620 + bonus - idx as i32;
+        return (620 + bonus - idx.min(600) as i32).max(1);
     }
     let q_chars: Vec<char> = q.chars().collect();
     let mut qi = 0usize;
@@ -2538,13 +2885,29 @@ pub fn fuzzy_score(query: &str, target: &str) -> i32 {
 // ============================================================================
 // Safe Recursive-Descent Math, Units, Temp & Base Converter (Zero external deps!)
 // ============================================================================
+/// Whole numbers up to rounding noise (0.1 + 0.2 - 0.3), but 1e-10 is not zero.
+fn as_whole_number(val: f64) -> Option<i64> {
+    let r = val.round();
+    let noise = if r == 0.0 { 1e-15 } else { 1e-9 };
+    ((val - r).abs() < noise && val.abs() < 1e15).then_some(r as i64)
+}
+
+/// Plain number to put on the clipboard.
+fn raw_num(val: f64, decimals: usize) -> String {
+    if let Some(n) = as_whole_number(val) {
+        return n.to_string();
+    }
+    if val.abs() < 1e-4 {
+        return format!("{:e}", format!("{val:.8e}").parse().unwrap_or(val));
+    }
+    format!("{val:.decimals$}").trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn format_num(val: f64) -> String {
     if !val.is_finite() {
         return String::new();
     }
-    if val.fract().abs() < 1e-9 && val.abs() < 1e15 {
-        let rounded = val.round();
-        let n = if rounded == 0.0 { 0 } else { rounded as i64 };
+    if let Some(n) = as_whole_number(val) {
         return format_with_commas(n);
     }
     if val.abs() >= 1e-4 && val.abs() < 1e12 {
@@ -2618,7 +2981,7 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
             right.trim().replace(',', "").parse::<f64>(),
         ) {
             let res = (pct / 100.0) * base;
-            let raw = format!("{:.6}", res).trim_end_matches('0').trim_end_matches('.').to_string();
+            let raw = raw_num(res, 6);
             return Some(CalcResult {
                 expr: s.into(),
                 result: format_num(res),
@@ -2633,6 +2996,13 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
     if let Some((lhs, rhs)) = low.split_once(" to ").or_else(|| low.rsplit_once(" in ")) {
         let lhs = lhs.trim();
         let rhs = rhs.trim().trim_start_matches('°');
+        // "$100 to eur" means "100$ to eur"
+        let swapped = lhs
+            .chars()
+            .next()
+            .filter(|c| "$€£¥".contains(*c))
+            .map(|c| format!("{} {c}", lhs[c.len_utf8()..].trim()));
+        let lhs = swapped.as_deref().unwrap_or(lhs);
 
         // Hex/Bin/Oct/Dec
         if matches!(rhs, "hex" | "dec" | "bin" | "oct") {
@@ -2699,10 +3069,7 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
                 if let (Some((c1, f1)), Some((c2, f2))) = (unit_factor(u1), unit_factor(u2)) {
                     if c1 == c2 {
                         let out = val * f1 / f2;
-                        let raw = format!("{:.6}", out)
-                            .trim_end_matches('0')
-                            .trim_end_matches('.')
-                            .to_string();
+                        let raw = raw_num(out, 6);
                         return Some(CalcResult {
                             expr: format!("{} {} -> {}", val, u1, u2),
                             result: format!("{} {}", format_num(out), u2),
@@ -2771,11 +3138,7 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
     if parser.pos != parser.bytes.len() || !val.is_finite() {
         return None;
     }
-    let raw = if val.fract().abs() < 1e-9 && val.abs() < 1e15 {
-        format!("{}", val.round() as i64)
-    } else {
-        format!("{:.8}", val).trim_end_matches('0').trim_end_matches('.').to_string()
-    };
+    let raw = raw_num(val, 8);
     Some(CalcResult {
         expr: s.into(),
         result: format_num(val),
@@ -2785,7 +3148,10 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
     })
 }
 
-fn maybe_refresh_fx_rates_bg() {
+/// Called whenever the palette opens; fetches at most once in ten minutes and
+/// only when the cached rates are older than twelve hours.
+pub fn maybe_refresh_fx_rates_bg() {
+    static LAST_TRY: Mutex<Option<Instant>> = Mutex::new(None);
     let cache_path = config_dir().join("fx_rates.json");
     let fresh = fs::metadata(&cache_path)
         .and_then(|m| m.modified())
@@ -2796,9 +3162,15 @@ fn maybe_refresh_fx_rates_bg() {
     if fresh {
         return;
     }
+    if let Ok(mut last) = LAST_TRY.lock() {
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
     std::thread::spawn(move || {
         if let Ok(out) = Command::new("curl")
-            .args(["-fsS", "--max-time", "6", "https://api.frankfurter.app/latest?from=USD"])
+            .args(["-fsSL", "--max-time", "6", "https://api.frankfurter.app/latest?from=USD"])
             .output()
         {
             if out.status.success() {
@@ -2815,7 +3187,8 @@ fn maybe_refresh_fx_rates_bg() {
     });
 }
 
-fn fx_rate_from_usd(code: &str) -> Option<f64> {
+/// (Units per USD, is it a real ECB rate?)
+fn fx_rate_from_usd(code: &str) -> Option<(f64, bool)> {
     let up = match code {
         "$" | "usd" | "dollar" | "dollars" => "USD",
         "€" | "eur" | "euro" | "euros" => "EUR",
@@ -2840,15 +3213,15 @@ fn fx_rate_from_usd(code: &str) -> Option<f64> {
         _ => return None,
     };
     if up == "USD" {
-        return Some(1.0);
+        return Some((1.0, true));
     }
     if let Some(v) = read_json::<Value>(&config_dir().join("fx_rates.json")) {
-        if let Some(r) = v.get("rates").and_then(|r| r.get(up)).and_then(|x| x.as_f64()) {
-            return Some(r);
+        if let Some(r) = v.get("rates").and_then(|r| r.get(up)).and_then(|x| x.as_f64()).filter(|r| *r > 0.0) {
+            return Some((r, true));
         }
     }
     // Offline fallback approximate rates (USD base)
-    Some(match up {
+    let approx = match up {
         "EUR" => 0.92,
         "GBP" => 0.79,
         "JPY" => 152.0,
@@ -2868,12 +3241,13 @@ fn fx_rate_from_usd(code: &str) -> Option<f64> {
         "SGD" => 1.34,
         "HKD" => 7.78,
         _ => return None,
-    })
+    };
+    Some((approx, false))
 }
 
 fn try_currency_convert(val: f64, u1: &str, u2: &str) -> Option<CalcResult> {
-    let r1 = fx_rate_from_usd(u1)?;
-    let r2 = fx_rate_from_usd(u2)?;
+    let (r1, live1) = fx_rate_from_usd(u1)?;
+    let (r2, live2) = fx_rate_from_usd(u2)?;
     let out = (val / r1) * r2;
     let c1 = u1.to_uppercase();
     let c2 = u2.to_uppercase();
@@ -2893,7 +3267,11 @@ fn try_currency_convert(val: f64, u1: &str, u2: &str) -> Option<CalcResult> {
         expr: format!("{:.2} {} -> {}", val, c1, c2),
         result: formatted,
         raw: format!("{:.2}", out),
-        subtitle: "Currency (ECB) · Enter to copy".into(),
+        subtitle: if live1 && live2 {
+            "Currency (ECB) · Enter to copy".into()
+        } else {
+            "Currency (rough offline estimate) · Enter to copy".into()
+        },
         swatch: None,
     })
 }
@@ -2964,6 +3342,41 @@ fn try_color_convert(s: &str) -> Option<CalcResult> {
     })
 }
 
+/// Daylight saving rules of the cities the World Clock knows.
+#[derive(Clone, Copy)]
+enum Dst {
+    None,
+    Eu,
+    Us,
+    Australia,
+}
+
+impl Dst {
+    fn active(self, utc: NaiveDateTime, std_offset_min: i64) -> bool {
+        // nth Sunday of a month at `hour`; n = 0 means the last one.
+        let sunday = |month: u32, n: u8, hour: u32| -> Option<NaiveDateTime> {
+            let day = if n == 0 {
+                (25..=31).rev().find_map(|d| {
+                    NaiveDate::from_ymd_opt(utc.year(), month, d).filter(|d| d.weekday() == Weekday::Sun)
+                })
+            } else {
+                NaiveDate::from_weekday_of_month_opt(utc.year(), month, Weekday::Sun, n)
+            };
+            day?.and_hms_opt(hour, 0, 0)
+        };
+        let std_time = utc + chrono::Duration::minutes(std_offset_min);
+        // Start and end; the end is given in standard time.
+        let (now, start, end) = match self {
+            Dst::None => return false,
+            Dst::Eu => (utc, sunday(3, 0, 1), sunday(10, 0, 1)),
+            Dst::Us => (std_time, sunday(3, 2, 2), sunday(11, 1, 1)),
+            Dst::Australia => (std_time, sunday(10, 1, 2), sunday(4, 1, 2)),
+        };
+        let (Some(start), Some(end)) = (start, end) else { return false };
+        if start < end { now >= start && now < end } else { now >= start || now < end }
+    }
+}
+
 fn try_world_clock(s: &str) -> Option<CalcResult> {
     let low = s.to_lowercase();
     let city = if low == "utc" || low == "gmt" {
@@ -2975,28 +3388,35 @@ fn try_world_clock(s: &str) -> Option<CalcResult> {
     } else {
         return None;
     };
-    // Standard UTC offsets in minutes (clean offline World Clock)
-    let (label, offset_min): (&str, i32) = match city {
-        "utc" | "gmt" => ("UTC / GMT", 0),
-        "london" | "uk" => ("London (UK)", 0),
-        "madrid" | "spain" | "paris" | "berlin" | "rome" | "cet" => ("Madrid / CET", 60),
-        "dubai" | "uae" => ("Dubai (GST)", 240),
-        "mumbai" | "delhi" | "india" | "ist" => ("India (IST)", 330),
-        "singapore" | "sgt" | "beijing" | "shanghai" | "hong kong" => ("Singapore / HKT", 480),
-        "tokyo" | "japan" | "jst" | "seoul" | "korea" => ("Tokyo / Seoul", 540),
-        "sydney" | "melbourne" | "australia" => ("Sydney (AEDT)", 660),
-        "nyc" | "new york" | "est" | "miami" | "toronto" | "boston" => ("New York / EST", -300),
-        "chicago" | "cst" | "dallas" | "mexico" | "mexico city" => ("Chicago / CST", -360),
-        "denver" | "mst" => ("Denver (MST)", -420),
-        "sf" | "san francisco" | "la" | "los angeles" | "seattle" | "pst" => ("San Francisco / PST", -480),
-        "sao paulo" | "brazil" | "buenos aires" | "argentina" => ("São Paulo / ART", -180),
+    // Standard UTC offset in minutes plus daylight saving rule (offline World Clock)
+    let (label, offset_min, dst): (&str, i64, Dst) = match city {
+        "utc" | "gmt" => ("UTC / GMT", 0, Dst::None),
+        "london" | "uk" | "lisbon" | "portugal" | "dublin" | "ireland" => ("London / Lisbon", 0, Dst::Eu),
+        "madrid" | "spain" | "paris" | "france" | "berlin" | "germany" | "rome" | "italy" | "amsterdam" | "cet" => {
+            ("Madrid / CET", 60, Dst::Eu)
+        }
+        "athens" | "greece" | "helsinki" | "finland" | "kyiv" => ("Athens / EET", 120, Dst::Eu),
+        "istanbul" | "turkey" | "moscow" => ("Istanbul / Moscow", 180, Dst::None),
+        "dubai" | "uae" => ("Dubai (GST)", 240, Dst::None),
+        "mumbai" | "delhi" | "india" | "ist" => ("India (IST)", 330, Dst::None),
+        "singapore" | "sgt" | "beijing" | "shanghai" | "china" | "hong kong" => ("Singapore / HKT", 480, Dst::None),
+        "tokyo" | "japan" | "jst" | "seoul" | "korea" => ("Tokyo / Seoul", 540, Dst::None),
+        "sydney" | "melbourne" | "australia" => ("Sydney", 600, Dst::Australia),
+        "nyc" | "new york" | "est" | "miami" | "toronto" | "boston" => ("New York / Eastern", -300, Dst::Us),
+        "chicago" | "cst" | "dallas" => ("Chicago / Central", -360, Dst::Us),
+        "mexico" | "mexico city" => ("Mexico City", -360, Dst::None),
+        "bogota" | "colombia" | "lima" | "peru" => ("Bogotá / Lima", -300, Dst::None),
+        "denver" | "mst" => ("Denver / Mountain", -420, Dst::Us),
+        "sf" | "san francisco" | "la" | "los angeles" | "seattle" | "pst" => ("San Francisco / Pacific", -480, Dst::Us),
+        "sao paulo" | "brazil" | "buenos aires" | "argentina" => ("São Paulo / ART", -180, Dst::None),
         _ => return None,
     };
-    let now_utc = Utc::now();
-    let total_mins = (now_utc.hour() as i32) * 60 + (now_utc.minute() as i32) + offset_min;
-    let wrapped = total_mins.rem_euclid(24 * 60);
-    let hh = wrapped / 60;
-    let mm = wrapped % 60;
+    let now_utc = Utc::now().naive_utc();
+    let shift = offset_min + if dst.active(now_utc, offset_min) { 60 } else { 0 };
+    let there = now_utc + chrono::Duration::minutes(shift);
+    let (hh, mm) = there.format("%H:%M").to_string().split_once(':').and_then(|(h, m)| {
+        Some((h.parse::<i32>().ok()?, m.parse::<i32>().ok()?))
+    })?;
     let t24 = format!("{:02}:{:02}", hh, mm);
     let (h12, ampm) = match hh {
         0 => (12, "AM"),
@@ -3006,7 +3426,7 @@ fn try_world_clock(s: &str) -> Option<CalcResult> {
     };
     let t12 = format!("{}:{:02} {}", h12, mm, ampm);
     Some(CalcResult {
-        expr: format!("{} · {}", label, t12),
+        expr: format!("{} · {} {}", label, there.format("%a"), t12),
         result: t24.clone(),
         raw: format!("{} ({})", t24, label),
         subtitle: "World Clock · Enter to copy".into(),
@@ -3182,6 +3602,15 @@ fn read_battery_telemetry() -> BatteryTelemetry {
     }
 }
 
+/// Address of the interface that carries the default route. connect() on a UDP
+/// socket only looks up the route; nothing is sent.
+fn lan_ipv4() -> Option<String> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified()).then(|| ip.to_string())
+}
+
 fn iface_ipv4(target_iface: &str) -> Option<String> {
     unsafe {
         let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -3275,20 +3704,21 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
     Some(match u {
         // Length (base: meter)
         "mm" => ("len", 0.001),
-        "cm" => ("len", 0.01),
-        "m" => ("len", 1.0),
-        "km" => ("len", 1000.0),
+        "cm" | "centimeter" | "centimeters" => ("len", 0.01),
+        "m" | "meter" | "meters" | "metre" | "metres" => ("len", 1.0),
+        "km" | "kilometer" | "kilometers" => ("len", 1000.0),
         "in" | "inch" | "inches" => ("len", 0.0254),
         "ft" | "foot" | "feet" => ("len", 0.3048),
         "yd" | "yard" | "yards" => ("len", 0.9144),
         "mi" | "mile" | "miles" => ("len", 1609.344),
         // Mass (base: gram)
         "mg" => ("mass", 0.001),
-        "g" => ("mass", 1.0),
-        "kg" => ("mass", 1000.0),
-        "t" | "tonne" => ("mass", 1_000_000.0),
-        "oz" => ("mass", 28.349523125),
-        "lb" | "lbs" => ("mass", 453.59237),
+        "g" | "gram" | "grams" => ("mass", 1.0),
+        "kg" | "kilo" | "kilos" | "kilogram" | "kilograms" => ("mass", 1000.0),
+        "t" | "tonne" | "tonnes" => ("mass", 1_000_000.0),
+        "oz" | "ounce" | "ounces" => ("mass", 28.349523125),
+        "lb" | "lbs" | "pound" | "pounds" => ("mass", 453.59237),
+        "st" | "stone" => ("mass", 6350.29318),
         // Data (base: byte; SI decimal + IEC binary + bits)
         "bit" | "bits" => ("data", 0.125),
         "kbit" => ("data", 125.0),
@@ -3310,12 +3740,15 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
         "kt" | "kn" | "knot" | "knots" => ("speed", 1852.0 / 3600.0),
         // Volume (base: liter)
         "ml" => ("vol", 0.001),
+        "cl" => ("vol", 0.01),
+        "tbsp" => ("vol", 0.01478676478125),
+        "tsp" => ("vol", 0.00492892159375),
         "l" | "liter" | "liters" | "litre" | "litres" => ("vol", 1.0),
         "gal" | "gallon" | "gallons" => ("vol", 3.785411784),
         "cup" | "cups" => ("vol", 0.2365882365),
         "floz" | "fl_oz" => ("vol", 0.0295735295625),
-        "pt" | "pint" => ("vol", 0.473176473),
-        "qt" | "quart" => ("vol", 0.946352946),
+        "pt" | "pint" | "pints" => ("vol", 0.473176473),
+        "qt" | "quart" | "quarts" => ("vol", 0.946352946),
         // Area (base: m2)
         "cm2" => ("area", 1e-4),
         "m2" | "sqm" => ("area", 1.0),
@@ -3325,9 +3758,9 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
         "ha" | "hectare" | "hectares" => ("area", 10_000.0),
         // Time (base: second)
         "ms" => ("time", 0.001),
-        "s" | "sec" | "secs" => ("time", 1.0),
-        "min" | "mins" => ("time", 60.0),
-        "h" | "hr" | "hrs" => ("time", 3600.0),
+        "s" | "sec" | "secs" | "second" | "seconds" => ("time", 1.0),
+        "min" | "mins" | "minute" | "minutes" => ("time", 60.0),
+        "h" | "hr" | "hrs" | "hour" | "hours" => ("time", 3600.0),
         "d" | "day" | "days" => ("time", 86400.0),
         "wk" | "week" | "weeks" => ("time", 7.0 * 86400.0),
         "mo" | "month" | "months" => ("time", 30.0 * 86400.0),
@@ -3339,11 +3772,13 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
 struct ExprParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// Inside a function call a comma separates arguments, not thousands.
+    call_depth: usize,
 }
 
 impl<'a> ExprParser<'a> {
     fn new(s: &'a str) -> Self {
-        Self { bytes: s.as_bytes(), pos: 0 }
+        Self { bytes: s.as_bytes(), pos: 0, call_depth: 0 }
     }
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
@@ -3508,7 +3943,27 @@ impl<'a> ExprParser<'a> {
             {
                 self.pos += 1;
             }
-            let s = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+            // Thousands: "1,234,567"
+            let digits = |from: usize| self.bytes[from.min(self.bytes.len())..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let mut end = self.pos;
+            if self.call_depth == 0 && (1..=3).contains(&digits(start)) && end == start + digits(start) {
+                while self.bytes.get(end) == Some(&b',') && digits(end + 1) == 3 {
+                    end += 4;
+                }
+                if end > self.pos && self.bytes.get(end) == Some(&b'.') {
+                    end += 1 + digits(end + 1);
+                }
+            }
+            // Exponent: "1.5e3", "2e-6". A lone "e" stays Euler's number.
+            if matches!(self.bytes.get(end), Some(b'e' | b'E')) {
+                let sign = matches!(self.bytes.get(end + 1), Some(b'+' | b'-')) as usize;
+                let n = digits(end + 1 + sign);
+                if n > 0 {
+                    end += 1 + sign + n;
+                }
+            }
+            self.pos = end;
+            let s = std::str::from_utf8(&self.bytes[start..end]).ok()?.replace(',', "");
             return s.parse::<f64>().ok();
         }
         if c.is_ascii_alphabetic() {
@@ -3531,11 +3986,13 @@ impl<'a> ExprParser<'a> {
                 return None;
             }
             self.pos += 1;
+            self.call_depth += 1;
             let mut args = vec![self.parse_expr()?];
             while self.peek() == Some(b',') {
                 self.pos += 1;
                 args.push(self.parse_expr()?);
             }
+            self.call_depth -= 1;
             if self.peek() != Some(b')') {
                 return None;
             }
@@ -3607,8 +4064,8 @@ const SYSTEM_COMMANDS: &[(&str, &str, &str, &str, &str)] = &[
     ("sys:stats", "System Health & Battery Info", "Live battery health, CPU temp, RAPL, fan, RAM, Tailscale IP", "System", "SYS"),
     ("sys:fan_toggle", "Cooler Boost: Toggle Max Fan", "HP hardware fan: Max Cooling <-> Quiet Auto", "Cooling", "SYS"),
     ("sys:fan_silent", "Fan Curve: Silent", "Whisper-quiet curve (0% < 45°C, gentle ramp, 15W RAPL)", "Cooling", "SYS"),
-    ("sys:fan_balanced", "Fan Curve: Balanced (MacBook)", "Silent idle -> smooth 52°C-86°C ramp (25W/35W RAPL)", "Cooling", "SYS"),
-    ("sys:fan_perf", "Fan Curve: Performance", "Early aggressive cooling -> 100% at 80°C (35W RAPL)", "Cooling", "SYS"),
+    ("sys:fan_balanced", "Fan Curve: Balanced (MacBook)", "Silent idle -> smooth 52°C-86°C ramp (22W/30W RAPL)", "Cooling", "SYS"),
+    ("sys:fan_perf", "Fan Curve: Performance", "Early aggressive cooling -> 100% at 80°C (25W/35W RAPL)", "Cooling", "SYS"),
     ("sys:fan_max", "Fan Speed: 100% Cooler Boost", "Lock maximum hardware fan cooling immediately", "Cooling", "SYS"),
     ("sys:fan_auto", "Fan Mode: BIOS Auto", "Restore HP firmware automatic fan control", "Cooling", "SYS"),
     ("sys:fan_edit", "Edit Custom Fan Curve JSON", "Customize temp/speed points in ~/.config/quickintosh/fan-curve.json", "Cooling", "NOTE"),
@@ -3643,28 +4100,47 @@ const SYSTEM_COMMANDS: &[(&str, &str, &str, &str, &str)] = &[
     ("sys:poweroff", "Shut Down", "Power off laptop", "System", "SYS"),
 ];
 
+/// "25m focus", "1h30m", "1 h 30 min tea", "90 seconds", "10" (minutes).
+/// Returns the length in seconds and the label.
 fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
-    let mut parts = spec.splitn(2, ' ');
-    let dur = parts.next()?.trim().to_lowercase();
-    let label = parts.next().unwrap_or("").trim().to_string();
-    if dur.is_empty() {
+    let mut rest = spec.trim();
+    let mut total = 0.0f64;
+    let mut parts = 0;
+    loop {
+        let num_len = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+        let Ok(val) = rest[..num_len].parse::<f64>() else { break };
+        let after = &rest[num_len..];
+        let word_start = after.trim_start();
+        let unit_len = word_start.find(|c: char| !c.is_alphabetic()).unwrap_or(word_start.len());
+        let mult = match word_start[..unit_len].to_lowercase().as_str() {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            _ => 0.0,
+        };
+        if mult > 0.0 {
+            total += val * mult;
+            parts += 1;
+            rest = word_start[unit_len..].trim_start();
+            continue;
+        }
+        // A bare number is minutes, but only as the whole length: in
+        // "25m 3 eggs" the 3 belongs to the label.
+        if parts == 0 {
+            if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+                return None;
+            }
+            total = val * 60.0;
+            parts = 1;
+            rest = word_start;
+        }
+        break;
+    }
+    let secs = total.round() as u64;
+    if parts == 0 || secs == 0 || secs > 86400 {
         return None;
     }
-    let (num_s, mult) = if let Some(n) = dur.strip_suffix('s') {
-        (n, 1u64)
-    } else if let Some(n) = dur.strip_suffix('m') {
-        (n, 60u64)
-    } else if let Some(n) = dur.strip_suffix('h') {
-        (n, 3600u64)
-    } else {
-        (dur.as_str(), 60u64)
-    };
-    let val: f64 = num_s.parse().ok()?;
-    let secs = (val * mult as f64).round() as u64;
-    if secs == 0 || secs > 86400 {
-        return None;
-    }
-    Some((secs, label))
+    Some((secs, rest.to_string()))
 }
 
 fn format_duration(secs: u64) -> String {
@@ -3681,23 +4157,34 @@ fn format_duration(secs: u64) -> String {
     }
 }
 
-fn start_timer(secs: u64, label: &str) {
-    let path = &runtime_dir().join("tinycast-timers.json");
-    let mut list: Vec<Value> = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let ends_at = Utc::now().timestamp() + secs as i64;
-    list.push(serde_json::json!({
-        "label": if label.is_empty() { format!("{} Timer", format_duration(secs)) } else { label.to_string() },
-        "ends_at": ends_at
-    }));
-    let tmp = &runtime_dir().join("tinycast-timers.json.tmp");
+/// Change the timer list. The lock is shared with quickintosh-helperd, which
+/// removes timers when they ring; without it one side could undo the other.
+fn update_timers(dir: &Path, change: impl FnOnce(&mut Vec<Value>)) {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("tinycast-timers.lock"));
+    if let Ok(l) = &lock {
+        unsafe { libc::flock(l.as_raw_fd(), libc::LOCK_EX) };
+    }
+    let path = dir.join("tinycast-timers.json");
+    let mut list: Vec<Value> = read_json(&path).unwrap_or_default();
+    change(&mut list);
+    let tmp = dir.join("tinycast-timers.json.tmp");
     if let Ok(s) = serde_json::to_string(&list) {
-        if fs::write(tmp, s).is_ok() {
-            let _ = fs::rename(tmp, path);
+        if fs::write(&tmp, s).is_ok() {
+            let _ = fs::rename(&tmp, &path);
         }
     }
+}
+
+fn start_timer(secs: u64, label: &str) {
+    let ends_at = Utc::now().timestamp() + secs as i64;
+    let label = if label.is_empty() { format!("{} Timer", format_duration(secs)) } else { label.to_string() };
+    update_timers(&runtime_dir(), |list| {
+        list.push(serde_json::json!({ "label": label, "ends_at": ends_at }));
+    });
 }
 
 pub fn active_timers() -> Vec<(i64, String, u64)> {
@@ -3728,21 +4215,9 @@ pub fn has_active_timers() -> bool {
 }
 
 fn cancel_timer(target_ends_at: i64) {
-    let path = &runtime_dir().join("tinycast-timers.json");
-    let list: Vec<Value> = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let filtered: Vec<Value> = list
-        .into_iter()
-        .filter(|item| item.get("ends_at").and_then(|v| v.as_i64()) != Some(target_ends_at))
-        .collect();
-    let tmp = &runtime_dir().join("tinycast-timers.json.tmp");
-    if let Ok(s) = serde_json::to_string(&filtered) {
-        if fs::write(tmp, s).is_ok() {
-            let _ = fs::rename(tmp, path);
-        }
-    }
+    update_timers(&runtime_dir(), |list| {
+        list.retain(|item| item.get("ends_at").and_then(|v| v.as_i64()) != Some(target_ends_at));
+    });
 }
 
 fn format_mm_ss(secs: u64) -> String {
@@ -3855,14 +4330,18 @@ fn try_dev_utility(s: &str) -> Option<CalcResult> {
             }
         };
         const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-+=";
-        let mut rnd = [0u8; 64];
-        if !read_urandom(&mut rnd[..len]) {
-            return None;
+        // Skip bytes past the last full multiple of the alphabet: a plain modulo
+        // would make its first characters more likely.
+        let fair = 256 - 256 % ALPHA.len();
+        let mut pw = String::with_capacity(len);
+        while pw.len() < len {
+            let mut rnd = [0u8; 64];
+            if !read_urandom(&mut rnd) {
+                return None;
+            }
+            let picks = rnd.iter().map(|&v| v as usize).filter(|&v| v < fair);
+            pw.extend(picks.take(len - pw.len()).map(|v| ALPHA[v % ALPHA.len()] as char));
         }
-        let pw: String = rnd[..len]
-            .iter()
-            .map(|&v| ALPHA[(v as usize) % ALPHA.len()] as char)
-            .collect();
         return Some(CalcResult {
             expr: format!("Secure Password ({} chars)", len),
             result: pw.clone(),
@@ -3932,26 +4411,8 @@ fn try_dev_utility(s: &str) -> Option<CalcResult> {
 
     // 5. Instant Local + Tailscale IP ("ip" / "myip")
     if low == "ip" || low == "myip" {
-        let lan = Command::new("ip")
-            .args(["-4", "route", "get", "1.1.1.1"])
-            .output()
-            .ok()
-            .and_then(|o| {
-                let txt = String::from_utf8_lossy(&o.stdout).into_owned();
-                let toks: Vec<&str> = txt.split_whitespace().collect();
-                toks.windows(2)
-                    .find(|w| w[0] == "src")
-                    .map(|w| w[1].to_string())
-            })
-            .unwrap_or_else(|| "offline".into());
-        let ts = Command::new("tailscale")
-            .args(["ip", "-4"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string())
-            .filter(|x| !x.is_empty())
-            .unwrap_or_else(|| "offline".into());
+        let lan = lan_ipv4().unwrap_or_else(|| "offline".into());
+        let ts = iface_ipv4("tailscale0").unwrap_or_else(|| "offline".into());
         let copy_val = if ts != "offline" { ts.clone() } else { lan.clone() };
         return Some(CalcResult {
             expr: format!("LAN: {} · Tailscale: {}", lan, ts),
@@ -4125,7 +4586,7 @@ if #picked == 1 then
     local sel = "address:" .. picked[1].address
     if MACOS_SNAP and MACOS_SNAP.record_pre_snap then MACOS_SNAP.record_pre_snap(picked[1], "fill") end
     hl.dispatch(hl.dsp.window.fullscreen_state({{ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }}))
-    hl.dispatch(hl.dsp.window.float({{ action = "set", window = sel }}))
+    hl.dispatch(hl.dsp.window.float({{ action = "enable", window = sel }}))
     hl.dispatch(hl.dsp.window.resize({{ x = ww, y = wh, exact = true, window = sel }}))
     hl.dispatch(hl.dsp.window.move({{ x = wx, y = wy, exact = true, window = sel }}))
     return
@@ -4140,7 +4601,7 @@ for _, sp in ipairs(specs) do
     local sel = "address:" .. sp.win.address
     if MACOS_SNAP and MACOS_SNAP.record_pre_snap then MACOS_SNAP.record_pre_snap(sp.win, sp.zone) end
     hl.dispatch(hl.dsp.window.fullscreen_state({{ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }}))
-    hl.dispatch(hl.dsp.window.float({{ action = "set", window = sel }}))
+    hl.dispatch(hl.dsp.window.float({{ action = "enable", window = sel }}))
     hl.dispatch(hl.dsp.window.resize({{ x = sp.w, y = sp.h, exact = true, window = sel }}))
     hl.dispatch(hl.dsp.window.move({{ x = sp.x, y = sp.y, exact = true, window = sel }}))
 end
@@ -4248,5 +4709,298 @@ mod tests {
         assert_eq!(format_mm_ss(125), "02:05");
         assert!(fuzzy_score("gho", "Ghostty") > fuzzy_score("gho", "Something else"));
         assert_eq!(fuzzy_score("zzz", "Ghostty"), 0);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!("tinycast-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn calc(q: &str) -> String {
+        try_calculate(q).unwrap_or_else(|| panic!("no result for {q:?}")).raw
+    }
+
+    #[test]
+    fn numbers_with_thousands_and_exponents() {
+        assert_eq!(calc("1,234 + 1"), "1235");
+        assert_eq!(calc("1,234,567.5 * 2"), "2469135");
+        assert_eq!(calc("1.5e3 + 1"), "1501");
+        assert_eq!(calc("2e-3 * 1000"), "2");
+        assert_eq!(calc("max(1,234)"), "234");
+        assert!(calc("2e + 0").starts_with("5.436"));
+        assert!(try_calculate("1,23 + 1").is_none());
+        // Tiny values are not zero, rounding noise is.
+        assert_eq!(calc("1 / 10^10"), "1e-10");
+        assert_eq!(calc("0.1 + 0.2 - 0.3 + 1"), "1");
+        assert_eq!(calc("sin(pi) * 1"), "0");
+    }
+
+    #[test]
+    fn hostile_calculator_input_is_harmless() {
+        for q in ["(", "((((((((((", "1/0", "-", "0x", "0b2", "%", "5%%", "!", "9999!", "2^9999", "1e", "1e+", "1e999*1", ",", "1,,2+1", "é+1", "€", "$ to eur", "# to", "#é", "rgb(1,2)"] {
+            let _ = try_calculate(q);
+        }
+        let _ = try_calculate(&"(".repeat(120));
+        assert!(try_calculate("1/0").is_none());
+    }
+
+    #[test]
+    fn currency_symbols_and_unit_names() {
+        assert_eq!(calc("$100 to usd"), "100.00");
+        assert_eq!(calc("100 usd to usd"), "100.00");
+        assert_eq!(calc("2 kilograms to grams"), "2000");
+        assert_eq!(calc("10 pounds to kg"), "4.535924");
+        assert_eq!(calc("2 hours to minutes"), "120");
+        assert_eq!(calc("1 tbsp to tsp"), "3");
+    }
+
+    #[test]
+    fn daylight_saving_switches_on_the_right_hour() {
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        // EU 2026: 29 March 01:00 UTC .. 25 October 01:00 UTC
+        assert!(!Dst::Eu.active(at("2026-03-29 00:59"), 60));
+        assert!(Dst::Eu.active(at("2026-03-29 01:00"), 60));
+        assert!(Dst::Eu.active(at("2026-10-25 00:59"), 60));
+        assert!(!Dst::Eu.active(at("2026-10-25 01:00"), 60));
+        // New York 2026: 8 March 07:00 UTC .. 1 November 06:00 UTC
+        assert!(!Dst::Us.active(at("2026-03-08 06:59"), -300));
+        assert!(Dst::Us.active(at("2026-03-08 07:00"), -300));
+        assert!(Dst::Us.active(at("2026-11-01 05:59"), -300));
+        assert!(!Dst::Us.active(at("2026-11-01 06:00"), -300));
+        // Sydney: summer time over New Year, until 5 April 2026 (4 April 16:00 UTC)
+        assert!(Dst::Australia.active(at("2026-01-10 00:00"), 600));
+        assert!(Dst::Australia.active(at("2026-04-04 15:59"), 600));
+        assert!(!Dst::Australia.active(at("2026-04-04 16:00"), 600));
+        assert!(!Dst::Australia.active(at("2026-07-01 00:00"), 600));
+        assert!(!Dst::None.active(at("2026-07-01 00:00"), 0));
+    }
+
+    #[test]
+    fn timer_lengths_in_all_spellings() {
+        let t = |s: &str| parse_timer_spec(s);
+        let label = |secs: u64, l: &str| Some((secs, l.to_string()));
+        assert_eq!(t("1h30m"), label(5400, ""));
+        assert_eq!(t("1 h 30 min Tea"), label(5400, "Tea"));
+        assert_eq!(t("30 sec"), label(30, ""));
+        assert_eq!(t("5 minutes pasta al dente"), label(300, "pasta al dente"));
+        assert_eq!(t("10"), label(600, ""));
+        assert_eq!(t("10 mangos"), label(600, "mangos"));
+        assert_eq!(t("25m 3 eggs"), label(1500, "3 eggs"));
+        assert_eq!(t("0.5h"), label(1800, ""));
+        for bad in ["", "tea", "0", "0s", "25h", "5x", "1.2.3m", "-5m", "."] {
+            assert_eq!(t(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn concurrent_timer_updates_are_not_lost() {
+        let d = temp_dir("timers");
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    update_timers(&d, |l| l.push(serde_json::json!({"label": "x", "ends_at": i})));
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let list: Vec<Value> = read_json(&d.join("tinycast-timers.json")).unwrap();
+        assert_eq!(list.len(), 8);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fuzzy_ignores_accents_and_finds_late_matches() {
+        assert_eq!(fuzzy_score("camara", "Cámara"), 1000);
+        assert_eq!(fuzzy_score("CÁMARA", "camara"), 1000);
+        assert_eq!(fuzzy_score("espanol", "Español"), 1000);
+        assert!(fuzzy_score("needle", &format!("{}needle", "x".repeat(5000))) > 0);
+    }
+
+    #[test]
+    fn force_quit_filter_is_not_fooled_by_long_command_lines() {
+        let p = ProcInfo {
+            pid: 4321,
+            comm: "firefox".into(),
+            display_name: "Firefox".into(),
+            cmdline: "/usr/lib/firefox/firefox -contentproc --type=renderer --lang=en".into(),
+            rss_kb: 1,
+            cpu_pct: 0.0,
+            icon_path: String::new(),
+        };
+        assert!(process_matches(&p, ""));
+        assert!(process_matches(&p, "ffx"));
+        assert!(process_matches(&p, "432"));
+        assert!(process_matches(&p, "renderer"));
+        // The letters occur in this order in the command line, nothing more.
+        assert!(!process_matches(&p, "slack"));
+        assert!(!process_matches(&p, "ulprang"));
+    }
+
+    #[test]
+    fn force_quit_refuses_session_and_stale_targets() {
+        assert!(is_session_process("systemd") && is_session_process("dbus-broker"));
+        assert!(!is_session_process("firefox"));
+    }
+
+    #[test]
+    fn web_addresses() {
+        let u = |s: &str| as_web_address(s);
+        assert_eq!(u("https://a.b/c?d"), Some(("https://a.b/c?d".into(), true)));
+        assert_eq!(u("example.com/x"), Some(("https://example.com/x".into(), false)));
+        assert_eq!(u("www.example.com"), Some(("https://www.example.com".into(), true)));
+        for no in ["example", "1.5", "a b.com", ".com", "foo.", "https://", "3.14", "-x.com", "é.com"] {
+            assert_eq!(u(no), None, "{no:?}");
+        }
+    }
+
+    #[test]
+    fn exec_field_codes() {
+        assert_eq!(strip_field_codes("firefox %u"), "firefox");
+        assert_eq!(strip_field_codes("app --url=%u --x"), "app --url= --x");
+        assert_eq!(strip_field_codes("app \"%F\""), "app");
+        assert_eq!(strip_field_codes("sh -c \"echo 100%%\""), "sh -c \"echo 100%\"");
+        assert_eq!(strip_field_codes("app \"\" %U"), "app \"\"");
+    }
+
+    #[test]
+    fn file_patterns_are_literal_and_ranked() {
+        assert_eq!(file_pattern("tax 24"), "tax.*24");
+        assert_eq!(file_pattern("a+b (1).txt"), "a\\+b.*\\(1\\)\\.txt");
+        assert_eq!(file_pattern("[x"), "\\[x");
+        let p = |s: &str| PathBuf::from(s);
+        let ranked = rank_files("notes", vec![p("/h/a/b/my-notes-old.txt"), p("/h/a/notes.md"), p("/h/notes")]);
+        assert_eq!(ranked, vec![p("/h/notes"), p("/h/a/notes.md"), p("/h/a/b/my-notes-old.txt")]);
+    }
+
+    #[test]
+    fn typed_paths_complete() {
+        let d = temp_dir("paths");
+        for n in ["Alpha", "alps"] {
+            fs::create_dir_all(d.join(n)).unwrap();
+        }
+        fs::write(d.join("alone.txt"), "").unwrap();
+        fs::write(d.join(".alhidden"), "").unwrap();
+        fs::write(d.join("beta"), "").unwrap();
+        let hits = complete_path(&format!("{}/al", d.display()), 10).unwrap();
+        assert_eq!(hits, vec![d.join("Alpha"), d.join("alps"), d.join("alone.txt")]);
+        assert_eq!(complete_path(&format!("{}/.al", d.display()), 10).unwrap(), vec![d.join(".alhidden")]);
+        assert_eq!(complete_path("relative", 10), None);
+        assert_eq!(file_search_query("~/Doc", "root"), Some("~/Doc"));
+        assert_eq!(file_search_query("f x", "root"), Some("x"));
+        assert_eq!(file_search_query("foo", "root"), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn shell_output_is_bounded_in_time_and_size() {
+        // A background child keeps the pipe open; the result must not wait for it.
+        let t = Instant::now();
+        assert_eq!(run_shell_bounded("echo hi; sleep 20 &", Duration::from_secs(10)), "hi");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let t = Instant::now();
+        assert!(run_shell_bounded("echo a; sleep 20", Duration::from_millis(1000)).contains("stopped after"));
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let big = run_shell_bounded("head -c 3000000 /dev/zero | tr '\\0' x", Duration::from_secs(20));
+        assert_eq!(big.len(), MAX_OUTPUT);
+        assert_eq!(run_shell_bounded("echo err >&2", Duration::from_secs(10)), "err");
+        assert_eq!(run_shell_bounded("true", Duration::from_secs(10)), "(no output)");
+    }
+
+    #[test]
+    fn terminal_codes_are_removed() {
+        assert_eq!(strip_terminal_codes("\x1b[1;31mred\x1b[0m\r\nok\tx\x07"), "red\nok\tx");
+        assert_eq!(strip_terminal_codes("\x1b]0;title\x07text"), "text");
+        assert_eq!(strip_terminal_codes("\x1b[31"), "");
+    }
+
+    #[test]
+    fn atomic_write_follows_links_and_keeps_mode() {
+        let d = temp_dir("atomic");
+        let real = d.join("real.md");
+        fs::write(&real, "old").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, d.join("notes.md")).unwrap();
+        write_atomic(&d.join("notes.md"), b"new").unwrap();
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+        assert!(fs::symlink_metadata(d.join("notes.md")).unwrap().is_symlink());
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        write_atomic(&d.join("fresh"), b"x").unwrap();
+        assert!(write_atomic(&d.join("no/dir"), b"x").is_err());
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 3, "temporary file left behind");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn one_bad_snippet_does_not_hide_the_rest() {
+        let d = temp_dir("list");
+        let p = d.join("s.json");
+        fs::write(&p, r#"[{"id":"a","name":"A","content":"x"},{"id":"broken"},{"id":"b","name":"B","content":"y"}]"#).unwrap();
+        let l: Vec<Snippet> = read_json_list(&p);
+        assert_eq!(l.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn emptying_the_trash_does_not_follow_links() {
+        let d = temp_dir("trash");
+        let keep = d.join("keep");
+        fs::create_dir_all(keep.join("sub")).unwrap();
+        let files = d.join("Trash/files");
+        fs::create_dir_all(files.join("dir/deep")).unwrap();
+        fs::create_dir_all(d.join("Trash/info")).unwrap();
+        fs::write(files.join("f"), "").unwrap();
+        std::os::unix::fs::symlink(&keep, files.join("link")).unwrap();
+        assert_eq!(empty_trash(&d.join("Trash")), 0);
+        assert_eq!(fs::read_dir(&files).unwrap().count(), 0);
+        assert!(keep.join("sub").exists());
+        assert!(confirm_prompt("sys:poweroff").is_some() && confirm_prompt("sys:lock").is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ai_provider_choice_and_replies() {
+        let none = |_: &str| None;
+        assert_eq!(guess_provider("", |p| (p == "openai").then(|| "k".into()), true), "openai");
+        assert_eq!(guess_provider("sk-ant-x", none, true), "anthropic");
+        assert_eq!(guess_provider("", none, true), "claude_cli");
+        assert_eq!(guess_provider("", none, false), "ollama");
+        let v = serde_json::json!({"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":" hi "}]});
+        assert_eq!(parse_ai_reply("anthropic", &v), Ok("hi".into()));
+        let v = serde_json::json!({"error":{"message":"bad key"}});
+        for p in ["gemini", "openai", "anthropic", "ollama"] {
+            assert_eq!(parse_ai_reply(p, &v), Err("bad key".into()));
+        }
+        assert_eq!(parse_ai_reply("ollama", &serde_json::json!({"error":"no model"})), Err("no model".into()));
+        assert!(parse_ai_reply("gemini", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn palette_height_follows_the_focused_monitor() {
+        let j = r#"[{"focused":false,"width":1920,"height":1080,"scale":1.2,"transform":0},
+                    {"focused":true,"width":2560,"height":1440,"scale":2.0,"transform":1}]"#;
+        assert_eq!(logical_height_of_focused(j), Some(1280));
+        assert_eq!(logical_height_of_focused("[]"), None);
+        assert_eq!(logical_height_of_focused("x"), None);
+    }
+
+    #[test]
+    fn hidden_user_entry_replaces_the_system_one() {
+        let hidden = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n";
+        assert!(parse_desktop_file(Path::new("/a/x.desktop"), hidden).is_none());
+        let shown = "[Desktop Entry]\nType=Application\nName=X\nExec=x %U\n[Desktop Action new]\nName=New\nExec=y\n";
+        let e = parse_desktop_file(Path::new("/a/x.desktop"), shown).unwrap();
+        assert_eq!((e.name.as_str(), e.exec.as_str(), e.id.as_str()), ("X", "x", "app:x"));
+    }
+
+    #[test]
+    fn passwords_use_the_whole_length() {
+        for n in [8, 20, 64] {
+            assert_eq!(calc(&format!("pass {n}")).len(), n);
+        }
     }
 }

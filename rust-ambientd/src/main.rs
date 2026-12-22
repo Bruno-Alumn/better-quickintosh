@@ -11,12 +11,14 @@
 use std::env;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixDatagram;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,6 +30,7 @@ const VIDIOC_QBUF: libc::c_ulong = 0xc058560f;
 const VIDIOC_DQBUF: libc::c_ulong = 0xc0585611;
 const VIDIOC_STREAMON: libc::c_ulong = 0x40045612;
 const VIDIOC_STREAMOFF: libc::c_ulong = 0x40045613;
+const VIDIOC_G_CTRL: libc::c_ulong = 0xc008561b;
 const VIDIOC_S_CTRL: libc::c_ulong = 0xc008561c;
 
 const V4L2_BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
@@ -38,10 +41,19 @@ const V4L2_PIX_FMT_YUYV: u32 = 0x56595559;
 const V4L2_CID_AUTO_WHITE_BALANCE: u32 = 0x0098090c;
 const V4L2_CID_WHITE_BALANCE_TEMPERATURE: u32 = 0x0098091a;
 const V4L2_CID_EXPOSURE_AUTO: u32 = 0x009a0901;
+const V4L2_CID_EXPOSURE_ABSOLUTE: u32 = 0x009a0902;
+const V4L2_EXPOSURE_MANUAL: i32 = 1;
 
 const CAPTURE_W: u32 = 320;
 const CAPTURE_H: u32 = 240;
 const BLACK_PEDESTAL: f64 = 22.0;
+
+/// How far the learned brightness preference may move the automatic level.
+const MAX_BIAS: f64 = 60.0;
+/// How long a real colour reading stays valid while another app uses the camera.
+const READING_VALID: Duration = Duration::from_secs(45 * 60);
+/// Retry delay after a cycle skipped for a locked, dimmed or switched-off screen.
+const RETRY_SKIPPED: Duration = Duration::from_secs(30);
 
 #[repr(C)]
 struct V4l2Control {
@@ -59,7 +71,7 @@ struct V4l2RequestBuffers {
     reserved: [u8; 3],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Config {
     true_tone: bool,
     auto_brightness: bool,
@@ -100,7 +112,75 @@ struct LiveState {
     sensor_state: String,
     last_sample_epoch: u64,
     last_auto_brightness: Option<i32>,
+    /// Automatic level of the last adjustment before the user's bias was added.
+    last_base_pct: Option<f64>,
     true_tone_k: i32,
+    /// When the camera last measured the room's colour.
+    last_good: Option<Instant>,
+}
+
+impl LiveState {
+    fn new(label: &str) -> Self {
+        Self {
+            applied_temp_k: 6500,
+            ambient_cct_k: solar_fallback_cct().round() as i32,
+            ambient_lux: 0,
+            lighting_label: label.to_string(),
+            target_brightness: read_backlight_pct().map(|v| v.0).unwrap_or(50),
+            sensor_state: "starting".to_string(),
+            last_sample_epoch: 0,
+            last_auto_brightness: None,
+            last_base_pct: None,
+            true_tone_k: 5800,
+            last_good: None,
+        }
+    }
+}
+
+// ---------- Shutdown ----------
+static STOP: AtomicBool = AtomicBool::new(false);
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+    unsafe {
+        let errno = libc::__errno_location();
+        let saved = *errno;
+        libc::write(SIGNAL_PIPE.load(Ordering::Relaxed), b"x".as_ptr().cast(), 1);
+        *errno = saved;
+    }
+}
+
+fn stopping() -> bool {
+    STOP.load(Ordering::SeqCst)
+}
+
+/// SIGTERM / SIGINT finish the current step instead of killing us in the middle
+/// of a camera sample, which would leave the webcam with our measuring settings.
+fn install_signal_handler() -> RawFd {
+    let mut fds = [-1i32; 2];
+    unsafe {
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) == 0 {
+            SIGNAL_PIPE.store(fds[1], Ordering::SeqCst);
+        }
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGTERM, &sa, ptr::null_mut());
+        libc::sigaction(libc::SIGINT, &sa, ptr::null_mut());
+    }
+    fds[0]
+}
+
+/// Seconds since boot including suspend, unlike `Instant`: after a night asleep
+/// the room has to be measured again right away.
+fn boot_secs() -> f64 {
+    unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts);
+        ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+    }
 }
 
 fn home_dir() -> PathBuf {
@@ -108,7 +188,11 @@ fn home_dir() -> PathBuf {
 }
 
 fn runtime_dir() -> PathBuf {
-    PathBuf::from(env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+    // Never /tmp: another user could plant our directory or socket there first.
+    env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
 }
 
 fn config_path() -> PathBuf {
@@ -117,6 +201,26 @@ fn config_path() -> PathBuf {
 
 fn ambient_runtime_dir() -> PathBuf {
     runtime_dir().join("quickintosh-ambient")
+}
+
+/// Create `dir` for this user only, and refuse one that somebody else controls.
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e);
+        }
+    }
+    let m = fs::symlink_metadata(dir)?;
+    if !m.is_dir() || m.uid() != unsafe { libc::getuid() } {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "not a directory owned by this user",
+        ));
+    }
+    if m.mode() & 0o077 != 0 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 fn state_path() -> PathBuf {
@@ -177,31 +281,42 @@ fn parse_json_f64(src: &str, key: &str) -> Option<f64> {
     rest[..end].parse::<f64>().ok()
 }
 
-fn load_config() -> Config {
-    let mut cfg = Config::default();
-    if let Ok(text) = fs::read_to_string(config_path()) {
-        if let Some(v) = parse_json_bool(&text, "trueTone") {
-            cfg.true_tone = v;
-        }
-        if let Some(v) = parse_json_bool(&text, "autoBrightness") {
-            cfg.auto_brightness = v;
-        }
-        if let Some(v) = parse_json_bool(&text, "nightShift") {
-            cfg.night_shift = v;
-        }
-        if let Some(v) = parse_json_f64(&text, "nightTemperature") {
-            cfg.night_temperature = (v.round() as i32).clamp(2500, 6000);
-        }
-        if let Some(v) = parse_json_f64(&text, "intervalSecs") {
-            cfg.interval_secs = (v.round() as u64).clamp(30, 1800);
-        }
-        if let Some(v) = parse_json_f64(&text, "userBias") {
-            cfg.user_bias = v.clamp(-35.0, 35.0);
-        }
-    } else {
-        save_config(&cfg);
+/// Overlay the settings found in `text` on `cfg`. The file is rewritten in place
+/// by several programs, so a key that is missing right now keeps its value.
+fn merge_config(mut cfg: Config, text: &str) -> Config {
+    if let Some(v) = parse_json_bool(text, "trueTone") {
+        cfg.true_tone = v;
+    }
+    if let Some(v) = parse_json_bool(text, "autoBrightness") {
+        cfg.auto_brightness = v;
+    }
+    if let Some(v) = parse_json_bool(text, "nightShift") {
+        cfg.night_shift = v;
+    }
+    if let Some(v) = parse_json_f64(text, "nightTemperature") {
+        cfg.night_temperature = (v.round() as i32).clamp(2500, 6000);
+    }
+    if let Some(v) = parse_json_f64(text, "intervalSecs") {
+        cfg.interval_secs = (v.round() as u64).clamp(30, 1800);
+    }
+    if let Some(v) = parse_json_f64(text, "userBias") {
+        cfg.user_bias = v.clamp(-MAX_BIAS, MAX_BIAS);
     }
     cfg
+}
+
+/// Current settings: `base` updated from the file.
+fn load_config(base: Config) -> Config {
+    match fs::read_to_string(config_path()) {
+        Ok(text) => merge_config(base, &text),
+        Err(e) => {
+            // Only a missing file gets created; any other error must not wipe it.
+            if e.kind() == std::io::ErrorKind::NotFound {
+                save_config(&base);
+            }
+            base
+        }
+    }
 }
 
 fn save_config(cfg: &Config) {
@@ -224,7 +339,7 @@ fn save_config(cfg: &Config) {
 
 fn write_state(cfg: &Config, st: &LiveState) {
     let dir = ambient_runtime_dir();
-    let _ = fs::create_dir_all(&dir);
+    let _ = ensure_private_dir(&dir);
     let path = state_path();
     let tmp = dir.join("state.json.tmp");
     let body = format!(
@@ -298,6 +413,13 @@ fn camera_in_use(dev_path: &str) -> bool {
     false
 }
 
+/// False only if every monitor is off: with the lid panel off and an external
+/// display on, the user is still there.
+fn any_display_on(monitors_json: &str) -> bool {
+    let compact: String = monitors_json.split_whitespace().collect();
+    compact.contains("\"dpmsStatus\":true") || !compact.contains("\"dpmsStatus\":false")
+}
+
 fn display_dpms_on() -> bool {
     if let Ok(out) = Command::new("hyprctl")
         .args(["monitors", "-j"])
@@ -306,10 +428,7 @@ fn display_dpms_on() -> bool {
         .output()
     {
         if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if text.contains("\"dpmsStatus\": false") || text.contains("\"dpmsStatus\":false") {
-                return false;
-            }
+            return any_display_on(&String::from_utf8_lossy(&out.stdout));
         }
     }
     true
@@ -322,15 +441,21 @@ fn find_hyprsunset_bin() -> String {
 
 static HYPRSUNSET_FAIL_UNTIL: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
-fn ensure_hyprsunset_running() -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sunset {
+    Running,
+    /// Just started by us, so it shows neutral colours whatever was set before.
+    Started,
+    Unavailable,
+}
+
+fn ensure_hyprsunset_running() -> Sunset {
     if process_running("hyprsunset") {
-        return true;
+        return Sunset::Running;
     }
     if let Ok(g) = HYPRSUNSET_FAIL_UNTIL.lock() {
-        if let Some(until) = *g {
-            if Instant::now() < until {
-                return false;
-            }
+        if g.is_some_and(|until| Instant::now() < until) {
+            return Sunset::Unavailable;
         }
     }
     let bin = find_hyprsunset_bin();
@@ -346,55 +471,79 @@ fn ensure_hyprsunset_running() -> bool {
                 let _ = child.wait();
             });
             thread::sleep(Duration::from_millis(450));
-            true
+            Sunset::Started
         }
         Err(_) => {
             if let Ok(mut g) = HYPRSUNSET_FAIL_UNTIL.lock() {
                 *g = Some(Instant::now() + Duration::from_secs(15));
             }
-            false
+            Sunset::Unavailable
         }
     }
 }
 
-fn set_hyprsunset_temp(temp_k: i32) -> bool {
-    if !ensure_hyprsunset_running() {
-        return false;
-    }
+fn sunset_request(temp_k: i32) -> String {
     if temp_k >= 6480 {
-        Command::new("hyprctl")
-            .args(["hyprsunset", "identity"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        "identity".to_string()
     } else {
-        let t = temp_k.clamp(2500, 6500).to_string();
-        Command::new("hyprctl")
-            .args(["hyprsunset", "temperature", &t])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        format!("temperature {}", temp_k.clamp(2500, 6500))
     }
+}
+
+/// One request over hyprsunset's own socket, as `hyprctl hyprsunset` does it, but
+/// without starting a process for each step of an animation.
+fn sunset_socket_request(sock: &Path, req: &str) -> std::io::Result<bool> {
+    let mut s = UnixStream::connect(sock)?;
+    s.set_read_timeout(Some(Duration::from_millis(500)))?;
+    s.set_write_timeout(Some(Duration::from_millis(500)))?;
+    s.write_all(req.as_bytes())?;
+    let mut buf = [0u8; 128];
+    let n = s.read(&mut buf)?;
+    Ok(buf[..n].starts_with(b"ok"))
+}
+
+/// Set the temperature of a running hyprsunset.
+fn set_hyprsunset_temp(temp_k: i32) -> bool {
+    let req = sunset_request(temp_k);
+    if let Some(sig) = env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
+        let sock = runtime_dir().join("hypr").join(sig).join(".hyprsunset.sock");
+        if sunset_socket_request(&sock, &req).unwrap_or(false) {
+            return true;
+        }
+    }
+    Command::new("hyprctl")
+        .arg("hyprsunset")
+        .args(req.split(' '))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn animate_color_temp(current_k: &mut i32, target_k: i32) {
     let target = target_k.clamp(2500, 6500);
+    if target >= 6480 && *current_k >= 6480 {
+        return; // neutral either way, no need for a running hyprsunset
+    }
+    match ensure_hyprsunset_running() {
+        Sunset::Running => {}
+        Sunset::Started => *current_k = 6500, // e.g. after it crashed
+        Sunset::Unavailable => return,
+    }
     let diff = target - *current_k;
     if diff.abs() < 25 {
-        if target >= 6480 && *current_k < 6480 {
-            if set_hyprsunset_temp(6500) {
-                *current_k = 6500;
-            }
+        if target >= 6480 && *current_k < 6480 && set_hyprsunset_temp(6500) {
+            *current_k = 6500;
         }
         return;
     }
-    let steps = ((diff.abs() / 35).clamp(6, 26)) as i32;
+    let steps = (diff.abs() / 35).clamp(6, 26);
     let start = *current_k;
     for i in 1..=steps {
+        if stopping() {
+            return;
+        }
         // Smooth cubic ease-in-out
         let t = (i as f64) / (steps as f64);
         let ease = if t < 0.5 {
@@ -408,9 +557,6 @@ fn animate_color_temp(current_k: &mut i32, target_k: i32) {
         }
         *current_k = k;
         thread::sleep(Duration::from_millis(45));
-    }
-    if set_hyprsunset_temp(target) {
-        *current_k = target;
     }
 }
 
@@ -443,7 +589,7 @@ fn write_brightness_value_json(pct: i32) {
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0);
     let body = format!(
-        "{{\"available\": true, \"value\": {}, \"backend\": \"backlight\", \"at\": {:.6}}}",
+        "{{\"available\": true, \"value\": {}, \"backend\": \"backlight\", \"automatic\": true, \"at\": {:.6}}}",
         pct.clamp(0, 100),
         ts
     );
@@ -461,6 +607,8 @@ fn set_backlight_raw(raw: i32) -> bool {
         .unwrap_or(false)
 }
 
+/// Fade the backlight. Returns the level it ended at (or was heading for, if the
+/// user took over), so that a later manual change can be recognised.
 fn animate_brightness_to(target_pct: i32) -> Option<i32> {
     let (cur_pct, cur_raw, max_raw) = read_backlight_pct()?;
     let target_pct = target_pct.clamp(12, 100);
@@ -468,18 +616,27 @@ fn animate_brightness_to(target_pct: i32) -> Option<i32> {
         return Some(cur_pct);
     }
     let target_raw = ((target_pct as f64 / 100.0) * max_raw as f64).round() as i32;
+    let min_raw = (max_raw / 100).max(1);
     let steps = 14;
     let mut failed = false;
     for i in 1..=steps {
+        if stopping() {
+            break;
+        }
         let t = i as f64 / steps as f64;
         // Smooth ease-out cubic
         let ease = 1.0 - (1.0 - t).powi(3);
-        let raw = (cur_raw as f64 + (target_raw - cur_raw) as f64 * ease).round() as i32;
-        if !set_backlight_raw(raw.clamp(240, max_raw)) {
+        let raw = ((cur_raw as f64 + (target_raw - cur_raw) as f64 * ease).round() as i32)
+            .clamp(min_raw, max_raw);
+        if !set_backlight_raw(raw) {
             failed = true;
             break;
         }
         thread::sleep(Duration::from_millis(32));
+        // Someone else moved it (brightness keys, slider): the user wins.
+        if read_backlight_pct().is_some_and(|(_, now, _)| (now - raw).abs() > (max_raw / 200).max(1)) {
+            return Some(target_pct);
+        }
     }
     let actual_pct = read_backlight_pct().map(|v| v.0);
     if failed {
@@ -493,14 +650,75 @@ fn animate_brightness_to(target_pct: i32) -> Option<i32> {
     Some(final_pct)
 }
 
+fn v4l2_get_ctrl(fd: libc::c_int, id: u32) -> Option<i32> {
+    let mut ctrl = V4l2Control { id, value: 0 };
+    let rc = unsafe { libc::ioctl(fd, VIDIOC_G_CTRL as _, &mut ctrl as *mut V4l2Control) };
+    (rc == 0).then_some(ctrl.value)
+}
+
 fn v4l2_set_ctrl(fd: libc::c_int, id: u32, value: i32) {
     let mut ctrl = V4l2Control { id, value };
     unsafe {
-        libc::ioctl(fd, VIDIOC_S_CTRL, &mut ctrl as *mut V4l2Control);
+        libc::ioctl(fd, VIDIOC_S_CTRL as _, &mut ctrl as *mut V4l2Control);
     }
 }
 
-/// Pure-Linux V4L2 single-burst ambient capture (~0.6s, immediately restores AWB & closes device).
+/// The user's webcam settings (e.g. from webcam-preset.sh), put back after a sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CamControls {
+    auto_wb: Option<i32>,
+    wb_temp: Option<i32>,
+    exposure_mode: Option<i32>,
+    exposure_abs: Option<i32>,
+}
+
+impl CamControls {
+    fn read(fd: libc::c_int) -> Self {
+        Self {
+            auto_wb: v4l2_get_ctrl(fd, V4L2_CID_AUTO_WHITE_BALANCE),
+            wb_temp: v4l2_get_ctrl(fd, V4L2_CID_WHITE_BALANCE_TEMPERATURE),
+            exposure_mode: v4l2_get_ctrl(fd, V4L2_CID_EXPOSURE_AUTO),
+            exposure_abs: v4l2_get_ctrl(fd, V4L2_CID_EXPOSURE_ABSOLUTE),
+        }
+    }
+
+    /// Writes that restore these settings, in order: the driver only accepts a
+    /// manual value while the matching automatic mode is off.
+    fn restore_plan(&self) -> Vec<(u32, i32)> {
+        let mut plan = Vec::new();
+        if let Some(t) = self.wb_temp {
+            plan.push((V4L2_CID_WHITE_BALANCE_TEMPERATURE, t));
+        }
+        plan.push((V4L2_CID_AUTO_WHITE_BALANCE, self.auto_wb.unwrap_or(1)));
+        if let Some(m) = self.exposure_mode {
+            plan.push((V4L2_CID_EXPOSURE_AUTO, m));
+            if let (V4L2_EXPOSURE_MANUAL, Some(v)) = (m, self.exposure_abs) {
+                plan.push((V4L2_CID_EXPOSURE_ABSOLUTE, v));
+            }
+        }
+        plan
+    }
+
+    fn to_text(self) -> String {
+        [self.auto_wb, self.wb_temp, self.exposure_mode, self.exposure_abs]
+            .map(|v| v.map_or("-".to_string(), |v| v.to_string()))
+            .join(" ")
+    }
+
+    fn from_text(s: &str) -> Option<Self> {
+        let v: Vec<Option<i32>> = s.split_whitespace().map(|w| w.parse().ok()).collect();
+        let [auto_wb, wb_temp, exposure_mode, exposure_abs] = v[..] else { return None };
+        Some(Self { auto_wb, wb_temp, exposure_mode, exposure_abs })
+    }
+}
+
+/// Holds the original settings while a sample runs. If it exists before one, the
+/// last sample was killed and the camera still has our measuring settings.
+fn cam_backup_path() -> PathBuf {
+    ambient_runtime_dir().join("camera-controls")
+}
+
+/// Pure-Linux V4L2 single-burst ambient capture (~0.6s, immediately restores all controls & closes device).
 fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
     let dev = "/dev/video0";
     if !Path::new(dev).exists() {
@@ -510,13 +728,20 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         return Err("busy");
     }
     let c_dev = CString::new(dev).unwrap();
-    let fd = unsafe { libc::open(c_dev.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK) };
+    let fd = unsafe { libc::open(c_dev.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     if fd < 0 {
         return Err("unavailable");
     }
 
-    // RAII guard: ALWAYS restore auto-WB & close fd even on early return.
+    let original = fs::read_to_string(cam_backup_path())
+        .ok()
+        .and_then(|s| CamControls::from_text(&s))
+        .unwrap_or_else(|| CamControls::read(fd));
+    let _ = fs::write(cam_backup_path(), original.to_text());
+
+    // RAII guard: ALWAYS restore the user's controls & close fd even on early return.
     struct CamGuard {
+        original: CamControls,
         fd: libc::c_int,
         streaming: bool,
         maps: Vec<(*mut libc::c_void, usize)>,
@@ -526,7 +751,7 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
             if self.streaming {
                 let mut t = V4L2_BUF_TYPE_VIDEO_CAPTURE;
                 unsafe {
-                    libc::ioctl(self.fd, VIDIOC_STREAMOFF, &mut t as *mut u32);
+                    libc::ioctl(self.fd, VIDIOC_STREAMOFF as _, &mut t as *mut u32);
                 }
             }
             for &(ptr, len) in &self.maps {
@@ -536,7 +761,10 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
                     }
                 }
             }
-            v4l2_set_ctrl(self.fd, V4L2_CID_AUTO_WHITE_BALANCE, 1);
+            for (id, value) in self.original.restore_plan() {
+                v4l2_set_ctrl(self.fd, id, value);
+            }
+            let _ = fs::remove_file(cam_backup_path());
             unsafe {
                 libc::close(self.fd);
             }
@@ -544,6 +772,7 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
     }
 
     let mut guard = CamGuard {
+        original,
         fd,
         streaming: false,
         maps: Vec::new(),
@@ -561,14 +790,16 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
     fmt_buf[12..16].copy_from_slice(&CAPTURE_H.to_ne_bytes());
     fmt_buf[16..20].copy_from_slice(&V4L2_PIX_FMT_YUYV.to_ne_bytes());
     fmt_buf[20..24].copy_from_slice(&1u32.to_ne_bytes()); // V4L2_FIELD_NONE
-    if unsafe { libc::ioctl(fd, VIDIOC_S_FMT, fmt_buf.as_mut_ptr()) } < 0 {
+    if unsafe { libc::ioctl(fd, VIDIOC_S_FMT as _, fmt_buf.as_mut_ptr()) } < 0 {
         return Err("fmt_error");
     }
 
     let width = u32::from_ne_bytes(fmt_buf[8..12].try_into().unwrap()) as usize;
     let height = u32::from_ne_bytes(fmt_buf[12..16].try_into().unwrap()) as usize;
     let bpl = u32::from_ne_bytes(fmt_buf[24..28].try_into().unwrap()) as usize;
-    if width == 0 || height == 0 || bpl < width * 2 {
+    // The driver may substitute another format; those bytes are not pixels to us.
+    let fourcc = u32::from_ne_bytes(fmt_buf[16..20].try_into().unwrap());
+    if width == 0 || height == 0 || bpl < width * 2 || fourcc != V4L2_PIX_FMT_YUYV {
         return Err("fmt_error");
     }
 
@@ -580,7 +811,7 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         flags: 0,
         reserved: [0; 3],
     };
-    if unsafe { libc::ioctl(fd, VIDIOC_REQBUFS, &mut req as *mut V4l2RequestBuffers) } < 0
+    if unsafe { libc::ioctl(fd, VIDIOC_REQBUFS as _, &mut req as *mut V4l2RequestBuffers) } < 0
         || req.count == 0
     {
         return Err("busy");
@@ -591,7 +822,7 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         buf[0..4].copy_from_slice(&idx.to_ne_bytes());
         buf[4..8].copy_from_slice(&V4L2_BUF_TYPE_VIDEO_CAPTURE.to_ne_bytes());
         buf[60..64].copy_from_slice(&V4L2_MEMORY_MMAP.to_ne_bytes());
-        if unsafe { libc::ioctl(fd, VIDIOC_QUERYBUF, buf.as_mut_ptr()) } < 0 {
+        if unsafe { libc::ioctl(fd, VIDIOC_QUERYBUF as _, buf.as_mut_ptr()) } < 0 {
             return Err("buf_error");
         }
         let offset = u32::from_ne_bytes(buf[64..68].try_into().unwrap()) as libc::off_t;
@@ -611,13 +842,13 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         }
         guard.maps.push((ptr, length));
 
-        if unsafe { libc::ioctl(fd, VIDIOC_QBUF, buf.as_mut_ptr()) } < 0 {
+        if unsafe { libc::ioctl(fd, VIDIOC_QBUF as _, buf.as_mut_ptr()) } < 0 {
             return Err("qbuf_error");
         }
     }
 
     let mut stream_type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    if unsafe { libc::ioctl(fd, VIDIOC_STREAMON, &mut stream_type as *mut u32) } < 0 {
+    if unsafe { libc::ioctl(fd, VIDIOC_STREAMON as _, &mut stream_type as *mut u32) } < 0 {
         return Err("busy");
     }
     guard.streaming = true;
@@ -640,6 +871,9 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut got = 0;
     while got < total_frames && Instant::now() < deadline {
+        if stopping() {
+            return Err("stopping");
+        }
         let mut pfd = libc::pollfd {
             fd,
             events: libc::POLLIN,
@@ -649,11 +883,17 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         if pr <= 0 {
             continue;
         }
+        if pfd.revents & libc::POLLIN == 0 {
+            return Err("unavailable"); // POLLERR / POLLHUP: unplugged or switched off
+        }
         let mut buf = [0u8; 88];
         buf[4..8].copy_from_slice(&V4L2_BUF_TYPE_VIDEO_CAPTURE.to_ne_bytes());
         buf[60..64].copy_from_slice(&V4L2_MEMORY_MMAP.to_ne_bytes());
-        if unsafe { libc::ioctl(fd, VIDIOC_DQBUF, buf.as_mut_ptr()) } < 0 {
-            continue;
+        if unsafe { libc::ioctl(fd, VIDIOC_DQBUF as _, buf.as_mut_ptr()) } < 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EAGAIN) {
+                continue;
+            }
+            return Err("unavailable");
         }
         let idx = u32::from_ne_bytes(buf[0..4].try_into().unwrap()) as usize;
         let bytesused = u32::from_ne_bytes(buf[8..12].try_into().unwrap()) as usize;
@@ -721,7 +961,7 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         }
 
         // Re-queue buffer
-        let _ = unsafe { libc::ioctl(fd, VIDIOC_QBUF, buf.as_mut_ptr()) };
+        let _ = unsafe { libc::ioctl(fd, VIDIOC_QBUF as _, buf.as_mut_ptr()) };
         got += 1;
     }
 
@@ -802,18 +1042,29 @@ fn rgb_to_cct(r: f64, g: f64, b: f64) -> f64 {
 
 /// Gentle circadian fallback CCT when camera shutter is closed or camera is in use.
 fn solar_fallback_cct() -> f64 {
-    let h = local_hour_f64();
-    if (9.0..=16.5).contains(&h) {
-        6100.0
-    } else if (7.0..9.0).contains(&h) {
-        let t = (h - 7.0) / 2.0;
-        4400.0 + 1700.0 * t
-    } else if (16.5..21.0).contains(&h) {
-        let t = (h - 16.5) / 4.5;
-        6100.0 - 2700.0 * t
-    } else {
-        3200.0
-    }
+    solar_cct_at(local_hour_f64())
+}
+
+/// Continuous over the whole day, so the display never jumps at an hour boundary.
+fn solar_cct_at(hour: f64) -> f64 {
+    const DAY: [(f64, f64); 8] = [
+        (0.0, 3200.0),
+        (6.0, 3200.0),
+        (7.0, 4400.0),
+        (9.0, 6100.0),
+        (16.5, 6100.0),
+        (21.0, 3400.0),
+        (22.0, 3200.0),
+        (24.0, 3200.0),
+    ];
+    let h = hour.clamp(0.0, 24.0);
+    DAY.windows(2)
+        .find(|w| h <= w[1].0)
+        .map(|w| {
+            let ((h0, k0), (h1, k1)) = (w[0], w[1]);
+            k0 + (k1 - k0) * (h - h0) / (h1 - h0)
+        })
+        .unwrap_or(3200.0)
 }
 
 /// Apple True Tone partial chromatic adaptation:
@@ -835,6 +1086,17 @@ fn true_tone_target_k(ambient_cct: f64, luma_above_black: f64) -> i32 {
     ((k + 25) / 50) * 50 // round to nearest 50K
 }
 
+/// Ignore changes too small to notice: measuring noise would otherwise start a
+/// colour animation every few minutes.
+fn settle_true_tone(current: i32, measured: i32, first: bool) -> i32 {
+    if first || (measured - current).abs() >= 100 { measured } else { current }
+}
+
+/// The bias that makes the automatic curve give exactly the level the user chose.
+fn learn_bias(user_pct: i32, base_pct: f64) -> f64 {
+    (user_pct as f64 - base_pct).clamp(-MAX_BIAS, MAX_BIAS)
+}
+
 /// Combine True Tone and Night Shift just like macOS Displays.
 fn effective_display_temp(cfg: &Config, true_tone_k: i32) -> i32 {
     match (cfg.true_tone, cfg.night_shift) {
@@ -850,7 +1112,8 @@ fn effective_display_temp(cfg: &Config, true_tone_k: i32) -> i32 {
 }
 
 /// Perceptual Auto-Brightness curve calibrated to the HP Wide Vision HD Camera's black pedestal.
-fn auto_brightness_target_pct(mean_y: f64, p90_y: f64, user_bias: f64) -> (i32, i32) {
+/// Returns (level before the user's bias, estimated lux).
+fn auto_brightness_base_pct(mean_y: f64, p90_y: f64) -> (f64, i32) {
     let l_mean = (mean_y - BLACK_PEDESTAL).max(0.0);
     let l_p90 = (p90_y - BLACK_PEDESTAL).max(0.0);
     // Weight mean heavily (75%) so a single bright lamp doesn't spike brightness in a dim room
@@ -858,9 +1121,11 @@ fn auto_brightness_target_pct(mean_y: f64, p90_y: f64, user_bias: f64) -> (i32, 
 
     let norm = (effective_l + 1.0).ln() / (185.0f64 + 1.0).ln();
     let base_pct = 15.0 + 85.0 * norm.clamp(0.0, 1.0).powf(1.15);
-    let pct = (base_pct + user_bias).round().clamp(12.0, 100.0) as i32;
-    let lux_est = (effective_l * 2.4).round() as i32;
-    (pct, lux_est)
+    (base_pct, (effective_l * 2.4).round() as i32)
+}
+
+fn biased_pct(base_pct: f64, user_bias: f64) -> i32 {
+    (base_pct + user_bias).round().clamp(12.0, 100.0) as i32
 }
 
 fn describe_lighting(cct_k: f64, effective_l: f64, sensor_state: &str) -> String {
@@ -903,27 +1168,32 @@ fn send_command(cmd: &str) -> i32 {
     0
 }
 
-fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
+/// The idle watcher dimmed the screen (battery-idle-action.sh). That level is
+/// neither the user's choice nor ours to change.
+fn idle_dimmed() -> bool {
+    runtime_dir().join("mac-idle-prev-brightness").exists()
+}
+
+/// Returns false when the cycle was skipped and should be retried soon.
+fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> bool {
     // Skip webcam probe if screen is locked or monitor off (unless user explicitly clicked Adapt Now)
-    if !force_apply && (process_running("hyprlock") || !display_dpms_on()) {
-        return;
+    if !force_apply && (idle_dimmed() || process_running("hyprlock") || !display_dpms_on()) {
+        return false;
     }
 
     // If the user intentionally turned the screen backlight completely OFF (raw == 0),
     // never fight them by turning the screen back on or corrupting learned userBias!
     let screen_off_by_user = read_backlight_pct().map(|(_, raw, _)| raw == 0).unwrap_or(false);
 
-    // Check if the user manually adjusted brightness since our last auto-adjustment -> learn bias!
+    // The user changed the brightness since our last adjustment: remember by how
+    // much their level differs from the automatic one, and keep it.
     if cfg.auto_brightness && !screen_off_by_user {
-        if let (Some(last_auto), Some((cur_pct, _, _))) = (st.last_auto_brightness, read_backlight_pct()) {
-            let manual_delta = cur_pct - last_auto;
-            if manual_delta.abs() >= 3 {
-                // Blend user's manual adjustment into persistent userBias (macOS-style adaptive bias!)
-                cfg.user_bias = (cfg.user_bias * 0.65 + manual_delta as f64).clamp(-35.0, 35.0);
+        if let (Some(last_auto), Some(base), Some((cur_pct, _, _))) =
+            (st.last_auto_brightness, st.last_base_pct, read_backlight_pct())
+        {
+            if (cur_pct - last_auto).abs() >= 3 {
+                cfg.user_bias = learn_bias(cur_pct, base);
                 save_config(cfg);
-            } else {
-                // Very gentle decay toward 0 over many hours
-                cfg.user_bias *= 0.985;
             }
         }
     }
@@ -939,7 +1209,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
         let target_k = effective_display_temp(cfg, 6500);
         animate_color_temp(&mut st.applied_temp_k, target_k);
         write_state(cfg, st);
-        return;
+        return true;
     }
 
     match sample_webcam_ambient() {
@@ -951,9 +1221,14 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
             st.ambient_cct_k = reading.cct_k.round() as i32;
             st.last_sample_epoch = now_epoch();
 
-            let tt_k = true_tone_target_k(reading.cct_k, eff_l);
+            let measured_k = true_tone_target_k(reading.cct_k, eff_l);
+            let tt_k = settle_true_tone(st.true_tone_k, measured_k, force_apply || st.last_good.is_none());
             st.true_tone_k = tt_k;
-            let (brt_pct, lux_est) = auto_brightness_target_pct(reading.mean_y, reading.p90_y, cfg.user_bias);
+            if reading.sensor_state == "ok" {
+                st.last_good = Some(Instant::now());
+            }
+            let (base_pct, lux_est) = auto_brightness_base_pct(reading.mean_y, reading.p90_y);
+            let brt_pct = biased_pct(base_pct, cfg.user_bias);
             st.ambient_lux = if reading.sensor_state == "ok" { lux_est } else { 0 };
             st.lighting_label = describe_lighting(reading.cct_k, eff_l, reading.sensor_state);
 
@@ -967,6 +1242,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
                 st.target_brightness = brt_pct;
                 if let Some(actual) = animate_brightness_to(brt_pct) {
                     st.last_auto_brightness = Some(actual);
+                    st.last_base_pct = Some(base_pct);
                 }
             } else if let Some((cur_pct, _, _)) = read_backlight_pct() {
                 st.target_brightness = cur_pct;
@@ -974,12 +1250,16 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
 
             write_state(cfg, st);
         }
+        Err("stopping") => return true,
         Err(reason) => {
             st.sensor_state = reason.to_string();
             st.last_sample_epoch = now_epoch();
             let fallback_cct = solar_fallback_cct();
-            st.ambient_cct_k = fallback_cct.round() as i32;
-            st.true_tone_k = true_tone_target_k(fallback_cct, 30.0);
+            // The room does not change colour because a video call started.
+            if reason != "busy" || !st.last_good.is_some_and(|t| t.elapsed() < READING_VALID) {
+                st.ambient_cct_k = fallback_cct.round() as i32;
+                st.true_tone_k = true_tone_target_k(fallback_cct, 30.0);
+            }
             st.lighting_label = describe_lighting(fallback_cct, 30.0, reason);
 
             let target_k = effective_display_temp(cfg, st.true_tone_k);
@@ -987,6 +1267,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) {
             write_state(cfg, st);
         }
     }
+    true
 }
 
 fn apply_config_only(cfg: &Config, st: &mut LiveState) {
@@ -999,19 +1280,122 @@ fn apply_config_only(cfg: &Config, st: &mut LiveState) {
 }
 
 fn acquire_single_instance_lock() -> Option<File> {
-    let dir = ambient_runtime_dir();
-    let _ = fs::create_dir_all(&dir);
     let file = OpenOptions::new()
         .create(true)
         .write(true)
+        .truncate(false)
         .open(lock_path())
         .ok()?;
     let ret = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if ret != 0 {
         return None;
     }
+    let _ = file.set_len(0);
     let _ = writeln!(&file, "{}", std::process::id());
     Some(file)
+}
+
+/// The Hyprland we were started under has ended. (Its socket file may remain.)
+fn compositor_gone() -> bool {
+    let Some(sig) = env::var_os("HYPRLAND_INSTANCE_SIGNATURE") else { return false };
+    let sock = runtime_dir().join("hypr").join(sig).join(".socket.sock");
+    matches!(
+        UnixStream::connect(sock).map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+    )
+}
+
+/// `nightshift:<0|1>[:<kelvin>]`
+fn parse_nightshift(cmd: &str) -> Option<(bool, Option<i32>)> {
+    let mut parts = cmd.strip_prefix("nightshift:")?.split(':');
+    let on = match parts.next()? {
+        "1" | "true" => true,
+        "0" | "false" => false,
+        _ => return None,
+    };
+    let temp = parts.next().and_then(|t| t.parse::<i32>().ok());
+    Some((on, temp.map(|t| t.clamp(2500, 6000))))
+}
+
+/// Dragging the warmth slider sends a burst of commands and each one means an
+/// animation: keep only the last of every run of night shift commands.
+fn coalesce(cmds: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in cmds {
+        if parse_nightshift(&c).is_some_and(|(_, t)| t.is_some())
+            && out.last().is_some_and(|p| parse_nightshift(p).is_some())
+        {
+            out.pop();
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Wait for commands, a signal or the timeout; returns everything queued.
+fn wait_commands(sock: &UnixDatagram, signal_fd: RawFd, timeout: Duration) -> Vec<String> {
+    let mut pfds = [
+        libc::pollfd { fd: sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: signal_fd, events: libc::POLLIN, revents: 0 },
+    ];
+    unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout.as_millis() as i32) };
+    let mut cmds = Vec::new();
+    let mut buf = [0u8; 256];
+    while cmds.len() < 64 {
+        let Ok(n) = sock.recv(&mut buf) else { break };
+        cmds.push(String::from_utf8_lossy(&buf[..n]).trim().to_string());
+    }
+    coalesce(cmds)
+}
+
+/// Returns false for "quit". `sampled` is set when a full cycle ran.
+fn handle_command(cmd: &str, cfg: &mut Config, st: &mut LiveState, sampled: &mut bool) -> bool {
+    let before = cfg.clone();
+    match cmd {
+        "sample" | "reload" | "toggle-truetone" | "toggle-autobrightness" => {
+            *cfg = load_config(before.clone());
+        }
+        "quit" => return false,
+        _ => {
+            if let Some((on, temp)) = parse_nightshift(cmd) {
+                *cfg = load_config(before);
+                cfg.night_shift = on;
+                if let Some(t) = temp {
+                    cfg.night_temperature = t;
+                }
+                save_config(cfg);
+                apply_config_only(cfg, st);
+            }
+            return true;
+        }
+    }
+    let resample = match cmd {
+        "sample" => true,
+        "reload" => {
+            (!before.true_tone && cfg.true_tone) || (!before.auto_brightness && cfg.auto_brightness)
+        }
+        "toggle-truetone" => {
+            cfg.true_tone = !cfg.true_tone;
+            save_config(cfg);
+            cfg.true_tone
+        }
+        _ => {
+            cfg.auto_brightness = !cfg.auto_brightness;
+            if cfg.auto_brightness {
+                cfg.user_bias = 0.0;
+                st.last_auto_brightness = None;
+            }
+            save_config(cfg);
+            cfg.auto_brightness
+        }
+    };
+    if resample {
+        run_sample_cycle(cfg, st, true);
+        *sampled = true;
+    } else {
+        apply_config_only(cfg, st);
+    }
+    true
 }
 
 fn main() {
@@ -1019,19 +1403,14 @@ fn main() {
     if args.len() >= 3 && args[1] == "--send" {
         std::process::exit(send_command(&args[2]));
     }
+    if let Err(e) = ensure_private_dir(&ambient_runtime_dir()) {
+        eprintln!("quickintosh-ambientd: {}: {e}", ambient_runtime_dir().display());
+        std::process::exit(1);
+    }
+    let signal_fd = install_signal_handler();
     if args.len() >= 2 && args[1] == "--once" {
-        let mut cfg = load_config();
-        let mut st = LiveState {
-            applied_temp_k: 6500,
-            ambient_cct_k: 5500,
-            ambient_lux: 0,
-            lighting_label: "Calibrating…".to_string(),
-            target_brightness: read_backlight_pct().map(|v| v.0).unwrap_or(50),
-            sensor_state: "starting".to_string(),
-            last_sample_epoch: 0,
-            last_auto_brightness: None,
-            true_tone_k: 5800,
-        };
+        let mut cfg = load_config(Config::default());
+        let mut st = LiveState::new("Calibrating…");
         run_sample_cycle(&mut cfg, &mut st, true);
         println!(
             "state={} label='{}' ambient={}K trueTone={}K applied={}K targetBrt={}%",
@@ -1045,117 +1424,87 @@ fn main() {
         return;
     }
 
-    let Some(_lock_file) = acquire_single_instance_lock() else {
-        // Already running
-        return;
+    // A daemon left over from a previous Hyprland session notices within a minute
+    // that its compositor is gone and lets go of the lock. Wait for that.
+    let give_up = Instant::now() + Duration::from_secs(90);
+    let _lock_file = loop {
+        if let Some(f) = acquire_single_instance_lock() {
+            break f;
+        }
+        if stopping() || Instant::now() >= give_up {
+            return; // Already running
+        }
+        thread::sleep(Duration::from_millis(500));
     };
 
     let sock_p = socket_path();
     let _ = fs::remove_file(&sock_p);
-    let sock = match UnixDatagram::bind(&sock_p) {
+    let sock = match UnixDatagram::bind(&sock_p).and_then(|s| s.set_nonblocking(true).map(|_| s)) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("quickintosh-ambientd: cannot bind {}: {e}", sock_p.display());
             std::process::exit(1);
         }
     };
-    let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
 
-    let mut cfg = load_config();
-    let mut st = LiveState {
-        applied_temp_k: 6500,
-        ambient_cct_k: solar_fallback_cct().round() as i32,
-        ambient_lux: 0,
-        lighting_label: "Adapting…".to_string(),
-        target_brightness: read_backlight_pct().map(|v| v.0).unwrap_or(50),
-        sensor_state: "starting".to_string(),
-        last_sample_epoch: 0,
-        last_auto_brightness: None,
-        true_tone_k: 5800,
-    };
+    let mut cfg = load_config(Config::default());
+    let mut st = LiveState::new("Adapting…");
 
-    let init_k = effective_display_temp(&cfg, 6500);
-    if set_hyprsunset_temp(init_k) {
-        st.applied_temp_k = init_k;
+    // Restarted in a running session: continue from the colour on screen instead
+    // of flashing to neutral first. (state.json does not outlive the session.)
+    let last = fs::read_to_string(state_path()).unwrap_or_default();
+    let last_k = |key: &str| parse_json_f64(&last, key).map(|v| (v as i32).clamp(2500, 6500));
+    if process_running("hyprsunset") {
+        if let Some(k) = last_k("appliedTempK").filter(|&k| set_hyprsunset_temp(k)) {
+            st.applied_temp_k = k;
+        }
     }
+    let restored = last_k("trueToneK");
+    if let Some(k) = restored {
+        st.true_tone_k = k;
+    }
+    let init_k = effective_display_temp(&cfg, restored.unwrap_or(6500));
+    animate_color_temp(&mut st.applied_temp_k, init_k);
     write_state(&cfg, &st);
 
-    // Initial sample on startup
-    run_sample_cycle(&mut cfg, &mut st, false);
-    let mut last_sample = Instant::now();
-    let mut buf = [0u8; 256];
-
-    loop {
-        if let Ok((n, _)) = sock.recv_from(&mut buf) {
-            let cmd = String::from_utf8_lossy(&buf[..n]).trim().to_string();
-            match cmd.as_str() {
-                "sample" => {
-                    cfg = load_config();
-                    run_sample_cycle(&mut cfg, &mut st, true);
-                    last_sample = Instant::now();
-                }
-                "reload" => {
-                    let prev_tt = cfg.true_tone;
-                    let prev_ab = cfg.auto_brightness;
-                    cfg = load_config();
-                    if (!prev_tt && cfg.true_tone) || (!prev_ab && cfg.auto_brightness) {
-                        run_sample_cycle(&mut cfg, &mut st, true);
-                        last_sample = Instant::now();
-                    } else {
-                        apply_config_only(&cfg, &mut st);
-                    }
-                }
-                "toggle-truetone" => {
-                    cfg = load_config();
-                    cfg.true_tone = !cfg.true_tone;
-                    save_config(&cfg);
-                    if cfg.true_tone {
-                        run_sample_cycle(&mut cfg, &mut st, true);
-                        last_sample = Instant::now();
-                    } else {
-                        apply_config_only(&cfg, &mut st);
-                    }
-                }
-                "toggle-autobrightness" => {
-                    cfg = load_config();
-                    cfg.auto_brightness = !cfg.auto_brightness;
-                    if cfg.auto_brightness {
-                        cfg.user_bias = 0.0;
-                    }
-                    save_config(&cfg);
-                    if cfg.auto_brightness {
-                        run_sample_cycle(&mut cfg, &mut st, true);
-                        last_sample = Instant::now();
-                    } else {
-                        apply_config_only(&cfg, &mut st);
-                    }
-                }
-                _ if cmd.starts_with("nightshift:") => {
-                    // Format: nightshift:1:4000 or nightshift:0:4000
-                    let parts: Vec<&str> = cmd.split(':').collect();
-                    cfg = load_config();
-                    if parts.len() >= 2 {
-                        cfg.night_shift = parts[1] == "1" || parts[1] == "true";
-                    }
-                    if parts.len() >= 3 {
-                        if let Ok(t) = parts[2].parse::<i32>() {
-                            cfg.night_temperature = t.clamp(2500, 6000);
-                        }
-                    }
-                    save_config(&cfg);
-                    apply_config_only(&cfg, &mut st);
-                }
-                "quit" => break,
-                _ => {}
+    let mut next_sample = boot_secs();
+    let mut next_probe = next_sample + 60.0;
+    while !stopping() {
+        let now = boot_secs();
+        if now >= next_sample {
+            cfg = load_config(cfg);
+            let done = run_sample_cycle(&mut cfg, &mut st, false);
+            let interval = Duration::from_secs(cfg.interval_secs.max(30));
+            let pause = if done { interval } else { interval.min(RETRY_SKIPPED) };
+            next_sample = boot_secs() + pause.as_secs_f64();
+            continue;
+        }
+        if now >= next_probe {
+            next_probe = now + 60.0;
+            if compositor_gone() {
+                eprintln!("quickintosh-ambientd: compositor gone, exiting");
+                break;
             }
         }
-
-        if last_sample.elapsed() >= Duration::from_secs(cfg.interval_secs.max(30)) {
-            cfg = load_config();
-            run_sample_cycle(&mut cfg, &mut st, false);
-            last_sample = Instant::now();
+        // poll() does not count time asleep: wake up now and then so that a resume
+        // is noticed quickly.
+        let wait = (next_sample - now).clamp(0.05, 15.0);
+        let mut quit = false;
+        for cmd in wait_commands(&sock, signal_fd, Duration::from_secs_f64(wait)) {
+            let mut sampled = false;
+            quit |= !handle_command(&cmd, &mut cfg, &mut st, &mut sampled);
+            if sampled {
+                next_sample = boot_secs() + cfg.interval_secs.max(30) as f64;
+            }
+            if quit || stopping() {
+                break;
+            }
+        }
+        if quit {
+            break;
         }
     }
+    let _ = fs::remove_file(&sock_p);
 }
 
 #[cfg(test)]
@@ -1184,5 +1533,184 @@ mod tests {
     fn test_solar_fallback_cct_bounds() {
         let cct = solar_fallback_cct();
         assert!((2500.0..=6600.0).contains(&cct), "unexpected solar CCT {cct}");
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!("ambientd-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn solar_curve_is_continuous_and_bounded() {
+        let mut prev = solar_cct_at(0.0);
+        for m in 1..=24 * 60 {
+            let k = solar_cct_at(m as f64 / 60.0);
+            assert!((3200.0..=6100.0).contains(&k));
+            assert!((k - prev).abs() <= 25.0, "jump at minute {m}: {prev} -> {k}");
+            prev = k;
+        }
+        assert_eq!(solar_cct_at(12.0), 6100.0);
+        assert_eq!(solar_cct_at(24.0), solar_cct_at(0.0));
+        assert_eq!(solar_cct_at(f64::MAX), 3200.0);
+    }
+
+    #[test]
+    fn a_half_written_config_keeps_current_settings() {
+        let cur = Config {
+            true_tone: false,
+            auto_brightness: false,
+            night_shift: true,
+            night_temperature: 3300,
+            interval_secs: 600,
+            user_bias: 12.0,
+        };
+        assert_eq!(merge_config(cur.clone(), ""), cur);
+        let got = merge_config(cur.clone(), "{\n  \"trueTone\": true,\n  \"autoBri");
+        assert_eq!(got, Config { true_tone: true, ..cur.clone() });
+        let wild = r#"{"nightTemperature": 99999, "intervalSecs": 1, "userBias": -500}"#;
+        let got = merge_config(cur, wild);
+        assert_eq!((got.night_temperature, got.interval_secs, got.user_bias), (6000, 30, -MAX_BIAS));
+    }
+
+    #[test]
+    fn learned_bias_reproduces_the_users_level() {
+        let (base, _) = auto_brightness_base_pct(60.0, 90.0);
+        for user in [25, 50, 70, 100] {
+            assert_eq!(biased_pct(base, learn_bias(user, base)), user);
+        }
+        assert_eq!(biased_pct(10.0, -50.0), 12);
+        assert_eq!(biased_pct(95.0, 50.0), 100);
+    }
+
+    #[test]
+    fn brightness_rises_with_light() {
+        let level = |y: f64| auto_brightness_base_pct(y, y).0;
+        assert_eq!(level(0.0), 15.0);
+        assert!(level(30.0) < level(60.0) && level(60.0) < level(150.0));
+        assert!((level(255.0) - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn true_tone_stays_in_range_and_ignores_noise() {
+        for cct in [1000.0, 2200.0, 3400.0, 5000.0, 7200.0, 20000.0] {
+            for l in [0.0, 30.0, 300.0] {
+                assert!((4700..=6500).contains(&true_tone_target_k(cct, l)));
+            }
+        }
+        assert_eq!(settle_true_tone(5500, 5550, false), 5500);
+        assert_eq!(settle_true_tone(5500, 5600, false), 5600);
+        assert_eq!(settle_true_tone(5500, 5550, true), 5550);
+    }
+
+    #[test]
+    fn screen_counts_as_off_only_when_all_monitors_are() {
+        assert!(any_display_on(r#"[{"dpmsStatus": false},{"dpmsStatus": true}]"#));
+        assert!(!any_display_on(r#"[{"dpmsStatus": false},{"dpmsStatus":false}]"#));
+        assert!(any_display_on("[]"));
+    }
+
+    #[test]
+    fn nightshift_commands() {
+        assert_eq!(parse_nightshift("nightshift:1:4000"), Some((true, Some(4000))));
+        assert_eq!(parse_nightshift("nightshift:0"), Some((false, None)));
+        assert_eq!(parse_nightshift("nightshift:1:99"), Some((true, Some(2500))));
+        assert_eq!(parse_nightshift("nightshift:"), None);
+        assert_eq!(parse_nightshift("nightshift:2:4000"), None);
+        assert_eq!(parse_nightshift("sample"), None);
+    }
+
+    #[test]
+    fn slider_bursts_collapse_but_order_is_kept() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            coalesce(v(&["nightshift:1:5000", "nightshift:1:4500", "nightshift:1:4000"])),
+            v(&["nightshift:1:4000"])
+        );
+        assert_eq!(
+            coalesce(v(&["nightshift:1:5000", "toggle-truetone", "toggle-truetone", "nightshift:0:5000"])),
+            v(&["nightshift:1:5000", "toggle-truetone", "toggle-truetone", "nightshift:0:5000"])
+        );
+        // Without a temperature the previous command's one still matters.
+        assert_eq!(
+            coalesce(v(&["nightshift:1:5000", "nightshift:0"])),
+            v(&["nightshift:1:5000", "nightshift:0"])
+        );
+    }
+
+    #[test]
+    fn camera_controls_restore_the_users_preset() {
+        // webcam-preset.sh "warm": fixed white balance.
+        let warm = CamControls {
+            auto_wb: Some(0),
+            wb_temp: Some(4600),
+            exposure_mode: Some(3),
+            exposure_abs: Some(150),
+        };
+        assert_eq!(
+            warm.restore_plan(),
+            vec![
+                (V4L2_CID_WHITE_BALANCE_TEMPERATURE, 4600),
+                (V4L2_CID_AUTO_WHITE_BALANCE, 0),
+                (V4L2_CID_EXPOSURE_AUTO, 3),
+            ]
+        );
+        let manual = CamControls { exposure_mode: Some(1), ..warm };
+        assert_eq!(manual.restore_plan().last(), Some(&(V4L2_CID_EXPOSURE_ABSOLUTE, 150)));
+        // A camera that reports nothing gets auto white balance back, as before.
+        let none = CamControls { auto_wb: None, wb_temp: None, exposure_mode: None, exposure_abs: None };
+        assert_eq!(none.restore_plan(), vec![(V4L2_CID_AUTO_WHITE_BALANCE, 1)]);
+        for c in [warm, manual, none] {
+            assert_eq!(CamControls::from_text(&c.to_text()), Some(c));
+        }
+        assert_eq!(CamControls::from_text("1 2"), None);
+    }
+
+    #[test]
+    fn runtime_dir_must_be_ours() {
+        let d = temp_dir("private");
+        let ours = d.join("ambient");
+        ensure_private_dir(&ours).unwrap();
+        assert_eq!(fs::metadata(&ours).unwrap().mode() & 0o777, 0o700);
+        fs::set_permissions(&ours, fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&ours).unwrap();
+        assert_eq!(fs::metadata(&ours).unwrap().mode() & 0o777, 0o700);
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&ours, &link).unwrap();
+        assert!(ensure_private_dir(&link).is_err());
+        assert!(ensure_private_dir(&d.join("missing/parent")).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hyprsunset_requests_over_its_socket() {
+        assert_eq!(sunset_request(6500), "identity");
+        assert_eq!(sunset_request(4300), "temperature 4300");
+        assert_eq!(sunset_request(100), "temperature 2500");
+        let d = temp_dir("sunset");
+        let sock = d.join("s.sock");
+        let srv = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let t = thread::spawn(move || {
+            for reply in ["ok", "Invalid temperature"] {
+                let (mut c, _) = srv.accept().unwrap();
+                let mut b = [0u8; 64];
+                let n = c.read(&mut b).unwrap();
+                assert_eq!(&b[..n], b"temperature 4000");
+                c.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        assert!(sunset_socket_request(&sock, "temperature 4000").unwrap());
+        assert!(!sunset_socket_request(&sock, "temperature 4000").unwrap());
+        t.join().unwrap();
+        assert!(sunset_socket_request(&d.join("none"), "identity").is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mccamy_direction_is_right() {
+        let warm = rgb_to_cct(230.0, 160.0, 90.0);
+        let cool = rgb_to_cct(150.0, 180.0, 230.0);
+        assert!(warm < 4000.0 && cool > 6500.0, "{warm} {cool}");
     }
 }

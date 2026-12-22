@@ -348,7 +348,8 @@ impl ThemePalette {
 
 fn parse_hex_rgb(s: &str) -> Option<[u8; 3]> {
     let hex = s.trim().trim_start_matches('#');
-    if hex.len() != 6 {
+    // is_ascii: slicing "é…" at a byte offset would panic.
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -377,6 +378,12 @@ pub struct UiState {
     pub ai_answer: String,
     pub ai_loading: bool,
     pub notes_text: String,
+    /// Scroll position of the text views (notes, AI answer, shell output).
+    pub text_scroll: f32,
+    /// Set by the renderer: how far the text on screen can scroll.
+    pub text_max_scroll: f32,
+    /// Stick to the end of the text, where notes are typed.
+    pub text_follow: bool,
     pub toast: String,
     pub hit_zones: Vec<HitZone>,
 }
@@ -403,6 +410,9 @@ impl UiState {
             ai_answer: String::new(),
             ai_loading: false,
             notes_text: String::new(),
+            text_scroll: 0.0,
+            text_max_scroll: 0.0,
+            text_follow: false,
             toast: String::new(),
             hit_zones: Vec::new(),
         }
@@ -506,23 +516,59 @@ pub struct FontPack {
     glyph_cache: HashMap<(u8, u16, char), CachedGlyph>,
 }
 
+fn map_font(p: &std::path::Path) -> Option<Mmap> {
+    let m = unsafe { Mmap::map(&File::open(p).ok()?) }.ok()?;
+    Face::parse(&m, 0).is_ok().then_some(m)
+}
+
+/// Any text font of the system: well-known names first, then whatever exists.
+fn find_any_font() -> Option<Mmap> {
+    let home = crate::engine::home_dir();
+    let roots = [
+        PathBuf::from("/usr/share/fonts"),
+        home.join(".local/share/fonts"),
+        home.join(".nix-profile/share/fonts"),
+    ];
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<(PathBuf, u8)> = roots.into_iter().map(|r| (r, 0)).collect();
+    while let Some((dir, depth)) = dirs.pop() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if depth < 4 {
+                    dirs.push((p, depth + 1));
+                }
+            } else if p.extension().is_some_and(|x| x == "ttf" || x == "otf") {
+                found.push(p);
+            }
+        }
+    }
+    let rank = |p: &PathBuf| {
+        let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let known = ["NotoSans-Regular", "Inter", "DejaVuSans.", "LiberationSans-Regular", "Regular"];
+        (known.iter().position(|k| n.starts_with(k) || (*k == "Regular" && n.contains(k))).unwrap_or(9), n)
+    };
+    found.sort_by_cached_key(rank);
+    found.iter().find_map(|p| map_font(p))
+}
+
+/// Glyphs kept per size and weight. Enough for normal use; browsing thousands
+/// of different characters must not grow the resident daemon for ever.
+const MAX_CACHED_GLYPHS: usize = 4096;
+
 impl FontPack {
     pub fn load() -> Self {
         let sf = crate::engine::home_dir().join(".local/share/fonts/SF-Pro");
         let map_first = |cands: &[PathBuf]| -> Mmap {
             for p in cands {
-                if let Ok(f) = File::open(p) {
-                    if let Ok(m) = unsafe { Mmap::map(&f) } {
-                        if Face::parse(&m, 0).is_ok() {
-                            return m;
-                        }
-                    }
+                if let Some(m) = map_font(p) {
+                    return m;
                 }
             }
-            let f = File::open("/usr/share/fonts/noto/NotoSans-Regular.ttf")
-                .or_else(|_| File::open("/usr/share/fonts/TTF/DejaVuSans.ttf"))
-                .expect("No system font found");
-            unsafe { Mmap::map(&f) }.expect("Cannot mmap fallback font")
+            find_any_font().unwrap_or_else(|| {
+                eprintln!("tinycast-rs: no usable .ttf or .otf font found, install one (e.g. noto-fonts)");
+                std::process::exit(1)
+            })
         };
 
         let regular = map_first(&[
@@ -558,10 +604,17 @@ impl FontPack {
         let size_key = (px * 2.0).round() as u16;
         let key = (fid as u8, size_key, ch);
         if !self.glyph_cache.contains_key(&key) {
+            if self.glyph_cache.len() >= MAX_CACHED_GLYPHS {
+                self.glyph_cache.clear();
+            }
             let glyph = rasterize_glyph(&self.fonts[fid], px, ch);
             self.glyph_cache.insert(key, glyph);
         }
         self.glyph_cache.get(&key).unwrap()
+    }
+
+    fn advance(&mut self, font_id: u8, px: f32, ch: char) -> f32 {
+        self.rasterize_cached(font_id, px, ch).advance
     }
 
     pub fn measure_text(&mut self, font_id: u8, px: f32, text: &str) -> f32 {
@@ -792,7 +845,7 @@ pub fn render_palette(
     if !state.toast.is_empty() {
         let tw = (fonts.measure_text(1, 12.0, &state.toast) + 28.0).min(380.0);
         let tx = (wf - tw) * 0.5;
-        let ty = hf - 50.0;
+        let ty = hf - 92.0; // clear of the footer buttons
         fill_rrect(&mut pix, s, tx, ty, tw, 28.0, 14.0, theme.toast_bg());
         stroke_rrect(&mut pix, s, tx, ty, tw, 28.0, 14.0, 1.0, theme.accent_color(0.55));
         fonts.draw_text(&mut pix, s, 1, 12.0, tx + 14.0, ty + 18.0, &state.toast, theme.text_primary(), tw - 28.0, 0, CARD_H as i32);
@@ -875,7 +928,9 @@ fn draw_top_bar(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontP
         fill_rrect(pix, s, x, 20.0, 2.0, 22.0, 1.0, theme.accent_color(0.95));
         fonts.draw_text(pix, s, 0, 18.0, x + 4.5, 37.5, ph, theme.text_muted(), max_input_w, 0, 62);
     } else {
-        let end_x = fonts.draw_text(pix, s, 0, 18.0, x, 37.5, &state.query, theme.text_primary(), max_input_w - 5.0, 0, 62);
+        // A long query scrolls so that the end, where the user types, stays visible.
+        let shown = tail_that_fits(&state.query, max_input_w - 5.0, |c| fonts.advance(0, 18.0, c)).to_string();
+        let end_x = fonts.draw_text(pix, s, 0, 18.0, x, 37.5, &shown, theme.text_primary(), max_input_w - 5.0, 0, 62);
         fill_rrect(pix, s, end_x + 1.5, 20.0, 2.0, 22.0, 1.0, theme.accent_color(0.95));
     }
 }
@@ -1047,7 +1102,6 @@ fn draw_qr_view(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut FontPack)
     if let Ok(code) = qrcode::QrCode::new(state.qr_payload.as_bytes()) {
         let side = code.width();
         let card_sz = 256.0f32;
-        let pad = 16.0f32;
         let cx = (wf - card_sz) * 0.5;
         let cy = 108.0f32;
 
@@ -1056,24 +1110,23 @@ fn draw_qr_view(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut FontPack)
         if theme.light {
             stroke_rrect(pix, s, cx, cy, card_sz, card_sz, 16.0, 1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.10).unwrap());
         }
-        let inner = card_sz - pad * 2.0;
-        let mod_sz = inner / side as f32;
+        // Whole physical pixels per module, centred, with at least the 4 modules
+        // of white that the standard requires around the code.
+        let (module, pad) = qr_layout((card_sz * s) as usize, side);
+        let (x0, y0) = ((cx * s).round() + pad as f32, (cy * s).round() + pad as f32);
         let dark = Color::from_rgba8(18, 20, 24, 255);
         for row in 0..side {
             for col in 0..side {
                 if code[(col, row)] == qrcode::Color::Dark {
-                    fill_rect(
-                        pix,
-                        s,
-                        cx + pad + col as f32 * mod_sz,
-                        cy + pad + row as f32 * mod_sz,
-                        mod_sz + 0.35,
-                        mod_sz + 0.35,
-                        dark,
-                    );
+                    let m = module as f32;
+                    fill_rect(pix, 1.0, x0 + col as f32 * m, y0 + row as f32 * m, m, m, dark);
                 }
             }
         }
+    } else {
+        let msg = "This is too much text for a QR code";
+        let mw = fonts.measure_text(0, 14.0, msg);
+        fonts.draw_text(pix, s, 0, 14.0, (wf - mw) * 0.5, 230.0, msg, theme.text_muted(), 500.0, 64, 440);
     }
 
     let preview: String = state.qr_payload.replace('\n', " ").chars().take(72).collect();
@@ -1085,7 +1138,7 @@ fn draw_qr_view(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut FontPack)
     fonts.draw_text(pix, s, 0, 11.5, (wf - hw) * 0.5, 414.0, hint, theme.text_secondary(), 500.0, 380, 434);
 }
 
-fn draw_shell_output(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut FontPack) {
+fn draw_shell_output(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontPack) {
     let theme = state.theme;
     let x = 14.0;
     let y = 76.0;
@@ -1095,7 +1148,9 @@ fn draw_shell_output(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut Font
     stroke_rrect(pix, s, x, y, w, h, 12.0, 1.0, theme.surface_inset_border());
 
     let code_col = if theme.light { [22, 26, 32, 232] } else { [230, 234, 240, 255] };
-    draw_wrapped_text(pix, s, fonts, 4, 13.0, x + 14.0, y + 26.0, w - 28.0, 19.0, &state.shell_output, code_col, (y as i32) + 8, (y + h) as i32 - 8);
+    let text = std::mem::take(&mut state.shell_output);
+    draw_text_view(pix, s, fonts, state, 4, 13.0, x + 14.0, y + 26.0, w - 28.0, 19.0, &text, code_col, (y as i32) + 8, (y + h) as i32 - 8);
+    state.shell_output = text;
 }
 
 fn draw_ai_view(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontPack) {
@@ -1166,16 +1221,18 @@ fn draw_ai_view(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontP
     } else {
         theme.text_primary()
     };
-    draw_wrapped_text(pix, s, fonts, 0, 14.0, bx + 14.0, by + 48.0, bw - 28.0, 20.0, body, color, (by + 30.0) as i32, (by + bh - 10.0) as i32);
+    let body = body.to_string();
+    draw_text_view(pix, s, fonts, state, 0, 14.0, bx + 14.0, by + 48.0, bw - 28.0, 20.0, &body, color, (by + 30.0) as i32, (by + bh - 10.0) as i32);
 }
 
-fn draw_notes_view(pix: &mut Pixmap, s: f32, state: &UiState, fonts: &mut FontPack) {
+fn draw_notes_view(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontPack) {
     let x = 18.0;
     let y = 80.0;
     let w = CARD_W as f32 - 36.0;
     let h = 352.0;
     let text = format!("{}|", state.notes_text);
-    draw_wrapped_text(pix, s, fonts, 0, 15.0, x, y + 18.0, w, 22.0, &text, state.theme.text_primary(), 66, (y + h) as i32);
+    let color = state.theme.text_primary();
+    draw_text_view(pix, s, fonts, state, 0, 15.0, x, y + 18.0, w, 22.0, &text, color, 66, (y + h) as i32);
 }
 
 fn draw_footer(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontPack) {
@@ -1318,10 +1375,58 @@ fn draw_actions_popup(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut
     }
 }
 
-fn draw_wrapped_text(
+/// Split text into lines no wider than `max_w`, breaking at spaces and, for
+/// words longer than a line (URLs, hashes), anywhere. Looks at each character once.
+fn wrap_lines(text: &str, max_w: f32, mut advance: impl FnMut(char) -> f32) -> Vec<&str> {
+    let mut lines = Vec::new();
+    for raw in text.split('\n') {
+        let mut start = 0;
+        let mut width = 0.0f32;
+        // Where the current line could end: byte offset after a space, and the
+        // width up to there.
+        let mut brk: Option<(usize, f32)> = None;
+        for (i, c) in raw.char_indices() {
+            let adv = advance(c);
+            if width + adv > max_w && i > start && c != ' ' {
+                let (at, used) = brk.take().unwrap_or((i, width));
+                lines.push(&raw[start..at]);
+                start = at;
+                width -= used;
+            }
+            width += adv;
+            if c == ' ' {
+                brk = Some((i + 1, width));
+            }
+        }
+        lines.push(&raw[start..]);
+    }
+    lines
+}
+
+/// The longest end of `text` that is not wider than `max_w`.
+fn tail_that_fits(text: &str, max_w: f32, mut advance: impl FnMut(char) -> f32) -> &str {
+    let mut width = 0.0;
+    for (i, c) in text.char_indices().rev() {
+        width += advance(c);
+        if width > max_w {
+            return &text[i + c.len_utf8()..];
+        }
+    }
+    text
+}
+
+/// (Pixels per module, pixels of white around the code) for a square card.
+fn qr_layout(card_px: usize, side: usize) -> (usize, usize) {
+    let module = (card_px / (side + 8)).max(1);
+    (module, card_px.saturating_sub(module * side) / 2)
+}
+
+/// Wrapped, scrollable text. Reads and updates the scroll state.
+fn draw_text_view(
     pix: &mut Pixmap,
     s: f32,
     fonts: &mut FontPack,
+    state: &mut UiState,
     font_id: u8,
     px: f32,
     x: f32,
@@ -1333,34 +1438,29 @@ fn draw_wrapped_text(
     clip_min: i32,
     clip_max: i32,
 ) {
-    let mut y = start_y;
-    for raw_line in text.split('\n') {
-        if raw_line.is_empty() {
-            y += line_h;
-            continue;
-        }
-        let mut cur = String::new();
-        for word in raw_line.split_inclusive(' ') {
-            let cand = format!("{}{}", cur, word);
-            if !cur.is_empty() && fonts.measure_text(font_id, px, &cand) > max_w {
-                if (y as i32) <= clip_max + 20 {
-                    fonts.draw_text(pix, s, font_id, px, x, y, &cur, rgba, max_w, clip_min, clip_max);
-                }
-                y += line_h;
-                cur = word.to_string();
-            } else {
-                cur = cand;
-            }
-        }
-        if !cur.is_empty() {
-            if (y as i32) <= clip_max + 20 {
-                fonts.draw_text(pix, s, font_id, px, x, y, &cur, rgba, max_w, clip_min, clip_max);
-            }
-            y += line_h;
-        }
-        if y > clip_max as f32 + 20.0 {
+    let text = text.replace('\t', "    ");
+    let lines = wrap_lines(&text, max_w, |c| fonts.advance(font_id, px, c));
+    let last_baseline = start_y + (lines.len().saturating_sub(1)) as f32 * line_h;
+    state.text_max_scroll = (last_baseline + line_h * 0.4 - clip_max as f32).max(0.0);
+    if state.text_follow {
+        state.text_scroll = state.text_max_scroll;
+    }
+    state.text_scroll = state.text_scroll.clamp(0.0, state.text_max_scroll);
+    let first = ((clip_min as f32 + state.text_scroll - start_y) / line_h).floor().max(0.0) as usize;
+    for (i, line) in lines.iter().enumerate().skip(first) {
+        let y = start_y + i as f32 * line_h - state.text_scroll;
+        if y - line_h > clip_max as f32 {
             break;
         }
+        // Width 0 = no limit: the line already fits, trailing spaces aside.
+        fonts.draw_text(pix, s, font_id, px, x, y, line.trim_end(), rgba, 0.0, clip_min, clip_max);
+    }
+    // Slim scroll indicator, as on macOS
+    if state.text_max_scroll > 0.0 {
+        let view_h = (clip_max - clip_min) as f32;
+        let bar_h = (view_h * view_h / (view_h + state.text_max_scroll)).max(24.0);
+        let top = clip_min as f32 + (view_h - bar_h) * state.text_scroll / state.text_max_scroll;
+        fill_rrect(pix, s, x + max_w + 4.0, top, 4.0, bar_h, 2.0, state.theme.icon_muted());
     }
 }
 
@@ -1605,10 +1705,14 @@ fn stroke_path(pix: &mut Pixmap, s: f32, path: &tiny_skia::Path, width: f32, col
 }
 
 fn fill_rect(pix: &mut Pixmap, s: f32, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    if let Some(r) = Rect::from_xywh(x, y, w, h) {
+    // Whole device pixels, at least one: hairlines stay crisp at fractional scales.
+    let (l, t) = ((x * s).round(), (y * s).round());
+    let (r, b) = (((x + w) * s).round().max(l + 1.0), ((y + h) * s).round().max(t + 1.0));
+    if let Some(r) = Rect::from_ltrb(l, t, r, b) {
         let mut paint = Paint::default();
         paint.set_color(color);
-        pix.fill_rect(r, &paint, Transform::from_scale(s, s), None);
+        paint.anti_alias = false;
+        pix.fill_rect(r, &paint, Transform::identity(), None);
     }
 }
 
@@ -1725,5 +1829,77 @@ mod tests {
         let invalid = ThemePalette::from_json("not json");
         assert!(!invalid.light);
         assert_eq!(invalid.accent, ThemePalette::DARK_BLUE);
+    }
+
+    #[test]
+    fn theme_survives_non_ascii_colours() {
+        let t = ThemePalette::from_json(r##"{"appearance":{"mode":"dark","highlightColor":"#ééé"}}"##);
+        assert_eq!(t.accent, ThemePalette::DARK_BLUE);
+    }
+
+    #[test]
+    fn wraps_words_long_words_and_empty_lines() {
+        let w = |t, n| wrap_lines(t, n, |_| 1.0);
+        assert_eq!(w("aa bb cc", 5.0), ["aa bb ", "cc"]);
+        assert_eq!(w("abcdefgh", 3.0), ["abc", "def", "gh"]);
+        assert_eq!(w("a bcdefgh", 4.0), ["a ", "bcde", "fgh"]);
+        assert_eq!(w("a\n\nb", 5.0), ["a", "", "b"]);
+        assert_eq!(w("", 5.0), [""]);
+        assert_eq!(w("ñandú ñu", 5.0), ["ñandú ", "ñu"]);
+        // Wider than the view: still one character per line, no endless loop.
+        assert_eq!(w("abc", 0.5), ["a", "b", "c"]);
+        for l in w(&"lorem ipsum dolor ".repeat(200), 20.0) {
+            assert!(l.trim_end().chars().count() <= 20, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn caret_end_of_long_query_stays_visible() {
+        assert_eq!(tail_that_fits("abcdef", 3.0, |_| 1.0), "def");
+        assert_eq!(tail_that_fits("abc", 3.0, |_| 1.0), "abc");
+        assert_eq!(tail_that_fits("aé", 1.0, |_| 1.0), "é");
+        assert_eq!(tail_that_fits("abc", 0.0, |_| 1.0), "");
+    }
+
+    #[test]
+    fn qr_keeps_the_quiet_zone() {
+        for side in [21, 33, 57, 97] {
+            for card in [256, 307, 512] {
+                let (m, pad) = qr_layout(card, side);
+                assert!(m >= 1 && m * side + 2 * pad <= card);
+                assert!(pad >= 4 * m, "side {side} card {card}");
+            }
+        }
+        assert_eq!(qr_layout(100, 177).0, 1);
+    }
+
+    #[test]
+    fn every_view_renders_awkward_content() {
+        let mut fonts = FontPack::load();
+        let mut icons = IconCache::new();
+        let mut ui = UiState::new();
+        let long = "ñ€\u{1f600}\u{0}\t wörd\n".repeat(3000);
+        for mode in ["root", "ai", "notes", "files", "kill", "unknown"] {
+            for scale in [1.0, 1.2, 3.0] {
+                ui.mode = mode.into();
+                ui.query = long.clone();
+                ui.notes_text = long.clone();
+                ui.ai_answer = long.clone();
+                ui.text_follow = mode == "notes";
+                render_palette(&mut ui, &mut fonts, &mut icons, scale);
+            }
+        }
+        assert!(ui.text_max_scroll >= 0.0);
+        ui.mode = "notes".into();
+        ui.text_follow = true;
+        render_palette(&mut ui, &mut fonts, &mut icons, 1.0);
+        assert!(ui.text_max_scroll > 1000.0 && ui.text_scroll == ui.text_max_scroll);
+        ui.shell_output = "short".into();
+        ui.text_follow = false;
+        render_palette(&mut ui, &mut fonts, &mut icons, 1.0);
+        assert_eq!((ui.text_scroll, ui.text_max_scroll), (0.0, 0.0));
+        ui.shell_output.clear();
+        ui.qr_payload = "x".repeat(10_000);
+        render_palette(&mut ui, &mut fonts, &mut icons, 1.0);
     }
 }

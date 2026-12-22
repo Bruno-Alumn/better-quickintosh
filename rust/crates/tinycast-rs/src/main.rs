@@ -35,13 +35,14 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_shm_pool, wl_surface,
 };
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use xkbcommon::xkb;
+use xkbcommon::xkb::compose;
 
 const CMD_FILENAME: &str = "tinycast-cmd.json";
 
@@ -101,7 +102,57 @@ impl Drop for ActiveWindow {
     }
 }
 
+/// Longest text accepted by the search field and by the notes.
+const MAX_QUERY: usize = 4096;
+const MAX_NOTES: usize = 256 * 1024;
+
+/// Does holding this key down repeat it? Only for editing and moving around:
+/// a held Return would quit one process after another in Force Quit, and a held
+/// shortcut would toggle menus back and forth.
+fn key_may_repeat(sym: xkb::Keysym, super_down: bool, ctrl_down: bool, notes: bool, prints: bool) -> bool {
+    use xkb::Keysym as K;
+    match sym {
+        K::Return | K::KP_Enter => notes && !super_down && !ctrl_down,
+        K::Escape | K::Tab => false,
+        K::BackSpace => !super_down && !ctrl_down,
+        K::Up | K::Down | K::Left | K::Right | K::Prior | K::Next => true,
+        K::n | K::N | K::p | K::P if ctrl_down => !super_down,
+        _ => prints && !super_down && !ctrl_down,
+    }
+}
+
+/// Remove the last word and the blanks after it (Option+Delete).
+fn delete_word(s: &mut String) {
+    s.truncate(s.trim_end().len());
+    let keep = s.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+    s.truncate(keep);
+}
+
+/// Append as much of `add` as fits into `max` bytes.
+fn push_capped(s: &mut String, add: &str, max: usize) {
+    let mut n = add.len().min(max.saturating_sub(s.len()));
+    while !add.is_char_boundary(n) {
+        n -= 1;
+    }
+    s.push_str(&add[..n]);
+}
+
+/// Dead keys and Compose sequences (´ + a = á) for the user's language.
+fn new_compose_state(ctx: &xkb::Context) -> Option<compose::State> {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
+        .filter(|l| l != "C" && l != "POSIX")
+        .unwrap_or_else(|| "en_US.UTF-8".into());
+    [locale.as_str(), "en_US.UTF-8"].iter().find_map(|l| {
+        compose::Table::new_from_locale(ctx, l.as_ref(), compose::COMPILE_NO_FLAGS)
+            .ok()
+            .map(|t| compose::State::new(&t, compose::STATE_NO_FLAGS))
+    })
+}
+
 struct AiReply {
+    seq: u64,
     provider: String,
     answer: String,
 }
@@ -117,9 +168,12 @@ struct App {
     pointer: Option<wl_pointer::WlPointer>,
     xkb_ctx: xkb::Context,
     xkb_state: Option<xkb::State>,
+    compose: Option<compose::State>,
 
     win: Option<ActiveWindow>,
+    /// Largest output mode, used only if Hyprland can't tell the logical height.
     monitor_h: i32,
+    logical_h: Option<i32>,
     surface_scale: f32,
     pointer_x: f32,
     pointer_y: f32,
@@ -150,6 +204,11 @@ struct App {
 
     pending_cmd: Arc<Mutex<Option<CmdPayload>>>,
     ai_result: Arc<Mutex<Option<AiReply>>>,
+    ai_seq: u64,
+    /// The next result list selects its first row (the query just changed).
+    follow_top: bool,
+    /// An irreversible action waits for a second Enter until this moment.
+    confirm: Option<(String, Instant)>,
     tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
     job_result: Arc<Mutex<Option<(u64, ExecOutcome)>>>,
     job_seq: u64,
@@ -180,7 +239,64 @@ impl App {
         });
     }
 
+    fn flush_notes(&mut self) {
+        if self.notes_dirty_at.take().is_some() {
+            self.engine.save_notes(&self.ui.notes_text);
+        }
+    }
+
+    fn top_margin(&self) -> i32 {
+        let h = self
+            .logical_h
+            .unwrap_or_else(|| (self.monitor_h as f32 / self.surface_scale.max(1.0)).round() as i32);
+        ((h - CARD_H as i32) / 2 - 36).max(48)
+    }
+
+    /// The query changed: search again and select the best match.
+    fn query_changed(&mut self) {
+        self.ui.shell_output.clear();
+        self.ui.qr_title.clear();
+        self.ui.qr_payload.clear();
+        self.confirm = None;
+        if self.ui.mode == "ai" {
+            self.dirty = true;
+            return;
+        }
+        self.ui.selected = 0;
+        self.follow_top = true;
+        self.reset_scroll();
+        self.refresh_search();
+    }
+
+    /// Tab: take the typed text along, so a search can become a question.
+    fn toggle_ai(&mut self, qh: &QueueHandle<Self>) {
+        let query = std::mem::take(&mut self.ui.query);
+        let next = if self.ui.mode == "ai" { "root" } else { "ai" };
+        self.open_with_mode(next, qh);
+        if !query.is_empty() {
+            self.ui.query = query;
+            self.query_changed();
+        }
+    }
+
+    /// Notes, AI answers and command output scroll as text; the rest are lists.
+    fn text_view_active(&self) -> bool {
+        self.ui.qr_payload.is_empty()
+            && (!self.ui.shell_output.is_empty() || matches!(self.ui.mode.as_str(), "ai" | "notes"))
+    }
+
+    fn scroll_text(&mut self, delta: f32) {
+        self.ui.text_scroll = (self.ui.text_scroll + delta).clamp(0.0, self.ui.text_max_scroll);
+        self.ui.text_follow = false;
+        self.dirty = true;
+    }
+
     fn open_with_mode(&mut self, mode: &str, qh: &QueueHandle<Self>) {
+        self.flush_notes();
+        if self.win.is_none() {
+            self.engine.refresh_apps_if_changed();
+            engine::maybe_refresh_fx_rates_bg();
+        }
         // Live Light/Dark mode & highlightColor sync from shell-config.json (0 idle cost)
         self.ui.theme = ThemePalette::load();
         self.ui.mode = if mode.is_empty() { "root".into() } else { mode.into() };
@@ -188,6 +304,10 @@ impl App {
         self.ui.selected = 0;
         self.ui.hovered_row = None;
         self.reset_scroll();
+        self.ui.text_scroll = 0.0;
+        self.ui.text_follow = self.ui.mode == "notes";
+        self.follow_top = true;
+        self.confirm = None;
         self.ui.actions_open = false;
         self.ui.mode_menu_open = false;
         self.ui.menu_selected = 0;
@@ -201,6 +321,12 @@ impl App {
         // Zero-fork Hyprland Unix socket refresh once on palette open
         self.engine.refresh_clients();
 
+        if matches!(self.ui.mode.as_str(), "notes" | "ai") {
+            // No list here: Cmd+K and Cmd+C must not act on rows nobody can see.
+            self.ui.rows.clear();
+            self.ui.calc = None;
+            self.ui.calc_focused = false;
+        }
         if self.ui.mode == "notes" {
             self.ui.notes_text = self.engine.load_notes();
         } else if self.ui.mode == "clipboard" {
@@ -232,9 +358,8 @@ impl App {
             layer_surface.set_keyboard_interactivity(
                 zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
             );
-            let logical_h = (self.monitor_h as f32 / self.surface_scale.max(1.0)).round() as i32;
-            let top_margin = ((logical_h - CARD_H as i32) / 2 - 36).max(48);
-            layer_surface.set_margin(top_margin, 0, 0, 0);
+            self.logical_h = engine::focused_monitor_height();
+            layer_surface.set_margin(self.top_margin(), 0, 0, 0);
             layer_surface.set_size(CARD_W, CARD_H);
 
             let viewport = self.viewporter.as_ref().map(|vp| {
@@ -261,8 +386,15 @@ impl App {
     }
 
     fn close_palette(&mut self) {
-        if self.notes_dirty_at.take().is_some() {
-            self.engine.save_notes(&self.ui.notes_text);
+        self.flush_notes();
+        // Nothing may keep the closed palette waking up: 0% CPU while hidden.
+        self.reset_scroll();
+        self.toast_until = None;
+        self.ui.toast.clear();
+        self.confirm = None;
+        self.ui.hovered_row = None;
+        if let Some(c) = &mut self.compose {
+            c.reset();
         }
         // Dropping ActiveWindow frees 100% of Wayland SHM + compositor surface memory!
         self.win = None;
@@ -292,11 +424,13 @@ impl App {
     fn apply_search_rows(&mut self, rows: Vec<RowItem>) {
         // Keep the selection on the same item (e.g. the same PID in Force
         // Quit, whose list re-sorts by CPU every second), not the same index.
-        let prev_id = self.ui.rows.get(self.ui.selected).map(|r| r.id.clone());
+        // After typing, though, the best match is the one to select.
+        let follow_top = std::mem::take(&mut self.follow_top);
+        let prev_id = self.ui.rows.get(self.ui.selected).filter(|_| !follow_top).map(|r| r.id.clone());
         self.ui.rows = rows;
         if let Some(idx) = prev_id.and_then(|id| self.ui.rows.iter().position(|r| r.id == id)) {
             self.ui.selected = idx;
-        } else if self.ui.rows.is_empty() {
+        } else if follow_top || self.ui.rows.is_empty() {
             self.ui.selected = 0;
         } else if self.ui.selected >= self.ui.rows.len() {
             self.ui.selected = self.ui.rows.len() - 1;
@@ -390,13 +524,17 @@ impl App {
         self.ui.ai_loading = true;
         self.ui.ai_provider = "Thinking\u{2026}".into();
         self.ui.ai_answer.clear();
+        self.ui.text_scroll = 0.0;
         self.dirty = true;
+        // Only the answer to the latest question is shown.
+        self.ai_seq += 1;
+        let seq = self.ai_seq;
 
         let slot = Arc::clone(&self.ai_result);
         let wake = self.wake_write;
         thread::spawn(move || {
             let (provider, answer) = run_byok_ai(&prompt, include_clip);
-            *slot.lock().unwrap() = Some(AiReply { provider, answer });
+            *slot.lock().unwrap() = Some(AiReply { seq, provider, answer });
             let b: u8 = 1;
             unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
         });
@@ -427,6 +565,17 @@ impl App {
         let Some(item) = self.ui.rows.get(self.ui.selected).cloned() else {
             return;
         };
+        if let Some(question) = engine::confirm_prompt(&item.id) {
+            let now = Instant::now();
+            let confirmed = self.confirm.take().is_some_and(|(id, until)| id == item.id && now < until);
+            if !confirmed {
+                self.show_toast(question.into());
+                let until = now + Duration::from_secs(4);
+                self.toast_until = Some(until);
+                self.confirm = Some((item.id, until));
+                return;
+            }
+        }
         let mut out = self.engine.execute(&item.id, extra);
         if let Some(job) = out.background.take() {
             // Latest job wins: a result from an older one is dropped.
@@ -460,6 +609,8 @@ impl App {
         }
         if let Some(sh) = out.shell_output {
             self.ui.shell_output = sh;
+            self.ui.text_scroll = 0.0;
+            self.ui.text_follow = false;
             if let Some(t) = out.toast {
                 self.show_toast(t);
             }
@@ -541,8 +692,7 @@ impl App {
                     }
                 }
                 ClickTarget::QuickAiToggle => {
-                    let next = if self.ui.mode == "ai" { "root" } else { "ai" };
-                    self.open_with_mode(next, qh);
+                    self.toggle_ai(qh);
                 }
                 ClickTarget::ModeBadgeReset => {
                     self.open_with_mode("root", qh);
@@ -626,6 +776,10 @@ impl App {
                 {
                     self.spring_active = true;
                     self.last_frame_at = Instant::now();
+                } else if t.elapsed() >= Duration::from_millis(95) {
+                    // Came to rest inside the list: stop polling.
+                    self.last_scroll_at = None;
+                    self.scroll_vel = 0.0;
                 }
             }
         }
@@ -680,7 +834,8 @@ impl App {
             }
         }
         let maybe_reply = self.ai_result.lock().unwrap().take();
-        if let Some(reply) = maybe_reply {
+        if let Some(reply) = maybe_reply.filter(|r| r.seq == self.ai_seq) {
+            self.ui.text_scroll = 0.0;
             self.ui.ai_loading = false;
             self.ui.ai_provider = reply.provider;
             self.ui.ai_answer = reply.answer;
@@ -689,8 +844,10 @@ impl App {
         let maybe_job = self.job_result.lock().unwrap().take();
         if let Some((seq, out)) = maybe_job {
             if seq == self.job_seq && self.win.is_some() {
-                if let Some(sh) = out.shell_output {
+                // The user may have closed the output meanwhile; don't reopen it.
+                if let Some(sh) = out.shell_output.filter(|_| !self.ui.shell_output.is_empty()) {
                     self.ui.shell_output = sh;
+                    self.ui.text_scroll = 0.0;
                 }
                 if let Some(t) = out.toast {
                     self.show_toast(t);
@@ -734,8 +891,11 @@ impl App {
             if let (Some(kc), Some(next_at)) = (self.held_key, self.repeat_next_at) {
                 let now = Instant::now();
                 if now >= next_at {
-                    self.handle_key(kc, qh);
-                    if self.win.is_some() && self.held_key == Some(kc) {
+                    // Pressing Cmd while a key is held must not turn it into a shortcut.
+                    if self.key_repeats(kc) {
+                        self.handle_key(kc, qh);
+                    }
+                    if self.win.is_some() && self.held_key == Some(kc) && self.key_repeats(kc) {
                         let interval_ms = (1000 / self.repeat_rate.max(1)).max(15) as u64;
                         self.repeat_next_at = Some(now + Duration::from_millis(interval_ms));
                     } else {
@@ -923,12 +1083,13 @@ impl App {
             if let Some(ref vp) = w.viewport {
                 vp.set_destination(CARD_W as i32, CARD_H as i32);
             }
-            if let Some(old) = w.buffer.replace(buffer) {
-                old.destroy();
-            }
+            let old = w.buffer.replace(buffer);
             w.surface.attach(w.buffer.as_ref(), 0, 0);
             w.surface.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
             w.surface.commit();
+            if let Some(old) = old {
+                old.destroy();
+            }
         }
         self.dirty = false;
     }
@@ -941,7 +1102,32 @@ impl App {
         let super_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_LOGO, xkb::STATE_MODS_EFFECTIVE);
         let ctrl_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
         let shift_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_EFFECTIVE);
-        let utf8 = xkb_st.key_get_utf8(keycode.into());
+        let alt_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE);
+        let mut utf8 = xkb_st.key_get_utf8(keycode.into());
+
+        // Dead keys: ´ then a gives á. Shortcuts are not text.
+        if !super_down && !ctrl_down {
+            if let Some(c) = &mut self.compose {
+                let composing = c.status() == compose::Status::Composing;
+                if composing && matches!(sym, xkb::Keysym::Escape | xkb::Keysym::BackSpace) {
+                    c.reset(); // take back the accent only
+                    return;
+                }
+                c.feed(sym);
+                match c.status() {
+                    compose::Status::Composing => return,
+                    compose::Status::Composed => {
+                        utf8 = c.utf8().unwrap_or_default();
+                        c.reset();
+                    }
+                    compose::Status::Cancelled => {
+                        c.reset();
+                        // No such combination (´ + x): drop the accent, keep the key.
+                    }
+                    compose::Status::Nothing => {}
+                }
+            }
+        }
 
         // Escape: close popups / shell output / submode / palette
         if sym == xkb::Keysym::Escape {
@@ -1044,6 +1230,11 @@ impl App {
             } else if !self.ui.shell_output.is_empty() {
                 copy_to_clipboard(&self.ui.shell_output);
                 self.show_toast("Copied output".into());
+            } else if self.ui.mode == "ai" {
+                if !self.ui.ai_answer.is_empty() {
+                    copy_to_clipboard(&self.ui.ai_answer);
+                    self.show_toast("Copied AI response".into());
+                }
             } else if self.ui.calc_focused {
                 if let Some(ref c) = self.ui.calc {
                     copy_to_clipboard(&c.raw);
@@ -1068,36 +1259,55 @@ impl App {
             let clip = read_clipboard();
             if !clip.is_empty() {
                 if self.ui.mode == "notes" {
-                    self.ui.notes_text.push_str(&clip);
+                    push_capped(&mut self.ui.notes_text, &clip, MAX_NOTES);
+                    self.ui.text_follow = true;
                     self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
                     self.dirty = true;
                 } else {
-                    let single = clip.replace('\n', " ");
-                    self.ui.query.push_str(&single);
-                    if self.ui.mode != "ai" {
-                        self.ui.selected = 0;
-                        self.reset_scroll();
-                        self.refresh_search();
-                    } else {
-                        self.dirty = true;
-                    }
+                    // Limit first: the clipboard may hold megabytes.
+                    let mut single = String::new();
+                    push_capped(&mut single, clip.trim_end_matches(['\r', '\n']), MAX_QUERY);
+                    push_capped(&mut self.ui.query, &single.replace(['\r', '\n', '\t'], " "), MAX_QUERY);
+                    self.query_changed();
                 }
             }
             return;
         }
 
+        // Scroll text with the arrow and page keys
+        if self.text_view_active() {
+            let step = match sym {
+                xkb::Keysym::Down => 40.0,
+                xkb::Keysym::Up => -40.0,
+                xkb::Keysym::Next => 300.0,
+                xkb::Keysym::Prior => -300.0,
+                _ => 0.0,
+            };
+            if step != 0.0 {
+                self.scroll_text(step);
+                return;
+            }
+        }
+
         // Notes mode text editing
         if self.ui.mode == "notes" {
             if sym == xkb::Keysym::BackSpace {
-                self.ui.notes_text.pop();
+                if alt_down {
+                    delete_word(&mut self.ui.notes_text);
+                } else {
+                    self.ui.notes_text.pop();
+                }
+                self.ui.text_follow = true;
                 self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
                 self.dirty = true;
             } else if matches!(sym, xkb::Keysym::Return | xkb::Keysym::KP_Enter) {
-                self.ui.notes_text.push('\n');
+                push_capped(&mut self.ui.notes_text, "\n", MAX_NOTES);
+                self.ui.text_follow = true;
                 self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
                 self.dirty = true;
             } else if !super_down && !ctrl_down && !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
-                self.ui.notes_text.push_str(&utf8);
+                push_capped(&mut self.ui.notes_text, &utf8, MAX_NOTES);
+                self.ui.text_follow = true;
                 self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
                 self.dirty = true;
             }
@@ -1106,8 +1316,7 @@ impl App {
 
         // Tab -> Toggle Quick AI mode
         if sym == xkb::Keysym::Tab {
-            let next = if self.ui.mode == "ai" { "root" } else { "ai" };
-            self.open_with_mode(next, qh);
+            self.toggle_ai(qh);
             return;
         }
 
@@ -1116,6 +1325,22 @@ impl App {
             || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::n | xkb::Keysym::N));
         let move_up = sym == xkb::Keysym::Up
             || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::p | xkb::Keysym::P));
+        // A list that is still on its way must not undo the user's own choice.
+        if move_down || move_up {
+            self.follow_top = false;
+        }
+        if matches!(sym, xkb::Keysym::Next | xkb::Keysym::Prior) && !self.ui.rows.is_empty() {
+            self.follow_top = false;
+            self.ui.calc_focused = false;
+            self.ui.selected = if sym == xkb::Keysym::Next {
+                (self.ui.selected + 7).min(self.ui.rows.len() - 1)
+            } else {
+                self.ui.selected.saturating_sub(7)
+            };
+            self.ensure_selected_visible();
+            self.dirty = true;
+            return;
+        }
         if move_down {
             if self.ui.calc_focused && !self.ui.rows.is_empty() {
                 self.ui.calc_focused = false;
@@ -1160,44 +1385,50 @@ impl App {
 
         // Backspace
         if sym == xkb::Keysym::BackSpace {
-            self.ui.qr_title.clear();
-            self.ui.qr_payload.clear();
-            if super_down || ctrl_down {
-                self.ui.query.clear();
-            } else if self.ui.query.is_empty() && self.ui.mode != "root" {
+            if self.ui.query.is_empty() && self.ui.mode != "root" {
                 self.open_with_mode("root", qh);
                 return;
+            }
+            if super_down || ctrl_down {
+                self.ui.query.clear();
+            } else if alt_down {
+                delete_word(&mut self.ui.query);
             } else {
                 self.ui.query.pop();
             }
-            self.ui.shell_output.clear();
-            if self.ui.mode != "ai" {
-                self.ui.selected = 0;
-                self.reset_scroll();
-                self.refresh_search();
-            } else {
-                self.dirty = true;
-            }
+            self.query_changed();
             return;
         }
 
         // Printable text input
         if !super_down && !ctrl_down && !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
-            self.ui.query.push_str(&utf8);
-            self.ui.shell_output.clear();
-            self.ui.qr_title.clear();
-            self.ui.qr_payload.clear();
+            push_capped(&mut self.ui.query, &utf8, MAX_QUERY);
             self.ui.actions_open = false;
             self.ui.mode_menu_open = false;
             self.ui.menu_selected = 0;
-            if self.ui.mode != "ai" {
-                self.ui.selected = 0;
-                self.reset_scroll();
-                self.refresh_search();
-            } else {
-                self.dirty = true;
-            }
+            self.query_changed();
         }
+    }
+
+    /// Should the key that was just handled repeat while it is held?
+    fn key_repeats(&self, keycode: u32) -> bool {
+        let Some(st) = &self.xkb_state else { return false };
+        if self.repeat_rate <= 0 || !st.get_keymap().key_repeats(keycode.into()) {
+            return false;
+        }
+        // In the middle of an accent sequence.
+        if self.compose.as_ref().is_some_and(|c| c.status() == compose::Status::Composing) {
+            return false;
+        }
+        let active = |m: &str| st.mod_name_is_active(m, xkb::STATE_MODS_EFFECTIVE);
+        let utf8 = st.key_get_utf8(keycode.into());
+        key_may_repeat(
+            st.key_get_one_sym(keycode.into()),
+            active(xkb::MOD_NAME_LOGO),
+            active(xkb::MOD_NAME_CTRL),
+            self.ui.mode == "notes",
+            utf8.chars().any(|c| !c.is_control()),
+        )
     }
 }
 
@@ -1288,9 +1519,25 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
         if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
             if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
                 state.keyboard = Some(seat.get_keyboard(qh, ()));
+            } else if !caps.contains(wl_seat::Capability::Keyboard) {
+                // Gone (unplugged, resume): the old object stays dead, a new one is
+                // needed when a keyboard comes back.
+                if let Some(k) = state.keyboard.take() {
+                    if k.version() >= 3 {
+                        k.release();
+                    }
+                }
+                state.held_key = None;
+                state.repeat_next_at = None;
             }
             if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
                 state.pointer = Some(seat.get_pointer(qh, ()));
+            } else if !caps.contains(wl_seat::Capability::Pointer) {
+                if let Some(p) = state.pointer.take() {
+                    if p.version() >= 3 {
+                        p.release();
+                    }
+                }
             }
         }
     }
@@ -1355,13 +1602,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                     wl_keyboard::KeyState::Pressed => {
                         if state.win.is_some() {
                             state.handle_key(kc, qh);
-                            let repeats = state.repeat_rate > 0
-                                && state
-                                    .xkb_state
-                                    .as_ref()
-                                    .map(|s| s.get_keymap().key_repeats(kc.into()))
-                                    .unwrap_or(true);
-                            if state.win.is_some() && repeats {
+                            // Any new key ends the repeat of the previous one.
+                            state.held_key = None;
+                            state.repeat_next_at = None;
+                            if state.win.is_some() && state.key_repeats(kc) {
                                 state.held_key = Some(kc);
                                 state.repeat_next_at = Some(
                                     Instant::now()
@@ -1440,7 +1684,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                 value,
                 ..
             } => {
-                if state.win.is_some() && state.ui.mode != "ai" && state.ui.mode != "notes" {
+                if state.win.is_some() && state.text_view_active() {
+                    state.scroll_text((value as f32) * 2.0);
+                } else if state.win.is_some() && state.ui.qr_payload.is_empty() {
                     let delta = (value as f32) * 2.5;
                     state.spring_active = false;
                     state.scroll_raw += delta;
@@ -1476,6 +1722,9 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
     ) {
         match event {
             zwlr_layer_surface_v1::Event::Configure { serial, .. } => {
+                if state.win.as_ref().map(|w| &w.layer_surface) != Some(ls) {
+                    return; // the palette was closed and reopened meanwhile
+                }
                 ls.ack_configure(serial);
                 let mut first_configure = false;
                 if let Some(ref mut w) = state.win {
@@ -1487,7 +1736,9 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
                 }
                 state.dirty = true;
             }
-            zwlr_layer_surface_v1::Event::Closed => {
+            zwlr_layer_surface_v1::Event::Closed
+                if state.win.as_ref().map(|w| &w.layer_surface) == Some(ls) =>
+            {
                 state.close_palette();
             }
             _ => {}
@@ -1509,9 +1760,7 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
             if (new_scale - state.surface_scale).abs() > 0.001 {
                 state.surface_scale = new_scale;
                 if let Some(ref w) = state.win {
-                    let logical_h = (state.monitor_h as f32 / new_scale).round() as i32;
-                    let top_margin = ((logical_h - CARD_H as i32) / 2 - 36).max(48);
-                    w.layer_surface.set_margin(top_margin, 0, 0, 0);
+                    w.layer_surface.set_margin(state.top_margin(), 0, 0, 0);
                 }
                 state.dirty = true;
             }
@@ -1577,7 +1826,10 @@ fn main() {
     let qh = event_queue.handle();
 
     let mut pipe_fds = [0i32; 2];
-    unsafe { libc::pipe2(pipe_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
+    if unsafe { libc::pipe2(pipe_fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
+        eprintln!("tinycast-rs: cannot create a pipe: {}", std::io::Error::last_os_error());
+        std::process::exit(1);
+    }
     let wake_read = pipe_fds[0];
     let wake_write = pipe_fds[1];
 
@@ -1596,8 +1848,10 @@ fn main() {
         pointer: None,
         xkb_ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
         xkb_state: None,
+        compose: None,
         win: None,
         monitor_h: 1080,
+        logical_h: None,
         surface_scale: 1.2,
         pointer_x: 0.0,
         pointer_y: 0.0,
@@ -1623,6 +1877,9 @@ fn main() {
         repeat_next_at: None,
         pending_cmd: Arc::clone(&pending_cmd),
         ai_result: Arc::clone(&ai_result),
+        ai_seq: 0,
+        follow_top: false,
+        confirm: None,
         tailclip_result: Arc::clone(&tailclip_result),
         job_result: Arc::new(Mutex::new(None)),
         job_seq: 0,
@@ -1632,6 +1889,7 @@ fn main() {
         wake_write,
     };
 
+    app.compose = new_compose_state(&app.xkb_ctx);
     display.get_registry(&qh, ());
     let _ = event_queue.roundtrip(&mut app);
     let _ = event_queue.roundtrip(&mut app);
@@ -1643,11 +1901,17 @@ fn main() {
 
     // Kernel inotify watching ONLY $XDG_RUNTIME_DIR/quickintosh-ipc (zero spurious /tmp wakeups!)
     let inot_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
-    if inot_fd >= 0 {
-        if let Ok(watch_c) = CString::new(ipc_watch_dir.to_string_lossy().as_bytes()) {
-            unsafe { inotify_add_watch(inot_fd, watch_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
-        }
+    // Without the watch no command would ever arrive; the supervisor restarts us.
+    let watching = CString::new(ipc_watch_dir.to_string_lossy().as_bytes()).is_ok_and(|dir| {
+        inot_fd >= 0
+            && unsafe { inotify_add_watch(inot_fd, dir.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) } >= 0
+    });
+    if !watching {
+        eprintln!("tinycast-rs: cannot watch {}: {}", ipc_watch_dir.display(), std::io::Error::last_os_error());
+        std::process::exit(1);
     }
+    // A command written while we were starting is not lost.
+    *pending_cmd.lock().unwrap() = read_cmd_file(&cmd_path);
 
     let wl_fd = conn.as_fd().as_raw_fd();
     let mut inot_buf = [0u8; 4096];
@@ -1714,7 +1978,11 @@ fn main() {
                 let mut off = 0usize;
                 let hdr_sz = std::mem::size_of::<libc::inotify_event>();
                 while off + hdr_sz <= n as usize {
-                    let ev = unsafe { &*(inot_buf.as_ptr().add(off) as *const libc::inotify_event) };
+                    let ev = unsafe {
+                        std::ptr::read_unaligned(inot_buf.as_ptr().add(off) as *const libc::inotify_event)
+                    };
+                    // Events were dropped: look at the file to be sure.
+                    matched |= ev.mask & libc::IN_Q_OVERFLOW != 0;
                     let name_len = ev.len as usize;
                     if name_len > 0 && off + hdr_sz + name_len <= n as usize {
                         let raw = &inot_buf[off + hdr_sz..off + hdr_sz + name_len];
@@ -1732,5 +2000,78 @@ fn main() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xkb::Keysym as K;
+
+    #[test]
+    fn return_and_shortcuts_never_repeat() {
+        let rep = |k, sup, ctrl, notes, prints| key_may_repeat(k, sup, ctrl, notes, prints);
+        assert!(!rep(K::Return, false, false, false, false));
+        assert!(!rep(K::KP_Enter, false, false, false, false));
+        assert!(rep(K::Return, false, false, true, false)); // new lines in notes
+        assert!(!rep(K::Escape, false, false, false, false));
+        assert!(!rep(K::Tab, false, false, false, false));
+        assert!(!rep(K::k, true, false, false, true));
+        assert!(!rep(K::v, false, true, false, false));
+        assert!(!rep(K::BackSpace, true, false, false, false));
+        assert!(rep(K::BackSpace, false, false, false, false));
+        assert!(rep(K::Down, false, false, false, false));
+        assert!(rep(K::n, false, true, false, false));
+        assert!(rep(K::a, false, false, false, true));
+        assert!(!rep(K::Shift_L, false, false, false, false));
+    }
+
+    #[test]
+    fn option_delete_removes_one_word() {
+        let del = |s: &str| {
+            let mut s = s.to_string();
+            delete_word(&mut s);
+            s
+        };
+        assert_eq!(del("open the door"), "open the ");
+        assert_eq!(del("open the  "), "open ");
+        assert_eq!(del("canción ñandú"), "canción ");
+        assert_eq!(del("word"), "");
+        assert_eq!(del("   "), "");
+        assert_eq!(del("line\nnext"), "line\n");
+    }
+
+    #[test]
+    fn pasted_text_is_cut_at_a_character() {
+        let mut s = String::from("ab");
+        push_capped(&mut s, "ñññ", 5);
+        assert_eq!(s, "abñ");
+        push_capped(&mut s, "x", 4);
+        assert_eq!(s, "abñ");
+        push_capped(&mut s, "yz", 100);
+        assert_eq!(s, "abñyz");
+    }
+
+    #[test]
+    fn dead_keys_compose() {
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        // Needs the locale data of libX11; not every build machine has it.
+        let Some(mut c) = new_compose_state(&ctx) else { return };
+        c.feed(K::dead_acute);
+        assert_eq!(c.status(), compose::Status::Composing);
+        c.feed(K::a);
+        assert_eq!(c.status(), compose::Status::Composed);
+        assert_eq!(c.utf8().as_deref(), Some("á"));
+    }
+
+    #[test]
+    fn command_file_tolerates_garbage() {
+        let p = std::env::temp_dir().join(format!("tinycast-cmd-{}", std::process::id()));
+        fs::write(&p, "{\"seq\":3,\"action\":\"open\",\"extra\":1}").unwrap();
+        let c = read_cmd_file(&p).unwrap();
+        assert_eq!((c.seq, c.action.as_str(), c.mode.as_str()), (3, "open", ""));
+        fs::write(&p, "{\"seq\":").unwrap();
+        assert!(read_cmd_file(&p).is_none());
+        let _ = fs::remove_file(&p);
     }
 }

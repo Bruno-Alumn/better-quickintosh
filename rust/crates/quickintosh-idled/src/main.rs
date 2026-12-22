@@ -11,16 +11,26 @@
 //!   QI_IDLE_ACTION    action script, default
 //!                     $HOME/.config/quickintosh/hypr/battery-idle-action.sh
 //!
-//! The script receives: dim / undim, lock / wake, sleep.
-//! Exit codes: 0 when the compositor went away (session ended), 1 on any other
-//! failure so systemd restarts it.
+//! The script receives: dim / undim, lock / wake, sleep. Calls never overlap, so
+//! a quick "undim" cannot overtake the "dim" it is meant to undo.
+//!
+//! The script does nothing on external power or with Caffeine on. A stage that
+//! fires in that state is armed again once it ends: unplugging an untouched
+//! laptop still leads to dim, lock and sleep.
+//!
+//! Exit codes: 0 when the compositor went away (session ended) or on
+//! SIGTERM/SIGINT, 1 on any other failure so systemd restarts it.
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, QueueHandle};
@@ -76,28 +86,164 @@ fn parse_timeouts(spec: &str) -> Vec<(Stage, u32)> {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// Armed; the user is active.
+    Waiting,
+    /// The user is idle and the action ran.
+    Active,
+    /// The user is idle but the action was held back (AC power / Caffeine).
+    Blocked,
+}
+
+impl Phase {
+    fn idled(stage: Stage, blocked: bool) -> (Phase, Option<&'static str>) {
+        if blocked {
+            (Phase::Blocked, None)
+        } else {
+            (Phase::Active, Some(stage.on_idle()))
+        }
+    }
+
+    /// Action that undoes this phase when the user returns (or we exit).
+    fn undo(self, stage: Stage) -> Option<&'static str> {
+        if self == Phase::Active { stage.on_resume() } else { None }
+    }
+}
+
+struct Watch {
+    stage: Stage,
+    secs: u32,
+    phase: Phase,
+    note: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
+}
+
 struct App {
     seat: Option<wl_seat::WlSeat>,
     notifier: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
-    action: PathBuf,
+    actions: Sender<&'static str>,
+    watches: Vec<Watch>,
 }
 
-fn run_action(script: &Path, arg: &str) {
+impl App {
+    fn run(&self, arg: Option<&'static str>) {
+        if let Some(arg) = arg {
+            let _ = self.actions.send(arg);
+        }
+    }
+
+    /// (Re)start the idle timer of every watch that has none.
+    fn arm(&mut self, qh: &QueueHandle<Self>) {
+        let (Some(notifier), Some(seat)) = (&self.notifier, &self.seat) else { return };
+        for w in self.watches.iter_mut().filter(|w| w.note.is_none()) {
+            w.phase = Phase::Waiting;
+            w.note = Some(notifier.get_idle_notification(w.secs.saturating_mul(1000), seat, qh, w.stage));
+        }
+    }
+
+    fn any_blocked(&self) -> bool {
+        self.watches.iter().any(|w| w.phase == Phase::Blocked)
+    }
+
+    /// The block is over while the user is still away: count again from now.
+    fn rearm_blocked(&mut self, qh: &QueueHandle<Self>) {
+        for w in self.watches.iter_mut().filter(|w| w.phase == Phase::Blocked) {
+            if let Some(n) = w.note.take() {
+                n.destroy();
+            }
+        }
+        self.arm(qh);
+    }
+}
+
+/// Same rule as `on_ac` in battery-idle-action.sh.
+fn idle_blocked(runtime: &Path, power_dir: &Path) -> bool {
+    if runtime.join("quickintosh-caffeine").is_file() {
+        return true;
+    }
+    let is = |p: PathBuf, want: &str| fs::read_to_string(p).is_ok_and(|s| s.trim() == want);
+    fs::read_dir(power_dir).is_ok_and(|rd| {
+        rd.flatten()
+            .any(|e| is(e.path().join("type"), "Mains") && is(e.path().join("online"), "1"))
+    })
+}
+
+fn idle_blocked_now() -> bool {
+    let power = env::var_os("QI_POWER_SUPPLY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/sys/class/power_supply"));
+    idle_blocked(&runtime_dir(), &power)
+}
+
+/// Run the script and wait for it, but not forever: a hung script must not
+/// block the "wake" that turns the screen back on.
+fn run_action(script: &Path, arg: &str, max_wait: Duration) {
     eprintln!("quickintosh-idled: {arg}");
-    match Command::new(script)
+    let mut child = match Command::new(script)
         .arg(arg)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
     {
-        Ok(mut child) => {
-            thread::spawn(move || {
-                let _ = child.wait();
-            });
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("quickintosh-idled: cannot run {}: {e}", script.display());
+            return;
         }
-        Err(e) => eprintln!("quickintosh-idled: cannot run {}: {e}", script.display()),
+    };
+    let (tx, rx) = channel();
+    thread::spawn(move || {
+        let _ = tx.send(child.wait());
+    });
+    match rx.recv_timeout(max_wait) {
+        Ok(Ok(st)) if !st.success() => eprintln!("quickintosh-idled: {arg} failed: {st}"),
+        Err(RecvTimeoutError::Timeout) => {
+            eprintln!("quickintosh-idled: {arg} still running after {max_wait:?}, moving on");
+        }
+        _ => {}
     }
+}
+
+/// One worker runs the actions strictly in order. It ends when the sender is dropped.
+fn spawn_action_worker(script: PathBuf, max_wait: Duration) -> (Sender<&'static str>, thread::JoinHandle<()>) {
+    let (tx, rx) = channel::<&'static str>();
+    let worker = thread::spawn(move || {
+        for arg in rx {
+            run_action(&script, arg, max_wait);
+        }
+    });
+    (tx, worker)
+}
+
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    unsafe {
+        let errno = libc::__errno_location();
+        let saved = *errno;
+        libc::write(SIGNAL_PIPE.load(Ordering::Relaxed), b"x".as_ptr().cast(), 1);
+        *errno = saved;
+    }
+}
+
+/// Returns a descriptor that becomes readable on SIGTERM / SIGINT. (Handlers, not
+/// a blocked mask: hyprlock is started from here and would inherit the mask.)
+fn install_signal_pipe() -> RawFd {
+    let mut fds = [-1i32; 2];
+    unsafe {
+        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
+            return -1;
+        }
+        SIGNAL_PIPE.store(fds[1], Ordering::SeqCst);
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+    }
+    fds[0]
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for App {
@@ -126,18 +272,25 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
 impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, Stage> for App {
     fn event(
         state: &mut Self,
-        _: &ext_idle_notification_v1::ExtIdleNotificationV1,
+        note: &ext_idle_notification_v1::ExtIdleNotificationV1,
         event: ext_idle_notification_v1::Event,
         stage: &Stage,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // Events still in flight for a notification that was replaced don't count.
+        let Some(i) = state.watches.iter().position(|w| w.note.as_ref() == Some(note)) else {
+            return;
+        };
         match event {
-            ext_idle_notification_v1::Event::Idled => run_action(&state.action, stage.on_idle()),
+            ext_idle_notification_v1::Event::Idled => {
+                let (phase, action) = Phase::idled(*stage, idle_blocked_now());
+                state.watches[i].phase = phase;
+                state.run(action);
+            }
             ext_idle_notification_v1::Event::Resumed => {
-                if let Some(arg) = stage.on_resume() {
-                    run_action(&state.action, arg);
-                }
+                let old = std::mem::replace(&mut state.watches[i].phase, Phase::Waiting);
+                state.run(old.undo(*stage));
             }
             _ => {}
         }
@@ -153,13 +306,71 @@ fn runtime_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })))
 }
 
-fn wayland_socket_exists() -> bool {
+fn wayland_socket_path(display: &str, runtime: &Path) -> PathBuf {
+    // join() keeps an absolute WAYLAND_DISPLAY as it is.
+    runtime.join(display)
+}
+
+/// Does a compositor still answer? A crashed one leaves its socket file behind,
+/// so the file alone proves nothing.
+fn compositor_alive() -> bool {
     let display = env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
-    let p = Path::new(&display);
-    if p.is_absolute() {
-        p.exists()
+    UnixStream::connect(wayland_socket_path(&display, &runtime_dir())).is_ok()
+}
+
+/// Lost the Wayland connection: a clean end if the session is over, else a failure.
+fn connection_lost(what: &str, e: &dyn std::fmt::Display) -> i32 {
+    if compositor_alive() {
+        eprintln!("quickintosh-idled: {what}: {e}");
+        1
     } else {
-        runtime_dir().join(p).exists()
+        eprintln!("quickintosh-idled: compositor gone, exiting ({what}: {e})");
+        0
+    }
+}
+
+/// Handle events until a signal (0) or a connection failure (exit code).
+fn event_loop(
+    conn: &Connection,
+    queue: &mut wayland_client::EventQueue<App>,
+    app: &mut App,
+    signal_fd: RawFd,
+) -> i32 {
+    const BLOCK_POLL_MS: i32 = 10_000;
+    let qh = queue.handle();
+    loop {
+        if let Err(e) = queue.dispatch_pending(app) {
+            return connection_lost("Wayland error", &e);
+        }
+        if app.any_blocked() && !idle_blocked_now() {
+            app.rearm_blocked(&qh);
+        }
+        if let Err(e) = conn.flush() {
+            return connection_lost("Wayland flush failed", &e);
+        }
+        let Some(guard) = queue.prepare_read() else { continue };
+        let mut pfds = [
+            libc::pollfd { fd: conn.as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: signal_fd, events: libc::POLLIN, revents: 0 },
+        ];
+        // Sleep without any timer unless a stage waits for AC / Caffeine to end.
+        let timeout = if app.any_blocked() { BLOCK_POLL_MS } else { -1 };
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout) };
+        if rc < 0 {
+            continue; // EINTR: the signal pipe is readable on the next round
+        }
+        if pfds[1].revents & libc::POLLIN != 0 {
+            return 0;
+        }
+        if pfds[0].revents != 0 {
+            if let Err(e) = guard.read() {
+                let again = matches!(&e, wayland_client::backend::WaylandError::Io(io)
+                    if io.kind() == std::io::ErrorKind::WouldBlock);
+                if !again {
+                    return connection_lost("Wayland read failed", &e);
+                }
+            }
+        }
     }
 }
 
@@ -202,47 +413,57 @@ fn main() {
     let conn = match Connection::connect_to_env() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("quickintosh-idled: cannot connect to Wayland: {e}");
-            exit(if wayland_socket_exists() { 1 } else { 0 });
+            exit(connection_lost("cannot connect to Wayland", &e));
         }
     };
-    let mut queue = conn.new_event_queue::<App>();
-    let qh = queue.handle();
-    let mut app = App { seat: None, notifier: None, action };
-    conn.display().get_registry(&qh, ());
-    if let Err(e) = queue.roundtrip(&mut app) {
-        eprintln!("quickintosh-idled: registry roundtrip failed: {e}");
-        exit(1);
+    let signal_fd = install_signal_pipe();
+    let action_name = action.display().to_string();
+    // Longer than the script's own wait for the lock screen (2.5 s plus queries).
+    let (actions, worker) = spawn_action_worker(action, Duration::from_secs(15));
+
+    // A previous instance that died while the screen was dimmed left this behind.
+    if runtime_dir().join("mac-idle-prev-brightness").exists() {
+        let _ = actions.send("undim");
     }
 
-    let (Some(notifier), Some(seat)) = (app.notifier.clone(), app.seat.clone()) else {
+    let mut queue = conn.new_event_queue::<App>();
+    let qh = queue.handle();
+    let watches = timeouts
+        .iter()
+        .map(|&(stage, secs)| Watch { stage, secs, phase: Phase::Waiting, note: None })
+        .collect();
+    let mut app = App { seat: None, notifier: None, actions, watches };
+    conn.display().get_registry(&qh, ());
+    if let Err(e) = queue.roundtrip(&mut app) {
+        exit(connection_lost("registry roundtrip failed", &e));
+    }
+    if app.notifier.is_none() || app.seat.is_none() {
         eprintln!("quickintosh-idled: compositor lacks wl_seat or ext_idle_notifier_v1");
         exit(1);
-    };
-    let _notifications: Vec<_> = timeouts
-        .iter()
-        .map(|&(stage, secs)| notifier.get_idle_notification(secs.saturating_mul(1000), &seat, &qh, stage))
-        .collect();
+    }
+    app.arm(&qh);
     eprintln!(
-        "quickintosh-idled: watching {} with {}",
+        "quickintosh-idled: watching {} with {action_name}",
         timeouts
             .iter()
             .map(|(s, t)| format!("{}={t}s", s.on_idle()))
             .collect::<Vec<_>>()
             .join(", "),
-        app.action.display()
     );
 
-    loop {
-        if let Err(e) = queue.blocking_dispatch(&mut app) {
-            if wayland_socket_exists() {
-                eprintln!("quickintosh-idled: Wayland error: {e}");
-                exit(1);
-            }
-            eprintln!("quickintosh-idled: compositor gone, exiting");
-            exit(0);
-        }
+    let code = event_loop(&conn, &mut queue, &mut app, signal_fd);
+
+    // Nobody will report the user's return any more: never leave the screen
+    // dimmed or switched off.
+    for w in &app.watches {
+        app.run(w.phase.undo(w.stage));
     }
+    drop(app);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !worker.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    exit(code);
 }
 
 #[cfg(test)]
@@ -263,5 +484,98 @@ mod tests {
             parse_timeouts("dim=x, lock=60 ,sleep=0,lock=5,bogus=3"),
             vec![(Stage::Lock, 60)]
         );
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!("idled-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn huge_timeouts_do_not_overflow() {
+        assert_eq!(parse_timeouts("dim=4294967295"), vec![(Stage::Dim, u32::MAX)]);
+        assert_eq!(u32::MAX.saturating_mul(1000), u32::MAX);
+        assert!(parse_timeouts("dim=-1,lock=99999999999").is_empty());
+    }
+
+    #[test]
+    fn blocked_stages_run_nothing_and_undo_nothing() {
+        assert_eq!(Phase::idled(Stage::Dim, true), (Phase::Blocked, None));
+        assert_eq!(Phase::Blocked.undo(Stage::Dim), None);
+        assert_eq!(Phase::idled(Stage::Lock, false), (Phase::Active, Some("lock")));
+        assert_eq!(Phase::Active.undo(Stage::Dim), Some("undim"));
+        assert_eq!(Phase::Active.undo(Stage::Lock), Some("wake"));
+        assert_eq!(Phase::Active.undo(Stage::Sleep), None);
+        assert_eq!(Phase::Waiting.undo(Stage::Lock), None);
+    }
+
+    #[test]
+    fn mains_power_or_caffeine_blocks_idle_actions() {
+        let d = temp_dir("power");
+        let (rt, pw) = (d.join("rt"), d.join("pw"));
+        fs::create_dir_all(&rt).unwrap();
+        for (name, kind, online) in [("BAT0", "Battery\n", "1\n"), ("ACAD", "Mains\n", "0\n")] {
+            fs::create_dir_all(pw.join(name)).unwrap();
+            fs::write(pw.join(name).join("type"), kind).unwrap();
+            fs::write(pw.join(name).join("online"), online).unwrap();
+        }
+        assert!(!idle_blocked(&rt, &pw));
+        fs::write(pw.join("ACAD/online"), "1\n").unwrap();
+        assert!(idle_blocked(&rt, &pw));
+        fs::write(pw.join("ACAD/online"), "0\n").unwrap();
+        fs::write(rt.join("quickintosh-caffeine"), "").unwrap();
+        assert!(idle_blocked(&rt, &pw));
+        assert!(!idle_blocked(&d, &d.join("missing")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn script(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("action.sh");
+        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[test]
+    fn actions_run_one_after_another() {
+        let d = temp_dir("order");
+        let log = d.join("log");
+        let body = format!(
+            "[ \"$1\" = dim ] && sleep 0.3; echo \"$1\" >> '{}'",
+            log.display()
+        );
+        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_secs(10));
+        tx.send("dim").unwrap();
+        tx.send("undim").unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert_eq!(fs::read_to_string(&log).unwrap(), "dim\nundim\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hung_action_does_not_block_the_next_one() {
+        let d = temp_dir("hang");
+        let log = d.join("log");
+        let body = format!("[ \"$1\" = lock ] && exec sleep 5; echo \"$1\" >> '{}'", log.display());
+        let started = Instant::now();
+        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_millis(1000));
+        tx.send("lock").unwrap();
+        tx.send("wake").unwrap();
+        drop(tx);
+        worker.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert_eq!(fs::read_to_string(&log).unwrap(), "wake\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn socket_path_honours_absolute_display() {
+        let rt = Path::new("/run/user/1000");
+        assert_eq!(wayland_socket_path("wayland-1", rt), Path::new("/run/user/1000/wayland-1"));
+        assert_eq!(wayland_socket_path("/x/wl", rt), Path::new("/x/wl"));
     }
 }

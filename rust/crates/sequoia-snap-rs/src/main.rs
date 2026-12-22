@@ -3,12 +3,14 @@
 //! Replaces sequoia-snap-overlay.qml (42 MB RSS Quickshell) with a ~2 MB native binary:
 //!   - Watches $XDG_RUNTIME_DIR/sequoia-snap-preview.json via Linux inotify (0% idle CPU)
 //!   - Creates click-through wlr-layer-shell surface ONLY while dragging (0 SHM/GPU bytes when idle)
+//!   - Places it on the right monitor: the rect in the file is in global layout coordinates,
+//!     layer-shell margins count from the corner of one output
 //!   - Renders anti-aliased Sequoia glass rect via SIMD tiny-skia; Hyprland handles backdrop blur
 //!   - Idle dim/lock/sleep moved to quickintosh-idled.
 
 use libc::{
     flock, ftruncate, inotify_add_watch, inotify_init1, memfd_create, mmap, munmap,
-    IN_CLOEXEC, IN_CLOSE_WRITE, IN_MOVED_TO, IN_NONBLOCK, LOCK_EX, LOCK_NB, MAP_SHARED,
+    IN_CLOEXEC, IN_CLOSE_WRITE, IN_DELETE_SELF, IN_MOVE_SELF, IN_NONBLOCK, LOCK_EX, LOCK_NB, MAP_SHARED,
     MFD_CLOEXEC, PROT_READ, PROT_WRITE,
 };
 use serde::Deserialize;
@@ -17,18 +19,18 @@ use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_output, wl_region, wl_registry, wl_shm, wl_shm_pool, wl_surface,
 };
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 const STATE_NAME: &str = "sequoia-snap-preview.json";
@@ -57,26 +59,149 @@ struct SnapState {
     h: f64,
 }
 
-fn read_snap_state() -> SnapState {
-    fs::read_to_string(state_file())
-        .ok()
-        .and_then(|s| serde_json::from_str::<SnapState>(&s).ok())
+/// None: the file is unreadable or half written, so keep the current state.
+fn parse_snap_state(raw: &str) -> Option<SnapState> {
+    serde_json::from_str(raw).ok()
+}
+
+fn read_snap_state() -> Option<SnapState> {
+    match fs::read_to_string(state_file()) {
+        Ok(s) => parse_snap_state(&s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(SnapState::default()),
+        Err(_) => None,
+    }
+}
+
+const MIN_SIZE: i32 = 80;
+const MAX_SIZE: i32 = 8192;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl Rect {
+    fn contains(&self, px: i64, py: i64) -> bool {
+        let (x, y) = (self.x as i64, self.y as i64);
+        px >= x && px < x + self.w as i64 && py >= y && py < y + self.h as i64
+    }
+
+    fn overlap(&self, o: &Rect) -> i64 {
+        let span = |a: i32, al: i32, b: i32, bl: i32| {
+            ((a as i64 + al as i64).min(b as i64 + bl as i64) - (a.max(b) as i64)).max(0)
+        };
+        span(self.x, self.w, o.x, o.w) * span(self.y, self.h, o.y, o.h)
+    }
+}
+
+impl SnapState {
+    fn rect(&self) -> Rect {
+        let pos = |v: f64| v.round().clamp(-1e6, 1e6) as i32;
+        let size = |v: f64| v.round().clamp(MIN_SIZE as f64, MAX_SIZE as f64) as i32;
+        Rect { x: pos(self.x), y: pos(self.y), w: size(self.w), h: size(self.h) }
+    }
+}
+
+/// Index of the output a snap rect belongs to: the one under its centre, or else
+/// the one it overlaps most.
+fn pick_output(outputs: &[Option<Rect>], r: &Rect) -> Option<usize> {
+    let (cx, cy) = (r.x as i64 + r.w as i64 / 2, r.y as i64 + r.h as i64 / 2);
+    let known = || outputs.iter().enumerate().filter_map(|(i, o)| Some((i, o.as_ref()?)));
+    known()
+        .find(|(_, o)| o.contains(cx, cy))
+        .or_else(|| known().filter(|(_, o)| o.overlap(r) > 0).max_by_key(|(_, o)| o.overlap(r)))
+        .map(|(i, _)| i)
+}
+
+/// Buffer size and scale. The scale drops for absurd sizes, to bound memory.
+fn buffer_geometry(w: i32, h: i32, scale: f32) -> (u32, u32, f32) {
+    let scale = scale.min(MAX_SIZE as f32 / w.max(h).max(1) as f32);
+    let px = |v: i32| (v as f32 * scale).round().max(1.0) as u32;
+    (px(w), px(h), scale)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Look {
+    light: bool,
+    reduce_motion: bool,
+}
+
+fn parse_look(raw: &str) -> Look {
+    let v: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+    Look {
+        light: v["appearance"]["mode"].as_str().is_some_and(|m| m.eq_ignore_ascii_case("light")),
+        reduce_motion: v["appearance"]["reduceMotion"].as_bool().unwrap_or(false),
+    }
+}
+
+fn read_look() -> Look {
+    let Some(home) = env::var_os("HOME") else { return Look::default() };
+    fs::read_to_string(PathBuf::from(home).join(".config/quickintosh/shell-config.json"))
+        .map(|s| parse_look(&s))
         .unwrap_or_default()
 }
 
-fn read_is_light_mode() -> bool {
-    let Some(home) = env::var_os("HOME") else { return false };
-    let cfg = PathBuf::from(home).join(".config/quickintosh/shell-config.json");
-    fs::read_to_string(cfg)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| {
-            v.get("appearance")
-                .and_then(|a| a.get("mode"))
-                .and_then(|m| m.as_str())
-                .map(|m| m.eq_ignore_ascii_case("light"))
-        })
-        .unwrap_or(false)
+/// Watches the state file itself, not the busy runtime dir around it, so other
+/// daemons' files never wake this process.
+struct StateWatch {
+    fd: OwnedFd,
+    path: PathBuf,
+}
+
+impl StateWatch {
+    fn new(path: PathBuf) -> std::io::Result<Self> {
+        let fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let watch = Self { fd: unsafe { OwnedFd::from_raw_fd(fd) }, path };
+        watch.rearm()?;
+        Ok(watch)
+    }
+
+    /// Make sure the file exists and watch the inode that is there now.
+    fn rearm(&self) -> std::io::Result<()> {
+        let created = OpenOptions::new().write(true).create_new(true).open(&self.path);
+        if let Ok(mut f) = created {
+            let _ = std::io::Write::write_all(&mut f, b"{\"visible\":false}\n");
+        }
+        let c = CString::new(self.path.as_os_str().as_encoded_bytes())?;
+        let mask = IN_CLOSE_WRITE | IN_DELETE_SELF | IN_MOVE_SELF;
+        if unsafe { inotify_add_watch(self.fd.as_raw_fd(), c.as_ptr(), mask) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Read all pending events. True when the state should be read again.
+    fn drain(&self) -> std::io::Result<bool> {
+        const HDR: usize = std::mem::size_of::<libc::inotify_event>();
+        let (mut any, mut replaced) = (false, false);
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 {
+                break;
+            }
+            let mut off = 0;
+            while off + HDR <= n as usize {
+                let ev = unsafe {
+                    std::ptr::read_unaligned(buf.as_ptr().add(off).cast::<libc::inotify_event>())
+                };
+                // IN_IGNORED only confirms the end of an old watch.
+                any |= ev.mask & libc::IN_IGNORED == 0;
+                replaced |= ev.mask & (IN_DELETE_SELF | IN_MOVE_SELF) != 0;
+                off += HDR + ev.len as usize;
+            }
+        }
+        if replaced {
+            self.rearm()?;
+        }
+        Ok(any)
+    }
 }
 
 fn close_inherited_fds() {
@@ -102,9 +227,11 @@ struct ActiveOverlay {
     configured: bool,
     width: i32,
     height: i32,
+    /// Global position and the output (registry name) the margins refer to.
     x: i32,
     y: i32,
-    light_mode: bool,
+    output: Option<u32>,
+    look: Look,
     needs_redraw: bool,
     phase: AnimPhase,
 }
@@ -142,7 +269,24 @@ impl Drop for ActiveOverlay {
     }
 }
 
+struct Output {
+    name: u32,
+    output: wl_output::WlOutput,
+    xdg: Option<zxdg_output_v1::ZxdgOutputV1>,
+    pos: Option<(i32, i32)>,
+    size: Option<(i32, i32)>,
+}
+
+impl Output {
+    fn rect(&self) -> Option<Rect> {
+        let ((x, y), (w, h)) = (self.pos?, self.size?);
+        Some(Rect { x, y, w, h })
+    }
+}
+
 struct App {
+    outputs: Vec<Output>,
+    xdg_mgr: Option<zxdg_output_manager_v1::ZxdgOutputManagerV1>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
@@ -150,13 +294,21 @@ struct App {
     frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     overlay: Option<ActiveOverlay>,
     surface_scale: f32,
-    desired: Arc<Mutex<SnapState>>,
+    desired: SnapState,
     applied: SnapState,
 }
 
 impl App {
+    /// Ask for the logical geometry of outputs that have no xdg_output yet.
+    fn track_outputs(&mut self, qh: &QueueHandle<Self>) {
+        let Some(mgr) = &self.xdg_mgr else { return };
+        for o in self.outputs.iter_mut().filter(|o| o.xdg.is_none()) {
+            o.xdg = Some(mgr.get_xdg_output(&o.output, qh, o.name));
+        }
+    }
+
     fn sync_overlay(&mut self, qh: &QueueHandle<Self>) {
-        let target = self.desired.lock().unwrap().clone();
+        let target = self.desired.clone();
         if target == self.applied {
             return;
         }
@@ -168,7 +320,7 @@ impl App {
             if let Some(ref mut ov) = self.overlay {
                 if !matches!(ov.phase, AnimPhase::FadingOut { .. }) {
                     let alpha = ov.current_alpha();
-                    if !ov.configured || alpha <= 0.01 {
+                    if !ov.configured || alpha <= 0.01 || ov.look.reduce_motion {
                         destroy_now = true;
                     } else {
                         // Smooth 90ms fade-out before destroying Wayland surface & SHM buffer
@@ -189,23 +341,31 @@ impl App {
             return;
         }
 
-        // Sync Light/Dark mode from shell-config.json only when showing an overlay (0 idle cost)
-        let light_mode = read_is_light_mode();
-        let x = target.x.round() as i32;
-        let y = target.y.round() as i32;
-        let w = (target.w.round() as i32).max(80);
-        let h = (target.h.round() as i32).max(80);
+        // Read the appearance settings only when showing an overlay (0 idle cost)
+        let look = read_look();
+        let Rect { x, y, w, h } = target.rect();
+        let rects: Vec<_> = self.outputs.iter().map(Output::rect).collect();
+        let picked = pick_output(&rects, &target.rect());
+        let output = picked.map(|i| self.outputs[i].name);
+        // Layer-shell margins count from the corner of the output, not of the layout.
+        let (ox, oy) = picked.and_then(|i| rects[i]).map_or((0, 0), |r| (r.x, r.y));
+        let (mx, my) = (x - ox, y - oy);
+
+        // A layer surface cannot move to another output.
+        if self.overlay.as_ref().is_some_and(|ov| ov.output != output) {
+            self.overlay = None;
+        }
 
         if let Some(ref mut ov) = self.overlay {
             let zone_changed = ov.x != x || ov.y != y || ov.width != w || ov.height != h;
             let was_fading = matches!(ov.phase, AnimPhase::FadingOut { .. });
-            let mode_changed = ov.light_mode != light_mode;
-            ov.light_mode = light_mode;
+            let mode_changed = ov.look != look;
+            ov.look = look;
             ov.x = x;
             ov.y = y;
             ov.width = w;
             ov.height = h;
-            ov.layer_surface.set_margin(y, 0, 0, x);
+            ov.layer_surface.set_margin(my, 0, 0, mx);
             ov.layer_surface.set_size(w as u32, h as u32);
             if zone_changed || was_fading {
                 // Re-trigger Sequoia reveal bloom when switching snap zones
@@ -230,7 +390,7 @@ impl App {
 
         let layer_surface = ls.get_layer_surface(
             &surface,
-            None,
+            picked.map(|i| &self.outputs[i].output),
             zwlr_layer_shell_v1::Layer::Top,
             "quickintosh-sequoia-snap".into(),
             qh,
@@ -243,7 +403,7 @@ impl App {
         layer_surface.set_keyboard_interactivity(
             zwlr_layer_surface_v1::KeyboardInteractivity::None,
         );
-        layer_surface.set_margin(y, 0, 0, x);
+        layer_surface.set_margin(my, 0, 0, mx);
         layer_surface.set_size(w as u32, h as u32);
         let viewport = self.viewporter.as_ref().map(|vp| {
             let v = vp.get_viewport(&surface, qh, ());
@@ -268,7 +428,8 @@ impl App {
             height: h,
             x,
             y,
-            light_mode,
+            output,
+            look,
             needs_redraw: true,
             phase: AnimPhase::Revealing { started: Instant::now() },
         });
@@ -309,6 +470,9 @@ impl App {
             if ov.width <= 0 || ov.height <= 0 {
                 return;
             }
+            if ov.look.reduce_motion && matches!(ov.phase, AnimPhase::Revealing { .. }) {
+                ov.phase = AnimPhase::Idle;
+            }
             match ov.phase {
                 // Smooth 160ms cubic-out macOS Sequoia reveal fade + subtle bloom
                 AnimPhase::Revealing { started } => {
@@ -347,8 +511,7 @@ impl App {
         };
         let log_w = ov.width;
         let log_h = ov.height;
-        let phys_w = ((log_w as f32) * scale).round().max(1.0) as u32;
-        let phys_h = ((log_h as f32) * scale).round().max(1.0) as u32;
+        let (phys_w, phys_h, scale) = buffer_geometry(log_w, log_h, scale);
         let Some(mut pixmap) = Pixmap::new(phys_w, phys_h) else {
             return;
         };
@@ -362,7 +525,7 @@ impl App {
         let rh = (hf - 2.0 - inset * 2.0).max(20.0);
         let tr = Transform::from_scale(scale, scale);
 
-        if ov.light_mode {
+        if ov.look.light {
             // Light mode: frosted white fill, dark outer contrast hairline, crisp white inner specular rim
             if let Some(fill_path) = rounded_rect(x0, y0, rw, rh, 12.0) {
                 let mut fill = Paint::default();
@@ -415,7 +578,7 @@ impl App {
         }
 
         // Convert tiny-skia premultiplied RGBA -> Wayland premultiplied ARGB8888 (little-endian BGRA)
-        let byte_len = (phys_w * phys_h * 4) as usize;
+        let byte_len = phys_w as usize * phys_h as usize * 4;
         let Some(fd) = create_shm_fd(byte_len) else {
             return;
         };
@@ -462,12 +625,14 @@ impl App {
         if let Some(ref vp) = ov.viewport {
             vp.set_destination(log_w, log_h);
         }
-        if let Some(old) = ov.buffer.replace(buffer) {
-            old.destroy();
-        }
+        let old = ov.buffer.replace(buffer);
         ov.surface.attach(ov.buffer.as_ref(), 0, 0);
         ov.surface.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
         ov.surface.commit();
+        // Only now is the old buffer no longer the surface's current content.
+        if let Some(old) = old {
+            old.destroy();
+        }
         ov.needs_redraw = false;
     }
 }
@@ -512,13 +677,27 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { name, interface, version } = event {
-            match interface.as_str() {
+        match event {
+            wl_registry::Event::Global { name, interface, version } => match interface.as_str() {
                 "wl_compositor" => {
                     state.compositor = Some(reg.bind(name, version.min(6), qh, ()));
                 }
                 "wl_shm" => {
                     state.shm = Some(reg.bind(name, version.min(1), qh, ()));
+                }
+                "wl_output" => {
+                    state.outputs.push(Output {
+                        name,
+                        output: reg.bind(name, version.min(3), qh, ()),
+                        xdg: None,
+                        pos: None,
+                        size: None,
+                    });
+                    state.track_outputs(qh);
+                }
+                "zxdg_output_manager_v1" => {
+                    state.xdg_mgr = Some(reg.bind(name, version.min(3), qh, ()));
+                    state.track_outputs(qh);
                 }
                 "zwlr_layer_shell_v1" => {
                     state.layer_shell = Some(reg.bind(name, version.min(4), qh, ()));
@@ -530,7 +709,42 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                     state.frac_mgr = Some(reg.bind(name, version.min(1), qh, ()));
                 }
                 _ => {}
+            },
+            wl_registry::Event::GlobalRemove { name } => {
+                if state.overlay.as_ref().is_some_and(|ov| ov.output == Some(name)) {
+                    state.overlay = None;
+                }
+                state.outputs.retain(|o| {
+                    if o.name == name {
+                        if let Some(x) = &o.xdg {
+                            x.destroy();
+                        }
+                        if o.output.version() >= 3 {
+                            o.output.release();
+                        }
+                    }
+                    o.name != name
+                });
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for App {
+    fn event(
+        state: &mut Self,
+        _: &zxdg_output_v1::ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        name: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(o) = state.outputs.iter_mut().find(|o| o.name == *name) else { return };
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => o.pos = Some((x, y)),
+            zxdg_output_v1::Event::LogicalSize { width, height } => o.size = Some((width, height)),
+            _ => {}
         }
     }
 }
@@ -546,6 +760,9 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
     ) {
         match event {
             zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+                if state.overlay.as_ref().map(|ov| &ov.layer_surface) != Some(ls) {
+                    return;
+                }
                 ls.ack_configure(serial);
                 if let Some(ref mut ov) = state.overlay {
                     let first_configure = !ov.configured;
@@ -562,7 +779,10 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
                 }
                 state.redraw(qh);
             }
-            zwlr_layer_surface_v1::Event::Closed => {
+            // Ignore a late close for a surface that was replaced meanwhile.
+            zwlr_layer_surface_v1::Event::Closed
+                if state.overlay.as_ref().is_some_and(|ov| &ov.layer_surface == ls) =>
+            {
                 state.overlay = None;
             }
             _ => {}
@@ -591,6 +811,8 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
     }
 }
 
+wayland_client::delegate_noop!(App: ignore wl_output::WlOutput);
+wayland_client::delegate_noop!(App: ignore zxdg_output_manager_v1::ZxdgOutputManagerV1);
 wayland_client::delegate_noop!(App: ignore wl_compositor::WlCompositor);
 wayland_client::delegate_noop!(App: ignore wl_surface::WlSurface);
 wayland_client::delegate_noop!(App: ignore wl_region::WlRegion);
@@ -620,17 +842,21 @@ fn main() {
         return;
     };
 
-    if !state_file().exists() {
-        let _ = fs::write(state_file(), "{\"visible\":false}\n");
-    }
-
-    let conn = Connection::connect_to_env().expect("Cannot connect to Wayland display");
-    let display = conn.display();
+    let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
+        eprintln!("sequoia-snap-rs: {what}: {e}");
+        std::process::exit(1)
+    };
+    let watch = StateWatch::new(state_file())
+        .unwrap_or_else(|e| fail("cannot watch the preview state", &e));
+    let conn = Connection::connect_to_env().unwrap_or_else(|e| fail("cannot connect to Wayland", &e));
     let mut event_queue = conn.new_event_queue::<App>();
     let qh = event_queue.handle();
 
-    let desired = Arc::new(Mutex::new(read_snap_state()));
+    // Always start hidden: a "visible" left in the file by a crash belongs to a
+    // drag that is long over.
     let mut app = App {
+        outputs: Vec::new(),
+        xdg_mgr: None,
         compositor: None,
         shm: None,
         layer_shell: None,
@@ -638,41 +864,36 @@ fn main() {
         frac_mgr: None,
         overlay: None,
         surface_scale: 1.2,
-        desired: Arc::clone(&desired),
+        desired: SnapState::default(),
         applied: SnapState::default(),
     };
 
-    display.get_registry(&qh, ());
-    let _ = event_queue.roundtrip(&mut app);
-    let _ = event_queue.roundtrip(&mut app);
-    app.sync_overlay(&qh);
-    let _ = conn.flush();
-
-    // Kernel inotify watching the runtime dir strictly for IN_CLOSE_WRITE | IN_MOVED_TO
-    let inot_fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
-    let rt_c = CString::new(rt.as_os_str().as_encoded_bytes()).unwrap();
-    unsafe { inotify_add_watch(inot_fd, rt_c.as_ptr(), IN_CLOSE_WRITE | IN_MOVED_TO) };
+    conn.display().get_registry(&qh, ());
+    // Second roundtrip: the outputs bound in the first one report their geometry.
+    for _ in 0..2 {
+        if let Err(e) = event_queue.roundtrip(&mut app) {
+            fail("Wayland setup failed", &e);
+        }
+    }
+    if app.compositor.is_none() || app.shm.is_none() || app.layer_shell.is_none() {
+        fail("unsupported compositor", &"wl_compositor, wl_shm or layer-shell missing");
+    }
 
     let wl_fd = conn.as_fd().as_raw_fd();
-    let mut inot_buf = [0u8; 4096];
     loop {
         if let Err(e) = event_queue.dispatch_pending(&mut app) {
-            eprintln!("sequoia-snap-rs: Wayland dispatch failed: {e}");
-            std::process::exit(1);
+            fail("Wayland dispatch failed", &e);
         }
         app.sync_overlay(&qh);
         app.step_animation(&qh);
         let _ = conn.flush();
 
-        let guard = match event_queue.prepare_read() {
-            Some(g) => g,
-            None => continue,
-        };
+        let Some(guard) = event_queue.prepare_read() else { continue };
 
         let timeout_ms: i32 = if app.is_animating() { 16 } else { -1 };
         let mut pfds = [
             libc::pollfd { fd: wl_fd, events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: inot_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: watch.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
         ];
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
         if rc < 0 {
@@ -686,10 +907,7 @@ fn main() {
                 Err(wayland_client::backend::WaylandError::Io(ref e))
                     if e.kind() == std::io::ErrorKind::WouldBlock
                         || e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => {
-                    eprintln!("sequoia-snap-rs: Wayland read failed: {e}");
-                    std::process::exit(1);
-                }
+                Err(e) => fail("Wayland read failed", &e),
             }
         } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
             eprintln!("sequoia-snap-rs: compositor hung up");
@@ -697,35 +915,111 @@ fn main() {
         } else {
             drop(guard);
         }
-        if (pfds[1].revents & libc::POLLIN) != 0 {
-            let mut matched = false;
-            loop {
-                let n = unsafe {
-                    libc::read(inot_fd, inot_buf.as_mut_ptr() as *mut libc::c_void, inot_buf.len())
-                };
-                if n <= 0 {
-                    break;
-                }
-                let mut off = 0usize;
-                let hdr_sz = std::mem::size_of::<libc::inotify_event>();
-                while off + hdr_sz <= n as usize {
-                    let ev = unsafe {
-                        std::ptr::read_unaligned(inot_buf.as_ptr().add(off) as *const libc::inotify_event)
-                    };
-                    let name_len = ev.len as usize;
-                    if name_len > 0 && off + hdr_sz + name_len <= n as usize {
-                        let raw = &inot_buf[off + hdr_sz..off + hdr_sz + name_len];
-                        let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                        if &raw[..nul] == STATE_NAME.as_bytes() {
-                            matched = true;
-                        }
+        if pfds[1].revents != 0 {
+            match watch.drain() {
+                Ok(true) => {
+                    if let Some(s) = read_snap_state() {
+                        app.desired = s;
                     }
-                    off += hdr_sz + name_len;
                 }
-            }
-            if matched {
-                *desired.lock().unwrap() = read_snap_state();
+                Ok(false) => {}
+                Err(e) => fail("lost the preview state watch", &e),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn r(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn parses_what_the_lua_side_writes() {
+        let s = parse_snap_state("{\"visible\":true,\"x\":1930,\"y\":45,\"w\":940,\"h\":1000}\n").unwrap();
+        assert!(s.visible);
+        assert_eq!(s.rect(), r(1930, 45, 940, 1000));
+        assert_eq!(parse_snap_state("{\"visible\":false}\n"), Some(SnapState::default()));
+        // A truncated or half-written file must not hide the overlay.
+        assert_eq!(parse_snap_state(""), None);
+        assert_eq!(parse_snap_state("{\"visible\":true,\"x\":19"), None);
+    }
+
+    #[test]
+    fn sizes_and_positions_are_bounded() {
+        let s = SnapState { visible: true, x: -1e300, y: 1e300, w: 1e12, h: -5.0 };
+        assert_eq!(s.rect(), r(-1_000_000, 1_000_000, MAX_SIZE, MIN_SIZE));
+        let (w, h, scale) = buffer_geometry(MAX_SIZE, MAX_SIZE, 3.0);
+        assert_eq!((w, h, scale), (8192, 8192, 1.0));
+        assert_eq!(buffer_geometry(100, 50, 1.25), (125, 63, 1.25));
+    }
+
+    #[test]
+    fn picks_the_monitor_under_the_rect() {
+        // Laptop at 0,0, external right of it, another one left of the origin.
+        let outs = [Some(r(0, 0, 1600, 900)), Some(r(1600, -180, 1920, 1080)), Some(r(-1280, 0, 1280, 1024))];
+        assert_eq!(pick_output(&outs, &r(10, 45, 785, 845)), Some(0));
+        assert_eq!(pick_output(&outs, &r(1610, -135, 945, 1025)), Some(1));
+        assert_eq!(pick_output(&outs, &r(-1270, 45, 1260, 969)), Some(2));
+        // Touching edges belong to the right-hand monitor.
+        assert_eq!(pick_output(&outs, &r(1550, 0, 100, 100)), Some(1));
+    }
+
+    #[test]
+    fn falls_back_to_overlap_then_none() {
+        let outs = [None, Some(r(0, 0, 1000, 1000)), Some(r(0, 2000, 1000, 1000))];
+        // The centre lies in the gap; more of the rect is on the second monitor.
+        assert_eq!(pick_output(&outs, &r(0, 900, 500, 1400)), Some(2));
+        assert_eq!(pick_output(&outs, &r(5000, 5000, 100, 100)), None);
+        assert_eq!(pick_output(&[None], &r(0, 0, 100, 100)), None);
+        assert_eq!(pick_output(&[], &r(0, 0, 100, 100)), None);
+    }
+
+    #[test]
+    fn look_defaults_survive_bad_config() {
+        assert_eq!(parse_look("not json"), Look::default());
+        assert_eq!(parse_look("{\"appearance\":3}"), Look::default());
+        assert_eq!(
+            parse_look(r#"{"appearance":{"mode":"Light","reduceMotion":true}}"#),
+            Look { light: true, reduce_motion: true }
+        );
+    }
+
+    #[test]
+    fn rounded_rect_handles_tiny_sizes() {
+        assert!(rounded_rect(0.0, 0.0, 20.0, 20.0, 12.0).is_some());
+        assert!(rounded_rect(0.0, 0.0, 1.0, 1.0, 12.0).is_some());
+    }
+
+    #[test]
+    fn state_watch_sees_writes_and_survives_replacement() {
+        let dir = env::temp_dir().join(format!("snap-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(STATE_NAME);
+        let w = StateWatch::new(file.clone()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"visible\":false}\n");
+        assert!(!w.drain().unwrap());
+        // Unrelated files in the same directory do not wake us.
+        fs::write(dir.join("other.json"), "x").unwrap();
+        assert!(!w.drain().unwrap());
+        fs::write(&file, "{}").unwrap();
+        assert!(w.drain().unwrap());
+        // Atomic replace, then a write to the new inode.
+        fs::write(dir.join("tmp"), "{\"visible\":true}").unwrap();
+        fs::rename(dir.join("tmp"), &file).unwrap();
+        assert!(w.drain().unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"visible\":true}");
+        fs::write(&file, "{}").unwrap();
+        assert!(w.drain().unwrap());
+        // Deleted: recreated hidden, still watched.
+        fs::remove_file(&file).unwrap();
+        assert!(w.drain().unwrap());
+        fs::write(&file, "{}").unwrap();
+        assert!(w.drain().unwrap());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
