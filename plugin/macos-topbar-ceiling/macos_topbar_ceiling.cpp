@@ -11,8 +11,8 @@
 // 2. Hooks CXdgToplevel::sendWmCapabilities so Hyprland advertises MINIMIZE, MAXIMIZE,
 //    and FULLSCREEN capabilities to every Wayland client (enabling GTK4/libadwaita/Qt6/
 //    Electron minimize & maximize buttons universally).
-// 3. Hooks CWindow::onUpdateState to forward minimize requests, which Hyprland drops, to
-//    its own window.minimize event.
+// 3. Listens to every window's backend for minimize requests, which Hyprland drops, and
+//    forwards them to its own window.minimize event.
 
 #define WLR_USE_UNSTABLE
 
@@ -24,6 +24,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -33,6 +35,7 @@
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
+#include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowBackend.hpp>
 #include <hyprland/src/event/EventBus.hpp>
@@ -43,11 +46,14 @@
 
 #include "ceiling.hpp"
 
-static HANDLE         PHANDLE            = nullptr;
-static CFunctionHook* g_pHook            = nullptr;
-static CFunctionHook* g_pDragHook        = nullptr;
-static CFunctionHook* g_pWmCapsHook      = nullptr;
-static CFunctionHook* g_pUpdateStateHook = nullptr;
+static HANDLE         PHANDLE       = nullptr;
+static CFunctionHook* g_pHook       = nullptr;
+static CFunctionHook* g_pDragHook   = nullptr;
+static CFunctionHook* g_pWmCapsHook = nullptr;
+
+static CHyprSignalListener                                       g_windowCreateListener;
+static CHyprSignalListener                                       g_windowDestroyListener;
+static std::vector<std::pair<PHLWINDOWREF, CHyprSignalListener>> g_stateListeners;
 
 // Start of each hooked function; CFunctionHook keeps its own copy private.
 static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
@@ -55,16 +61,43 @@ static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
 using SetPositionGlobalFn  = CBox (*)(void* thisptr, SP<Layout::ITarget> t, const CBox& box);
 using TargetSetPositionFn  = void (*)(Layout::ITarget* thisptr, const CBox& box, uint8_t flags);
 using SendWmCapabilitiesFn = void (*)(void* thisptr, wl_array* capabilities);
-using OnUpdateStateFn      = void (*)(Desktop::View::CWindow* thisptr, const Desktop::View::SBackendStateRequest& request);
 
-static void hkOnUpdateState(Desktop::View::CWindow* thisptr, const Desktop::View::SBackendStateRequest& request) {
-    const std::optional<bool> minimizedReq = request.minimized;
-    // Own the window first: handling the request can run listeners that drop it.
-    const PHLWINDOW           win = thisptr ? thisptr->m_self.lock() : nullptr;
-    reinterpret_cast<OnUpdateStateFn>(g_pUpdateStateHook->m_original)(thisptr, request);
-    // A window that isn't mapped yet has no workspace to be minimized from.
-    if (minimizedReq.has_value() && validMapped(win))
-        Event::bus()->m_events.window.minimize.emit(win, *minimizedReq);
+// The only reader of a minimize request is CWindow::onUpdateState, which ignores it. That
+// function cannot be hooked: release builds inline it into its one caller (it has no call
+// site left in Arch's 0.57.2 binary), so a hook installs and is never reached. The request
+// itself arrives on a signal of the window's backend, for Wayland and X11 windows alike.
+static void watchStateRequests(const PHLWINDOW& w) {
+    if (!w)
+        return;
+    const PHLWINDOWREF ref = w;
+    if (std::ranges::any_of(g_stateListeners, [&](const auto& l) { return l.first == ref; }))
+        return;
+    g_stateListeners.emplace_back(ref, w->backend().m_events.stateRequest.listen([ref](const Desktop::View::SBackendStateRequest& request) {
+        // Own the window: what listens to window.minimize may drop it.
+        const PHLWINDOW win = ref.lock();
+        // A window that isn't mapped yet has no workspace to be minimized from.
+        if (request.minimized.has_value() && validMapped(win))
+            Event::bus()->m_events.window.minimize.emit(win, *request.minimized);
+    }));
+}
+
+static void watchWindows() {
+    g_windowCreateListener  = Event::bus()->m_events.window.create.listen([](const PHLWINDOW& w) { watchStateRequests(w); });
+    g_windowDestroyListener = Event::bus()->m_events.window.destroy.listen([](const PHLWINDOWREF& w) {
+        std::erase_if(g_stateListeners, [&](const auto& l) { return l.first == w || l.first.expired(); });
+    });
+    // Windows that were open before the plugin was loaded.
+    if (const auto& state = Desktop::windowState()) {
+        for (const auto& w : state->windows())
+            watchStateRequests(w);
+    }
+}
+
+// The handlers are code of this plugin: none may outlive it.
+static void unwatchWindows() {
+    g_windowCreateListener.reset();
+    g_windowDestroyListener.reset();
+    g_stateListeners.clear();
 }
 
 static void hkSendWmCapabilities(void* thisptr, wl_array* capabilities) {
@@ -221,25 +254,23 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("macos-topbar-ceiling: cannot hook CDefaultFloatingAlgorithm::setPositionGlobal");
 
     // The rest is worth having but not worth losing the ceiling over.
-    g_pDragHook        = installHook("setPositionGlobal", {"Layout::ITarget::setPositionGlobal(", "CBox const&"}, reinterpret_cast<void*>(&hkTargetSetPosition));
-    g_pWmCapsHook      = installHook("sendWmCapabilities", {"CXdgToplevel::sendWmCapabilities("}, reinterpret_cast<void*>(&hkSendWmCapabilities));
-    g_pUpdateStateHook = installHook("onUpdateState", {"CWindow::onUpdateState("}, reinterpret_cast<void*>(&hkOnUpdateState));
+    g_pDragHook   = installHook("setPositionGlobal", {"Layout::ITarget::setPositionGlobal(", "CBox const&"}, reinterpret_cast<void*>(&hkTargetSetPosition));
+    g_pWmCapsHook = installHook("sendWmCapabilities", {"CXdgToplevel::sendWmCapabilities("}, reinterpret_cast<void*>(&hkSendWmCapabilities));
+    watchWindows();
 
     std::string missing;
     if (!g_pDragHook)
         missing += " live-drag";
     if (!g_pWmCapsHook)
         missing += " wm-capabilities";
-    if (!g_pUpdateStateHook)
-        missing += " minimize";
     if (!missing.empty())
         HyprlandAPI::addNotification(PHANDLE, "macos-topbar-ceiling: could not hook:" + missing, CHyprColor{1.0, 0.6, 0.2, 1.0}, 8000);
 
-    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.1"};
+    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.2"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    removeHook(g_pUpdateStateHook);
+    unwatchWindows();
     removeHook(g_pWmCapsHook);
     removeHook(g_pDragHook);
     removeHook(g_pHook);

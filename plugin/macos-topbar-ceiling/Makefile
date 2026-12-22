@@ -2,6 +2,7 @@
 #   make           build ../../build/macos-topbar-ceiling-v3.so
 #   make install   replace the installed copy; Hyprland loads it at the next login
 #   make test      geometry tests; needs only a C++ compiler (macOS too)
+#   make check-hooks   on the laptop: is every hooked function still called, not inlined?
 # make predefines CXX=c++ on some systems, so ?= would not always apply.
 ifeq ($(origin CXX),default)
 CXX        := g++
@@ -34,5 +35,9 @@ test:
 	$(CXX) -std=c++20 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -o $(BUILD)/test-ceiling test_ceiling.cpp
 	$(BUILD)/test-ceiling
 
-.PHONY: all install test
+# HYPRLAND_BIN=/path/to/Hyprland checks another binary than the one in PATH.
+check-hooks:
+	./check-hooks.sh $(HYPRLAND_BIN)
+
+.PHONY: all install test check-hooks
 .DELETE_ON_ERROR:

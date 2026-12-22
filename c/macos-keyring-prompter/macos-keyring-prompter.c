@@ -682,8 +682,11 @@ spawn_fprint(MacosPrompt *self)
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
     g_subprocess_launcher_set_child_setup(launcher, die_with_parent,
                                           GINT_TO_POINTER((int)getpid()), NULL);
+    /* Any enrolled finger, as pam_fprintd does for the polkit dialog. Without -f,
+     * fprintd-verify tries only the first one. */
     self->fprint_proc = g_subprocess_launcher_spawn(launcher, NULL,
-                                                    HELPER_DIR "/fprintd-verify", NULL);
+                                                    HELPER_DIR "/fprintd-verify",
+                                                    "-f", "any", NULL);
     if (!self->fprint_proc) {
         expand_password_entry(self);
         set_hint(self, "Enter your password to allow this.", NULL);
