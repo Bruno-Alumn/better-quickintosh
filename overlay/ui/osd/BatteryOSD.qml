@@ -198,12 +198,14 @@ Scope {
 
     Timer {
         id: _findRetryTimer
+        property int tries: 0
         interval: 200
         repeat:   true
         running:  false
         onTriggered: {
             root._findLaptopBattery()
             if (root._laptopBattery !== null) _findRetryTimer.stop()
+            else if (++tries === 50) interval = 30000 // no battery: stop searching 5 times a second
         }
     }
 

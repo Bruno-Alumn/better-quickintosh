@@ -39,7 +39,7 @@ Item {
  readonly property color foreground:look?.primary || Theme.textPrimary
  readonly property color secondary:look?.secondary || Theme.textSecondary
  readonly property color accent:Theme.accent
- readonly property string heading:mode==='display' ? 'Display':mode==='storage' ? 'Storage':mode==='system' ? 'Activity':mode==='microphone' ? 'Microphone':'Shortcuts'
+ readonly property string heading:I18n.tr(mode==='display' ? 'Display':mode==='storage' ? 'Storage':mode==='system' ? 'Activity':mode==='microphone' ? 'Microphone':'Shortcuts')
  readonly property var metrics:!['storage','system'].includes(mode) ? []:mode==='storage' ? [{title:I18n.tr('Used'),value:ResourcesState.storagePercent,detail:ResourcesState.storageUsedGb.toFixed(1)+' / '+ResourcesState.storageTotalGb.toFixed(1)+' GB'}]:[{title:I18n.tr('CPU'),value:ResourcesState.cpuPercent,detail:''},{title:I18n.tr('Memory'),value:ResourcesState.memoryPercent,detail:ResourcesState.memoryUsedGb.toFixed(1)+' GB'}]
  ColumnLayout {
   anchors.fill:parent;spacing:8
@@ -54,15 +54,15 @@ Item {
      CFVI{anchors.centerIn:parent;size:root.compact ? 22:29;icon:ExtraControls.microphoneMuted ? 'notch/mic-off.svg':'notch/mic.svg';color:ExtraControls.microphoneMuted ? root.secondary:root.accent}
     }
     ColumnLayout{Layout.fillWidth:true;spacing:3
-     Text{Layout.fillWidth:true;text:!ExtraControls.available('extra_microphone') ? 'No Input':ExtraControls.microphoneMuted ? 'Muted':'On';color:root.foreground;font.family:root.widgetData?.widgetFont || 'SF Pro Display';font.pixelSize:root.compact ? 18:28;font.weight:Font.DemiBold;elide:Text.ElideRight}
-     Text{visible:!root.compact;Layout.fillWidth:true;text:!ExtraControls.available('extra_microphone') ? 'Connect a microphone':ExtraControls.microphoneMuted ? 'Microphone is muted':'Ready to speak';color:root.secondary;font.pixelSize:11;elide:Text.ElideRight}
+     Text{Layout.fillWidth:true;text:I18n.tr(!ExtraControls.available('extra_microphone') ? 'No Input':ExtraControls.microphoneMuted ? 'Muted':'On');color:root.foreground;font.family:root.widgetData?.widgetFont || 'SF Pro Display';font.pixelSize:root.compact ? 18:28;font.weight:Font.DemiBold;elide:Text.ElideRight}
+     Text{visible:!root.compact;Layout.fillWidth:true;text:I18n.tr(!ExtraControls.available('extra_microphone') ? 'Connect a microphone':ExtraControls.microphoneMuted ? 'Microphone is muted':'Ready to speak');color:root.secondary;font.pixelSize:11;elide:Text.ElideRight}
     }
    }
    Rectangle {
     Layout.fillWidth:true;Layout.preferredHeight:30;radius:15
     color:microphoneMouse.containsMouse ? Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.30):Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.16)
     opacity:ExtraControls.available('extra_microphone') ? 1:.45
-    Text{anchors.centerIn:parent;text:ExtraControls.microphoneMuted ? 'Unmute':'Mute';color:root.foreground;font.pixelSize:12;font.weight:Font.Medium}
+    Text{anchors.centerIn:parent;text:I18n.tr(ExtraControls.microphoneMuted ? 'Unmute':'Mute');color:root.foreground;font.pixelSize:12;font.weight:Font.Medium}
     MouseArea{id:microphoneMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;enabled:ExtraControls.available('extra_microphone');onClicked:ExtraControls.run('extra_microphone')}
    }
   }
@@ -87,8 +87,8 @@ Item {
   }
   ColumnLayout {
    visible:root.mode==='storage' || root.mode==='system';Layout.fillWidth:true;Layout.fillHeight:true;spacing:10
-   Repeater{model:root.metrics
-    ColumnLayout{required property var modelData;Layout.fillWidth:true;spacing:5
+   Repeater{model:root.metrics.length
+    ColumnLayout{required property int index;readonly property var modelData:root.metrics[index] || ({title:'',value:0,detail:''});Layout.fillWidth:true;spacing:5
      RowLayout{Layout.fillWidth:true;Text{text:modelData.title;color:root.secondary;font.pixelSize:11;Layout.fillWidth:true}Text{text:Math.round(modelData.value)+'%';color:root.foreground;font.pixelSize:root.compact ? 20:27;font.weight:Font.DemiBold}}
      Rectangle{Layout.fillWidth:true;implicitHeight:6;radius:3;color:Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.12);Rectangle{width:parent.width*Math.max(0,Math.min(1,modelData.value/100));height:parent.height;radius:3;color:root.accent}}
      Text{visible:text.length>0;text:modelData.detail;color:root.secondary;font.pixelSize:10}
@@ -127,7 +127,7 @@ Item {
      }
     }
    }
-   TahoeButton{Layout.fillWidth:true;text:NightShift.enabled ? 'Night Shift On':'Night Shift Off';onClicked:NightShift.toggle()}
+   TahoeButton{Layout.fillWidth:true;text:I18n.tr('Night Shift')+' · '+I18n.tr(NightShift.enabled ? 'On':'Off');onClicked:NightShift.toggle()}
   }
  }
 }

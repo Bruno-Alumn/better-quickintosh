@@ -336,7 +336,8 @@ Scope {
 
     Timer {
         id: _pollTimer
-        interval: 1500
+        // Hyprland events drive updates; this only catches anything they miss.
+        interval: 10000
         running:  true
         repeat:   true
         onTriggered: {
@@ -360,7 +361,7 @@ Scope {
         function onRawEvent(event) {
             if (["openwindow", "closewindow", "activewindow", "activewindowv2",
                  "movewindow", "movewindowv2", "workspace", "workspacev2",
-                 "activespecial", "activespecialv2", "windowtitlev2"].indexOf(event.name) !== -1) {
+                 "activespecial", "activespecialv2", "windowtitlev2", "fullscreen", "pin"].indexOf(event.name) !== -1) {
                 _eventRefreshTimer.restart()
             }
         }
@@ -431,7 +432,7 @@ Scope {
             dockRoot.fullscreenActive = (d.fullscreen === 1 || d.fullscreen === 2)
             if (!wasFullscreen && dockRoot.fullscreenActive)
                 dockRoot.closeContextMenu()
-            if (!dockRoot.pinned && dockRoot.fullscreenActive)
+            if (!dockRoot.pinned && dockRoot.fullscreenActive && !dockRoot.menuVisible)
                 _hideTimer.restart()
         } catch (e) {
             dockRoot.fullscreenActive = false
@@ -952,11 +953,13 @@ Scope {
                         DockMenuItem {
                             visible:dockRoot.menuRecentKey !== ""
                             label:I18n.tr("Remove from Recents")
+                            onHoveredIn: dockRoot.submenuVisible = false
                             onActivated:{tahoeSurface.removeRecent(dockRoot.menuRecentKey,dockRoot.menuAppName,false);dockRoot.closeContextMenu()}
                         }
                         DockMenuItem {
                             visible:dockRoot.menuRecentKey !== ""
                             label:I18n.tr("Never Show in Recents")
+                            onHoveredIn: dockRoot.submenuVisible = false
                             onActivated:{tahoeSurface.removeRecent(dockRoot.menuRecentKey,dockRoot.menuAppName,true);dockRoot.closeContextMenu()}
                         }
                         DockMenuDivider {visible:dockRoot.menuRecentKey !== ""}
@@ -1222,7 +1225,7 @@ Scope {
             }
             elide:          Text.ElideRight
             text:           menuItem.label
-            color:          menuItem.enabled ? (_mi.containsMouse ? Theme.onAccent:menuItem.destructive ? "#ff6b6b":Theme.textPrimary) : Theme.textSecondary
+            color:          menuItem.enabled ? (_mi.containsMouse ? Theme.onAccent:menuItem.destructive ? (Theme.isLight ? "#d70015":"#ff6b6b"):Theme.textPrimary) : Theme.textSecondary
             font.pixelSize: 13
             renderType:     Text.NativeRendering
         }

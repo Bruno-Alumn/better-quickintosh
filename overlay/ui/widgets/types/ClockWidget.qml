@@ -29,6 +29,8 @@ Item {
     readonly property real secs: clock.seconds
 
     readonly property string displayTime: {
+        if (/H/.test(String(ShellConfig.options.topbar.clockFormat)))
+            return ("0" + clock.hours).slice(-2) + ":" + ("0" + clock.minutes).slice(-2)
         var hour = clock.hours % 12
         if (hour === 0)
             hour = 12

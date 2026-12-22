@@ -22,17 +22,21 @@ Singleton {
         if (root.visualState === "expanded") return
         if (on) {
             root.visualState = "peek"
-        } else if (root._urgent.length === 0) {
-            root.visualState = "idle"
+        } else {
+            root.visualState = root._restState()
         }
     }
 
     function toggleExpanded() {
-        root.visualState = root.expanded ? (root._urgent.length > 0 ? "peek" : "idle") : "expanded"
+        root.visualState = root.expanded ? root._restState() : "expanded"
+    }
+
+    function _restState() {
+        return root._urgent.length > 0 || root.alarmFiring || root.timerFiring ? "peek" : "idle"
     }
 
     function close() {
-        root.visualState = root._urgent.length > 0 ? "peek" : "idle"
+        root.visualState = root._restState()
     }
 
     readonly property var  _battery: UPower.displayDevice
@@ -61,7 +65,7 @@ Singleton {
         const kept = root._urgent.filter(e => e.expiresAt > now)
         if (kept.length !== root._urgent.length) {
             root._urgent = kept
-            if (kept.length === 0 && root.visualState === "peek") root.visualState = "idle"
+            if (root.visualState === "peek") root.visualState = root._restState()
         }
     }
 
@@ -72,10 +76,12 @@ Singleton {
     readonly property bool alarmFiring: AlarmState.firingAlarmId !== ""
     readonly property bool timerFiring: TimerState.firing
 
-    onAlarmFiringChanged: if (root.alarmFiring && root.visualState === "idle") root.visualState = "peek"
-    onTimerFiringChanged: if (root.timerFiring && root.visualState === "idle") root.visualState = "peek"
+    // Also shrinks again when the alarm or timer is dismissed somewhere else.
+    onAlarmFiringChanged: if (!root.expanded) root.visualState = root._restState()
+    onTimerFiringChanged: if (!root.expanded) root.visualState = root._restState()
 
     property var _btKnownConnected: ({})
+    property bool _btSeeded: false
 
     function _checkBluetoothTransitions() {
         const devices      = BluetoothState.devices
@@ -86,7 +92,7 @@ Singleton {
             if (d.connected) nowConnected[key] = true
         }
         for (const key in nowConnected) {
-            if (!root._btKnownConnected[key]) {
+            if (root._btSeeded && !root._btKnownConnected[key]) {
                 var dev = null
                 for (var j = 0; j < devices.length; j++) {
                     const kk = devices[j].bluetoothAddress || devices[j].address || devices[j].name
@@ -96,9 +102,10 @@ Singleton {
             }
         }
         root._btKnownConnected = nowConnected
+        root._btSeeded = true
     }
 
-    Timer { interval: 3000; running: ShellConfig.options.topbar.notchVisible && !GameMode.enabled; repeat: true; onTriggered: root._checkBluetoothTransitions() }
+    Timer { interval: 3000; running: ShellConfig.options.topbar.notchVisible && ShellConfig.options.topbar.islandProvider !== "rosa" && !GameMode.enabled; repeat: true; onTriggered: root._checkBluetoothTransitions() }
 
     property bool focusActive: false
 

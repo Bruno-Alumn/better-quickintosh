@@ -12,6 +12,10 @@ Singleton {
  readonly property bool sharing:MediaCaptureState.visibleDetails.some(e=>e.kind==='screen') || CaptureState.recording
  property string automation:''
  property bool owned:false
+ // Only the shell process remembers, across a restart, that it turned Focus on itself.
+ property bool primary:false
+ property bool restored:false
+ onOwnedChanged:if(primary && restored)ShellConfig.options.session.focusOwned=owned
  property bool changing:false
  property bool suppressed:false
  property string lastWanted:''
@@ -28,6 +32,12 @@ Singleton {
  }
  function tick(){
   if(!SettingsPreferences.ready || SettingsPreferences.locked)return
+  if(primary && !restored){
+   if(!ShellConfig.ready)return
+   owned=ShellConfig.options.session.focus && ShellConfig.options.session.focusOwned
+   restored=true
+   ShellConfig.options.session.focusOwned=owned
+  }
   if(prefs.profileVersion===0){
    prefs.profileVersion=1
    prefs.profiles=profiles.map((p,i)=>i===0 ? Object.assign({},p,{allowCritical:prefs.allowCritical,schedule:prefs.schedule,start:prefs.start,end:prefs.end,days:prefs.days}):p)

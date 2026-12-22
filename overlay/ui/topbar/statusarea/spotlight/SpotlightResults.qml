@@ -20,6 +20,13 @@ ListView {
 
     signal itemClicked(var data)
     signal hoveredIdx(int idx)
+    // Rows sliding under a resting pointer must not take the selection.
+    property var _pointer: null
+    function hoverAt(area, idx) {
+        const p = area.mapToItem(null, area.mouseX, area.mouseY), last = root._pointer
+        root._pointer = p
+        if (last && (Math.abs(p.x - last.x) > 1 || Math.abs(p.y - last.y) > 1)) root.hoveredIdx(idx)
+    }
     signal reindexRequested()
     signal randomWallpaperRequested()
     signal shellCmdRequested(string cmd)
@@ -241,10 +248,12 @@ ListView {
         }
 
         MouseArea {
+            id: rowMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape:  Qt.PointingHandCursor
-            onEntered:  { root.hoveredIdx(row.index) }
+            onEntered:  root.hoverAt(rowMouse, row.index)
+            onPositionChanged: root.hoverAt(rowMouse, row.index)
             onClicked: {
                 if (row.modelData.dummy && row.modelData.targetPrefix) {
                     searchField.applyPrefix(row.modelData.targetPrefix)

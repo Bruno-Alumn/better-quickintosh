@@ -156,7 +156,7 @@ Item {
                 Repeater {
                     model: root._btOn && root._adapter ? root._adapter.devices : []
                     delegate: DeviceRow {
-                        shown: modelData !== null && modelData.name !== "" && modelData.paired
+                        shown: BluetoothState.isListed(modelData) && modelData.paired
                     }
                 }
 
@@ -183,7 +183,7 @@ Item {
                 Repeater {
                     model: root._btOn && root._adapter ? root._adapter.devices : []
                     delegate: DeviceRow {
-                        shown: modelData !== null && modelData.name !== "" && !modelData.paired
+                        shown: BluetoothState.isListed(modelData) && !modelData.paired
                     }
                 }
 

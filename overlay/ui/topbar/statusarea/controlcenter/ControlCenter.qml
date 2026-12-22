@@ -868,7 +868,7 @@ Scope {
                             xPos:root.packedX(widgetId);yPos:root.packedY(widgetId)
                             width:root.box;height:root.box;radius:27
                             enabled:ExtraControls.active(kind)
-                            hideCause:root.subOpened
+                            hideCause:root.subOpened || root.wifiClosing || root.btClosing || root.themeClosing || root.playerExpanded || root.playerClosing
                             light: extra.enabled ? "transparent" : root.glassRimColor
                             rimStrength: extra.enabled ? 0 : root.glassRimStrength
                             color: extra.enabled ? (Theme.isLight ? "#007AFF" : "#0A84FF") : root.glassColor
@@ -929,6 +929,7 @@ Scope {
 
                                             CCWifiPanel {
                                                 id: _wPanel
+                                                panelOpen: root.wifiOpened
                                                 width: root.gridImplicitWidth
                                                 onCloseRequested: root.wifiOpened = false
                                                 Connections {
@@ -1184,7 +1185,8 @@ Scope {
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.themeOpened || root.themeClosing
                                 overwriteY: root.playerGrowReady
                                 overwriteXFromRight: root.playerExpanded || root.playerClosing
-                                overwriteRightPos: ccContent.gridX(root.packedX(musicWidget.widgetId)) + (root.box*2+root.boxMargin)
+                                // A player in the left column would otherwise grow past the left edge.
+                                overwriteRightPos: Math.max(ccContent.gridX(root.packedX(musicWidget.widgetId)) + (root.box*2+root.boxMargin), Math.ceil(musicWidget.width))
                                 overwriteYPos: root.boxMargin
                                 z: (root.playerExpanded || root.playerClosing) ? 100 : 0
                                 forceTransparentRim: false

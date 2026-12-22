@@ -162,11 +162,11 @@ Singleton {
             root.storagePercent = pcent
             root.storageHistory = root._pushHistory(root.storageHistory, pcent)
         }
-        if (!isNaN(used))  root.storageUsedGb  = used / 1073741824
-        if (!isNaN(size))  root.storageTotalGb = size / 1073741824
+        if (!isNaN(used))  root.storageUsedGb  = used / 1e9
+        if (!isNaN(size))  root.storageTotalGb = size / 1e9
         var dev = parts[3] || ""
         var m = dev.match(/([a-zA-Z0-9]+)$/)
-        if (m) root.storageDevice = m[1].replace(/[0-9]+$/, "")
+        if (m) root.storageDevice = m[1].replace(/^(nvme\d+n\d+|mmcblk\d+)(p\d+)?$|[0-9]+$/, "$1")
     }
 
     FileView {

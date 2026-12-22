@@ -34,12 +34,15 @@ Singleton {
                 backgrounds.independentLockBackground = true
                 configurationSave.restart()
             }
+            const firstLoad = !root.ready
             root.ready = true
             if (configAdapter.spotlight.indexing.wallpaperDir === "~/Pictures/wallpaper") configAdapter.spotlight.indexing.wallpaperDir = "~/Pictures/Wallpapers"
             root.seedKeepAwake()
             root.seedCaptureWindows()
             root.seedAutoDarken()
-            if (!_getProfileProc.running) _getProfileProc.running = true
+            // Later changes arrive through _powerModeFile. Asking on every config reload can
+            // read the old profile while a new one is still being applied.
+            if (firstLoad && !_getProfileProc.running) _getProfileProc.running = true
         }
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound) {
@@ -335,6 +338,7 @@ Singleton {
 
             property JsonObject session: JsonObject {
                 property bool focus: false
+                property bool focusOwned: false
                 property bool keepAwake: false
                 property double keepAwakeUntil: 0
                 property bool gameMode: false
@@ -455,7 +459,7 @@ Singleton {
         root.energyObservers = next
     }
     onEnergyVisibleChanged: {
-        if (energyVisible) { root.previousTimestamp = 0; root.energyMeasured = false; _sampleProc.running = true; energyFirstSample.restart() }
+        if (energyVisible) { root.previousTimestamp = 0; root.energyMeasured = false; root.topConsumers = []; _sampleProc.running = true; energyFirstSample.restart() }
         else { energyFirstSample.stop(); _sampleProc.running = false }
     }
     Timer { id: energyFirstSample; interval: 1000; onTriggered: { if(root.energyVisible && !_sampleProc.running) _sampleProc.running = true } }

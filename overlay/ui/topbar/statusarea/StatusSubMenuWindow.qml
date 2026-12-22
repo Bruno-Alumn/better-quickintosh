@@ -79,8 +79,17 @@ Scope {
                 WlrLayershell.keyboardFocus: !root.opened ? WlrKeyboardFocus.None
                                              : root.needsKeyboard ? WlrKeyboardFocus.Exclusive
                                              : WlrKeyboardFocus.OnDemand
-                // While a panel needs the keyboard, its own field or menu handles Esc.
-                Shortcut { sequence: "Escape"; enabled: root.opened && !root.needsKeyboard; onActivated: root.closeRequested() }
+                // Esc first dismisses the panel's own menu or prompt, then the panel.
+                function escapePressed() {
+                    const item = loader.item
+                    if (item && root.needsKeyboard) {
+                        if (typeof item.closeContextMenu === "function") item.closeContextMenu()
+                        if (typeof item.cancelPrompt === "function") item.cancelPrompt()
+                        if (!item.needsKeyboard) return
+                    }
+                    root.closeRequested()
+                }
+                Shortcut { sequence: "Escape"; enabled: root.opened; onActivated: panel.escapePressed(); onActivatedAmbiguously: panel.escapePressed() }
 
                 MouseArea {
                     anchors.fill: parent
@@ -102,6 +111,8 @@ Scope {
                     z:      1
                     radius:      10
                     color:MenuBarMetrics.menuFill;border.width:1;border.color:MenuBarMetrics.menuBorder
+                    // Padding and inactive rows belong to the menu; only a click outside closes it.
+                    MouseArea { anchors.fill:parent; z:-1; acceptedButtons:Qt.AllButtons }
                         RectangularShadow { visible:!root.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 
 

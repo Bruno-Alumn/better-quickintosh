@@ -307,7 +307,8 @@ Singleton {
     readonly property alias onAccent: _accentInk.value
     QtObject {
         id: _accentInk
-        readonly property color value: root.luma(root.accent) > 0.56 ? "#111318" : root.current.onAccent
+        // Dark ink once white would drop below 3:1. Blue, purple, pink, red and graphite keep white.
+        readonly property color value: root.relativeLuminance(root.accent) > 0.30 ? "#111318" : root.current.onAccent
     }
     readonly property color window:         root.current.window
     readonly property color panel:          root.current.panel
@@ -363,6 +364,12 @@ Singleton {
 
     function luma(c) {
         return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+    }
+
+    // WCAG relative luminance (linear light), for contrast decisions.
+    function relativeLuminance(c) {
+        const linear = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
     }
 
     function adaptBox(c) {

@@ -65,7 +65,7 @@ Item {
   RowLayout{
    Layout.fillWidth:true;spacing:8
    Repeater{model:[{key:'personal',label:I18n.tr('Your Photos')},{key:'shipped',label:I18n.tr('Collections')},{key:'video',label:I18n.tr('Videos')},{key:'favorites',label:I18n.tr('Favorites')}]
-    delegate:TahoeButton{required property var modelData;text:modelData.label;checkable:true;checked:root.group===modelData.key;highlighted:checked;onClicked:{root.group=modelData.key;grid.positionViewAtBeginning()}}
+    delegate:TahoeButton{required property var modelData;text:modelData.label;highlighted:root.group===modelData.key;onClicked:{root.group=modelData.key;grid.positionViewAtBeginning()}}
    }
    Item{Layout.fillWidth:true}
    TahoeButton{text:I18n.tr('Shuffle');enabled:root.shown.length>0;onClicked:root.apply(root.shown[Math.floor(Math.random()*root.shown.length)])}

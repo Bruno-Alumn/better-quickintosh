@@ -118,9 +118,9 @@ Singleton {
         if (!ssid) return
         root.detailsSSID    = ssid
         root.detailsLoading = true
-        _connDetails.command = ["nmcli", "-g",
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,ipv4.method,IP6.ADDRESS,ipv6.method",
-            "connection", "show", ssid]
+        _connDetails.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
+        _connDetails.command = ["sh", "-c", "u=$(" + root._findScript + " | head -n1); [ -n \"$u\" ] || exit 0; " +
+            "exec nmcli -t -f IP4.ADDRESS,IP4.GATEWAY,ipv4.method,IP6.ADDRESS,ipv6.method connection show uuid \"$u\""]
         _connDetails.running = true
     }
 
@@ -137,8 +137,9 @@ Singleton {
     function renewDhcpLease(ssid) {
         if (simulating) return undefined
         if (!ssid) return
-        _dhcpRenew.command = ["sh", "-c",
-            "nmcli conn down '" + ssid.replace(/'/g, "'\\''") + "' && nmcli conn up '" + ssid.replace(/'/g, "'\\''") + "'"]
+        _dhcpRenew.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
+        _dhcpRenew.command = ["sh", "-c", "u=$(" + root._findScript + " | head -n1); [ -n \"$u\" ] || exit 1; " +
+            "nmcli connection down uuid \"$u\"; exec nmcli connection up uuid \"$u\""]
         _dhcpRenew.running = true
     }
 
@@ -154,14 +155,19 @@ Singleton {
         environment: ({ LANG: "C", LC_ALL: "C" })
         stdout: StdioCollector {
             onStreamFinished: {
-                var lines = text.trim().split("\n")
-
-                var addr4  = lines[0] || ""
-                var gw4    = lines[1] || ""
-                var route4 = lines[2] || ""
-                var method4 = lines[3] || ""
-                var addr6  = lines[4] || ""
-                var method6 = lines[5] || ""
+                // Read by name: unset fields are left out, and addresses can repeat.
+                var fields = {}
+                text.split("\n").forEach(function(line) {
+                    var at = line.indexOf(":")
+                    if (at < 0) return
+                    var key = line.slice(0, at).replace(/\[\d+\]$/, "")
+                    if (!fields[key]) fields[key] = line.slice(at + 1).replace(/\\([:\\])/g, "$1").trim()
+                })
+                var addr4   = fields["IP4.ADDRESS"] || ""
+                var gw4     = fields["IP4.GATEWAY"] || ""
+                var method4 = fields["ipv4.method"] || ""
+                var addr6   = fields["IP6.ADDRESS"] || ""
+                var method6 = fields["ipv6.method"] || ""
 
                 var ipPart = addr4.split("/")
                 root.detailsIPv4       = ipPart[0] || ""
@@ -232,7 +238,8 @@ Singleton {
             var f = root._classify(errText, root._timedOut)
             root._timedOut = false
             var passwordCause = f.reason === "password"
-            if (ssid && (passwordCause || !root._hadProfile)) {
+            // Only undo what this attempt created: a saved network stays saved.
+            if (ssid && !root._hadProfile) {
                 _cleanup.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
                 _cleanup.running = true
             }

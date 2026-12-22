@@ -59,7 +59,7 @@ Scope {
                             _widgetFlow.finish(false)
                             _widgetMenu.close()
                             notificationScroll.cancelFlick()
-                        }
+                        } else notificationScroll.contentY = 0
                     }
                 }
                 visible: presence.present
@@ -116,6 +116,13 @@ Scope {
 
                     Keys.onEscapePressed:root.closing()
                     focus:root.opened
+                    // A sent reply destroys the focused field; without this Esc goes nowhere.
+                    function reclaimFocus() {
+                        const w = panel.Window.window
+                        if (root.opened && w && (!w.activeFocusItem || w.activeFocusItem === w.contentItem))
+                            panel.forceActiveFocus()
+                    }
+                    Window.onActiveFocusItemChanged: Qt.callLater(panel.reclaimFocus)
                     MouseArea {
                         anchors.fill: parent
                         propagateComposedEvents: false

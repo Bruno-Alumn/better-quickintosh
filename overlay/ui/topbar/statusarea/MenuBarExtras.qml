@@ -714,7 +714,7 @@ Item {
                                 leftPadding: 10
                                 topPadding: 4
                                 bottomPadding: 4
-                                text: "Loading…"
+                                text: I18n.tr("Loading…")
                                 font.family: "SF Pro Text"
                                 font.pixelSize: 12
                                 color: Theme.textSecondary

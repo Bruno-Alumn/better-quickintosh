@@ -70,7 +70,15 @@ Singleton {
     readonly property string configuredPlace:Rosa.Prefs.weatherPlace.trim()
     property string resolvedPlace:''
     property int requestGeneration:0
-    onConfiguredPlaceChanged:{requestGeneration++;loc='';available=false;reload()}
+    onConfiguredPlaceChanged:{requestGeneration++;loc='';available=false;failures=0;attempt()}
+    // Wall-clock schedule, so a forecast that aged during suspend refreshes on wake.
+    property double nextAttempt:0
+    property int failures:0
+    function attempt() {
+        nextAttempt=Date.now()+Math.min(300000,30000*Math.pow(2,failures))
+        failures=Math.min(10,failures+1)
+        reload()
+    }
     function reload() {
         if(root.loc && root.resolvedPlace===root.configuredPlace){root._fetchWeather();return}
         if(!root.configuredPlace){root.available=false;return}
@@ -130,6 +138,8 @@ Singleton {
                 root.hourly = hrs
             }
             root.available   = true
+            root.failures = 0
+            root.nextAttempt = Date.now() + 3600000
 
             if (json.daily && json.daily.time) {
                 var days = []
@@ -154,17 +164,11 @@ Singleton {
     }
 
     Timer {
-        interval: 3600000
-        running: true
+        interval: 30000
+        running: root.configuredPlace !== ""
         repeat: true
         triggeredOnStart: true
-        onTriggered: root.reload()
-    }
-
-    Timer {
-        interval: 30000
-        running: !root.available && root.configuredPlace !== ""
-        repeat: true
-        onTriggered: root.reload()
+        // The second test covers a clock that was set back.
+        onTriggered: if (Date.now() >= root.nextAttempt || root.nextAttempt - Date.now() > 3600000) root.attempt()
     }
 }

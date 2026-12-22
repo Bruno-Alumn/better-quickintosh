@@ -154,6 +154,7 @@ Item {
             hoverEnabled: true
             cursorShape: _mr.dimmed ? Qt.ArrowCursor : Qt.PointingHandCursor
             onEntered: root.highlight(_mr)
+            onPositionChanged: if (!_mr._hovered) root.highlight(_mr)
             onExited:  _mr._hovered = false
             onClicked: if (!_mr.dimmed) _mr.activated()
         }

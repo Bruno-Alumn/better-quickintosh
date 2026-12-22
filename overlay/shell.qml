@@ -483,7 +483,8 @@ ShellRoot {
             exclusiveZone: ShellConfig.options.menuBar.autoHide ? 0 : barHeight
             WlrLayershell.keyboardFocus: NotchState.expanded ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
-            mask: NotchState.visualState === "idle" ? _barMask : _fullMask
+            // Without the built-in notch its hidden pill must not take clicks below the bar.
+            mask: NotchState.visualState === "idle" || !_topBarItem.notchEnabled ? _barMask : _fullMask
 
             Region {
                 id: _barMask
@@ -717,7 +718,7 @@ ShellRoot {
         xPos: appRoot.wifiX
         onCloseRequested: appRoot.wifiOpened = false
         contentComponent: Component {
-            CCWifiPanel {}
+            CCWifiPanel { panelOpen: appRoot.wifiOpened }
         }
     }
 

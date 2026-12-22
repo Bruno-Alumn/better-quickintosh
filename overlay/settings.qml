@@ -37,7 +37,7 @@ FloatingWindow{
  function navigate(id,record){
   const next=SettingsCatalog.resolve(id)
   if(route===next && !query)return
-  if(record!==false){const stack=history.slice(0,historyIndex+1);stack.push(next);history=stack;historyIndex=stack.length-1}
+  if(record!==false && next!==route){const stack=history.slice(0,historyIndex+1);stack.push(next);history=stack;historyIndex=stack.length-1}
   SettingsState.beginPage();route=next;query='';search.text='';SettingsPreferences.lastPage=next;Qt.callLater(()=>{const index=SettingsCatalog.sidebar.findIndex(p=>p.id===SettingsCatalog.parentPage(next));if(index>=0)sidebar.positionViewAtIndex(index,ListView.Contain)})
  }
  function back(){if(canBack){historyIndex--;navigate(history[historyIndex],false)}}
@@ -75,7 +75,7 @@ FloatingWindow{
      }
      TahoeField{id:search;Layout.fillWidth:true;implicitHeight:28;leftPadding:11;rightPadding:10;
       background:Rectangle{radius:7;color:Theme.isLight ? '#18000000':'#15ffffff';border.width:search.activeFocus ? 2:0;border.color:Qt.rgba(Theme.accent.r,Theme.accent.g,Theme.accent.b,.6)}
-      placeholderText:I18n.tr('Search');text:window.query;onTextEdited:window.query=text;Accessible.name:'Search settings'
+      placeholderText:I18n.tr('Search');text:window.query;onTextEdited:window.query=text;Accessible.name:I18n.tr('Search settings')
       function openFirst(){const found=SettingsCatalog.search(window.query);if(window.query && found.length)window.navigate(found[0].id)}
       Keys.onReturnPressed:openFirst()
       Keys.onEnterPressed:openFirst()}
@@ -105,7 +105,7 @@ FloatingWindow{
          ProfileAvatar{id:sidebarAvatar;visible:modelData.id==='account' && status===Image.Ready;Layout.maximumWidth:visible ? 40:0;Layout.preferredWidth:40;Layout.preferredHeight:40;source:ProfileState.avatarUrl}
          SettingsSidebarIcon{objectName:'settings-sidebar-icon-'+modelData.id;visible:modelData.id!=='account';Layout.preferredWidth:modelData.id==='account' ? 40:AppearanceState.sidebarIconSize;Layout.preferredHeight:width;source:modelData.id==='account' && SettingsPreferences.profile.avatar ? QuickLookState.urlFor(SettingsPreferences.profile.avatar):Quickshell.shellDir+'/assets/icons/settings/'+modelData.icon}
          ColumnLayout{Layout.fillWidth:true;spacing:3
-          Text{Layout.fillWidth:true;text:modelData.id==='account' ? ProfileState.displayName || 'Your Account':modelData.title;font.family:'SF Pro Text';font.pixelSize:AppearanceState.sidebarFontSize;font.weight:entry.selected || modelData.id==='account' ? Font.DemiBold:Font.Normal;color:entry.selected ? Theme.onAccent:Theme.textPrimary;wrapMode:Text.WordWrap;maximumLineCount:2}
+          Text{Layout.fillWidth:true;text:modelData.id==='account' ? ProfileState.displayName || I18n.tr('Your Account'):modelData.title;font.family:'SF Pro Text';font.pixelSize:AppearanceState.sidebarFontSize;font.weight:entry.selected || modelData.id==='account' ? Font.DemiBold:Font.Normal;color:entry.selected ? Theme.onAccent:Theme.textPrimary;wrapMode:Text.WordWrap;maximumLineCount:2}
           Text{visible:modelData.id==='account';text:I18n.tr('Local Account');font.pixelSize:10;color:entry.selected ? Qt.rgba(Theme.onAccent.r,Theme.onAccent.g,Theme.onAccent.b,.87):Theme.textSecondary}
          }
         }
@@ -125,7 +125,7 @@ FloatingWindow{
       MouseArea{anchors.fill:parent;onPressed:window.startSystemMove()}
       RowLayout{anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:22;spacing:16
        SettingsNavigation{objectName:'settings-history';Layout.preferredWidth:implicitWidth;Layout.preferredHeight:implicitHeight;canBack:window.canBack;canForward:window.canForward;onBack:window.back();onForward:window.forward()}
-       Text{Layout.fillWidth:true;text:window.query ? 'Search Results':window.page?.title || 'Settings';font.family:'SF Pro Text';font.pixelSize:16;font.weight:Font.DemiBold;color:Theme.textPrimary;elide:Text.ElideRight}
+       Text{Layout.fillWidth:true;text:window.query ? I18n.tr('Search Results'):window.page?.title || I18n.tr('Settings');font.family:'SF Pro Text';font.pixelSize:16;font.weight:Font.DemiBold;color:Theme.textPrimary;elide:Text.ElideRight}
       }
      }
      Rectangle{Layout.fillWidth:true;Layout.leftMargin:24;Layout.rightMargin:24;radius:10;visible:!!SettingsState.error;implicitHeight:errorLabel.implicitHeight+24;color:Theme.isLight ? '#18ff453a':'#28ff453a'

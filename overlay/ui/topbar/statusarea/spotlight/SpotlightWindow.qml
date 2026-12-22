@@ -262,7 +262,9 @@ Scope {
             "geom=$(slurp)\n" +
             "echo \"resultat slurp: [$geom]\"\n" +
             "if [ -z \"$geom\" ]; then echo \"slurp annule ou echoue\"; exit 1; fi\n" +
-            "tmp_lens=$(mktemp /tmp/spotlight-lens-XXXXXX.png)\n" +
+            "tmp_dir=\"${XDG_RUNTIME_DIR:-$HOME/.cache/quickshell}\"\n" +
+            "mkdir -p \"$tmp_dir\"\n" +
+            "tmp_lens=$(mktemp \"$tmp_dir/spotlight-lens-XXXXXX.png\")\n" +
             "trap 'rm -f \"$tmp_lens\"' EXIT\n" +
             "grim -g \"$geom\" \"$tmp_lens\"\n" +
             "echo \"code retour grim: $?\"\n" +
@@ -1163,6 +1165,7 @@ Scope {
                     currentIdx       = 0
                     fileAnswers      = []
                     clipAnswers      = []
+                    win.shellOutputCmd = ""
                     shellCaptureProc.running = false
                     win.showingShellOutput   = false
                     root.closeRequested()
@@ -1221,10 +1224,13 @@ Scope {
 
                 Process {
                     id: shellCaptureProc
+                    // A replaced command still exits, and its output is not the new one's.
+                    property string startedFor: ""
+                    onStarted: startedFor = win.shellOutputCmd
                     stdout: StdioCollector { id: shellCaptureOut }
                     stderr: StdioCollector { id: shellCaptureErr }
                     onExited: {
-                        if (!root.opened || win.closing) return
+                        if (!root.opened || win.closing || startedFor !== win.shellOutputCmd) return
                         var out = shellCaptureOut.text
                         var err = shellCaptureErr.text
                         var combined = out
@@ -1376,7 +1382,7 @@ Scope {
                                     width: badgeLabel.implicitWidth + 16
                                     height: 24
                                     radius: 12
-                                    color: "#22ffffff"
+                                    color: Theme.pick("#14000000", "#22ffffff")
                                     Text {
                                         id: badgeLabel
                                         anchors.centerIn: parent
@@ -1580,7 +1586,7 @@ Scope {
                                             width: copyLabel.implicitWidth + 16
                                             height: 24
                                             radius: 12
-                                            color: "#22ffffff"
+                                            color: Theme.pick("#14000000", "#22ffffff")
                                             Text {
                                                 id: copyLabel
                                                 anchors.centerIn: parent
@@ -1600,7 +1606,7 @@ Scope {
                                             width: closeLabel.implicitWidth + 16
                                             height: 24
                                             radius: 12
-                                            color: "#22ffffff"
+                                            color: Theme.pick("#14000000", "#22ffffff")
                                             Text {
                                                 id: closeLabel
                                                 anchors.centerIn: parent

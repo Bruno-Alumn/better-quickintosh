@@ -66,7 +66,7 @@ spacing:10
       onNotifObjChanged:if(!notifObj)Qt.callLater(()=>NotifService.removePopup(null,true))
       readonly property string app:String(notifObj?.appName || '')
       readonly property string summary:SettingsPreferences.canPreview() ? String(notifObj?.summary || ''):I18n.tr('Notification')
-      readonly property string body:SettingsPreferences.canPreview() ? String(notifObj?.body || '').replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,''):''
+      readonly property string body:SettingsPreferences.canPreview() ? NotifService.plainBody(notifObj?.body):''
       readonly property var actions:SettingsPreferences.canPreview() ? Array.from(notifObj?.actions || []).filter(action=>action.identifier!=='default'):[]
       readonly property var fileTarget:SettingsPreferences.canPreview() ? NotifService.fileTargetFor(notifObj):null
       function hide(dismiss){if(leaving)return;leaving=true;dismissAfter=!!dismiss;arrival.stop();departure.start()}

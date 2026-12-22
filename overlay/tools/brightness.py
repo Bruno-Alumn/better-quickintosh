@@ -32,6 +32,13 @@ def main():
    else:run(['brightnessctl','-c','backlight','set',str(value)+'%'])
    current['value']=value
    current.pop('automatic',None)
+  if op=='get' and not cached:
+   # Found by polling (idle dimming, a fade in progress, login), not by a key or slider.
+   current['automatic']=True
+   # The key helper does not take the lock. Keep what it published since we read the cache.
+   try:latest=json.loads(cache.read_text())
+   except (OSError,ValueError):latest={}
+   if latest.get('available') and latest.get('at',0)>old.get('at',0):current,cached=latest,True
   if not cached or op in ('set','change'):current['at']=time.time()
   # Write in-place (under flock) to preserve inode for Quickshell FileView watchChanges.
   payload=json.dumps(current)+'\n'

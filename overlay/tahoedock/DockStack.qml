@@ -308,7 +308,7 @@ Scope {
    rotation:entry.fan ? -entry.itemIndex*2.2:0
   }
   Text{
-   id:label;textFormat:Text.PlainText;x:entry.square ? 3:entry.fan ? 0:48;y:entry.square ? 67:0;width:entry.square ? parent.width-6:entry.fan ? parent.width-76:parent.width-58;height:entry.square ? 34:parent.height
+   id:label;textFormat:Text.PlainText;x:entry.square ? 3:entry.fan ? 32:48;y:entry.square ? 67:0;width:entry.square ? parent.width-6:entry.fan ? parent.width-108:parent.width-58;height:entry.square ? 34:parent.height
    text:entry.item.name || '';color:root.ink;font.family:'SF Pro Text';font.pixelSize:entry.fan ? 12:11;elide:Text.ElideMiddle;wrapMode:entry.square ? Text.WrapAnywhere:Text.NoWrap;maximumLineCount:2
    horizontalAlignment:entry.square ? Text.AlignHCenter:entry.fan ? Text.AlignRight:Text.AlignLeft;verticalAlignment:Text.AlignVCenter
   }

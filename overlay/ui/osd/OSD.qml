@@ -142,7 +142,14 @@ Scope {
         _trigger()
     }
 
-    onBrtValueChanged: {
+    onBrtValueChanged: root._showBrightness()
+    // A key press at either end of the range changes nothing, but macOS still shows the HUD.
+    Connections {
+        target: BrightnessController
+        function onKeyPressed() { root._showBrightness() }
+    }
+
+    function _showBrightness() {
         if (!root._brtReady || root.blocked || root.batteryShowing || BrightnessController.lastChangeAutomatic) return
         _currentType  = "brightness"
         _currentValue = root.brtValue

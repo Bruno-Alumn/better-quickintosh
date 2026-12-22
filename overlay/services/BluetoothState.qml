@@ -16,7 +16,13 @@ Singleton {
 
     readonly property var devices: {
         if (!adapter || !enabled) return []
-        return adapter.devices.values.filter(function(d) { return d.name !== "" })
+        return adapter.devices.values.filter(function(d) { return root.isListed(d) })
+    }
+
+    // BlueZ names an anonymous device after its address; only a real name is worth a row.
+    function isListed(dev) {
+        if (!dev || !dev.name) return false
+        return dev.paired || dev.connected || dev.deviceName === undefined || dev.deviceName !== ""
     }
 
     readonly property var pairedDevices: devices.filter(function(d) { return d.paired })
@@ -111,7 +117,21 @@ Singleton {
         connectionCheck.device = dev
         connectionCheck.restart()
         if (!dev) return
+        if (!dev.paired && typeof dev.pair === "function") {
+            // Trust it as well, so it can reconnect on its own later.
+            dev.trusted = true
+            dev.pair()
+            return
+        }
         dev.connected = true
+    }
+    Connections {
+        target: connectionCheck.device
+        ignoreUnknownSignals: true
+        function onPairedChanged() {
+            const dev = connectionCheck.device
+            if (connectionCheck.running && dev.paired && !dev.connected) dev.connected = true
+        }
     }
 
     function disconnectDevice(dev) {
@@ -122,7 +142,8 @@ Singleton {
 
     function toggleConnection(dev) {
         if (!dev) return
-        dev.connected = !dev.connected
+        if (dev.connected) root.disconnectDevice(dev)
+        else root.connectDevice(dev)
     }
 
     function forgetDevice(dev) {
@@ -164,7 +185,7 @@ Singleton {
     function statusText(dev) {
         if (!dev) return ""
         if (root.isConnecting(dev))    return I18n.tr("Connexion…")
-        if (root.isDisconnecting(dev)) return I18n.tr("Déconnexion…")
+        if (root.isDisconnecting(dev)) return I18n.tr("Disconnecting…")
         if (dev.pairing)               return I18n.tr("Pairing…")
         return dev.connected ? I18n.tr("Connecté") : (dev.paired ? I18n.tr("Appairé") : I18n.tr("Non appairé"))
     }

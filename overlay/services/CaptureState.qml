@@ -17,7 +17,9 @@ Singleton {
     property string recordFormat:"mp4"
     property bool recording:false
     property double recordingSince:0
-    readonly property string recordTime:Math.floor((recordClock.date.getTime()-recordingSince)/60000)+":"+String(Math.floor((recordClock.date.getTime()-recordingSince)/1000)%60).padStart(2,"0")
+    // The clock is truncated to whole seconds, so it can be behind recordingSince at first.
+    readonly property int recordSeconds:Math.max(0,Math.floor((recordClock.date.getTime()-recordingSince)/1000))
+    readonly property string recordTime:Math.floor(recordSeconds/60)+":"+String(recordSeconds%60).padStart(2,"0")
     SystemClock {id:recordClock;precision:SystemClock.Seconds;enabled:root.recording}
     function launch(kind){opened=false;launchDelay.kind=kind;launchDelay.restart()}
     Timer {id:launchDelay;property string kind:"region";interval:100;onTriggered:root.open(kind)}
@@ -98,7 +100,7 @@ Singleton {
                 else if(event.type==="mosaic")root.imagePatch(event.id,event.path,event.box)
                 else if(event.type==="pinned"){root.pins=root.pins.concat([event]);root.busy=false;root.frame=({})}
                 else if(event.type==="result"){root.resultTitle=event.title;root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
-                else if(event.type==="recording"){root.recording=true;root.recordingSince=Date.now();root.busy=false;root.opened=false;root.frame=({})}
+                else if(event.type==="recording"){root.recordingSince=Date.now();root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
                 else if(event.type==="recorded"){root.recording=false;root.resultTitle="Recording saved";root.resultText=event.path;root.busy=false}
                 else if(event.type==="complete"){root.quietClipboardUntil=Date.now()+800;if(event.saved && ["copy","save","fullscreen"].includes(event.action))root.screenshotSaved(event.saved);root.busy=false;root.opened=false;root.frame=({});if(event.flash){root.flashMonitor=event.monitor;root.flash=true;flashEnd.restart()}}
                 else if(event.type==="emptyOcr"){root.busy=false;root.opened=true;root.error("No text was found. Select another area or change the OCR language.")}

@@ -34,7 +34,7 @@ Scope {
         const ws = monitor.activeWorkspace?.id
         return GlassTracker.clientsSnapshot.some(w =>
             (w.monitor === monitor.id || w.monitor?.id === monitor.id)
-            && w.workspace?.id === ws && !w.hidden && w.mapped !== false && w.fullscreen === 2
+            && w.workspace?.id === ws && !w.hidden && w.mapped !== false && w.fullscreen >= 2
         )
     }
 

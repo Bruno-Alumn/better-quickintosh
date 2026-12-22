@@ -25,7 +25,7 @@ BoxGlass{
  readonly property bool controlsVisible:hover.hovered || closeBtn.hovered || options.visible || root.replying
  readonly property string app:String(notification?.appName || '')
  readonly property string summary:SettingsPreferences.canPreview() ? String(notification?.summary || ''):I18n.tr('Notification')
- readonly property string body:SettingsPreferences.canPreview() ? String(notification?.body || '').replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,''):''
+ readonly property string body:SettingsPreferences.canPreview() ? NotifService.plainBody(notification?.body):''
  readonly property bool canReply:!SettingsPreferences.locked && SettingsPreferences.canPreview() && notification?.hasInlineReply===true
  readonly property var actions:SettingsPreferences.canPreview() ? Array.from(notification?.actions || []).filter(a=>a.identifier!=='default' && !(root.canReply && a.identifier==='inline-reply')):[]
  readonly property var fileTarget:SettingsPreferences.canPreview() ? NotifService.fileTargetFor(notification):null
@@ -123,8 +123,8 @@ Keys.onEnterPressed:event=>{if(event.modifiers & Qt.ShiftModifier)event.accepted
  }
  component Option:MenuItem{
   implicitHeight:30;leftPadding:12;rightPadding:12
-  contentItem:Text{text:parent.text;font.family:'SF Pro Text';font.pixelSize:12;color:parent.highlighted ? 'white':Theme.ink(root, false);verticalAlignment:Text.AlignVCenter}
-  background:Rectangle{radius:7;color:parent.highlighted ? '#0a84ff':'transparent'}
+  contentItem:Text{text:parent.text;font.family:'SF Pro Text';font.pixelSize:12;color:parent.highlighted ? Theme.onAccent:Theme.ink(root, false);verticalAlignment:Text.AlignVCenter}
+  background:Rectangle{radius:7;color:parent.highlighted ? MenuBarMetrics.menuHighlight:'transparent'}
  }
  Menu{id:options;objectName:"notification-options-menu"
   enter:Transition{NumberAnimation{property:'opacity';from:0;to:1;duration:ShellMotion.effects(.6);easing.type:Easing.OutCubic}}

@@ -11,6 +11,8 @@ Singleton {
 
     property bool trueTone: true
     property bool autoBrightness: true
+    property bool nightShift: false
+    property int nightTemperature: 4000
     property int appliedTempK: 6500
     property int trueToneK: 5800
     property int ambientCctK: 5500
@@ -65,6 +67,8 @@ Singleton {
                 const d = JSON.parse(text())
                 if (typeof d.trueTone === "boolean") root.trueTone = d.trueTone
                 if (typeof d.autoBrightness === "boolean") root.autoBrightness = d.autoBrightness
+                if (typeof d.nightShift === "boolean") root.nightShift = d.nightShift
+                if (typeof d.nightTemperature === "number") root.nightTemperature = d.nightTemperature
                 if (typeof d.appliedTempK === "number") root.appliedTempK = d.appliedTempK
                 if (typeof d.trueToneK === "number") root.trueToneK = d.trueToneK
                 if (typeof d.ambientCctK === "number") root.ambientCctK = d.ambientCctK

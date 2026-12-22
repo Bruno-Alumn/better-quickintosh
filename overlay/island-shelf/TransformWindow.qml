@@ -133,12 +133,14 @@ FloatingWindow {
  }
  FileDialog{id:inputFiles;title:I18n.tr('Add files to Transform');fileMode:FileDialog.OpenFiles;onAccepted:root.addInputs(selectedFiles)}
  DropArea{anchors.fill:parent;keys:['text/uri-list'];onDropped:drop=>{root.addInputs(drop.urls);drop.acceptProposedAction()}}
- Popup{id:presetName;anchors.centerIn:parent;width:300;padding:16;modal:true
+ function savePreset(){if(!nameInput.text.trim())return;ShelfState.send({action:'savePreset',name:nameInput.text,settings:root.settings()});presetName.close()}
+ Popup{id:presetName;anchors.centerIn:parent;width:300;padding:16;modal:true;focus:true
+  onOpened:{nameInput.clear();nameInput.forceActiveFocus()}
   background:Rectangle{radius:16;color:'#f0222226';border.color:ShelfStyle.outline}
   contentItem:ColumnLayout{spacing:12
-   TextField{id:nameInput;Layout.fillWidth:true;placeholderText:I18n.tr('Preset name');color:'white';font.family:ShelfStyle.textFamily;background:Rectangle{radius:9;color:'#18ffffff'}}
-   ShelfButton{text:I18n.tr('Save preset');enabled:nameInput.text.trim().length>0;onClicked:{ShelfState.send({action:'savePreset',name:nameInput.text,settings:root.settings()});presetName.close()}}
+   TextField{id:nameInput;Layout.fillWidth:true;placeholderText:I18n.tr('Preset name');onAccepted:root.savePreset();color:'white';font.family:ShelfStyle.textFamily;background:Rectangle{radius:9;color:'#18ffffff'}}
+   ShelfButton{text:I18n.tr('Save preset');enabled:nameInput.text.trim().length>0;onClicked:root.savePreset()}
   }
  }
- Shortcut{sequence:'Escape';onActivated:ShelfState.transformOpen=false}
+ Shortcut{sequence:'Escape';enabled:!presetName.visible;onActivated:ShelfState.transformOpen=false}
 }

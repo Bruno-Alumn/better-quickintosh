@@ -9,7 +9,7 @@ Item {
     property string text: I18n.tr("")
     property color color: "white"
     property string fam: "SF Pro Text"
-    property real pixelSize: 16
+    property int pixelSize: 16
     property int weight: Font.Medium
     property real fade: 18
     property real startPad: 0
@@ -80,8 +80,11 @@ Item {
         maskSource: edgeMask
     }
 
-    onTextChanged: scrollX = 0
+    // A running loop keeps the distance of the text it started with.
+    function restartScroll() { if (marquee.running) marquee.restart() }
+    onTextChanged: { scrollX = 0; Qt.callLater(m.restartScroll) }
     SequentialAnimation {
+        id: marquee
         running: m.overflow && m.animate && m.visible && RenderPolicy.RenderingState.ambientAnimations
         loops: Animation.Infinite
         onRunningChanged: if (!running) m.scrollX = 0

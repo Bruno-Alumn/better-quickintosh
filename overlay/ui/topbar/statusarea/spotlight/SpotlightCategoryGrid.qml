@@ -92,7 +92,7 @@ Item {
         width:  pillLabel.implicitWidth + 16
         height: 24
         radius: 12
-        color:  pill.active ? "#40ffffff" : "#18ffffff"
+        color:  pill.active ? Theme.pick("#24000000", "#40ffffff") : Theme.pick("#0f000000", "#18ffffff")
         Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(120) } }
         Text {
             id: pillLabel
@@ -107,7 +107,7 @@ Item {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onWheel:event=>root.scrollCategoryWheel(event);onClicked: pill.clicked() }
     }
 
-    readonly property int columns: Math.max(1, Math.floor((root.width + 10) / 88))
+    readonly property int columns: Math.max(1, Math.floor((root.width + 2) / 88))
     readonly property var rowModel: {
         var groups = root.sectioned
             ? [{title: I18n.tr("Suggestions"), items: root.filteredItems.slice(0, root.suggestionsCount)},
@@ -289,6 +289,8 @@ Item {
                     renderType: Text.NativeRendering
                 }
                 Row {
+                    // Room for the selection, which extends 4 px past its tile.
+                    x: 4; y: 4
                     spacing: 10
                     Repeater {
                         model: parent.parent.modelData.items

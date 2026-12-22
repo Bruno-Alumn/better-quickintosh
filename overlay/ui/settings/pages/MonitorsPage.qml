@@ -12,6 +12,9 @@ ContentPage{
  readonly property var hardware:MonitorState.monitors.find(s=>s.name===selected) || null
  readonly property bool advanced:true
  property bool identify:false
+ readonly property var outputs:MonitorState.drafts.map(s=>s.output)
+ // An unplugged display must not stay selected.
+ onOutputsChanged:if(!outputs.includes(selected))selected=outputs[0] || ''
  // EDID order often puts 60 Hz first, even when already running at 240 Hz.
  function modeForResolution(resolution, current, rates) {
   if(resolution==='preferred')return resolution
@@ -44,7 +47,7 @@ ContentPage{
      width:dims.w*map.factor;height:dims.h*map.factor;radius:7
      color:root.selected===modelData.output ? Theme.accent:'#647580';border.width:2;border.color:root.selected===modelData.output ? '#eeffffff':'#70ffffff'
      Label{anchors.centerIn:parent;width:parent.width-12;horizontalAlignment:Text.AlignHCenter;text:screenCard.modelData.output;font.weight:Font.DemiBold;color:root.selected===screenCard.modelData.output ? Theme.onAccent:'white';elide:Text.ElideRight}
-     MouseArea{anchors.fill:parent;cursorShape:Qt.SizeAllCursor;property point start;property point origin
+     MouseArea{anchors.fill:parent;preventStealing:true;cursorShape:Qt.SizeAllCursor;property point start;property point origin
       onPressed:mouse=>{root.selected=screenCard.modelData.output;start=mapToItem(map,mouse.x,mouse.y);origin=Qt.point(screenCard.pos.x,screenCard.pos.y)}
       onReleased:mouse=>{const p=mapToItem(map,mouse.x,mouse.y);if(Math.abs(p.x-start.x)<4 && Math.abs(p.y-start.y)<4)return;root.update({position:Math.round((origin.x+(p.x-start.x)/map.factor)/10)*10+'x'+Math.round((origin.y+(p.y-start.y)/map.factor)/10)*10})}
      }
@@ -83,7 +86,7 @@ onEditingFinished:root.update({position:MonitorState.position(root.chosen).x+'x'
  }
  ContentSection{
   visible:MonitorState.pending!==null || MonitorState.dirty || MonitorState.error!==''
-  Label{visible:MonitorState.error!=='';text:MonitorState.error;wrapMode:Text.WordWrap;Layout.fillWidth:true;color:'#ff7777'}
+  Label{visible:MonitorState.error!=='';text:MonitorState.error;wrapMode:Text.WordWrap;Layout.fillWidth:true;color:Theme.isLight ? '#c72929':'#ff7777'}
   Line{Label{Layout.fillWidth:true;text:MonitorState.pending ? 'Keep these display settings? '+MonitorState.secondsLeft+'s':''}
    TahoeButton{text:MonitorState.pending ? 'Revert':'Cancel';onClicked:MonitorState.pending ? MonitorState.revert():MonitorState.reset()}
    TahoeButton{text:MonitorState.pending ? 'Keep Changes':'Apply';enabled:!MonitorState.loading;onClicked:MonitorState.pending ? MonitorState.confirm():MonitorState.apply()}

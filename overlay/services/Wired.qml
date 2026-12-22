@@ -15,7 +15,7 @@ Singleton {
     // Connectivity may change without an association change.
     Timer { interval: 30000; repeat: true; running: true; onTriggered: root.refresh() }
     property bool pending: false
-    onLinksChanged: if (!first) failed = false
+    onLinksChanged: if (!first || (first.connected && !first.failed)) failed = false
     property bool failed: false
     readonly property bool busy: action.running
     readonly property var first: links[0] || null

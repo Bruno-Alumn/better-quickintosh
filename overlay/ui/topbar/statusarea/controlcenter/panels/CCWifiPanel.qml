@@ -11,6 +11,9 @@ Item {
 
     signal closeRequested()
     onVisibleChanged: if (!visible) { closeContextMenu(); cancelPrompt() }
+    // Set by the host: a prepared panel in a closed window still counts as visible.
+    property bool panelOpen: true
+    onPanelOpenChanged: if (!panelOpen) { closeContextMenu(); cancelPrompt() }
     readonly property bool connectivityPanel: true
     readonly property color separatorInk: Theme.ink(root, false)
     readonly property color divider: Qt.rgba(separatorInk.r, separatorInk.g, separatorInk.b, 0.14)
@@ -50,11 +53,12 @@ Item {
 
     Timer {
         interval: 5000
-        running:  root.visible
+        running:  root.visible && root.panelOpen
         repeat:   true
         triggeredOnStart: true
         onTriggered: {
-            if (!NetworkManager.busy) {
+            // A weak network must not drop out of the list while its password is typed.
+            if (!NetworkManager.busy && root._passwordForSSID === "") {
                 NetworkManager.refresh()
             }
         }
@@ -79,6 +83,9 @@ Item {
         function onPasswordRequired(ssid) {
             root._failedSSIDs[ssid] = true
             root._failedSSIDsChanged()
+            // The menu and Control Center each hold a panel; only the open one asks.
+            if (!root.visible || !root.panelOpen) return
+            _otherHeader._shown = true
             root._passwordForSSID = ssid
         }
         function onBusyChanged() {
@@ -222,7 +229,7 @@ Item {
                 }
 
                 Repeater {
-                    model: NetworkManager.networksKnown.filter(function(n) { return !!n && !n.active })
+                    model: ScriptModel { values: NetworkManager.networksKnown.filter(function(n) { return !!n && !n.active }) }
                     delegate: NetRow {
                         required property var modelData
                         width:    parent.width
@@ -287,9 +294,12 @@ Item {
 
                     Repeater {
                         id: _otherNets
-                        model: NetworkManager.networks.filter(function(n) {
-                            return !!n && !n.active && NetworkManager.networksKnown.indexOf(n) === -1
-                        })
+                        // Diffed, so a scan keeps the rows and a half-typed password.
+                        model: ScriptModel {
+                            values: NetworkManager.networks.filter(function(n) {
+                                return !!n && !n.active && NetworkManager.networksKnown.indexOf(n) === -1
+                            })
+                        }
                         delegate: NetRow {
                             required property var modelData
                             width:    parent.width
@@ -411,7 +421,7 @@ Item {
             }
 
             CFText {
-                text:           I18n.tr("Déconnexion…")
+                text:           I18n.tr("Disconnecting…")
                 font.pixelSize: 11
                 gray:           true
                 visible:        _nr.isActive && _nr.net && root._disconnectingSSID === _nr.net.ssid
@@ -441,7 +451,7 @@ Item {
             anchors.leftMargin:  64
             anchors.rightMargin: 20
             text:                _nr._failMsg
-            color:               "#FF6B6B"
+            color:               Theme.isLight ? "#D70015" : "#FF6B6B"
             font.pixelSize:      11
             wrapMode:            Text.WordWrap
         }
@@ -462,7 +472,7 @@ Item {
                 id: _errorText
                 visible:        _nr._showError
                 text:           I18n.tr("Mot de passe incorrect, réessayez")
-                color:          "#FF6B6B"
+                color:          Theme.isLight ? "#D70015" : "#FF6B6B"
                 font.pixelSize: 11
                 anchors.top:        parent.top
                 anchors.left:       parent.left
@@ -502,8 +512,10 @@ Item {
                     }
                 }
                 onVisibleChanged: {
+                    text = ""
                     if (visible) forceActiveFocus()
                 }
+                Component.onCompleted: if (visible) forceActiveFocus()
                 // First Esc cancels the prompt, the next one closes the panel.
                 Keys.onEscapePressed: event => {
                     if (!_nr._showPassword) { event.accepted = false; return }
@@ -523,7 +535,7 @@ Item {
 
                 CFText {
                     anchors.centerIn: parent
-                    text:           I18n.tr("Joindre")
+                    text:           I18n.tr("Connecter")
                     font.pixelSize: 13
                     font.weight:    Font.DemiBold
                     color:          "#FFFFFF"

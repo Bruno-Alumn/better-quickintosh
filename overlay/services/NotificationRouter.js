@@ -107,7 +107,7 @@ function extractLocalPath(notification, homeDir) {
     }
 
     // Only at the start of a word: https://example.com/home/news is not a file.
-    var tokenMatch = text.match(/(?:^|[\s"'(<\[])((?:~\/|\/(?:home|tmp|run\/media|mnt)\/)[^\s"'<>]+)/);
+    var tokenMatch = text.match(/(?:^|[\s"'(<>\[])((?:~\/|\/(?:home|tmp|run\/media|mnt)\/)[^\s"'<>]+)/);
     if (tokenMatch) {
         var tp = _normalizeFileCandidate(tokenMatch[1], homeDir);
         if (tp) {
@@ -128,7 +128,12 @@ function extractUrl(notification) {
     }
     var text = String(notification.body || "") + " " + String(notification.summary || "");
     var m = text.match(/https?:\/\/[^\s"'<>]+/i);
-    return m ? _stripPunctuation(m[0]) : "";
+    if (!m) return "";
+    var raw = m[0].replace(/&amp;/g, "&");
+    var url = _stripPunctuation(raw);
+    // Keep a bracket that closes one inside the address: /wiki/Foo_(bar)
+    if (raw.charAt(url.length) === ")" && url.split("(").length > url.split(")").length) url += ")";
+    return url;
 }
 
 function findPrimaryAction(notification) {

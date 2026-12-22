@@ -113,7 +113,8 @@ Singleton {
     Timer {
         id: reloadTimer
         interval: 100
-        onTriggered: widgetsFile.reload()
+        // A pending local change is newer than the file and is about to replace it.
+        onTriggered: if (!writeTimer.running) widgetsFile.reload()
     }
 
     Timer {

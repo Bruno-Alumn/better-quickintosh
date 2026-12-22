@@ -22,9 +22,11 @@ Singleton {
  property double refreshed:0
  property string refreshedDirectory:''
  readonly property string userDir:ShellConfig.options.spotlight.indexing.wallpaperDir
+ // Everything a scan reads, so changing the folder list is never throttled away.
+ readonly property string source:userDir+'\n'+JSON.stringify(ShellConfig.options.wallpaper.folders)
  readonly property string cache:(Quickshell.env('XDG_CACHE_HOME') || Quickshell.env('HOME')+'/.cache')+'/quickintosh/wallpapers'
  function send(data){if(ready)worker.write(JSON.stringify(data)+'\n')}
- function refresh(){workerWanted=true;scanPending=true;if(!ready || !ShellConfig.ready)return;if(root.loaded && root.refreshedDirectory===root.userDir && Date.now()-root.refreshed<1500){scanPending=false;return}scanPending=false;root.refreshed=Date.now();root.refreshedDirectory=root.userDir;send({action:'scan',group:'shipped',directory:Quickshell.shellDir+'/assets/wallpapers'});send({action:'scan',group:'personal',directory:userDir,directories:ShellConfig.options.wallpaper.folders})}
+ function refresh(){workerWanted=true;scanPending=true;if(!ready || !ShellConfig.ready)return;if(root.loaded && root.refreshedDirectory===root.source && Date.now()-root.refreshed<1500){scanPending=false;return}scanPending=false;root.refreshed=Date.now();root.refreshedDirectory=root.source;send({action:'scan',group:'shipped',directory:Quickshell.shellDir+'/assets/wallpapers'});send({action:'scan',group:'personal',directory:userDir,directories:ShellConfig.options.wallpaper.folders})}
  function request(path){if(!path || thumbnails[path]!==undefined || pending[path])return;workerWanted=true;pending[path]=true;queued[path]=true;queueTimer.restart()}
  function queueVisible(){if(!ready)return;const paths=Object.keys(queued);queued=({});if(paths.length)send({action:'thumbnails',paths:paths})}
  onUserDirChanged:if(loaded || workerWanted)refresh()

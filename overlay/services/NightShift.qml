@@ -15,6 +15,7 @@ Singleton {
     property bool enabled: false
     property int temperature: 4000
     property bool available: true
+    property bool _adoptingAmbient: false
 
     function toggle() {
         if (root.available) root.enabled = !root.enabled
@@ -25,11 +26,25 @@ Singleton {
     }
 
     function _sync() {
+        if (root._adoptingAmbient) return
         AmbientDisplay.syncNightShift(root.enabled, root.temperature)
+    }
+
+    function _adoptFromAmbient() {
+        if (!AmbientDisplay.ready) return
+        root._adoptingAmbient = true
+        var clamped = Math.max(root.minTemperature, Math.min(root.maxTemperature, Math.round(AmbientDisplay.nightTemperature)))
+        if (root.temperature !== clamped) root.temperature = clamped
+        if (root.enabled !== AmbientDisplay.nightShift) root.enabled = AmbientDisplay.nightShift
+        root._adoptingAmbient = false
     }
 
     function _restore() {
         if (!ShellConfig.ready) return
+        if (AmbientDisplay.ready) {
+            root._adoptFromAmbient()
+            return
+        }
         root.temperature = ShellConfig.options.session.nightTemperature
         root.enabled = ShellConfig.options.session.nightShift
         root._sync()
@@ -60,6 +75,19 @@ Singleton {
         target: ShellConfig.options.session
         function onNightShiftChanged() { adoptExternal.restart() }
         function onNightTemperatureChanged() { adoptExternal.restart() }
+    }
+
+    Connections {
+        target: AmbientDisplay
+        function onReadyChanged() { if (AmbientDisplay.ready) adoptAmbient.restart() }
+        function onNightShiftChanged() { adoptAmbient.restart() }
+        function onNightTemperatureChanged() { adoptAmbient.restart() }
+    }
+
+    Timer {
+        id: adoptAmbient
+        interval: 250
+        onTriggered: root._adoptFromAmbient()
     }
 
     Timer {

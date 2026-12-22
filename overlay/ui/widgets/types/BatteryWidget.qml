@@ -161,11 +161,13 @@ Item {
         spacing: 12 * root.k
 
         Repeater {
-            model: root.isMedium ? root.rows : []
+            // By count: a new reading must update the bars, not rebuild them.
+            model: root.isMedium ? root.rows.length : 0
 
             delegate: Item {
                 id: row
-                required property var modelData
+                required property int index
+                readonly property var modelData: root.rows[index] || ({ name: "", pct: 0, tint: "transparent", bolt: false })
                 width: parent.width
                 height: 31 * root.k
 
@@ -239,11 +241,12 @@ Item {
         height: 108 * root.k
 
         Repeater {
-            model: root.isLarge ? root.rings : []
+            model: root.isLarge ? root.rings.length : 0
 
             delegate: Item {
                 id: ringCell
-                required property var modelData
+                required property int index
+                readonly property var modelData: root.rings[index] || ({ cap: "", pct: 0, tint: "transparent" })
                 width: parent.width / 4
                 height: parent.height
 

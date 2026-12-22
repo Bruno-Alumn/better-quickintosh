@@ -60,7 +60,7 @@ Singleton {
     }
 
     Timer {
-        interval: 60000
+        interval: 3600000 // capacity drifts over weeks
         running: true
         repeat: true
         onTriggered: {

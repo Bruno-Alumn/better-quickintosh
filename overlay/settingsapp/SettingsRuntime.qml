@@ -13,6 +13,7 @@ Scope{
  property bool workerNeeded:false
  property bool workerRestartReady:true
  property int inFlight:0
+ property int workerFailures:0
  property var pending:[]
  readonly property bool keepWorkerAlive:root.enabled && SettingsPreferences.ready && SettingsPreferences.activity.enabled
  property bool scheduleWasActive:false
@@ -24,7 +25,7 @@ Scope{
  function applyInput(){if(enabled && SettingsPreferences.ready)send('runtime',{values:SettingsPreferences.inputOverrides})}
  onKeepWorkerAliveChanged:if(!keepWorkerAlive && workerReady && inFlight===0 && pending.length===0)idleStop.restart()
  onEnabledChanged:if(enabled){if(SettingsPreferences.ready)applyDelay.restart()}else{idleStop.stop();workerRetry.stop();workerRestartReady=true;workerNeeded=false;pending=[];inFlight=0}
- Component.onCompleted:if(enabled && SettingsPreferences.ready)applyDelay.restart()
+ Component.onCompleted:{focusController.primary=true;if(enabled && SettingsPreferences.ready)applyDelay.restart()}
  function minutes(value){const parts=String(value).split(':');return Number(parts[0])*60+Number(parts[1])}
  function tick(){
   if(!enabled || !SettingsPreferences.ready)return
@@ -65,7 +66,7 @@ Scope{
   onIsIdleChanged:if(enabled && isIdle)root.lockRequested()
  }
  Timer{id:idleStop;interval:3000;onTriggered:if(!root.keepWorkerAlive && root.inFlight===0 && root.pending.length===0){root.workerReady=false;root.workerNeeded=false}}
- Timer{id:workerRetry;interval:250;onTriggered:root.workerRestartReady=true}
+ Timer{id:workerRetry;interval:Math.min(60000,250*Math.pow(2,Math.min(8,root.workerFailures)));onTriggered:root.workerRestartReady=true}
  Process{
   id:worker;running:root.enabled && (root.workerNeeded || root.keepWorkerAlive) && root.workerRestartReady;stdinEnabled:true;command:['/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/settingsapp/backend.py','--worker']
   stdout:SplitParser{onRead:line=>{try{
@@ -77,10 +78,11 @@ Scope{
     if(!root.keepWorkerAlive && root.inFlight===0)idleStop.restart()
    }else if(event.type==='result' || event.type==='error'){
     if(event.type==='error')console.warn('Settings runtime:',event.message)
+    root.workerFailures=0
     root.inFlight=Math.max(0,root.inFlight-1)
     if(!root.keepWorkerAlive && root.inFlight===0 && root.pending.length===0)idleStop.restart()
    }
   }catch(error){console.warn('Settings runtime response:',error)}}}
-  onExited:{root.workerReady=false;root.inFlight=0;idleStop.stop();if(root.enabled && (root.workerNeeded || root.keepWorkerAlive)){root.workerRestartReady=false;workerRetry.restart()}}
+  onExited:{root.workerReady=false;root.inFlight=0;idleStop.stop();if(root.enabled && (root.workerNeeded || root.keepWorkerAlive)){root.workerRestartReady=false;root.workerFailures++;workerRetry.restart()}}
  }
 }

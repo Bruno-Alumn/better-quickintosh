@@ -380,6 +380,12 @@ Singleton {
         }
         return Date.now()
     }
+    // Bodies may carry simple markup, so senders escape the text around it.
+    function plainBody(value) {
+        return String(value || '').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<[^>]*>/g, '')
+            .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;|&#0*34;|&#x22;/gi, '"')
+            .replace(/&apos;|&#0*39;|&#x27;/gi, "'").replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&')
+    }
     function pushPopup(notification) {
         if (!notification) return
         if (notification.closed && !notification._qiClosedHooked) {
@@ -394,12 +400,14 @@ Singleton {
         if(!prefs.notifications.appNames.includes(notification.appName) && notification.appName)
             prefs.notifications.appNames=prefs.notifications.appNames.concat([notification.appName]).slice(-100)
         if(!ShellConfig.options.notifications.enable || rule.allowed===false){notification.dismiss();return}
-        const critical=notification.urgency===NotificationUrgency.Critical && prefs.focus.allowCritical
+        const critical=notification.urgency===NotificationUrgency.Critical && (FocusState.profile.allowCritical ?? prefs.focus.allowCritical)
+        // A shell reload hands back every open notification; those are not news.
+        const replayed=notification.lastGeneration===true
         if((!root.dndEnabled || critical) && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
-        const present=Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || critical || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
+        const present=!replayed && Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || critical || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
 
-        if(!root.dndEnabled || critical)Rosa.VoiceCalls.receiveNotification(notification)
-        if(!root.centerOpened)root.unread=root.unread.concat([notification])
+        if(!replayed && (!root.dndEnabled || critical))Rosa.VoiceCalls.receiveNotification(notification)
+        if(!root.centerOpened && !replayed)root.unread=root.unread.concat([notification])
         _centerModel.append({ notifObj: notification, receivedAt: Date.now() })
         while (_centerModel.count > 60) {
             const oldest = _centerModel.get(0).notifObj
