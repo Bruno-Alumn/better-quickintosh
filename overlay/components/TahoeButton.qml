@@ -20,7 +20,7 @@ Button{
   scale:control.confirmationScale;transformOrigin:Item.Center
   Rectangle {
    anchors.fill:parent;visible:!control.settingsMaterial
-   radius:9;color:control.highlighted ? Theme.accent:control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
+   radius:9;color:control.highlighted || control.checked ? Theme.accent:control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
    border.width:1;border.color:Theme.isLight ? '#20000000':'#28ffffff'
   }
   Loader {

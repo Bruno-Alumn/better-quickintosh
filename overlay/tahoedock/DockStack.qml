@@ -48,6 +48,9 @@ Scope {
  property int selectedIndex:0
  readonly property string effectiveView:view==='automatic' ? (dockPosition==='bottom' && files.length<=9 ? 'fan':'grid') : view
  readonly property bool fan:effectiveView==='fan' && dockPosition==='bottom'
+ // The fan draws its own dark labels; grid and list sit on the themed card.
+ readonly property bool darkInk:Theme.isLight && !fan
+ readonly property color ink:darkInk ? Theme.textPrimary:'white'
  signal closeRequested()
  signal folderRequested(string path)
  signal fileRequested(string path)
@@ -149,8 +152,12 @@ Scope {
     if(event.key===Qt.Key_Escape){root.closeRequested();event.accepted=true}
     else if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(fileModel.count)root.activate(fileModel.get(root.selectedIndex).payload);event.accepted=true}
     else if([Qt.Key_Down,Qt.Key_Up,Qt.Key_Left,Qt.Key_Right].includes(event.key)){
-     const step=event.key===Qt.Key_Up ? (root.effectiveView==='grid' ? -5:-1) : event.key===Qt.Key_Down ? (root.effectiveView==='grid' ? 5:1) : event.key===Qt.Key_Left ? -1:1
-     const next=root.selection.length ? Math.max(0,Math.min(fileModel.count-1,root.selectedIndex+step)):0;if(event.modifiers & Qt.ShiftModifier)root.selectRange(next,!!(event.modifiers & Qt.ControlModifier));else root.selectOnly(next);event.accepted=true
+     // A fan runs upwards from the Dock and draws only its first nine files.
+     const down=root.effectiveView==='grid' ? 5:root.fan ? -1:1
+     const step=event.key===Qt.Key_Up ? -down:event.key===Qt.Key_Down ? down:event.key===Qt.Key_Left ? -1:1
+     const last=(root.fan ? Math.min(9,fileModel.count):fileModel.count)-1
+     if(last<0){event.accepted=true;return}
+     const next=root.selection.length ? Math.max(0,Math.min(last,root.selectedIndex+step)):0;if(event.modifiers & Qt.ShiftModifier)root.selectRange(next,!!(event.modifiers & Qt.ControlModifier));else root.selectOnly(next);event.accepted=true
     }
    }
   }
@@ -175,14 +182,16 @@ Scope {
     onDropped:drop=>{root.acceptDrop(drop,root.folder);if(root.dropMode)root.closeRequested()}
    }
    Rectangle{anchors.fill:parent;radius:22;color:'#08ffffff';visible:cardDrop.containsDrag}
-   Text{x:18;y:16;text:root.title+(root.selection.length>1 ? ' · '+I18n.tr('%1 selected').arg(root.selection.length):'');color:'white';font.family:'SF Pro Display';font.pixelSize:17;font.weight:Font.DemiBold;visible:!root.fan}
+   Text{x:18;y:16;text:root.title+(root.selection.length>1 ? ' · '+I18n.tr('%1 selected').arg(root.selection.length):'');color:root.ink;font.family:'SF Pro Display';font.pixelSize:17;font.weight:Font.DemiBold;visible:!root.fan}
    Rectangle{
-    anchors.right:parent.right;anchors.rightMargin:14;y:11;width:30;height:30;radius:9;color:menuMouse.containsMouse ? '#36ffffff':'transparent'
-    Text{anchors.centerIn:parent;text:I18n.tr('•••');color:'white';font.pixelSize:12}
+    anchors.right:parent.right;anchors.rightMargin:14;y:11;width:30;height:30;radius:9;color:menuMouse.containsMouse ? (root.darkInk ? '#24000000':'#36ffffff'):'transparent'
+    Text{anchors.centerIn:parent;text:I18n.tr('•••');color:root.ink;font.pixelSize:12}
     MouseArea{id:menuMouse;anchors.fill:parent;hoverEnabled:true;onClicked:preferences.open()}
    }
    component StackOption: MenuItem {
     id:option
+    // Not `checked`: choosing the current option again would toggle that off.
+    property bool marked:false
     implicitHeight:MenuBarMetrics.menuRowHeight
     indicator:null
     background:Rectangle{radius:6;color:option.highlighted && option.enabled ? MenuBarMetrics.menuHighlight:'transparent'
@@ -191,9 +200,9 @@ Scope {
      opacity:option.enabled ? 1:.4
      Text{x:8;width:parent.width-34;anchors.verticalCenter:parent.verticalCenter
       text:option.text;font.family:'SF Pro Text';font.pixelSize:13;elide:Text.ElideRight
-      color:option.highlighted && option.enabled ? 'white':Theme.textPrimary}
+      color:option.highlighted && option.enabled ? Theme.onAccent:Theme.textPrimary}
      GalleryPngIcon{anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
-      size:14;visible:option.checked;iconName:'check';foreground:option.highlighted ? 'white':Theme.textPrimary}
+      size:14;visible:option.marked;iconName:'check';foreground:option.highlighted && option.enabled ? Theme.onAccent:Theme.textPrimary}
     }
     padding:0
    }
@@ -213,18 +222,18 @@ Scope {
     y:Math.max(38,Math.min(window.height-height-8,root.settingsOnly ? root.point.y-height-40 : card.y+45))
     background:Rectangle{radius:12;color:MenuBarMetrics.menuFill;border.color:MenuBarMetrics.menuBorder}
     onClosed:if(root.settingsOnly)root.closeRequested()
-    StackOption{text:I18n.tr('Display as Stack');checkable:true;checked:root.display==='stack';onTriggered:root.preferenceRequested('display','stack')}
-    StackOption{text:I18n.tr('Display as Folder');checkable:true;checked:root.display==='folder';onTriggered:root.preferenceRequested('display','folder')}
+    StackOption{text:I18n.tr('Display as Stack');marked:root.display==='stack';onTriggered:root.preferenceRequested('display','stack')}
+    StackOption{text:I18n.tr('Display as Folder');marked:root.display==='folder';onTriggered:root.preferenceRequested('display','folder')}
     StackDivider{}
-    StackOption{text:I18n.tr('Fan');checkable:true;checked:root.view==='fan';enabled:root.dockPosition==='bottom';onTriggered:root.preferenceRequested('view','fan')}
-    StackOption{text:I18n.tr('Grid');checkable:true;checked:root.view==='grid';onTriggered:root.preferenceRequested('view','grid')}
-    StackOption{text:I18n.tr('List');checkable:true;checked:root.view==='list';onTriggered:root.preferenceRequested('view','list')}
-    StackOption{text:I18n.tr('Automatic');checkable:true;checked:root.view==='automatic';onTriggered:root.preferenceRequested('view','automatic')}
+    StackOption{text:I18n.tr('Fan');marked:root.view==='fan';enabled:root.dockPosition==='bottom';onTriggered:root.preferenceRequested('view','fan')}
+    StackOption{text:I18n.tr('Grid');marked:root.view==='grid';onTriggered:root.preferenceRequested('view','grid')}
+    StackOption{text:I18n.tr('List');marked:root.view==='list';onTriggered:root.preferenceRequested('view','list')}
+    StackOption{text:I18n.tr('Automatic');marked:root.view==='automatic';onTriggered:root.preferenceRequested('view','automatic')}
     StackDivider{}
-    StackOption{text:I18n.tr('Sort by Name');onTriggered:root.preferenceRequested('sort','name')}
-    StackOption{text:I18n.tr('Sort by Date Added');onTriggered:root.preferenceRequested('sort','added')}
-    StackOption{text:I18n.tr('Sort by Date Modified');onTriggered:root.preferenceRequested('sort','modified')}
-    StackOption{text:I18n.tr('Sort by Kind');onTriggered:root.preferenceRequested('sort','kind')}
+    StackOption{text:I18n.tr('Sort by Name');marked:root.sort==='name';onTriggered:root.preferenceRequested('sort','name')}
+    StackOption{text:I18n.tr('Sort by Date Added');marked:root.sort==='added';onTriggered:root.preferenceRequested('sort','added')}
+    StackOption{text:I18n.tr('Sort by Date Modified');marked:root.sort==='modified';onTriggered:root.preferenceRequested('sort','modified')}
+    StackOption{text:I18n.tr('Sort by Kind');marked:root.sort==='kind';onTriggered:root.preferenceRequested('sort','kind')}
     StackDivider{}
     StackOption{text:I18n.tr('Open in File Manager');onTriggered:{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}
     StackOption{text:I18n.tr('Put Back');height:visible ? implicitHeight:0;visible:root.trashStack;enabled:fileModel.count>0;onTriggered:root.restoreRequested((root.picked().length ? root.picked():[fileModel.get(root.selectedIndex).payload]).map(f=>f.trashUri))}
@@ -232,7 +241,7 @@ Scope {
     StackOption{text:I18n.tr('Clear Recent Files…');height:visible ? implicitHeight:0;visible:root.folder==='recent';onTriggered:root.clearRecentRequested()}
     StackOption{text:I18n.tr('Remove from Dock');height:visible ? implicitHeight:0;visible:!root.trashStack;onTriggered:root.removeRequested()}
    }
-   Text{visible:!fileModel.count;anchors.centerIn:parent;text:I18n.tr('No items yet');color:'#cbd0dd';font.pixelSize:14}
+   Text{visible:!fileModel.count;anchors.centerIn:parent;text:I18n.tr('No items yet');color:root.darkInk ? Theme.textSecondary:'#cbd0dd';font.pixelSize:14}
    Loader{
     id:content;active:!root.settingsOnly;x:14;y:root.fan ? 26:52;width:parent.width-28;height:parent.height-y-43
     sourceComponent:root.fan ? fanView : root.effectiveView==='grid' ? gridView:listView
@@ -242,6 +251,7 @@ Scope {
     Item{
      id:scrollFrame
      GridView{id:files;clip:true;width:parent.width-stackBar.width-12;height:parent.height;model:fileModel;cellWidth:width/5;cellHeight:106;cacheBuffer:106;boundsBehavior:Flickable.StopAtBounds
+      Connections{target:root;function onSelectedIndexChanged(){files.positionViewAtIndex(root.selectedIndex,GridView.Contain)}}
       ScrollBar.vertical:ScrollBar{id:stackBar;objectName:"stack-scrollbar";parent:scrollFrame;x:parent.width-width;y:0;height:parent.height}
       delegate:FileTile{required property var payload;required property int index;item:payload;itemIndex:index;width:GridView.view.cellWidth;height:GridView.view.cellHeight;square:true}
      }
@@ -252,6 +262,7 @@ Scope {
     Item{
      id:scrollFrame
      ListView{id:files;clip:true;width:parent.width-stackBar.width-12;height:parent.height;model:fileModel;reuseItems:true;cacheBuffer:84;boundsBehavior:Flickable.StopAtBounds
+      Connections{target:root;function onSelectedIndexChanged(){files.positionViewAtIndex(root.selectedIndex,ListView.Contain)}}
       ScrollBar.vertical:ScrollBar{id:stackBar;objectName:"stack-scrollbar";parent:scrollFrame;x:parent.width-width;y:0;height:parent.height}
       delegate:FileTile{required property var payload;required property int index;item:payload;itemIndex:index;width:ListView.view.width;height:42}
      }
@@ -266,8 +277,8 @@ Scope {
     }
    }
    Rectangle{
-    anchors.bottom:parent.bottom;anchors.bottomMargin:9;anchors.horizontalCenter:parent.horizontalCenter;width:parent.width-28;height:29;radius:9;color:folderMouse.containsMouse ? '#40ffffff':root.fan ? '#e025252d':'#16ffffff'
-    Text{anchors.centerIn:parent;text:root.fan && fileModel.count>9 ? I18n.tr('Show all %1 items').arg(fileModel.count)+'  ↗':I18n.tr('Open in File Manager')+'  ↗';color:'white';font.pixelSize:12}
+    anchors.bottom:parent.bottom;anchors.bottomMargin:9;anchors.horizontalCenter:parent.horizontalCenter;width:parent.width-28;height:29;radius:9;color:root.darkInk ? (folderMouse.containsMouse ? '#24000000':'#14000000'):folderMouse.containsMouse ? '#40ffffff':root.fan ? '#e025252d':'#16ffffff'
+    Text{anchors.centerIn:parent;text:root.fan && fileModel.count>9 ? I18n.tr('Show all %1 items').arg(fileModel.count)+'  ↗':I18n.tr('Open in File Manager')+'  ↗';color:root.ink;font.pixelSize:12}
     MouseArea{id:folderMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{if(root.fan && fileModel.count>9)root.preferenceRequested('view','grid');else{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}}
    }
   }
@@ -286,7 +297,7 @@ Scope {
   onNativeThresholdChanged:if(nativeThreshold){fileMouse.moved=true;root.beginDrag(entry.item,fileMouse.pressModifiers,entry.source)}
   readonly property string thumbnail:root.thumbnailMap[item.path] || item.thumbnail || ''
   readonly property string source:thumbnail || (item.image ? 'file://'+item.path.split('/').map(encodeURIComponent).join('/') : item.directory ? IconResolver.forFolder():IconResolver.forFile(item.name || ''))
-  Rectangle{anchors.fill:parent;anchors.margins:2;radius:9;color:root.selection.indexOf(entry.item.path)!==-1 ? '#3dffffff':fileMouse.containsMouse ? '#16ffffff':'transparent';visible:!entry.fan}
+  Rectangle{anchors.fill:parent;anchors.margins:2;radius:9;color:root.selection.indexOf(entry.item.path)!==-1 ? (root.darkInk ? '#26000000':'#3dffffff'):fileMouse.containsMouse ? (root.darkInk ? '#10000000':'#16ffffff'):'transparent';visible:!entry.fan}
   Rectangle{visible:entry.fan;anchors.right:icon.left;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter;width:Math.min(label.implicitWidth+22,parent.width-85);height:28;radius:7;color:root.selection.indexOf(entry.item.path)!==-1 ? '#ee4778aa':fileMouse.containsMouse ? '#e640404b':'#e626262e'}
   Image{
    id:icon;property bool failed:false;Connections{target:entry;function onSourceChanged(){icon.failed=false}}
@@ -298,7 +309,7 @@ Scope {
   }
   Text{
    id:label;textFormat:Text.PlainText;x:entry.square ? 3:entry.fan ? 0:48;y:entry.square ? 67:0;width:entry.square ? parent.width-6:entry.fan ? parent.width-76:parent.width-58;height:entry.square ? 34:parent.height
-   text:entry.item.name || '';color:'white';font.family:'SF Pro Text';font.pixelSize:entry.fan ? 12:11;elide:Text.ElideMiddle;wrapMode:entry.square ? Text.WrapAnywhere:Text.NoWrap;maximumLineCount:2
+   text:entry.item.name || '';color:root.ink;font.family:'SF Pro Text';font.pixelSize:entry.fan ? 12:11;elide:Text.ElideMiddle;wrapMode:entry.square ? Text.WrapAnywhere:Text.NoWrap;maximumLineCount:2
    horizontalAlignment:entry.square ? Text.AlignHCenter:entry.fan ? Text.AlignRight:Text.AlignLeft;verticalAlignment:Text.AlignVCenter
   }
   DropArea{id:folderDrop;anchors.fill:parent;enabled:!!entry.item.directory

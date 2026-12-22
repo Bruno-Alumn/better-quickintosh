@@ -49,9 +49,12 @@ Item {
 
     readonly property bool present: UPower.displayDevice.isLaptopBattery
     readonly property real fraction: root.present ? UPower.displayDevice.percentage : 1
-    readonly property bool charging: UPower.onBattery ? UPower.displayDevice.state === 1 : true
+    // UPower states: 1 charging, 2 discharging, 4 fully charged, 5 pending charge.
+    readonly property int batState: UPower.displayDevice.state
+    readonly property bool full: root.present && (root.batState === 4 || (!UPower.onBattery && root.batState !== 2 && root.fraction >= 0.995))
+    readonly property bool charging: !root.present || (!root.full && (root.batState === 1 || (!UPower.onBattery && root.batState !== 2 && root.batState !== 5)))
     readonly property color level: root.fraction <= 0.15 ? "#ff453a" : (root.fraction <= 0.3 ? "#ff9f0a" : "#30d158")
-    readonly property string stateText: !root.present ? I18n.tr("Plugged in") : (root.charging ? I18n.tr("Charging") : I18n.tr("On battery"))
+    readonly property string stateText: !root.present ? I18n.tr("Plugged in") : root.full ? I18n.tr("Fully Charged") : root.charging ? I18n.tr("Charging") : UPower.onBattery ? I18n.tr("On battery") : I18n.tr("Not Charging")
     readonly property real timeSeconds: root.charging ? UPower.displayDevice.timeToFull : UPower.displayDevice.timeToEmpty
     readonly property string timeText: root.present && root.timeSeconds > 0 ? root.duration(root.timeSeconds) : "—"
     readonly property real freeGb: Math.max(0, ResourcesState.memoryTotalGb - ResourcesState.memoryUsedGb)
@@ -128,7 +131,7 @@ Item {
         elide: Text.ElideRight
         color: root.fg
         font.family:root.widgetData?.widgetFont || root.fam
-        font.pixelSize: 24 * root.k
+        font.pixelSize: Math.max(1, Math.round(24 * root.k))
         font.weight: Font.DemiBold
         renderType: Text.CurveRendering
     }
@@ -145,7 +148,7 @@ Item {
         elide: Text.ElideRight
         color: root.fg2
         font.family:root.widgetData?.widgetFont || root.fam
-        font.pixelSize: 16 * root.k
+        font.pixelSize: Math.max(1, Math.round(16 * root.k))
         font.weight: Font.Medium
         renderType: Text.CurveRendering
     }
@@ -173,7 +176,7 @@ Item {
                     elide: Text.ElideRight
                     color: root.fg
                     font.family:root.widgetData?.widgetFont || root.fam
-                    font.pixelSize: 16 * root.k
+                    font.pixelSize: Math.max(1, Math.round(16 * root.k))
                     font.weight: Font.DemiBold
                     renderType: Text.CurveRendering
                 }
@@ -204,7 +207,7 @@ Item {
                     elide: Text.ElideRight
                     color: root.fg
                     font.family:root.widgetData?.widgetFont || root.fam
-                    font.pixelSize: 16 * root.k
+                    font.pixelSize: Math.max(1, Math.round(16 * root.k))
                     font.weight: Font.DemiBold
                     renderType: Text.CurveRendering
                 }
@@ -223,7 +226,7 @@ Item {
         elide: Text.ElideRight
         color: root.fg
         font.family:root.widgetData?.widgetFont || root.fam
-        font.pixelSize: 22 * root.k
+        font.pixelSize: Math.max(1, Math.round(22 * root.k))
         font.weight: Font.DemiBold
         renderType: Text.CurveRendering
     }
@@ -267,7 +270,7 @@ Item {
                     elide: Text.ElideRight
                     color: root.fg2
                     font.family:root.widgetData?.widgetFont || root.fam
-                    font.pixelSize: 15 * root.k
+                    font.pixelSize: Math.max(1, Math.round(15 * root.k))
                     font.weight: Font.Medium
                     renderType: Text.CurveRendering
                 }
@@ -286,7 +289,7 @@ Item {
         elide: Text.ElideRight
         color: root.fg
         font.family:root.widgetData?.widgetFont || root.fam
-        font.pixelSize: 17 * root.k
+        font.pixelSize: Math.max(1, Math.round(17 * root.k))
         font.weight: Font.DemiBold
         renderType: Text.CurveRendering
     }
@@ -323,7 +326,7 @@ Item {
                     elide: Text.ElideRight
                     color: root.fg
                     font.family:root.widgetData?.widgetFont || root.fam
-                    font.pixelSize: 16 * root.k
+                    font.pixelSize: Math.max(1, Math.round(16 * root.k))
                     font.weight: Font.Medium
                     renderType: Text.CurveRendering
                 }
@@ -335,7 +338,7 @@ Item {
                     text: root.memory(mem.modelData.mb)
                     color: root.fg2
                     font.family:root.widgetData?.widgetFont || root.fam
-                    font.pixelSize: 16 * root.k
+                    font.pixelSize: Math.max(1, Math.round(16 * root.k))
                     font.weight: Font.Medium
                     renderType: Text.CurveRendering
                 }
@@ -354,7 +357,7 @@ Item {
         elide: Text.ElideRight
         color: root.fg2
         font.family:root.widgetData?.widgetFont || root.fam
-        font.pixelSize: 16 * root.k
+        font.pixelSize: Math.max(1, Math.round(16 * root.k))
         font.weight: Font.Medium
         renderType: Text.CurveRendering
     }

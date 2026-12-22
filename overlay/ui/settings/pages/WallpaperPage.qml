@@ -21,7 +21,7 @@ Item {
  FileDialog{id:file;title:I18n.tr('Choose Wallpaper');nameFilters:['Images and Videos (*.jpg *.jpeg *.png *.webp *.gif *.avif *.mp4 *.webm *.mkv *.mov *.m4v)'];onAccepted:{const path=decodeURIComponent(selectedFile.toString().replace(/^file:\/\//,''));WallpaperSettings.apply(root.display,root.activeTarget,{path:path,video:/\.(mp4|webm|mkv|mov|m4v)$/i.test(path)})}}
  FolderDialog{id:folder;title:I18n.tr('Add Wallpaper Folder');onAccepted:WallpaperSettings.addFolder(decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//,'')))}
  readonly property var shown:{
-  let list=group==='shipped' ? WallpaperLibrary.shipped:WallpaperLibrary.personal
+  let list=group==='shipped' ? WallpaperLibrary.shipped:group==='favorites' ? WallpaperLibrary.personal.concat(WallpaperLibrary.shipped.filter(item=>!WallpaperLibrary.personal.some(own=>own.path===item.path))):WallpaperLibrary.personal
   if(group==='favorites')list=list.filter(item=>root.prefs.favorites.includes(item.path))
   else if(group==='video')list=list.filter(item=>item.video)
   else list=list.filter(item=>!item.video)

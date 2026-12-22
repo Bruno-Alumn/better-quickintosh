@@ -455,7 +455,7 @@ Singleton {
         root.energyObservers = next
     }
     onEnergyVisibleChanged: {
-        if (energyVisible) { root.previousTimestamp = 0; _sampleProc.running = true; energyFirstSample.restart() }
+        if (energyVisible) { root.previousTimestamp = 0; root.energyMeasured = false; _sampleProc.running = true; energyFirstSample.restart() }
         else { energyFirstSample.stop(); _sampleProc.running = false }
     }
     Timer { id: energyFirstSample; interval: 1000; onTriggered: { if(root.energyVisible && !_sampleProc.running) _sampleProc.running = true } }
@@ -463,6 +463,8 @@ Singleton {
     property double previousTimestamp: 0
     property double memTotalKb: 1
     property var topConsumers: []
+    // CPU use is a difference between two samples; the first one alone says nothing.
+    property bool energyMeasured: false
     readonly property bool energyLoading:_sampleProc.running || energyFirstSample.running
     readonly property bool hasCollectedOnce: root.previousTimestamp > 0
 
@@ -518,7 +520,7 @@ Singleton {
                             var cpuPct = (deltaTicks / 100) / elapsedSec * 100
                             var rssMb  = current[key].rss / 1024
                             var swapMb = current[key].swap / 1024
-                            if (cpuPct > 0.3 || rssMb > 50) {
+                            if (cpuPct > 0.3) {
                                 results.push({
                                     name:  key,
                                     cpu:   cpuPct,
@@ -529,8 +531,9 @@ Singleton {
                             }
                         }
                     }
-                    results.sort(function(a, b) { return b.rssMb - a.rssMb })
+                    results.sort(function(a, b) { return (b.cpu - a.cpu) || (b.rssMb - a.rssMb) })
                     root.topConsumers = results.slice(0, 3)
+                    root.energyMeasured = true
                 }
             }
 

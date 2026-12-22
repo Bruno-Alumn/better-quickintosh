@@ -26,7 +26,7 @@ Item {
         const st = UPower.displayDevice.state
         if (onBattery) return st === 1
         if (st === 1) return true
-        return st !== 2 && st !== 4 && st !== 6 && batPercentage < 0.995
+        return st !== 2 && st !== 4 && st !== 5 && st !== 6 && batPercentage < 0.995
     }
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
@@ -71,12 +71,12 @@ Item {
     onHeightChanged: Qt.callLater(realign)
     onVisibleChanged: Qt.callLater(realign)
     onDprChanged: { Qt.callLater(realign); _canvas.requestPaint() }
-    Connections {
-        target: root.parent
-        ignoreUnknownSignals: true
-        function onXChanged() { Qt.callLater(root.realign) }
-        function onYChanged() { Qt.callLater(root.realign) }
-    }
+    // Follow every ancestor: the clock changing width moves the whole status area
+    // while this item's own parent stays put.
+    readonly property real sceneX: { let v = 0; for (let p = root; p; p = p.parent) v += p.x; return v }
+    readonly property real sceneY: { let v = 0; for (let p = root; p; p = p.parent) v += p.y; return v }
+    onSceneXChanged: Qt.callLater(realign)
+    onSceneYChanged: Qt.callLater(realign)
     Timer { interval: 400; running: true; repeat: false; onTriggered: root.realign() }
 
     Canvas {

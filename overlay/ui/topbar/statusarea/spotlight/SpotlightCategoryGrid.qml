@@ -23,6 +23,43 @@ Item {
 
     onModeChanged: root.activeCategory = ""
 
+    // Keyboard selection, as an index into filteredItems. -1: nothing selected.
+    property int currentIdx: -1
+    onFilteredItemsChanged: root.currentIdx = -1
+    onVisibleChanged: root.currentIdx = -1
+
+    function moveSelection(dx, dy) {
+        if (root.filteredItems.length === 0) return
+        var rows = root.rowModel
+        var at = -1
+        for (var i = 0; i < rows.length; i++) {
+            var count = rows[i].items.length
+            if (count > 0 && root.currentIdx >= rows[i].start && root.currentIdx < rows[i].start + count) { at = i; break }
+        }
+        var next = 0
+        if (at >= 0 && dx !== 0) {
+            next = Math.max(0, Math.min(root.filteredItems.length - 1, root.currentIdx + dx))
+        } else if (at >= 0) {
+            // Skip section titles; keep the column where the target row is long enough.
+            var target = at + dy
+            while (target >= 0 && target < rows.length && rows[target].items.length === 0) target += dy
+            if (target < 0 || target >= rows.length) return
+            next = rows[target].start + Math.min(root.currentIdx - rows[at].start, rows[target].items.length - 1)
+        }
+        root.currentIdx = next
+        for (var r = 0; r < rows.length; r++) {
+            if (rows[r].items.length > 0 && next >= rows[r].start && next < rows[r].start + rows[r].items.length) {
+                scrollArea.positionViewAtIndex(r, ListView.Contain)
+                break
+            }
+        }
+    }
+
+    function activateCurrent() {
+        var item = root.filteredItems[root.currentIdx]
+        if (item) root.activate(item)
+    }
+
     readonly property var availableCategories: {
         var out = []
         for (var i = 0; i < root.categoryOrder.length; i++) {
@@ -77,11 +114,13 @@ Item {
                {title: I18n.tr("Récents"), items: root.filteredItems.slice(root.suggestionsCount)}]
             : [{title: I18n.tr(""), items: root.filteredItems}]
         var rows = []
+        var start = 0
         for (var g = 0; g < groups.length; g++) {
             if (groups[g].items.length === 0) continue
-            if (groups[g].title !== "") rows.push({title: groups[g].title, items: []})
+            if (groups[g].title !== "") rows.push({title: groups[g].title, items: [], start: start})
             for (var i = 0; i < groups[g].items.length; i += root.columns)
-                rows.push({title: I18n.tr(""), items: groups[g].items.slice(i, i + root.columns)})
+                rows.push({title: I18n.tr(""), items: groups[g].items.slice(i, i + root.columns), start: start + i})
+            start += groups[g].items.length
         }
         return rows
     }
@@ -89,7 +128,16 @@ Item {
     component Tile: Item {
                                     id: tile
                                     required property var modelData
+                                    property int flatIndex: -1
                                     width: 78; height: 90
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: -4
+                                        radius: 14
+                                        visible: tile.flatIndex >= 0 && tile.flatIndex === root.currentIdx
+                                        color: Theme.pick("#1f000000", "#38ffffff")
+                                    }
 
                                     Rectangle {
                                         id: iconBg
@@ -226,6 +274,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             model: root.rowModel
             delegate: Item {
+                id: gridRow
                 required property var modelData
                 width: scrollArea.width
                 height: modelData.title !== "" ? 28 : 100
@@ -243,7 +292,10 @@ Item {
                     spacing: 10
                     Repeater {
                         model: parent.parent.modelData.items
-                        delegate: Tile {}
+                        delegate: Tile {
+                            required property int index
+                            flatIndex: gridRow.modelData.start + index
+                        }
                     }
                 }
             }

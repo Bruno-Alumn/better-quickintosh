@@ -10,7 +10,7 @@ Item {
     id: root
 
     signal closeRequested()
-    onVisibleChanged: if (!visible) closeContextMenu()
+    onVisibleChanged: if (!visible) { closeContextMenu(); cancelPrompt() }
     readonly property bool connectivityPanel: true
     readonly property color separatorInk: Theme.ink(root, false)
     readonly property color divider: Qt.rgba(separatorInk.r, separatorInk.g, separatorInk.b, 0.14)
@@ -39,6 +39,11 @@ Item {
         root._ctxY = y
     }
 
+    // Closing the panel abandons an unanswered password prompt.
+    function cancelPrompt() {
+        root._passwordForSSID = ""
+    }
+
     function closeContextMenu() {
         root._ctxNet = null
     }
@@ -64,7 +69,8 @@ Item {
                     delete root._failedSSIDs[NetworkManager.active.ssid]
                     root._failedSSIDsChanged()
                 }
-                root._passwordForSSID = ""
+                // Falling back to the previous network must not close the retry prompt.
+                if (NetworkManager.active.ssid === root._passwordForSSID) root._passwordForSSID = ""
             }
         }
         function onConnectionFailed(ssid, reason, message) {
@@ -138,7 +144,7 @@ Item {
                 contentItem: Rectangle {
                     implicitWidth: 4
                     radius: 2
-                    color: "#50ffffff"
+                    color: Theme.scrollbar
                     opacity: _vbar.pressed ? 0.9 : (_vbar.hovered ? 0.7 : 0.0)
                     Behavior on opacity { NumberAnimation { duration: ShellMotion.effects(0.75) } }
                 }
@@ -371,7 +377,7 @@ Item {
             anchors.topMargin: 1
             anchors.bottomMargin: 1
             radius:          6
-            color:           _nr._hovered && !_nr._showPassword ? "#15ffffff" : "transparent"
+            color:           _nr._hovered && !_nr._showPassword ? Theme.fillHover : "transparent"
         }
 
         RowLayout {
@@ -478,13 +484,13 @@ Item {
                 font.pixelSize:          13
                 font.family:             "SF Pro Text"
                 renderType:              Text.NativeRendering
-                selectionColor:          "#50ffffff"
-                selectedTextColor:       "#ffffff"
-                placeholderTextColor:    "#60ffffff"
+                selectionColor:          Theme.accent
+                selectedTextColor:       Theme.onAccent
+                placeholderTextColor:    Theme.textTertiary
                 background: Rectangle {
                     radius:       8
-                    color:        Qt.rgba(1, 1, 1, 0.12)
-                    border.color: _nr._showError ? Qt.rgba(1, 0.42, 0.42, 0.5) : Qt.rgba(1, 1, 1, 0.18)
+                    color:        Theme.fillControl
+                    border.color: _nr._showError ? Qt.rgba(1, 0.42, 0.42, 0.5) : Theme.controlRim
                     border.width: 1
                 }
                 onAccepted: {
@@ -497,6 +503,12 @@ Item {
                 }
                 onVisibleChanged: {
                     if (visible) forceActiveFocus()
+                }
+                // First Esc cancels the prompt, the next one closes the panel.
+                Keys.onEscapePressed: event => {
+                    if (!_nr._showPassword) { event.accepted = false; return }
+                    text = ""
+                    root._passwordForSSID = ""
                 }
             }
 
@@ -514,7 +526,7 @@ Item {
                     text:           I18n.tr("Joindre")
                     font.pixelSize: 13
                     font.weight:    Font.DemiBold
-                    color: Theme.ink(parent, false)
+                    color:          "#FFFFFF"
                 }
 
                 MouseArea {

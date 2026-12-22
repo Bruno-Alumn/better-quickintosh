@@ -25,6 +25,7 @@ Scope {
     PanelWindow {
         id: win
         Shortcut{sequence:"Escape";context:Qt.ApplicationShortcut;enabled:WidgetState.resizingId!=="";onActivated:WidgetState.resizingId=""}
+        Shortcut{sequence:"Escape";enabled:DesktopFiles.infoTarget!==null && WidgetState.resizingId==="";onActivated:DesktopFiles.infoTarget=null}
         mask: DesktopInputMask {output:win.screen}
 
         screen: Quickshell.screens[0]
@@ -101,13 +102,15 @@ const skip={}
                 }
             }
             Keys.onSpacePressed: function(event) {
-                if(DesktopFiles.renaming!=="" || WidgetState.typing || !DesktopFiles.selection.length){event.accepted=false;return}
+                if(!WidgetState.showDesktopIcons || DesktopFiles.renaming!=="" || WidgetState.typing || !DesktopFiles.selection.length){event.accepted=false;return}
                 let paths=DesktopFiles.selection.slice();let index=0
                 if(paths.length===1){const chosen=paths[0];paths=[];for(let i=0;i<DesktopFiles.model.count;i++)paths.push(DesktopFiles.model.get(i,"filePath"));index=Math.max(0,paths.indexOf(chosen))}
                 QuickLookState.show(paths,index,"desktop");event.accepted=true
             }
             Keys.onDeletePressed: function(event) {
-                if (DesktopFiles.renaming !== "" || WidgetState.typing || DesktopFiles.selection.length === 0) {
+                // Key-specific handlers run before onPressed, so its guard does not cover
+                // this one: never trash files whose icons are hidden.
+                if (!WidgetState.showDesktopIcons || DesktopFiles.renaming !== "" || WidgetState.typing || DesktopFiles.selection.length === 0) {
                     event.accepted = false
                     return
                 }
@@ -450,7 +453,7 @@ const skip={}
                 function onIconPositionsChanged() { stage.relayout(); hitboxSyncTimer.restart() }
                 function onDesktopChanged() { stage.relayout(); hitboxSyncTimer.restart() }
                 function onShowDesktopWidgetsChanged() { stage.relayout(); hitboxSyncTimer.restart() }
-                function onShowDesktopIconsChanged() { hitboxSyncTimer.restart() }
+                function onShowDesktopIconsChanged() { if (!WidgetState.showDesktopIcons) DesktopFiles.clearSelection(); hitboxSyncTimer.restart() }
                 function onGalleryZoneChanged() { hitboxSyncTimer.restart() }
                 function onResizingIdChanged() { hitboxSyncTimer.restart() }
             }
@@ -524,7 +527,7 @@ onWheel: function(event) {
                     if (!(mouse.modifiers & Qt.ControlModifier)) DesktopFiles.clearSelection()
                 }
                 onPositionChanged: function(mouse) {
-                    if (!pressed || pressedButtons !== Qt.LeftButton) return
+                    if (!WidgetState.showDesktopIcons || !pressed || pressedButtons !== Qt.LeftButton) return
                     if (!backdrop.banding && Math.abs(mouse.x - backdrop.startX) + Math.abs(mouse.y - backdrop.startY) < 6) return
                     backdrop.banding = true
                     backdrop.updateBand(mouse)

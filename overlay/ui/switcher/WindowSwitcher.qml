@@ -168,7 +168,7 @@ Scope {
                     var a = root.normalize(h.address)
                     var wsId = ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0
                     if (wsId < 0) {
-                        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", silent = true, window = "address:' + a + '" })')
+                        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", follow = false, window = "address:' + a + '" })')
                         restoredAnyHidden = true
                     }
                     Hyprland.dispatch('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + a + '" })')
@@ -238,13 +238,13 @@ Scope {
             if (cls === target.cls && h.address && wsId >= 0) {
                 var a = root.normalize(h.address)
                 Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + a + '" })')
-                Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:' + a + '" })')
+                Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:' + a + '" })')
                 hidAny = true
             }
         }
         if (!hidAny && target.addr !== "") {
             Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + target.addr + '" })')
-            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:' + target.addr + '" })')
+            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:' + target.addr + '" })')
         }
         root._removeCurrentFromList()
     }

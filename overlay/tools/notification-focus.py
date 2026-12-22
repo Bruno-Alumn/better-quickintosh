@@ -87,7 +87,7 @@ def focus_window(address):
                     if oaddr and oaddr != address and (other.get('class') or other.get('initialClass') or '') == cls and has_hidden_tag(other):
                         ows = int((other.get('workspace') or {}).get('id') or 0)
                         if ows < 0:
-                            dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + oaddr)},silent=true}})')
+                            dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + oaddr)},follow=false}})')
                         dispatch(f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window={json.dumps("address:" + oaddr)}}})')
         dispatch(f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window={json.dumps("address:" + address)}}})')
         dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + address)},follow=false}})')

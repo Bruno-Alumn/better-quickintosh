@@ -21,7 +21,9 @@ Item {
 
     SystemClock {
         id: clock
-        precision: SystemClock.Seconds
+        // The digital face shows no seconds, and a hidden widget needs no ticks.
+        precision: root.variant === "digital" ? SystemClock.Minutes : SystemClock.Seconds
+        enabled: root.visible && !!root.Window.window?.visible
     }
 
     readonly property real secs: clock.seconds
@@ -109,7 +111,7 @@ Item {
             opacity: 0.96
 
             font.family:root.widgetData?.widgetFont || "SF Pro Display"
-            font.pixelSize: 64 * root.u
+            font.pixelSize: Math.max(1, Math.round(64 * root.u))
             font.weight: Font.DemiBold
             font.letterSpacing: -2.2 * root.u
             font.features: { "tnum": 1 }

@@ -9,6 +9,8 @@ Singleton {
  property bool loaded:false
  property bool workerWanted:false
  property bool scanPending:false
+ property bool restartReady:true
+ property int workerExits:0
  readonly property bool shuffleEnabled:ShellConfig.ready && ShellConfig.options.wallpaper.shuffleEnabled
  property var shipped:[]
  property var personal:[]
@@ -32,8 +34,21 @@ Singleton {
  Connections{target:ShellConfig;function onReadyChanged(){if(ShellConfig.ready && (root.scanPending || root.shuffleEnabled))root.refresh()}}
  Timer{id:queueTimer;interval:24;onTriggered:root.queueVisible()}
  Timer{id:commit;interval:80;onTriggered:{root.thumbnails=Object.assign({},root.thumbnails,root.incoming);root.incoming=({})}}
+ Timer{id:workerRestart;interval:Math.min(60000,2000*Math.pow(2,Math.max(0,root.workerExits-1)));onTriggered:root.restartReady=true}
+ Timer{interval:60000;running:root.ready && root.workerExits>0;onTriggered:root.workerExits=0}
+ // The running binding cannot re-evaluate by itself after a crash, so restartReady
+ // toggles it. In-flight thumbnails are asked for again, except after repeated
+ // exits, when one of those files is probably what kills the worker.
+ function workerExited(){
+  ready=false
+  if(!workerWanted && !shuffleEnabled)return
+  workerExits++
+  if(workerExits<3)for(const path of Object.keys(pending))queued[path]=true
+  else pending=({})
+  scanPending=true;refreshed=0;restartReady=false;workerRestart.restart()
+ }
  Process{
-  id:worker;running:root.workerWanted || root.shuffleEnabled;stdinEnabled:true;command:['/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/tools/wallpaper-library.py','--worker',root.cache]
+  id:worker;running:(root.workerWanted || root.shuffleEnabled) && root.restartReady;stdinEnabled:true;command:['/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/tools/wallpaper-library.py','--worker',root.cache]
   stdout:SplitParser{onRead:line=>{try{
    const event=JSON.parse(line)
    if(event.type==='ready'){root.ready=true;if(root.scanPending || root.shuffleEnabled)root.refresh();root.queueVisible()}
@@ -50,6 +65,6 @@ Singleton {
    else if(event.type==='deferred'){delete root.pending[event.path]}
    else if(event.type==='error')console.warn('Wallpapers:',event.message)
   }catch(error){console.warn('Wallpaper library:',error)}}}
-  onExited:root.ready=false
+  onExited:root.workerExited()
  }
 }

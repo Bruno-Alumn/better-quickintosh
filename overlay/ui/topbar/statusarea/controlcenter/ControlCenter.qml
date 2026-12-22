@@ -210,96 +210,10 @@ Scope {
         onCloseRequested: root.closing()
     }
 
-    property string _currentWs: ""
-    Process {
-        id: _wsGet
-        command: ["hyprctl", "activeworkspace", "-j"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    var ws = JSON.parse(text.trim())
-                    if (root._currentWs === "") {
-                        root._currentWs = ws.name
-                    } else if (ws.name !== root._currentWs) {
-                        root._currentWs = ws.name
-                        root.wifiOpened = false
-                        root.btOpened   = false
-                        root.themeOpened = false
-                        root.playerExpanded = false
-                        root.closing()
-                    }
-                } catch(e) {}
-            }
-        }
-    }
-
-    Timer {
-        interval: 300
-        running: root.opened
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: _wsGet.running = true
-    }
-
-    property bool   wifiOn:   false
-    property string wifiSSID: ""
-    property var    activeNet: null
-    property var    knownNets: []
-    property var    otherNets: []
-
-    Process {
-        id: _nmRadioGet
-        command: ["nmcli", "radio", "wifi"]
-        stdout: StdioCollector {
-            onStreamFinished: root.wifiOn = text.trim() === "enabled"
-        }
-    }
-
-    Process {
-        id: _nmAll
-        command: ["sh", "-c", "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY,NAME device wifi list 2>/dev/null"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var active = null
-                var known = []
-                var other = []
-                var seen = []
-                var lines = text.trim().split("\n")
-                for (var i = 0; i < lines.length; i++) {
-                    var p = lines[i].split(":")
-                    var inuse = p[0] || ""
-                    var ssid = p[1] || ""
-                    var secured = p[3] ? p[3].trim() !== "--" : false
-                    var name = p[4] || ""
-                    if (!ssid || seen.indexOf(ssid) !== -1) continue
-                        seen.push(ssid)
-                        var net = { ssid: ssid, secured: secured, profile: name }
-                        if (inuse === "*") active = net
-                            else if (name !== "" && name !== "--") known.push(net)
-                                else other.push(net)
-                }
-                root.activeNet = active
-                root.knownNets = known
-                root.otherNets = other
-                if (active) root.wifiSSID = active.ssid
-                    else root.wifiSSID = ""
-            }
-        }
-    }
-
-    Process { id: _nmOn;  command: ["nmcli", "radio", "wifi", "on"]  }
-    Process { id: _nmOff; command: ["nmcli", "radio", "wifi", "off"] }
-
-    Timer {
-        interval: 5000
-        running: root.opened
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: {
-            _nmRadioGet.running = true
-            _nmAll.running = true
-        }
-    }
+    // Workspace changes are watched by WorkspaceWatcher in shell.qml, which closes
+    // this panel, and Wi-Fi state comes from the event-driven NetworkManager service.
+    readonly property bool wifiOn: NetworkManager.wifiEnabled
+    readonly property string wifiSSID: NetworkManager.active ? NetworkManager.active.ssid : ""
 
     readonly property string musicTitle: MprisState.trackTitle || "Not Playing"
     readonly property string musicArtist: MprisState.trackArtist
@@ -323,29 +237,19 @@ Scope {
 
 
 
-    Process {
-        id: _pPosition
-        command: ["sh", "-c", "playerctl position 2>/dev/null || echo 0"]
-        stdout: StdioCollector { onStreamFinished: root.musicPosition = parseFloat(text.trim()) || 0 }
+    // Read the player that is on display, not whichever one playerctl would pick.
+    function refreshPlayback() {
+        const player = MprisState.activePlayer
+        root.musicPosition = player && player.positionSupported ? Math.max(0, player.position) : 0
+        root.musicLength = player && player.lengthSupported ? Math.max(0, player.length) : 0
     }
-    Process {
-        id: _pLength
-        command: ["sh", "-c", "playerctl metadata mpris:length 2>/dev/null || echo 0"]
-        stdout: StdioCollector { onStreamFinished: root.musicLength = (parseFloat(text.trim()) || 0) / 1000000 }
-    }
-    Process { id: _pSeek; command: [] }
-
-
 
     Timer {
         interval: 1000
-        running: root.playerExpanded
+        running: root.opened && root.playerExpanded
         repeat: true
         triggeredOnStart: true
-        onTriggered: {
-            _pPosition.running = true
-            _pLength.running   = true
-        }
+        onTriggered: root.refreshPlayback()
     }
 
     PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
@@ -361,13 +265,22 @@ Scope {
 
 
     property bool _ccAnimating:false
-    function finishControlCenterClose(){if(!root.opened){ControlCatalog.galleryOpen=false;root._ccLoaderActive=false}}
+    function finishControlCenterClose(){
+        if(root.opened)return
+        ControlCatalog.galleryOpen=false
+        // Always reopen on the main grid. An expanded panel left behind would also keep
+        // its polling and Bluetooth discovery running while hidden.
+        root.wifiOpened=false;root.btOpened=false;root.themeOpened=false;root.playerExpanded=false
+        root.timerOpened=false;root.alarmOpened=false;root.stopwatchOpened=false
+        root._ccLoaderActive=false
+    }
     property bool _ccLoaderActive: false
     property bool _ccWarmed: false
     Timer { interval: 1400; running: true; onTriggered: root._ccWarmed = true }
     onOpenedChanged: {
         if (opened) {
             BrightnessController.refresh()
+            NetworkManager.refresh()
             _ccCloseTimer.stop()
             ccActions.pendingCapture = ''
             _ccLoaderActive = true
@@ -464,6 +377,12 @@ Scope {
                     }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ccActions.dismissPhoneError() }
                 }
+                Shortcut {
+                    sequence: "Escape"
+                    enabled: root.opened && !root.subOpened && !root.playerExpanded && !ControlCatalog.galleryOpen
+                    onActivated: root.closing()
+                }
+
                 WidgetContextMenu {
                     id: ccMenu
 
@@ -927,14 +846,13 @@ Scope {
                             anchors.topMargin: -8
                             anchors.bottomMargin: -8
                             onPressed: function(e) {
+                                // Never assign value here: that would destroy the caller's binding.
                                 var v = Math.min(Math.max(e.x / width, 0), 1)
-                                flatSlider.value = v
                                 flatSlider.moved(v)
                             }
                             onPositionChanged: function(e) {
                                 if (pressed) {
                                     var v = Math.min(Math.max(e.x / width, 0), 1)
-                                    flatSlider.value = v
                                     flatSlider.moved(v)
                                 }
                             }
@@ -1063,7 +981,7 @@ Scope {
                                                 color: root.ccPrimaryInk
                                             }
                                             CFText {
-                                                text: root.wifiOn ? (root.wifiSSID || (NetworkManager.active ? NetworkManager.active.ssid : "") || I18n.tr("On")) : I18n.tr("Off")
+                                                text: root.wifiOn ? (root.wifiSSID || I18n.tr("On")) : I18n.tr("Off")
                                                 font.family: "SF Pro Text"
                                                 font.weight: Font.Medium
                                                 font.pixelSize: 10
@@ -1079,12 +997,7 @@ Scope {
                                         enabled: !root.wifiOpened
                                         pressAndHoldInterval: 300
                                         onClicked: {
-                                            root.wifiOn = !root.wifiOn
-                                            if (root.wifiOn) {
-                                                _nmOn.running = true
-                                            } else {
-                                                _nmOff.running = true
-                                            }
+                                            NetworkManager.enableWifi(!root.wifiOn)
                                         }
                                         onPressAndHold: {
                                             root.wifiOpened = true
@@ -1291,8 +1204,7 @@ Scope {
                                         anchors.fill: parent
                                         onClicked: {
                                             root.playerExpanded = true
-                                            _pPosition.running = true
-                                            _pLength.running   = true
+                                            root.refreshPlayback()
                                         }
                                     }
 
@@ -1449,11 +1361,10 @@ Scope {
                                                 width: parent.width
                                                 value: root.musicLength > 0 ? root.musicPosition / root.musicLength : 0
                                                 onMoved: function(value) {
-                                                    if (root.musicLength > 0) {
-                                                        var secs = value * root.musicLength
-                                                        root.musicPosition = secs
-                                                        _pSeek.command = ["sh", "-c", "playerctl position " + secs.toFixed(1)]
-                                                        _pSeek.running = true
+                                                    const player = MprisState.activePlayer
+                                                    if (player && player.canSeek && root.musicLength > 0) {
+                                                        root.musicPosition = value * root.musicLength
+                                                        player.position = root.musicPosition
                                                     }
                                                 }
                                             }
@@ -2144,7 +2055,7 @@ Scope {
                                 light: nightShiftWidget.enabled ? "transparent" : root.glassRimColor
                                 rimStrength: nightShiftWidget.enabled ? 0 : root.glassRimStrength
                                 color: nightShiftWidget.enabled ? (Theme.isLight ? "#007AFF" : "#0A84FF") : root.glassColor
-                                opacity: NightShift.available ? 1 : 0.45
+                                opacity: (nightShiftWidget.hideCause || nightShiftWidget.hiddenByUser || !nightShiftWidget.appeared) ? 0 : NightShift.available ? 1 : 0.45
                                 CFVI {
                                     anchors.centerIn: parent
                                     size: 20
@@ -2177,6 +2088,9 @@ Scope {
                                 height: root.timerGrowReady ? (root.box*2+root.boxMargin) : root.box
                                 radius: root.timerGrowReady ? 22 : 27
                                 z: root.timerOpened || root.timerClosing ? 5 : 0
+                                overwriteX: root.timerGrowReady
+                                overwriteXFromRight: root.timerGrowReady
+                                overwriteRightPos: root.gridImplicitWidth - root.boxMargin
                                 hideCause: root.wifiOpened || root.wifiClosing || root.btOpened || root.btClosing || root.playerExpanded || root.playerClosing || root.alarmOpened || root.alarmClosing || root.stopwatchOpened || root.stopwatchClosing || root.themeOpened || root.themeClosing
                                 enabled: TimerState.running || TimerState.firing
 

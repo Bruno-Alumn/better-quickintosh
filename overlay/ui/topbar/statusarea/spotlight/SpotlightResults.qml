@@ -131,7 +131,7 @@ ListView {
         Rectangle {
             anchors.fill: parent
             radius:       12
-            color:        row.isCurrent ? "#50ffffff" : "transparent"
+            color:        row.isCurrent ? Theme.pick("#1f000000", "#50ffffff") : "transparent"
             Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(120) } }
         }
 
@@ -186,7 +186,7 @@ ListView {
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     colorization: 1
-                    colorizationColor: "#ffffff"
+                    colorizationColor: Theme.ink(content, false)
                 }
             }
 
@@ -210,7 +210,7 @@ ListView {
             anchors.rightMargin: 12
             textFormat:Text.PlainText
             text:           I18n.tr(row.modelData.name || row.modelData.title || "")
-            color:          row.modelData.isTodoItem && row.modelData.todoDone ? "#80ffffff" : "#ffffff"
+            color:          row.modelData.isTodoItem && row.modelData.todoDone ? Theme.ink(content, true) : Theme.ink(content, false)
             font.family:    root.fontFamilyMedium
             font.pixelSize: 15
             font.strikeout: !!(row.modelData.isTodoItem && row.modelData.todoDone)
@@ -233,7 +233,7 @@ ListView {
                 if (row.modelData.isWeb) return I18n.tr("Search")
                 return I18n.tr(row.modelData.description || "")
             }
-            color:          "#80ffffff"
+            color:          Theme.ink(content, true)
             font.family:    root.fontFamily
             font.pixelSize: 12
             renderType:     Text.NativeRendering

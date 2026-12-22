@@ -82,30 +82,24 @@ Scope {
     function _shouldNotify(key, pct, notifiedMap, isCharging) {
         // Match macOS: never pop a battery banner when charging / at 80% / at 100%.
         // Only warn when discharging through real low-battery thresholds.
-        if (isCharging) {
-            delete notifiedMap[key]
-            return false
-        }
+        // The lowest threshold reached counts, not an exact match: the charge can
+        // jump past one or more of them while the laptop sleeps.
         var pct100     = pct * 100
         var thresholds = [20, 15, 10, 5]
         var crossed    = -1
         for (var i = 0; i < thresholds.length; i++) {
-            var t = thresholds[i]
-            if (pct100 >= t - 0.5 && pct100 <= t + 0.5) {
-                crossed = t
-                break
-            }
+            if (pct100 <= thresholds[i] + 0.5) crossed = thresholds[i]
         }
         if (crossed < 0) {
-            if (notifiedMap[key] !== undefined) {
-                var last = notifiedMap[key]
-                if (Math.abs(pct100 - last) > 3) {
-                    delete notifiedMap[key]
-                }
-            }
+            // Re-arm a little above 20% so a reading that wavers there warns once.
+            if (pct100 > 23) delete notifiedMap[key]
             return false
         }
-        if (notifiedMap[key] === crossed) return false
+        if (isCharging) {
+            notifiedMap[key] = crossed
+            return false
+        }
+        if (notifiedMap[key] !== undefined && notifiedMap[key] <= crossed) return false
         notifiedMap[key] = crossed
         return true
     }

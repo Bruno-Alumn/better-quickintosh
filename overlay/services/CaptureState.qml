@@ -105,7 +105,7 @@ Singleton {
                 else if(event.type==="error"){if(event.recording===false)root.recording=false;root.abort(event.message)}
             } catch(e) {console.warn("Capture worker event:",e)}
         }}
-        onExited:{root.workerReady=false;root.busy=Boolean(root.pendingMode || root.pendingEditPath);root.opened=false;root.frame=({});if(root.enabled && root.workerWanted){root.restartReady=false;restart.restart()}}
+        onExited:{const wasRecording=root.recording;root.workerReady=false;root.recording=false;root.busy=Boolean(root.pendingMode || root.pendingEditPath);root.opened=false;root.frame=({});if(wasRecording)root.error("Screen recording stopped unexpectedly.");if(root.enabled && root.workerWanted){root.restartReady=false;restart.restart()}}
     }
     Timer {id:restart;interval:1000;onTriggered:root.restartReady=true}
     Timer {interval:30000;running:root.busy;onTriggered:root.abort("Screenshot operation timed out. Please try again.")}

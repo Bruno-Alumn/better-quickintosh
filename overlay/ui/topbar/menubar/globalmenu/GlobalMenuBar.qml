@@ -64,6 +64,7 @@ RowLayout {
             NativeAppMenus.open(menu.nativeOwner, menu.nativeAction)
         MenuCoordinator.claim(root)
         popup.subIndex = -1
+        popup.resetSelection()
         root.openIndex = index
         popup.xPos = x
         popup.yPos = MenuBarMetrics.panelTop
@@ -75,11 +76,32 @@ RowLayout {
         root.openIndex = -2
         overflowPopup.xPos = x
         overflowPopup.yPos = MenuBarMetrics.panelTop
+        overflowPopup.items = root.hiddenMenus()
+    }
+
+    function hiddenMenus() {
         var hidden = []
         for (var i = root.overflowStart; i < GlobalMenuService.menus.length; i++) {
             hidden.push(Object.assign({}, GlobalMenuService.menus[i], { submenu: GlobalMenuService.menus[i].items }))
         }
-        overflowPopup.items = hidden
+        return hidden
+    }
+
+    // Left/Right arrow in an open menu, wrapping around like macOS.
+    function stepMenu(direction) {
+        if (root.openIndex === -1) return
+        var shown = Math.min(root.overflowStart, repeaterMain.count)
+        var total = shown + (overflowBtn.visible ? 1 : 0)
+        if (total < 2) return
+        var current = root.openIndex === -2 ? shown : root.openIndex
+        var next = (current + direction + total) % total
+        if (next === shown) {
+            overflowPopup.resetSelection()
+            root.openOverflow(overflowBtn.mapToItem(null, 0, 0).x)
+            return
+        }
+        var title = repeaterMain.itemAt(next)
+        if (title) root.openMenu(next, title.mapToItem(null, 0, 0).x, title.modelData.items)
     }
 
     onWidthChanged: root.recomputeOverflow()
@@ -91,7 +113,11 @@ RowLayout {
                 const menu = GlobalMenuService.menus[root.openIndex]
                 if (menu) popup.items = menu.items
                 else root.openIndex = -1
-            } else root.openIndex = -1
+            } else if (root.openIndex === -2) {
+                const hidden = root.hiddenMenus()
+                if (hidden.length > 0) overflowPopup.items = hidden
+                else root.openIndex = -1
+            }
         }
         function onAppIdChanged() {
             root.openIndex = -1
@@ -185,12 +211,14 @@ RowLayout {
     PopupMenu {
         id: popup
         opened: root.openIndex >= 0
+        onStepRequested: direction => root.stepMenu(direction)
         onCloseRequested: root.openIndex = -1
     }
 
     PopupMenu {
         id: overflowPopup
         opened: root.openIndex === -2
+        onStepRequested: direction => root.stepMenu(direction)
         onCloseRequested: root.openIndex = -1
     }
 }

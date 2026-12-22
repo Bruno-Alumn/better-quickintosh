@@ -43,6 +43,10 @@ Scope {
     property int yPos: MenuBarMetrics.panelTop
     property list<var> items: []
     signal closeRequested()
+    // Left inside a submenu: close that submenu only.
+    signal backRequested()
+    // Left/Right with nothing to open: go to the neighbouring menu bar title.
+    signal stepRequested(int direction)
 
     property int subIndex: -1
     property bool subKeep: false
@@ -77,6 +81,21 @@ Scope {
     }
 
     property int keyboardIndex:-1
+    // Row under the pointer. Only one of the two is set, so one row is lit.
+    property int pointerIndex:-1
+    function rowLit(index){return pointerIndex===index || keyboardIndex===index || (pointerIndex<0 && keyboardIndex<0 && subIndex===index)}
+    function resetSelection(){subSwitch.stop();keyboardIndex=-1;pointerIndex=-1;if(keyboardViewport)keyboardViewport.contentY=0}
+    // With a submenu open, wait a moment before another row replaces it. The
+    // pointer usually crosses other rows on its way into the submenu.
+    Timer{
+        id:subSwitch;interval:180
+        property var change:null
+        onTriggered:{const run=change;change=null;if(run && root.opened)run()}
+    }
+    function hoverRow(change){
+        if(root.subIndex===-1){change();return}
+        subSwitch.change=change;subSwitch.restart()
+    }
     property var keyboardViewport:null
     property var keyboardRepeater:null
     FontMetrics{id:labelMetrics;font.family:"SF Pro Text";font.pixelSize:12}
@@ -92,11 +111,13 @@ Scope {
     }
     function nextEnabled(direction){
         for(let offset=1;offset<=root.items.length;offset++){
-            const start=root.keyboardIndex<0 ? (direction>0 ? -1:0):root.keyboardIndex
+            const current=root.keyboardIndex<0 ? root.pointerIndex:root.keyboardIndex
+            const start=current<0 ? (direction>0 ? -1:0):current
             const i=(start+direction*offset+root.items.length)%root.items.length
             const item=root.items[i]
             if(item && !item.disabled && !item.separator){
                 root.keyboardIndex=i
+                root.pointerIndex=-1
                 const row=root.keyboardRepeater ? root.keyboardRepeater.itemAt(i):null
                 const viewport=root.keyboardViewport
                 if(row && viewport){if(row.y<viewport.contentY)viewport.contentY=row.y;else if(row.y+row.height>viewport.contentY+viewport.height)viewport.contentY=Math.min(viewport.contentHeight-viewport.height,row.y+row.height-viewport.height)}
@@ -156,7 +177,15 @@ Scope {
                 id: panel
                 BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.glassEnabled ? menuContainer:null;radius:menuContainer.radius}
                 visible:presence.present
-                mask: Region { x:0; y:32; width:root.opened ? panel.width:0; height:root.opened ? Math.max(0,panel.height-32):0 }
+                // A submenu is its own window above its parent. It must take input only
+                // on its own box, or the parent rows stop responding. The first
+                // level still covers the screen to catch clicks outside.
+                mask: Region {
+                    x:root.menuDepth>0 ? menuContainer.x:0
+                    y:root.menuDepth>0 ? menuContainer.y:32
+                    width:!root.opened ? 0:root.menuDepth>0 ? menuContainer.width:panel.width
+                    height:!root.opened ? 0:root.menuDepth>0 ? menuContainer.height:Math.max(0,panel.height-32)
+                }
                 property bool entered: false
                 Component.onCompleted: panel.entered = true
 
@@ -176,16 +205,19 @@ Scope {
                     id:menuKeyboard;anchors.fill:parent;focus:true
                     Component.onCompleted:Qt.callLater(()=>menuKeyboard.forceActiveFocus())
                     Connections{target:root;function onOpenedChanged(){if(root.opened)Qt.callLater(()=>menuKeyboard.forceActiveFocus())}}
-                    Connections{target:panel;function onVisibleChanged(){if(panel.visible){root.keyboardIndex=-1;menuKeyboard.forceActiveFocus()}}}
+                    Connections{target:panel;function onVisibleChanged(){if(panel.visible){root.resetSelection();menuKeyboard.forceActiveFocus()}}}
                     Keys.onPressed:event=>{
-                        if(event.key===Qt.Key_Escape || (event.key===Qt.Key_Left && root.menuDepth>0))root.closeRequested()
+                        if(event.key===Qt.Key_Escape)root.closeRequested()
+                        else if(event.key===Qt.Key_Left){if(root.menuDepth>0)root.backRequested();else root.stepRequested(-1)}
                         else if(event.key===Qt.Key_Down)root.nextEnabled(1)
                         else if(event.key===Qt.Key_Up)root.nextEnabled(-1)
                         else if([Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space,Qt.Key_Right].includes(event.key)){
-                            const item=root.items[root.keyboardIndex]
-                            if(!item || item.disabled || item.separator){event.accepted=true;return}
-                            if(item.submenu || item.nativeSubmenu){const row=menuItems.itemAt(root.keyboardIndex);const p=row.mapToItem(null,row.width,0);root.openSub(root.keyboardIndex,p.x,p.y)}
-                            else if(event.key!==Qt.Key_Right)root.trigger(item)
+                            const index=root.keyboardIndex<0 ? root.pointerIndex:root.keyboardIndex
+                            const item=root.items[index]
+                            if(!item || item.disabled || item.separator){if(event.key===Qt.Key_Right)root.stepRequested(1);event.accepted=true;return}
+                            if((item.submenu && item.submenu.length>0) || item.nativeSubmenu){const row=menuItems.itemAt(index);const p=row.mapToItem(null,row.width,0);subSwitch.stop();root.openSub(index,p.x,p.y)}
+                            else if(event.key===Qt.Key_Right)root.stepRequested(1)
+                            else root.trigger(item)
                         }else{event.accepted=false;return}
                         event.accepted=true
                     }
@@ -259,7 +291,7 @@ Scope {
                                     anchors.leftMargin: 6
                                     anchors.rightMargin: 6
                                     radius: 6
-                                    color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? MenuBarMetrics.menuHighlight : "transparent"
+                                    color: (root.rowLit(menuRow.index) && !menuRow.isDisabled) ? MenuBarMetrics.menuHighlight : "transparent"
                                 }
 
                                 RowLayout {
@@ -319,7 +351,7 @@ Scope {
                                         font.family:"SF Pro Text"
                                         font.pixelSize: 12
                                         gray: menuRow.isDisabled
-                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? Theme.onAccent : Theme.ink(menuRow, menuRow.isDisabled)
+                                        color: (root.rowLit(menuRow.index) && !menuRow.isDisabled) ? Theme.onAccent : Theme.ink(menuRow, menuRow.isDisabled)
                                     }
 
                                     CFText {
@@ -330,7 +362,7 @@ Scope {
                                         font.family: "SF Pro Text"
                                         font.pixelSize: 11
                                         gray: true
-                                        color: ((rowMouse.containsMouse || root.keyboardIndex===menuRow.index) && !menuRow.isDisabled) ? Qt.alpha(Theme.onAccent, 0.82) : Theme.ink(menuRow, true)
+                                        color: (root.rowLit(menuRow.index) && !menuRow.isDisabled) ? Qt.alpha(Theme.onAccent, 0.82) : Theme.ink(menuRow, true)
                                     }
                                 }
 
@@ -341,18 +373,32 @@ Scope {
                                     hoverEnabled: !menuRow.isDisabled
                                     enabled: !menuRow.isDisabled
                                     cursorShape: Qt.PointingHandCursor
+                                    onPositionChanged: {
+                                        // Moving the pointer takes the highlight back from the arrow keys.
+                                        if (root.pointerIndex !== menuRow.index) { root.keyboardIndex = -1; root.pointerIndex = menuRow.index }
+                                    }
+                                    onExited: {
+                                        // Qt may report entering the next row before leaving this one.
+                                        if (root.pointerIndex !== menuRow.index) return
+                                        root.pointerIndex = -1
+                                        subSwitch.stop()
+                                    }
                                     onEntered: {
                                         root.keyboardIndex=-1
+                                        root.pointerIndex=menuRow.index
+                                        subSwitch.stop()
                                         if (menuRow.hasSubmenu) {
-                                            if (root.subIndex !== menuRow.index) {
-                                                var p = menuRow.mapToItem(null, menuRow.width, 0)
-                                                root.openSub(menuRow.index, p.x, p.y)
-                                            }
-                                        } else if (!menuRow.modelData.separator) {
-                                            root.subIndex = -1
+                                            if (root.subIndex !== menuRow.index)
+                                                root.hoverRow(function() {
+                                                    var p = menuRow.mapToItem(null, menuRow.width, 0)
+                                                    root.openSub(menuRow.index, p.x, p.y)
+                                                })
+                                        } else if (!menuRow.modelData.separator && root.subIndex !== -1) {
+                                            root.hoverRow(function() { root.subIndex = -1 })
                                         }
                                     }
                                     onClicked: {
+                                        subSwitch.stop()
                                         if (menuRow.hasSubmenu) {
                                             var p = menuRow.mapToItem(null, menuRow.width, 0)
                                             root.openSub(menuRow.index, p.x, p.y)
@@ -388,6 +434,8 @@ Scope {
                 root.subIndex = -1
                 root.closeRequested()
             })
+            item.backRequested.connect(function() { root.subIndex = -1 })
+            item.stepRequested.connect(function(direction) { root.stepRequested(direction) })
         }
     }
 }

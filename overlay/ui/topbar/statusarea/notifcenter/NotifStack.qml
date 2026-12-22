@@ -30,7 +30,10 @@ Item{
  enabled:!dismissing
  function dismissAnimated(){if(dismissing || !items.length)return;dismissTargets=items.slice();dismissing=true;exit.start()}
  NumberAnimation{id:exit;target:root;property:'departure';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{NotifService.dismissGroup(root.dismissTargets);root.dismissing=false;root.departure=1}}
- onItemsChanged:if(items.length<2)expanded=false
+ // Every notification gives all stacks a new items array. Collapsing here would
+ // throw away a reply being typed to an app's only notification.
+ property bool replyActive:false
+ onItemsChanged:if(!items.length || (items.length<2 && !replyActive && !pendingReply))expanded=false
  onExpandedChanged:if(!expanded)pendingReply=null
  Item{anchors.fill:parent;enabled:!root.expanded;opacity:root.expanded ? 0:1;visible:opacity>.001;Behavior on opacity{NumberAnimation{duration:ShellMotion.effects(.65)}}
   Repeater{model:Math.min(Math.max(0,root.items.length-1),2)
@@ -57,10 +60,11 @@ Item{
     Loader{id:cardLoader;width:parent.width
      active:((slot.y+expandedBody.y+slot.measuredHeight>=root.viewportTop-200) && (slot.y+expandedBody.y<=root.viewportTop+root.viewportHeight+200)) || slot.keepAlive
      sourceComponent:NotifItem{width:slot.width;notification:slot.modelData}
-     onLoaded:{slot.measuredHeight=item.height;if(root.pendingReply===slot.modelData){slot.keepAlive=true;item.beginReply();root.pendingReply=null}}
+     onLoaded:{slot.measuredHeight=item.height;if(root.pendingReply===slot.modelData){slot.keepAlive=true;root.replyActive=true;item.beginReply();root.pendingReply=null}}
     }
     Connections{target:cardLoader.item;function onHeightChanged(){if(cardLoader.item)slot.measuredHeight=cardLoader.item.height}
-     function onReplyingChanged(){slot.keepAlive=!!cardLoader.item?.replying}}
+     function onReplyingChanged(){slot.keepAlive=!!cardLoader.item?.replying;root.replyActive=slot.keepAlive}}
+    Component.onDestruction:if(slot.keepAlive)root.replyActive=false
    }
   }
  }

@@ -143,7 +143,7 @@ Scope {
     }
 
     onBrtValueChanged: {
-        if (!root._brtReady || root.blocked || root.batteryShowing) return
+        if (!root._brtReady || root.blocked || root.batteryShowing || BrightnessController.lastChangeAutomatic) return
         _currentType  = "brightness"
         _currentValue = root.brtValue
         _currentLabel = I18n.tr("Luminosité")

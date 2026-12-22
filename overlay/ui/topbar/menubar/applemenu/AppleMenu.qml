@@ -35,6 +35,27 @@ Item {
     implicitWidth:  menuWidth
     implicitHeight: menuCol.implicitHeight + 10
 
+    // One highlight, shared by the pointer and the arrow keys.
+    function rows() {
+        const list = []
+        for (const child of menuCol.children)
+            if (child.menuRow === true && !child.dimmed) list.push(child)
+        return list
+    }
+    function highlight(row) {
+        for (const candidate of rows()) candidate._hovered = candidate === row
+    }
+    function step(direction) {
+        const list = rows()
+        if (!list.length) return
+        const current = list.findIndex(row => row._hovered)
+        highlight(list[current < 0 ? (direction > 0 ? 0 : list.length - 1) : (current + direction + list.length) % list.length])
+    }
+    function activateCurrent() {
+        const row = rows().find(candidate => candidate._hovered)
+        if (row) row.activated()
+    }
+
     function openSettingsApp() {
         SettingsLauncher.open("")
     }
@@ -50,6 +71,7 @@ Item {
 
     component MenuRow: Item {
         id: _mr
+        readonly property bool menuRow: true
         property string label: ""
         property string shortcut: ""
         property string icon: ""
@@ -131,7 +153,7 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: _mr.dimmed ? Qt.ArrowCursor : Qt.PointingHandCursor
-            onEntered: _mr._hovered = true
+            onEntered: root.highlight(_mr)
             onExited:  _mr._hovered = false
             onClicked: if (!_mr.dimmed) _mr.activated()
         }
@@ -273,7 +295,10 @@ Item {
 
     onOpenedChanged: {
         if (opened) RecentFiles.refresh()
-        else recentShown = false
+        else {
+            recentShown = false
+            root.highlight(null)
+        }
     }
 
     Timer {

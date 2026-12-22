@@ -115,7 +115,7 @@ Item {
      onMoved:BrightnessController.set(value)
      background:Rectangle {
       x:brightness.leftPadding;y:(brightness.height-height)/2
-      width:brightness.availableWidth;height:6;radius:3;color:'#3bffffff'
+      width:brightness.availableWidth;height:6;radius:3;color:Qt.rgba(root.foreground.r,root.foreground.g,root.foreground.b,.23)
       Rectangle{width:parent.width*brightness.visualPosition;height:parent.height;radius:3;color:root.foreground}
      }
      // Keep the handle in the widget scene, without a nested glass texture.

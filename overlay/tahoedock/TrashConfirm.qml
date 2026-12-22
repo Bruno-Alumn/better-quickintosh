@@ -23,6 +23,8 @@ PanelWindow {
  readonly property color foreground:Theme.isLight ? '#202127':'#f7f7fa'
  MouseArea{anchors.fill:parent;onClicked:window.cancelled()}
  FocusScope{id:keys;anchors.fill:parent;focus:true;Keys.onEscapePressed:window.cancelled()
+  Keys.onReturnPressed:event=>{if(!event.isAutoRepeat)window.confirmed()}
+  Keys.onEnterPressed:event=>{if(!event.isAutoRepeat)window.confirmed()}
   BoxGlass{id:card;anchors.centerIn:parent;width:390;height:258;radius:24;color:Theme.isLight ? Qt.rgba(0.96, 0.96, 0.98, 0.88) : Qt.rgba(0.13, 0.14, 0.16, 0.84)
    MouseArea{anchors.fill:parent}
    ColumnLayout{anchors.fill:parent;anchors.margins:22;spacing:12

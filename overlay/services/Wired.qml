@@ -31,7 +31,7 @@ Singleton {
         else query.running = true
     }
     function change(d,remove) {
-        if (busy || !d || !links.some(link => link === d) || d.busy || !d.managed) return
+        if (busy || !d || !links.some(link => link.device === d.device) || d.busy || !d.managed) return
         if (remove && !d.uuid) return
         failed = false
         action.command = remove ? ["nmcli","connection","delete","uuid",d.uuid]

@@ -91,11 +91,13 @@ function extractLocalPath(notification, homeDir) {
         }
     }
 
-    // Match paths (also tolerate spaces if the whole trimmed line is a single path)
+    // Match paths (also tolerate spaces if the whole trimmed line is a single path,
+    // but not text after a file name: "/home/me/a.png copied to clipboard")
     var lines = text.split(/\r?\n/);
     for (var j = 0; j < lines.length; j++) {
         var line = lines[j].trim();
-        if (/^(~\/|\/home\/|\/tmp\/|\/run\/media\/|\/mnt\/)/.test(line) && line.indexOf("://") < 0) {
+        if (/^(~\/|\/home\/|\/tmp\/|\/run\/media\/|\/mnt\/)/.test(line) && line.indexOf("://") < 0
+                && !(/^\S*\.[A-Za-z0-9]{1,8}\s/.test(line) && !/\.[A-Za-z0-9]{1,8}$/.test(line))) {
             var lp = _normalizeFileCandidate(line, homeDir);
             if (lp) {
                 var lext = _extOf(lp);
@@ -104,9 +106,10 @@ function extractLocalPath(notification, homeDir) {
         }
     }
 
-    var tokenMatch = text.match(/(?:~\/|\/(?:home|tmp|run\/media|mnt)\/)[^\s"'<>]+/);
+    // Only at the start of a word: https://example.com/home/news is not a file.
+    var tokenMatch = text.match(/(?:^|[\s"'(<\[])((?:~\/|\/(?:home|tmp|run\/media|mnt)\/)[^\s"'<>]+)/);
     if (tokenMatch) {
-        var tp = _normalizeFileCandidate(tokenMatch[0], homeDir);
+        var tp = _normalizeFileCandidate(tokenMatch[1], homeDir);
         if (tp) {
             var textExt = _extOf(tp);
             return { path: tp, ext: textExt, isImage: !!IMAGE_EXTS[textExt], canQuickLook: !!MEDIA_PREVIEW_EXTS[textExt] };

@@ -22,12 +22,16 @@ def main():
   op=sys.argv[1] if len(sys.argv)>1 else 'get'
   cached=old.get('available') and time.time()-old.get('at',0)<4
   current=old if cached else read()
+  # brightnessctl only reports whole percents. Keep the exact value the key helper
+  # published when it still agrees, or this poll reads as a change and pops the HUD.
+  if op=='get' and old.get('backend')==current['backend'] and abs(old.get('value',-9)-current['value'])<1:current['value']=old['value']
   if op in ('set','change'):
    value=max(0,min(100,round(float(sys.argv[2])+(current['value'] if op=='change' else 0))))
    if current['backend']=='ddc':run(['ddcutil','setvcp','10',str(round(value*current.get('maximum',100)/100))])
    elif value==0:run(['brightnessctl','-c','backlight','set','0'])
    else:run(['brightnessctl','-c','backlight','set',str(value)+'%'])
    current['value']=value
+   current.pop('automatic',None)
   if not cached or op in ('set','change'):current['at']=time.time()
   # Write in-place (under flock) to preserve inode for Quickshell FileView watchChanges.
   payload=json.dumps(current)+'\n'

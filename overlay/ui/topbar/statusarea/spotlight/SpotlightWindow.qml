@@ -842,6 +842,9 @@ Scope {
 
                 onAnswersChanged: {
                     if (win.currentIdx >= win.answers.length) win.currentIdx = Math.max(0, win.answers.length - 1)
+                    // A new filter can put another wallpaper on the same row.
+                    var current = win.answers[win.currentIdx]
+                    if (root.opened && !win.closing && current && current.isWallpaper) wallPreviewDebounce.trigger(current.path)
                 }
 
                 onWallpaperModeChanged: {
@@ -869,7 +872,8 @@ Scope {
                     if (win.selectedAction !== "search") return []
                     var t = searchField.text
                     if (t === "") return []
-                    var tl = t.toLowerCase()
+                    var tl = t.trim().toLowerCase()
+                    if (tl === "") return []
                     var sections = []
 
                     var apps = ShellConfig.options.spotlight.sources.applications
@@ -910,9 +914,8 @@ Scope {
                         var calcRes = Calc.evaluate(t)
                         if (calcRes.ok) {
                             sections.push({ title: I18n.tr("Calculatrice"), items: [{ title: calcRes.display, description: I18n.tr("Entrée pour copier"), icon: "accessories-calculator", isCalc: true, value: calcRes.display }] })
-                        } else {
-                            sections.push({ title: I18n.tr("Calculatrice"), items: [{ title: calcRes.error, description: I18n.tr("Expression invalide"), icon: "dialog-error", isCalcError: true }] })
                         }
+                        // No error row here: "192.168.1.1" is a search. ">calc" reports errors.
                     }
 
                     if (ShellConfig.options.spotlight.sources.webSearch) {
@@ -1053,11 +1056,12 @@ Scope {
                             var allApps = root.alphabeticalApps
                             return allApps
                         }
+                        var aq = t.trim().toLowerCase()
                         return DesktopEntries.applications.values
-                            .filter(function(a) { return a.name.toLowerCase().indexOf(t.toLowerCase()) !== -1 })
+                            .filter(function(a) { return a.name.toLowerCase().indexOf(aq) !== -1 })
                             .sort(function(a, b) {
-                                var ai = a.name.toLowerCase().indexOf(t.toLowerCase())
-                                var bi = b.name.toLowerCase().indexOf(t.toLowerCase())
+                                var ai = a.name.toLowerCase().indexOf(aq)
+                                var bi = b.name.toLowerCase().indexOf(aq)
                                 return ai !== bi ? ai - bi : a.name.localeCompare(b.name)
                             })
                             .slice(0, 12)
@@ -1159,6 +1163,8 @@ Scope {
                     currentIdx       = 0
                     fileAnswers      = []
                     clipAnswers      = []
+                    shellCaptureProc.running = false
+                    win.showingShellOutput   = false
                     root.closeRequested()
                     appsWarmup.restart()
                     // Retain the compiled popup; visible=false unmaps the window.
@@ -1218,6 +1224,7 @@ Scope {
                     stdout: StdioCollector { id: shellCaptureOut }
                     stderr: StdioCollector { id: shellCaptureErr }
                     onExited: {
+                        if (!root.opened || win.closing) return
                         var out = shellCaptureOut.text
                         var err = shellCaptureErr.text
                         var combined = out
@@ -1407,6 +1414,8 @@ Scope {
 
                                     cursorVisible: root.opened && !win.closing && activeFocus
                                     onTextChanged: {
+                                        // A new query starts at its top hit.
+                                        win.currentIdx = 0
                                         root.queueFileSearch(text)
                                         var t = text
                                         if (win.showingShellOutput) win.showingShellOutput = false
@@ -1451,6 +1460,13 @@ Scope {
                                         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_2) { searchField.text = ""; win.clickAction("files"); event.accepted = true; return }
                                         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_3) { win.clickAction("actions"); event.accepted = true; return }
                                         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_4) { searchField.text = ""; win.clickAction("clipboard"); event.accepted = true; return }
+                                        if (win.gridMode && !win.showingShellOutput) {
+                                            if (event.key === Qt.Key_Down)  { grid.moveSelection(0, 1);  event.accepted = true; return }
+                                            if (event.key === Qt.Key_Up)    { grid.moveSelection(0, -1); event.accepted = true; return }
+                                            if (event.key === Qt.Key_Right) { grid.moveSelection(1, 0);  event.accepted = true; return }
+                                            if (event.key === Qt.Key_Left)  { grid.moveSelection(-1, 0); event.accepted = true; return }
+                                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { grid.activateCurrent(); event.accepted = true; return }
+                                        }
                                         if (event.key === Qt.Key_Down)   { win.currentIdx = Math.min(win.currentIdx+1, Math.max(0, win.answers.length - 1)); event.accepted = true; return }
                                         if (event.key === Qt.Key_Up)     { win.currentIdx = Math.max(win.currentIdx-1, 0); event.accepted = true; return }
                                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {

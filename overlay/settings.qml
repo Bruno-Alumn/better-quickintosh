@@ -75,7 +75,10 @@ FloatingWindow{
      }
      TahoeField{id:search;Layout.fillWidth:true;implicitHeight:28;leftPadding:11;rightPadding:10;
       background:Rectangle{radius:7;color:Theme.isLight ? '#18000000':'#15ffffff';border.width:search.activeFocus ? 2:0;border.color:Qt.rgba(Theme.accent.r,Theme.accent.g,Theme.accent.b,.6)}
-      placeholderText:I18n.tr('Search');text:window.query;onTextEdited:window.query=text;Accessible.name:'Search settings'}
+      placeholderText:I18n.tr('Search');text:window.query;onTextEdited:window.query=text;Accessible.name:'Search settings'
+      function openFirst(){const found=SettingsCatalog.search(window.query);if(window.query && found.length)window.navigate(found[0].id)}
+      Keys.onReturnPressed:openFirst()
+      Keys.onEnterPressed:openFirst()}
      Rectangle{
       Layout.fillWidth:true;Layout.preferredHeight:62;radius:8
       color:window.route==='account' ? Theme.accent:accountMouse.containsMouse ? Theme.fillHover:'transparent'
@@ -103,7 +106,7 @@ FloatingWindow{
          SettingsSidebarIcon{objectName:'settings-sidebar-icon-'+modelData.id;visible:modelData.id!=='account';Layout.preferredWidth:modelData.id==='account' ? 40:AppearanceState.sidebarIconSize;Layout.preferredHeight:width;source:modelData.id==='account' && SettingsPreferences.profile.avatar ? QuickLookState.urlFor(SettingsPreferences.profile.avatar):Quickshell.shellDir+'/assets/icons/settings/'+modelData.icon}
          ColumnLayout{Layout.fillWidth:true;spacing:3
           Text{Layout.fillWidth:true;text:modelData.id==='account' ? ProfileState.displayName || 'Your Account':modelData.title;font.family:'SF Pro Text';font.pixelSize:AppearanceState.sidebarFontSize;font.weight:entry.selected || modelData.id==='account' ? Font.DemiBold:Font.Normal;color:entry.selected ? Theme.onAccent:Theme.textPrimary;wrapMode:Text.WordWrap;maximumLineCount:2}
-          Text{visible:modelData.id==='account';text:I18n.tr('Local Account');font.pixelSize:10;color:entry.selected ? '#dfffffff':Theme.textSecondary}
+          Text{visible:modelData.id==='account';text:I18n.tr('Local Account');font.pixelSize:10;color:entry.selected ? Qt.rgba(Theme.onAccent.r,Theme.onAccent.g,Theme.onAccent.b,.87):Theme.textSecondary}
          }
         }
         MouseArea{id:itemMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:window.navigate(modelData.id)}

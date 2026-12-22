@@ -267,6 +267,8 @@ Scope {
                 for (var i = 0; i < _activeWsQuery.pendingAddresses.length; i++) {
                     dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + wsId + ', window = "address:' +
                                           _activeWsQuery.pendingAddresses[i] + '", follow = true })')
+                    dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' +
+                                          _activeWsQuery.pendingAddresses[i] + '" })')
                 }
             } catch (e) {}
         }
@@ -323,6 +325,7 @@ Scope {
         onExited: {
             var isDir = _dropStatOut.text.trim() === "dir"
             dockRoot.pinFile(_dropStatCheck.pendingPath, isDir)
+            Qt.callLater(dockRoot._checkNextDrop)
         }
     }
 
@@ -488,8 +491,10 @@ Scope {
             for (var si = 0; si < clientList.length; si++) {
                 var sib = clientList[si]
                 if (sib && sib.hidden && sib.cls === inst.cls && String(sib.address).toLowerCase() !== addr.toLowerCase()) {
-                    if (sib.ws < 0)
-                        dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + curWs + ', window = "address:' + sib.address + '", silent = true })')
+                    if (sib.ws < 0) {
+                        var sibHome = String(sib.wsName || "").indexOf("special:hidden_") === 0 && dockRoot.hiddenDestinations[sib.address] || curWs
+                        dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + sibHome + ', window = "address:' + sib.address + '", follow = false })')
+                    }
                     dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + sib.address + '" })')
                 }
             }
@@ -738,6 +743,15 @@ Scope {
 
     function pinDroppedPath(path) {
         if (!path || path === "") return
+        // One drop can carry several files, but there is a single checker process.
+        _dropQueue.push(path)
+        _checkNextDrop()
+    }
+
+    property var _dropQueue: []
+    function _checkNextDrop() {
+        if (_dropStatCheck.running || _dropQueue.length === 0) return
+        var path = _dropQueue.shift()
         _dropStatCheck.pendingPath = path
         _dropStatCheck.command = ["sh", "-c", 'test -d "$1" && echo dir || echo file', "_", path]
         _dropStatCheck.running = true
@@ -780,9 +794,13 @@ Scope {
         dockRoot.hiddenDestinations=destinations;dockRoot.saveState()
 
         var wsName = "special:" + dockRoot.hiddenWorkspaceName(dockRoot.menuGroupKey)
-        for (var i = 0; i < dockRoot.menuInstances.length; i++)
+        for (var i = 0; i < dockRoot.menuInstances.length; i++) {
+            // Same tag as Cmd+H, so a click on the icon brings back every window.
+            dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' +
+                                  dockRoot.menuInstances[i].address + '" })')
             dockRoot.dispatchLua('hl.dsp.window.move({ workspace = "' + wsName + '", window = "address:' +
                                   dockRoot.menuInstances[i].address + '", follow = false })')
+        }
     }
 
     function unhideWindows() {
@@ -845,7 +863,16 @@ Scope {
 
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace:     "quickshell:dock-catcher"
-                WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                // Not Exclusive: Hyprland refuses to focus the window a menu item
+                // picks while an exclusive layer is mapped.
+                WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+                Shortcut {
+                    sequence: "Escape"
+                    onActivated: {
+                        if (dockRoot.submenuVisible) dockRoot.submenuVisible = false
+                        else dockRoot.closeContextMenu()
+                    }
+                }
 
                 anchors { top: true; bottom: true; left: true; right: true }
                 exclusiveZone: 0
@@ -963,7 +990,8 @@ Scope {
                             id: _hideItem
                             visible: dockRoot.menuMode === "app" && dockRoot.menuInstances.length > 0
                             property bool _isHidden: dockRoot.menuInstances.length > 0 &&
-                                                      dockRoot.menuInstances[0].wsName === "special:" + dockRoot.hiddenWorkspaceName(dockRoot.menuGroupKey)
+                                                      dockRoot.menuInstances.every(inst => inst.hidden === true ||
+                                                          inst.wsName === "special:" + dockRoot.hiddenWorkspaceName(dockRoot.menuGroupKey))
                             label:   _hideItem._isHidden ? I18n.tr("Afficher") : I18n.tr("Masquer")
                             enabled: dockRoot.menuInstances.length > 0
                             onHoveredIn: dockRoot.submenuVisible = false
@@ -1163,7 +1191,7 @@ Scope {
         GalleryPngIcon{
             anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
             visible:menuItem.checked;size:14;iconName:"check"
-            foreground:_mi.containsMouse ? "white":Theme.textPrimary
+            foreground:_mi.containsMouse && menuItem.enabled ? Theme.onAccent:Theme.textPrimary
         }
 
         property string label:       ""
@@ -1194,7 +1222,7 @@ Scope {
             }
             elide:          Text.ElideRight
             text:           menuItem.label
-            color:          menuItem.enabled ? (_mi.containsMouse ? "white":menuItem.destructive ? "#ff6b6b":Theme.textPrimary) : Theme.textSecondary
+            color:          menuItem.enabled ? (_mi.containsMouse ? Theme.onAccent:menuItem.destructive ? "#ff6b6b":Theme.textPrimary) : Theme.textSecondary
             font.pixelSize: 13
             renderType:     Text.NativeRendering
         }
@@ -1207,7 +1235,7 @@ Scope {
                 verticalCenter: parent.verticalCenter
             }
             text:           I18n.tr("›")
-            color:          _mi.containsMouse ? "white":Theme.textSecondary
+            color:          _mi.containsMouse && menuItem.enabled ? Theme.onAccent:Theme.textSecondary
             font.pixelSize: 14
             renderType:     Text.NativeRendering
         }

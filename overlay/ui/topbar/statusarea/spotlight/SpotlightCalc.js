@@ -54,6 +54,9 @@ function tokenize(input) {
             var start = i
             var dotCount = 0
             var raw = ""
+            // "1,000" and "1,234,567.89" group thousands; "3,14" and "0,125" are decimal commas.
+            var grouped = callDepth === 0 ? /^[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/.exec(cleaned.slice(i)) : null
+            if (grouped) { raw = grouped[0].replace(/,/g, ""); i += grouped[0].length }
             while (i < n) {
                 var ch = cleaned[i]
                 if (ch >= "0" && ch <= "9") { raw += ch; i++ }

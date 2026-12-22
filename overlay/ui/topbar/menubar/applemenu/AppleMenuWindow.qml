@@ -46,7 +46,7 @@ Scope {
                 exclusiveZone: -1
                 WlrLayershell.layer: WlrLayer.Overlay
                 WlrLayershell.namespace: "quickshell:applemenu"
-                WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
                 MouseArea {
                     anchors.fill: parent
@@ -60,6 +60,13 @@ Scope {
                     x: 12
                     y: MenuBarMetrics.panelTop
                     z: 1
+                    focus: true
+                    Keys.onEscapePressed: root.closeRequested()
+                    Keys.onDownPressed: appleMenu.step(1)
+                    Keys.onUpPressed: appleMenu.step(-1)
+                    Keys.onReturnPressed: appleMenu.activateCurrent()
+                    Keys.onEnterPressed: appleMenu.activateCurrent()
+                    Keys.onSpacePressed: appleMenu.activateCurrent()
                     opened: root.opened && panel.entered
                     onCloseRequested: root.closeRequested()
                     onOpenAbout: root.openAbout()

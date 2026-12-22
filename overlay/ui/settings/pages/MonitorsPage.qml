@@ -46,7 +46,7 @@ ContentPage{
      Label{anchors.centerIn:parent;width:parent.width-12;horizontalAlignment:Text.AlignHCenter;text:screenCard.modelData.output;font.weight:Font.DemiBold;color:root.selected===screenCard.modelData.output ? Theme.onAccent:'white';elide:Text.ElideRight}
      MouseArea{anchors.fill:parent;cursorShape:Qt.SizeAllCursor;property point start;property point origin
       onPressed:mouse=>{root.selected=screenCard.modelData.output;start=mapToItem(map,mouse.x,mouse.y);origin=Qt.point(screenCard.pos.x,screenCard.pos.y)}
-      onReleased:mouse=>{const p=mapToItem(map,mouse.x,mouse.y);root.update({position:Math.round((origin.x+(p.x-start.x)/map.factor)/10)*10+'x'+Math.round((origin.y+(p.y-start.y)/map.factor)/10)*10})}
+      onReleased:mouse=>{const p=mapToItem(map,mouse.x,mouse.y);if(Math.abs(p.x-start.x)<4 && Math.abs(p.y-start.y)<4)return;root.update({position:Math.round((origin.x+(p.x-start.x)/map.factor)/10)*10+'x'+Math.round((origin.y+(p.y-start.y)/map.factor)/10)*10})}
      }
     }
    }

@@ -44,10 +44,18 @@ Scope {
         }
     })
 
-    readonly property var current: root.texts[root.action] || null
+    readonly property var current: root.texts[root.shownAction] || null
+    // The action is cleared as soon as the dialog is answered. Keep its text for the fade out.
+    property string shownAction: ""
     property int remaining: 60
 
-    onActionChanged: root.remaining = 60
+    onActionChanged: root.syncAction()
+    Component.onCompleted: root.syncAction()
+    function syncAction() {
+        if (root.action === "") return
+        root.remaining = 60
+        root.shownAction = root.action
+    }
 
     Timer {
         interval: 1000

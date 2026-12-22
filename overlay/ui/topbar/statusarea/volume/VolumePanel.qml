@@ -22,6 +22,7 @@ Item {
     Process {
         id: sinkFilterProc
         command: [Quickshell.env("HOME") + "/.config/quickintosh/hypr/switch-audio-output.sh", "--list"]
+        onExited: if (root._probeAgain) { root._probeAgain = false; Qt.callLater(root.refreshAvailableSinks) }
         stdout: StdioCollector {
             onStreamFinished: {
                 var set = {}
@@ -40,8 +41,15 @@ Item {
     }
 
     function refreshAvailableSinks() {
-        if (!sinkFilterProc.running) sinkFilterProc.running = true
+        // A probe that is already running may have read the list too early.
+        if (sinkFilterProc.running) { root._probeAgain = true; return }
+        sinkFilterProc.running = true
     }
+    property bool _probeAgain: false
+    // The panel is kept alive between openings and HDMI port changes do not alter
+    // the node count, so probe again each time it is shown.
+    readonly property bool panelShown: visible && (QsWindow.window ? QsWindow.window.visible : false)
+    onPanelShownChanged: if (panelShown) root.refreshAvailableSinks()
 
     Component.onCompleted: root.refreshAvailableSinks()
 

@@ -16,6 +16,28 @@ Singleton {
     property string firingAlarmId: ""
     property int _lastCheckedMinute: -1
 
+    // Keep ringing until dismissed, like macOS. The stop button lives in the
+    // built-in notch, which the default "rosa" island replaces, so ring only
+    // briefly there instead of leaving a sound that cannot be turned off.
+    readonly property int _maxRings: ShellConfig.options.topbar.islandProvider === "rosa" ? 5 : 60
+    property int _rings: 0
+    onFiringAlarmIdChanged: {
+        root._rings = 0
+        if (root.firingAlarmId === "") {
+            _ringAgain.stop()
+            _alarmSoundProc.running = false
+        }
+    }
+    Timer {
+        id: _ringAgain
+        interval: 1000
+        onTriggered: {
+            if (root.firingAlarmId === "" || root._rings >= root._maxRings) return
+            root._rings++
+            _alarmSoundProc.running = true
+        }
+    }
+
     FileView {
         id: alarmFileView
         path: root.filePath
@@ -32,20 +54,23 @@ Singleton {
         }
     }
 
-    function addAlarm(hour, minute, label, repeatDays) {
+    function addAlarm(hour, minute, label, repeatDays, snooze) {
         var list = root.alarms.slice()
-        list.push({
+        var entry = {
             id: "alarm_" + Date.now(),
             hour: hour,
             minute: minute,
             label: label || "",
             repeatDays: repeatDays || [],
             enabled: true
-        })
+        }
+        if (snooze) entry.snooze = true
+        list.push(entry)
         root.alarms = list
     }
 
     function removeAlarm(id) {
+        if (id === root.firingAlarmId) root.firingAlarmId = ""
         root.alarms = root.alarms.filter(function(a) { return a.id !== id })
     }
 
@@ -60,15 +85,23 @@ Singleton {
         }
     }
 
+    // A snooze is a one-shot entry; once it has fired it must not stay in the list.
+    function _dropFiredSnooze(id) {
+        if (root.alarms.some(function(a) { return a.id === id && a.snooze === true }))
+            root.alarms = root.alarms.filter(function(a) { return a.id !== id })
+    }
+
     function dismissFiringAlarm() {
+        root._dropFiredSnooze(root.firingAlarmId)
         root.firingAlarmId = ""
     }
 
     function snoozeFiringAlarm(minutes) {
+        root._dropFiredSnooze(root.firingAlarmId)
         root.firingAlarmId = ""
         var now = new Date()
         now.setMinutes(now.getMinutes() + (minutes || 9))
-        root.addAlarm(now.getHours(), now.getMinutes(), I18n.tr("Snooze"), [])
+        root.addAlarm(now.getHours(), now.getMinutes(), I18n.tr("Snooze"), [], true)
     }
 
     function _checkAlarms() {
@@ -84,6 +117,7 @@ Singleton {
             if (a.hour !== now.getHours() || a.minute !== now.getMinutes()) continue
             if (a.repeatDays.length > 0 && a.repeatDays.indexOf(curDay) === -1) continue
             root.firingAlarmId = a.id
+            root._rings = 0
             _alarmSoundProc.running = true
             if (a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
         }
@@ -92,9 +126,13 @@ Singleton {
     Process {
         id: _alarmSoundProc
         command: ["sh", "-c",
+            // The player runs in the background so that stopping sh also stops it.
+            "p=; trap 'kill $p 2>/dev/null; exit 0' TERM INT; " +
+            "play() { \"$@\" 2>/dev/null & p=$!; wait $p; }; " +
             "S=\"$HOME/.local/share/quickintosh/sounds/alarm.wav\"; " +
-            "if [ -r \"$S\" ]; then (pw-play --volume 0.70 \"$S\" 2>/dev/null || paplay \"$S\" 2>/dev/null || true); " +
-            "else (paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || true); fi"]
+            "if [ -r \"$S\" ]; then play pw-play --volume 0.70 \"$S\" || play paplay \"$S\" || true; " +
+            "else play paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga || true; fi"]
+        onExited: if (root.firingAlarmId !== "") _ringAgain.restart()
     }
 
     Timer {

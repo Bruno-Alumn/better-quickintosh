@@ -52,6 +52,27 @@ Singleton {
         function onReadyChanged() { root._restore() }
     }
 
+    // Settings runs in its own process with its own copy of this singleton, and
+    // the two only meet in shell-config.json. Adopt changes the other side made.
+    // Debounced, so a reload of our own older write cannot pull a slider back
+    // while it is still being dragged.
+    Connections {
+        target: ShellConfig.options.session
+        function onNightShiftChanged() { adoptExternal.restart() }
+        function onNightTemperatureChanged() { adoptExternal.restart() }
+    }
+
+    Timer {
+        id: adoptExternal
+        interval: 300
+        onTriggered: {
+            if (!ShellConfig.ready) return
+            var session = ShellConfig.options.session
+            if (root.temperature !== session.nightTemperature) root.setTemperature(session.nightTemperature)
+            if (root.enabled !== session.nightShift) root.enabled = session.nightShift
+        }
+    }
+
     Timer {
         id: syncDebounce
         interval: 180

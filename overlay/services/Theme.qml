@@ -301,7 +301,14 @@ Singleton {
     readonly property color textQuaternary: root.current.textQuaternary
     readonly property color separator:      root.current.separator
     readonly property color accent:         ShellConfig.options.appearance.accentOverride !== "" ? ShellConfig.options.appearance.accentOverride : root.current.accent
-    readonly property color onAccent:       root.luma(root.accent) > 0.56 ? "#111318" : root.current.onAccent
+    // `onAccent: <expr>` next to an `accent` property is parsed by QML as the *signal handler* of
+    // accentChanged, so the declaration silently stays at the default (black). Compute the colour under a
+    // non-clashing name and expose it through an alias, which binds correctly.
+    readonly property alias onAccent: _accentInk.value
+    QtObject {
+        id: _accentInk
+        readonly property color value: root.luma(root.accent) > 0.56 ? "#111318" : root.current.onAccent
+    }
     readonly property color window:         root.current.window
     readonly property color panel:          root.current.panel
     readonly property color panelRim:       root.current.panelRim

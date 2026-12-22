@@ -19,7 +19,8 @@ Item {
     implicitHeight: column.implicitHeight + 6
     function closeContextMenu() { target = null; confirming = false; removing = false }
     function request(d,forget) {
-        if (!d || !Wired.links.some(link => link === d)) return
+        // Repeater hands out copies of the link objects, so compare by device name.
+        if (!d || !Wired.links.some(link => link.device === d.device)) return
         if (d.connected || forget) {
             target = d
             removing = forget

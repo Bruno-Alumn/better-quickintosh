@@ -200,6 +200,13 @@ ShellRoot {
             appRoot.appleMenuOpened = false
             appRoot.aboutOpened = false
             appRoot.aiOpened = false
+            appRoot.wifiOpened = false
+            appRoot.ethernetOpened = false
+            appRoot.bluetoothOpened = false
+            appRoot.batteryOpened = false
+            appRoot.volumeOpened = false
+            NotchState.close()
+            if (StatusMenuState.activeMenu) StatusMenuState.activeMenu.closeRequested()
             WidgetState.galleryZone = ""
         }
     }
@@ -454,6 +461,13 @@ ShellRoot {
         spotlightOpened || aiOpened || notifCenterOpened || wifiOpened || ethernetOpened || bluetoothOpened ||
         batteryOpened || volumeOpened || NotchState.expanded
 
+    // Keeps an auto-hiding menu bar on screen. Unlike anySubmenuOpened this counts app
+    // menus, tray menus and menu bar extras, but not the About window, which is an
+    // ordinary window that can stay open.
+    readonly property bool barHeld: ccOpened || appleMenuOpened || spotlightOpened || aiOpened ||
+        notifCenterOpened || wifiOpened || ethernetOpened || bluetoothOpened || batteryOpened ||
+        volumeOpened || NotchState.expanded || !!StatusMenuState.activeMenu
+
     Variants {
         model: appRoot.interfaceShown && appRoot.riceBarVisible ? Quickshell.screens : []
         PanelWindow {
@@ -494,7 +508,7 @@ ShellRoot {
                 target: ShellConfig.options.menuBar
                 function onAutoHideChanged() {
                     if (ShellConfig.options.menuBar.autoHide) {
-                        if (!appRoot.anySubmenuOpened) _topBarHideTimer.restart()
+                        if (!appRoot.barHeld) _topBarHideTimer.restart()
                     } else {
                         _topBarHideTimer.stop()
                         topBarWindow._revealed = true
@@ -504,9 +518,9 @@ ShellRoot {
 
             Connections {
                 target: appRoot
-                function onAnySubmenuOpenedChanged() {
+                function onBarHeldChanged() {
                     if (!ShellConfig.options.menuBar.autoHide) return
-                    if (appRoot.anySubmenuOpened) {
+                    if (appRoot.barHeld) {
                         _topBarHideTimer.stop()
                         topBarWindow._revealed = true
                     } else if (!_topBarLeaveDetector.hovered) {
@@ -516,7 +530,7 @@ ShellRoot {
             }
 
             Component.onCompleted: {
-                if (ShellConfig.options.menuBar.autoHide && !appRoot.anySubmenuOpened) _topBarHideTimer.restart()
+                if (ShellConfig.options.menuBar.autoHide && !appRoot.barHeld) _topBarHideTimer.restart()
             }
 
             MouseArea {
@@ -536,7 +550,7 @@ ShellRoot {
                 id: _topBarHideTimer
                 interval: 700
                 onTriggered: {
-                    if (ShellConfig.options.menuBar.autoHide && !appRoot.anySubmenuOpened) topBarWindow._revealed = false
+                    if (ShellConfig.options.menuBar.autoHide && !appRoot.barHeld) topBarWindow._revealed = false
                 }
             }
 
@@ -561,7 +575,7 @@ ShellRoot {
                         if (!ShellConfig.options.menuBar.autoHide) return
                         if (hovered) {
                             _topBarHideTimer.stop()
-                        } else if (!appRoot.anySubmenuOpened) {
+                        } else if (!appRoot.barHeld) {
                             _topBarHideTimer.restart()
                         }
                     }

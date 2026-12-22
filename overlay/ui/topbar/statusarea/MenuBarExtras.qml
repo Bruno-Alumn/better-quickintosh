@@ -269,13 +269,22 @@ Item {
             "            out.append(obj)\n" +
             "        except Exception:\n" +
             "            pass\n" +
-            "out.sort(key=lambda x: (x.get('order', 100), str(x.get('id', ''))))\n" +
+            "def _order(x):\n" +
+            "    try:\n" +
+            "        return float(x.get('order', 100))\n" +
+            "    except (TypeError, ValueError):\n" +
+            "        return 100.0\n" +
+            "out.sort(key=lambda x: (_order(x), str(x.get('id', ''))))\n" +
             "print(json.dumps(out))\n"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
+                // "[]" is printed when there are no plugins. Nothing at all means the
+                // run failed or was replaced by a newer reload: keep what is shown.
+                const raw = text.trim()
+                if (!raw) return
                 try {
-                    const parsed = JSON.parse(text.trim() || "[]")
+                    const parsed = JSON.parse(raw)
                     if (Array.isArray(parsed)) root.plugins = parsed
                 } catch (e) {
                     console.warn("MenuBarExtras: failed to parse manifests:", e)
@@ -437,7 +446,10 @@ Item {
                 color: "transparent"
                 WlrLayershell.layer: WlrLayer.Overlay
                 WlrLayershell.namespace: "quickshell:statusmenu"
-                WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+                // Leave the bar strip click-through, so another menu bar item opens with
+                // one click. Exclusive focus would pull the pointer back to this window.
+                mask: Region { x: 0; y: MenuBarMetrics.barHeight; width: menuWin.width; height: Math.max(0, menuWin.height - MenuBarMetrics.barHeight) }
+                WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
 
                 Shortcut { sequence: "Escape"; onActivated: root.closeMenu() }
                 Shortcut { sequence: "Down"; onActivated: root.moveKeyboardSelection(1) }
@@ -532,7 +544,7 @@ Item {
                                     readonly property bool isChecked: modelData.checked === true
                                     readonly property bool hasSub: !!(modelData.subtitle && String(modelData.subtitle).length > 0)
                                     readonly property bool hasRightBadge: !!(modelData.shortcut || modelData.detail || modelData.badge)
-                                    readonly property bool hovered: (rowHit.containsMouse || root.keyboardIndex === index) && isInteractive
+                                    readonly property bool hovered: root.keyboardIndex === index && isInteractive
 
                                     width: menuCol.width
                                     height: isSep ? 9 : (isHeader ? 22 : (isInfo ? 22 : (hasSub ? 38 : 26)))
@@ -687,6 +699,8 @@ Item {
                                             enabled: entryRow.isInteractive
                                             cursorShape: entryRow.isInteractive ? Qt.PointingHandCursor : Qt.ArrowCursor
                                             onEntered: if (entryRow.isInteractive) root.keyboardIndex = entryRow.index
+                                            // Moving the pointer takes the highlight back from the arrow keys.
+                                            onPositionChanged: if (entryRow.isInteractive) root.keyboardIndex = entryRow.index
                                             onExited: if (root.keyboardIndex === entryRow.index) root.keyboardIndex = -1
                                             onClicked: root.runItemCommand(entryRow.modelData)
                                         }

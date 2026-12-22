@@ -93,7 +93,10 @@ spacing:6
   }
   ColumnLayout{Layout.fillWidth:true;visible:root.replying;spacing:6
    TextArea{id:replyInput;objectName:"notification-reply-input";Layout.fillWidth:true;Layout.preferredHeight:70;placeholderText:root.notification?.inlineReplyPlaceholder || I18n.tr('Reply');font.family:'SF Pro Text';font.pixelSize:12;color:Theme.ink(root, false);wrapMode:TextEdit.Wrap;selectByMouse:true;background:Rectangle{radius:12;color:Theme.isLight && Theme.themed(root) ? '#60ffffff':'#28000000';border.color:'#28ffffff'}
-Keys.onEscapePressed:root.replying=false}
+// The hidden editor keeps focus after Cancel; let Esc through to close the panel.
+Keys.onEscapePressed:event=>{if(root.replying)root.replying=false;else event.accepted=false}
+Keys.onReturnPressed:event=>{if(event.modifiers & Qt.ShiftModifier)event.accepted=false;else root.sendReply()}
+Keys.onEnterPressed:event=>{if(event.modifiers & Qt.ShiftModifier)event.accepted=false;else root.sendReply()}}
    RowLayout{Layout.alignment:Qt.AlignRight
     TahoeButton{text:I18n.tr('Cancel');onClicked:root.replying=false}
     TahoeButton{text:I18n.tr('Send');enabled:root.canReply && replyInput.text.trim().length>0;onClicked:root.sendReply()}

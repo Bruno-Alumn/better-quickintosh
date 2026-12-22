@@ -28,6 +28,8 @@ Scope {
     onOpenedChanged: {
         if (!opened && loader.item && loader.item.hasOwnProperty("connectivityPanel"))
             loader.item.closeContextMenu()
+        if (!opened && loader.item && typeof loader.item.cancelPrompt === "function")
+            loader.item.cancelPrompt()
     }
     signal closeRequested()
 
@@ -74,9 +76,11 @@ Scope {
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace: root.glassMaterial ? "quickshell:statusmenu":"quickshell:traymenu"
                 BackgroundEffect.blurRegion:Region{item:root.glassEnabled ? menuContainer:null}
-                WlrLayershell.keyboardFocus: root.opened && root.needsKeyboard
-                                             ? WlrKeyboardFocus.Exclusive
-                                             : WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: !root.opened ? WlrKeyboardFocus.None
+                                             : root.needsKeyboard ? WlrKeyboardFocus.Exclusive
+                                             : WlrKeyboardFocus.OnDemand
+                // While a panel needs the keyboard, its own field or menu handles Esc.
+                Shortcut { sequence: "Escape"; enabled: root.opened && !root.needsKeyboard; onActivated: root.closeRequested() }
 
                 MouseArea {
                     anchors.fill: parent

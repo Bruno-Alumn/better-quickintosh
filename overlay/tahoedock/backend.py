@@ -225,7 +225,7 @@ def focus_window(address):
      oaddr=other.get('address') or ''
      if oaddr and oaddr.lower()!=address.lower() and (other.get('class') or other.get('initialClass') or '')==cls and has_hidden_tag(other):
       ows=(other.get('workspace') or {}).get('id',0)
-      if ows<0:dispatch('hl.dsp.window.move({workspace='+str(active_ws)+',window='+json.dumps('address:'+oaddr)+',silent=true})')
+      if ows<0:dispatch('hl.dsp.window.move({workspace='+str(active_ws)+',window='+json.dumps('address:'+oaddr)+',follow=false})')
       dispatch('hl.dsp.window.tag({tag="-quickintosh-hidden",window='+json.dumps('address:'+oaddr)+'})')
   dispatch('hl.dsp.window.tag({tag="-quickintosh-hidden",window='+json.dumps('address:'+address)+'})')
   dispatch('hl.dsp.window.move({workspace='+str(active_ws)+',window='+json.dumps('address:'+address)+',follow=false})')
@@ -317,8 +317,15 @@ def main():
     if not all(str(uri).startswith('trash:///') for uri in uris):raise ValueError('Not a trashed item')
     subprocess.run(['gio','trash','--restore','--',*uris],check=True,timeout=30);emit('trash',count=trashcount())
    elif action=='empty':
-    subprocess.run(['gio','trash','--empty'],check=True,timeout=30);emit('trash',count=trashcount())
+    threading.Thread(target=empty_trash,daemon=True).start()
    elif action=='refresh':
     watcher.add(trash_root()/'files');watcher.add(trash_root()/'info');emit('trash',count=trashcount())
   except Exception as e:emit('error',message=str(e)[:200])
+_empty_lock=threading.Lock()
+def empty_trash():
+ # Deleting large trees can take minutes: no timeout, and off the request loop.
+ if not _empty_lock.acquire(blocking=False):return
+ try:subprocess.run(['gio','trash','--empty'],check=True)
+ except (OSError,subprocess.SubprocessError) as e:emit('error',message=str(e)[:200])
+ finally:_empty_lock.release();emit('trash',count=trashcount())
 if __name__=='__main__':main()

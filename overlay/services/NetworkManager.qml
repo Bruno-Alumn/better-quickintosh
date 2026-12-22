@@ -516,19 +516,16 @@ Singleton {
     Process {
         id: _getKnown
         running: false
-        command: ["nmcli", "-g", "NAME,TYPE", "connection", "show"]
+        // Match by SSID: profile names are free text ("Home 1", "Auto Home").
+        command: ["sh", "-c",
+            "nmcli -t -f UUID,TYPE connection show | { set --; " +
+            "while IFS=: read -r u t; do [ \"$t\" = 802-11-wireless ] && set -- \"$@\" uuid \"$u\"; done; " +
+            "[ $# -eq 0 ] || nmcli -g 802-11-wireless.ssid connection show \"$@\"; }"]
         environment: ({ LANG: "C", LC_ALL: "C" })
         stdout: StdioCollector {
             onStreamFinished: {
-                var known = []
-                var PLACEHOLDER = "STRWHICHHOPEFULLYWONTBEUSED"
-                var lines = text.trim().split("\n")
-                for (var i = 0; i < lines.length; i++) {
-                    var p = lines[i].replace(/\\:/g, PLACEHOLDER).split(":")
-                    if (p.length >= 2 && p[1].indexOf("wireless") !== -1 && p[0]) {
-                        known.push(p[0].replace(new RegExp(PLACEHOLDER, "g"), ":"))
-                    }
-                }
+                var known = text.split("\n").filter(function(line) { return line !== "" })
+                    .map(function(line) { return line.replace(/\\([:\\])/g, "$1") })
 
                 var newKnown = []
                 for (var j = 0; j < root.realNetworks.length; j++) {
