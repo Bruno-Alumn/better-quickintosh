@@ -20,18 +20,20 @@ static void run_ms(int ms) {
 }
 #define WAIT_FOR(cond) do { for (int i_ = 0; i_ < 1000 && !(cond); i_++) run_ms(5); CHECK(cond); } while (0)
 
-static int done;
+/* `done` counts answers to the latest question only. The answer to an earlier one, such as
+ * the cancellation of a dropped prompt, arrives from an idle callback at any later time. */
+static int done, question;
 static char *got;
 static void on_password(GObject *src, GAsyncResult *res, gpointer data) {
-    (void)data;
+    g_autofree char *pw = g_strdup(gcr_prompt_password_finish(GCR_PROMPT(src), res, NULL));
+    if (GPOINTER_TO_INT(data) != question) return;
     g_free(got);
-    got = g_strdup(gcr_prompt_password_finish(GCR_PROMPT(src), res, NULL));
+    got = g_steal_pointer(&pw);
     done++;
 }
 static void on_confirm(GObject *src, GAsyncResult *res, gpointer data) {
-    (void)data;
     gcr_prompt_confirm_finish(GCR_PROMPT(src), res, NULL);
-    done++;
+    if (GPOINTER_TO_INT(data) == question) done++;
 }
 
 static MacosPrompt *ask(MacosPrompt *p, const char *text, gboolean is_new) {
@@ -39,7 +41,7 @@ static MacosPrompt *ask(MacosPrompt *p, const char *text, gboolean is_new) {
     gcr_prompt_set_description(GCR_PROMPT(p), text);
     gcr_prompt_set_password_new(GCR_PROMPT(p), is_new);
     done = 0;
-    gcr_prompt_password_async(GCR_PROMPT(p), NULL, on_password, NULL);
+    gcr_prompt_password_async(GCR_PROMPT(p), NULL, on_password, GINT_TO_POINTER(++question));
     run_ms(10);
     return p;
 }
@@ -106,7 +108,7 @@ static void test_seal_goes_to_its_keyring(void) {
     submit(p, "work-pass");
     gcr_prompt_set_description(GCR_PROMPT(p), LOGIN_TEXT);
     done = 0;
-    gcr_prompt_confirm_async(GCR_PROMPT(p), NULL, on_confirm, NULL);
+    gcr_prompt_confirm_async(GCR_PROMPT(p), NULL, on_confirm, GINT_TO_POINTER(++question));
     run_ms(10);
     submit_password(p);
     WAIT_FOR(done == 1);
@@ -185,6 +187,16 @@ static void test_dropped_while_unsealing(void) {
     g_unsetenv("FAKE_FP");
 }
 
+/* Whether `pid` has exited. It is ours to reap only where we can become a subreaper, which
+ * qemu-user (an amd64 container on another host) refuses, so look in /proc as well. */
+static bool has_ended(pid_t pid) {
+    if (pid <= 0 || waitpid(pid, NULL, WNOHANG) == pid) return true;
+    g_autofree char *path = g_strdup_printf("/proc/%d/stat", (int)pid), *text = NULL;
+    if (!g_file_get_contents(path, &text, NULL, NULL)) return true;
+    const char *state = strrchr(text, ')'); /* "pid (name) state ..." */
+    return state && state[1] == ' ' && state[2] == 'Z';
+}
+
 /* Killed while scanning: fprintd-verify must not go on holding the sensor. */
 static void test_scan_dies_with_us(const char *dir) {
     g_autofree char *file = g_build_filename(dir, "pid", NULL);
@@ -199,13 +211,14 @@ static void test_scan_dies_with_us(const char *dir) {
     waitpid(child, NULL, 0);
     g_autofree char *text = NULL;
     CHECK(g_file_get_contents(file, &text, NULL, NULL));
-    pid_t scan = text ? atoi(text) : -1, ended = 0;
-    for (int i = 0; i < 400 && ended == 0; i++) {
-        ended = waitpid(scan, NULL, WNOHANG);
+    pid_t scan = text ? atoi(text) : -1;
+    bool ended = scan <= 0;
+    for (int i = 0; i < 400 && !ended; i++) {
+        ended = has_ended(scan);
         g_usleep(5000);
     }
-    CHECK(ended == scan);
-    if (ended == 0) kill(scan, SIGKILL);
+    CHECK(scan > 0 && ended);
+    if (!ended) kill(scan, SIGKILL);
     prctl(PR_SET_CHILD_SUBREAPER, 0);
 }
 

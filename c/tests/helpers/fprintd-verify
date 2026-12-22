@@ -2,4 +2,7 @@
 # Test stand-in: reports $FAKE_FP, or holds the sensor when that is empty.
 [ -z "$FAKE_FP_PID" ] || { echo $$ > "$FAKE_FP_PID.new"; mv "$FAKE_FP_PID.new" "$FAKE_FP_PID"; }
 [ -n "$FAKE_FP" ] || exec sleep 60
+# The real one tries only the first enrolled finger unless told "-f any"; the finger on this
+# sensor is another one.
+[ "$1 $2" = "-f any" ] || FAKE_FP=verify-no-match
 echo "Verify result: $FAKE_FP (done)"
