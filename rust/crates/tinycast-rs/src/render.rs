@@ -2,6 +2,9 @@
 //!
 //! Renders the entire 760x492 command palette in ~1.2 ms with zero GPU/Qt/Mesa memory bloat.
 
+// Drawing primitives take a canvas, a scale, a rectangle and a colour.
+#![allow(clippy::too_many_arguments)]
+
 use crate::engine::{CalcResult, RowItem};
 use crate::icons::IconCache;
 use memmap2::Mmap;
@@ -418,6 +421,11 @@ impl UiState {
         }
     }
 
+    /// Height of the visible part of the list (see draw_list_view).
+    pub fn list_view_height(&self) -> f32 {
+        if self.mode == "root" && self.calc.is_some() { 274.0 } else { 364.0 }
+    }
+
     pub fn mode_menu_items(&self) -> Vec<(&'static str, &'static str)> {
         vec![
             ("Launcher", "mode:root"),
@@ -514,6 +522,43 @@ pub struct FontPack {
     // Memory-mapped read-only .otf/.ttf files -> demand-paged by OS (~0.3 MB RSS instead of 240 MB!)
     fonts: [Mmap; 5],
     glyph_cache: HashMap<(u8, u16, char), CachedGlyph>,
+    /// For characters the fonts above lack. Opened when the first one is drawn.
+    fallbacks: Option<Vec<Mmap>>,
+}
+
+/// Fonts of common packages for other scripts and symbols.
+fn load_fallbacks() -> Vec<Mmap> {
+    [
+        "noto/NotoSans-Regular.ttf",
+        "noto-cjk/NotoSansCJK-Regular.ttc",
+        "adobe-source-han-sans/SourceHanSans-Regular.ttc",
+        "noto/NotoSansSymbols2-Regular.ttf",
+        "noto/NotoSansSymbols-Regular.ttf",
+        "noto/NotoSansMath-Regular.ttf",
+        "noto/NotoSansArabic-Regular.ttf",
+        "noto/NotoSansHebrew-Regular.ttf",
+        "noto/NotoSansThai-Regular.ttf",
+        "noto/NotoSansDevanagari-Regular.ttf",
+        "TTF/DejaVuSans.ttf",
+        "TTF/JetBrainsMonoNerdFont-Regular.ttf",
+    ]
+    .iter()
+    .filter_map(|p| map_font(&PathBuf::from("/usr/share/fonts").join(p)))
+    .collect()
+}
+
+fn has_glyph(font: &[u8], ch: char) -> bool {
+    Face::parse(font, 0).is_ok_and(|f| f.glyph_index(ch).is_some())
+}
+
+/// Joiners, direction marks and variation selectors have no picture of their own.
+fn is_zero_width(ch: char) -> bool {
+    matches!(ch, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}')
+}
+
+/// Sizes that differ visibly get their own bitmaps: 0.05 px steps.
+fn size_key(px: f32) -> u16 {
+    (px * 20.0).round() as u16
 }
 
 fn map_font(p: &std::path::Path) -> Option<Mmap> {
@@ -596,18 +641,26 @@ impl FontPack {
         Self {
             fonts: [regular, medium, semibold, rounded_bold, mono],
             glyph_cache: HashMap::new(),
+            fallbacks: None,
         }
     }
 
     fn rasterize_cached(&mut self, font_id: u8, px: f32, ch: char) -> &CachedGlyph {
         let fid = (font_id as usize).min(4);
-        let size_key = (px * 2.0).round() as u16;
-        let key = (fid as u8, size_key, ch);
+        let key = (fid as u8, size_key(px), ch);
         if !self.glyph_cache.contains_key(&key) {
             if self.glyph_cache.len() >= MAX_CACHED_GLYPHS {
                 self.glyph_cache.clear();
             }
-            let glyph = rasterize_glyph(&self.fonts[fid], px, ch);
+            let own = &self.fonts[fid];
+            let glyph = if is_zero_width(ch) {
+                CachedGlyph { xmin: 0, ymin_top: 0, width: 0, height: 0, advance: 0.0, alpha: Vec::new() }
+            } else if has_glyph(own, ch) {
+                rasterize_glyph(own, px, ch)
+            } else {
+                let others = self.fallbacks.get_or_insert_with(load_fallbacks);
+                rasterize_glyph(others.iter().find(|f| has_glyph(f, ch)).unwrap_or(own), px, ch)
+            };
             self.glyph_cache.insert(key, glyph);
         }
         self.glyph_cache.get(&key).unwrap()
@@ -668,8 +721,7 @@ impl FontPack {
         for ch in display_str.chars() {
             let _ = self.rasterize_cached(font_id, phys_px, ch);
             let fid = (font_id as usize).min(4) as u8;
-            let size_key = (phys_px * 2.0).round() as u16;
-            let g = self.glyph_cache.get(&(fid, size_key, ch)).unwrap();
+            let g = self.glyph_cache.get(&(fid, size_key(phys_px), ch)).unwrap();
 
             let gx0 = pen_x_phys.round() as i32 + g.xmin;
             let gy0 = (baseline_y * scale).round() as i32 + g.ymin_top;
@@ -749,7 +801,7 @@ fn rasterize_glyph(font_bytes: &[u8], px: f32, ch: char) -> CachedGlyph {
     paint.anti_alias = true;
     gp.fill_path(&path, &paint, FillRule::Winding, tr, None);
 
-    let alpha: Vec<u8> = gp.data().chunks_exact(4).map(|p| p[3]).collect();
+    let alpha: Vec<u8> = gp.pixels().iter().map(|p| p.alpha()).collect();
     CachedGlyph {
         xmin: min_x,
         ymin_top: min_y_top,
@@ -808,8 +860,7 @@ pub fn render_palette(
         SpreadMode::Pad,
         Transform::identity(),
     ) {
-        let mut paint = Paint::default();
-        paint.shader = grad;
+        let paint = Paint { shader: grad, ..Default::default() };
         if let Some(r) = Rect::from_xywh(22.0, 1.0, wf - 44.0, 1.0) {
             pix.fill_rect(r, &paint, Transform::from_scale(s, s), None);
         }
@@ -1265,8 +1316,7 @@ fn draw_footer(pix: &mut Pixmap, s: f32, state: &mut UiState, fonts: &mut FontPa
         SpreadMode::Pad,
         Transform::identity(),
     ) {
-        let mut paint = Paint::default();
-        paint.shader = grad;
+        let paint = Paint { shader: grad, ..Default::default() };
         if let Some(r) = Rect::from_xywh(1.0, hf - 58.0, wf - 2.0, 57.0) {
             pix.fill_rect(r, &paint, Transform::from_scale(s, s), None);
         }
@@ -1699,16 +1749,15 @@ fn stroke_path(pix: &mut Pixmap, s: f32, path: &tiny_skia::Path, width: f32, col
     let mut paint = Paint::default();
     paint.set_color(color);
     paint.anti_alias = true;
-    let mut st = Stroke::default();
-    st.width = width;
+    let st = Stroke { width, ..Default::default() };
     pix.stroke_path(path, &paint, &st, Transform::from_scale(s, s), None);
 }
 
 fn fill_rect(pix: &mut Pixmap, s: f32, x: f32, y: f32, w: f32, h: f32, color: Color) {
     // Whole device pixels, at least one: hairlines stay crisp at fractional scales.
-    let (l, t) = ((x * s).round(), (y * s).round());
-    let (r, b) = (((x + w) * s).round().max(l + 1.0), ((y + h) * s).round().max(t + 1.0));
-    if let Some(r) = Rect::from_ltrb(l, t, r, b) {
+    // The size is rounded, not the far edge: that made some of them two pixels thick.
+    let whole = |v: f32| (v * s).round();
+    if let Some(r) = Rect::from_xywh(whole(x), whole(y), whole(w).max(1.0), whole(h).max(1.0)) {
         let mut paint = Paint::default();
         paint.set_color(color);
         paint.anti_alias = false;

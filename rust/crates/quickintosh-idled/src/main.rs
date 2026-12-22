@@ -18,6 +18,9 @@
 //! fires in that state is armed again once it ends: unplugging an untouched
 //! laptop still leads to dim, lock and sleep.
 //!
+//! A resume from suspend counts as activity: if nobody touches the laptop after
+//! it woke up (lid, USB, RTC), it dims, locks and sleeps once more.
+//!
 //! Exit codes: 0 when the compositor went away (session ended) or on
 //! SIGTERM/SIGINT, 1 on any other failure so systemd restarts it.
 
@@ -143,6 +146,28 @@ impl App {
 
     fn any_blocked(&self) -> bool {
         self.watches.iter().any(|w| w.phase == Phase::Blocked)
+    }
+
+    fn any_idle(&self) -> bool {
+        self.watches.iter().any(|w| w.phase != Phase::Waiting)
+    }
+
+    /// The system slept and woke up while the user was away. The compositor only
+    /// reports "idled" again after some input, so without this the laptop would
+    /// stay on, with the panel lit, until its battery is empty.
+    fn restart_after_resume(&mut self, qh: &QueueHandle<Self>) {
+        for i in 0..self.watches.len() {
+            let w = &mut self.watches[i];
+            if w.phase == Phase::Waiting {
+                continue;
+            }
+            if let Some(n) = w.note.take() {
+                n.destroy();
+            }
+            let undo = w.phase.undo(w.stage);
+            self.run(undo);
+        }
+        self.arm(qh);
     }
 
     /// The block is over while the user is still away: count again from now.
@@ -329,6 +354,16 @@ fn connection_lost(what: &str, e: &dyn std::fmt::Display) -> i32 {
     }
 }
 
+/// Seconds this system has spent suspended since it booted.
+fn suspended_secs() -> f64 {
+    let read = |clock| unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(clock, &mut ts);
+        ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9
+    };
+    read(libc::CLOCK_BOOTTIME) - read(libc::CLOCK_MONOTONIC)
+}
+
 /// Handle events until a signal (0) or a connection failure (exit code).
 fn event_loop(
     conn: &Connection,
@@ -336,11 +371,17 @@ fn event_loop(
     app: &mut App,
     signal_fd: RawFd,
 ) -> i32 {
-    const BLOCK_POLL_MS: i32 = 10_000;
+    const IDLE_POLL_MS: i32 = 10_000;
     let qh = queue.handle();
+    let mut suspended = suspended_secs();
     loop {
         if let Err(e) = queue.dispatch_pending(app) {
             return connection_lost("Wayland error", &e);
+        }
+        let now_suspended = suspended_secs();
+        if now_suspended - suspended > 1.0 {
+            suspended = now_suspended;
+            app.restart_after_resume(&qh);
         }
         if app.any_blocked() && !idle_blocked_now() {
             app.rearm_blocked(&qh);
@@ -353,8 +394,9 @@ fn event_loop(
             libc::pollfd { fd: conn.as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: signal_fd, events: libc::POLLIN, revents: 0 },
         ];
-        // Sleep without any timer unless a stage waits for AC / Caffeine to end.
-        let timeout = if app.any_blocked() { BLOCK_POLL_MS } else { -1 };
+        // No timer at all while the user is active. Once idle, look now and then
+        // whether AC / Caffeine ended or the system was suspended.
+        let timeout = if app.any_idle() { IDLE_POLL_MS } else { -1 };
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout) };
         if rc < 0 {
             continue; // EINTR: the signal pipe is readable on the next round
@@ -529,6 +571,12 @@ mod tests {
         assert!(idle_blocked(&rt, &pw));
         assert!(!idle_blocked(&d, &d.join("missing")));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn suspended_time_is_sane() {
+        let a = suspended_secs();
+        assert!(a > -1.0 && (suspended_secs() - a).abs() < 0.5);
     }
 
     fn script(dir: &Path, body: &str) -> PathBuf {

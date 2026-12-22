@@ -49,7 +49,9 @@ const CAPTURE_H: u32 = 240;
 const BLACK_PEDESTAL: f64 = 22.0;
 
 /// How far the learned brightness preference may move the automatic level.
-const MAX_BIAS: f64 = 60.0;
+const MAX_BIAS: f64 = 100.0;
+/// Auto-brightness goes no lower than this, unless the user chose a lower level.
+const MIN_AUTO_PCT: i32 = 12;
 /// How long a real colour reading stays valid while another app uses the camera.
 const READING_VALID: Duration = Duration::from_secs(45 * 60);
 /// Retry delay after a cycle skipped for a locked, dimmed or switched-off screen.
@@ -114,6 +116,8 @@ struct LiveState {
     last_auto_brightness: Option<i32>,
     /// Automatic level of the last adjustment before the user's bias was added.
     last_base_pct: Option<f64>,
+    /// Lowest automatic level, see MIN_AUTO_PCT.
+    floor_pct: i32,
     true_tone_k: i32,
     /// When the camera last measured the room's colour.
     last_good: Option<Instant>,
@@ -131,6 +135,7 @@ impl LiveState {
             last_sample_epoch: 0,
             last_auto_brightness: None,
             last_base_pct: None,
+            floor_pct: MIN_AUTO_PCT,
             true_tone_k: 5800,
             last_good: None,
         }
@@ -528,7 +533,17 @@ fn animate_color_temp(current_k: &mut i32, target_k: i32) {
     }
     match ensure_hyprsunset_running() {
         Sunset::Running => {}
-        Sunset::Started => *current_k = 6500, // e.g. after it crashed
+        Sunset::Started => {
+            *current_k = 6500; // e.g. after it crashed
+            // It ignores requests until its socket is up, which takes longer on a
+            // busy system; the colour would stay neutral until the next cycle.
+            for _ in 0..20 {
+                if stopping() || set_hyprsunset_temp(6500) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
         Sunset::Unavailable => return,
     }
     let diff = target - *current_k;
@@ -609,9 +624,9 @@ fn set_backlight_raw(raw: i32) -> bool {
 
 /// Fade the backlight. Returns the level it ended at (or was heading for, if the
 /// user took over), so that a later manual change can be recognised.
-fn animate_brightness_to(target_pct: i32) -> Option<i32> {
+fn animate_brightness_to(target_pct: i32, floor_pct: i32) -> Option<i32> {
     let (cur_pct, cur_raw, max_raw) = read_backlight_pct()?;
-    let target_pct = target_pct.clamp(12, 100);
+    let target_pct = target_pct.clamp(floor_pct, 100);
     if (target_pct - cur_pct).abs() <= 3 {
         return Some(cur_pct);
     }
@@ -1106,7 +1121,8 @@ fn effective_display_temp(cfg: &Config, true_tone_k: i32) -> i32 {
         (true, true) => {
             // Both ON: start from Night Shift warmth and nudge gently warmer if room itself is very warm
             let tt_shift = (6500 - true_tone_k).max(0) / 4;
-            (cfg.night_temperature - tt_shift).clamp(2500, 6000)
+            // Never cooler than True Tone alone: Night Shift only adds warmth.
+            (cfg.night_temperature - tt_shift).min(true_tone_k).clamp(2500, 6000)
         }
     }
 }
@@ -1124,8 +1140,13 @@ fn auto_brightness_base_pct(mean_y: f64, p90_y: f64) -> (f64, i32) {
     (base_pct, (effective_l * 2.4).round() as i32)
 }
 
-fn biased_pct(base_pct: f64, user_bias: f64) -> i32 {
-    (base_pct + user_bias).round().clamp(12.0, 100.0) as i32
+fn biased_pct(base_pct: f64, user_bias: f64, floor_pct: i32) -> i32 {
+    (base_pct + user_bias).round().clamp(floor_pct as f64, 100.0) as i32
+}
+
+/// Automatic floor after the user chose a level: a very low one must stick.
+fn learned_floor(user_pct: i32) -> i32 {
+    user_pct.clamp(1, MIN_AUTO_PCT)
 }
 
 fn describe_lighting(cct_k: f64, effective_l: f64, sensor_state: &str) -> String {
@@ -1193,9 +1214,15 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
         {
             if (cur_pct - last_auto).abs() >= 3 {
                 cfg.user_bias = learn_bias(cur_pct, base);
+                st.floor_pct = learned_floor(cur_pct);
                 save_config(cfg);
             }
         }
+    }
+
+    // Nothing to adapt on a dark panel: don't light up the camera every cycle.
+    if screen_off_by_user && !force_apply {
+        return false;
     }
 
     // Only touch the webcam if True Tone OR Auto-Brightness is enabled!
@@ -1212,6 +1239,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
         return true;
     }
 
+    let raw_before = read_backlight_pct().map(|v| v.1);
     match sample_webcam_ambient() {
         Ok(reading) => {
             let eff_l = 0.60 * (reading.mean_y - BLACK_PEDESTAL).max(0.0)
@@ -1228,7 +1256,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
                 st.last_good = Some(Instant::now());
             }
             let (base_pct, lux_est) = auto_brightness_base_pct(reading.mean_y, reading.p90_y);
-            let brt_pct = biased_pct(base_pct, cfg.user_bias);
+            let brt_pct = biased_pct(base_pct, cfg.user_bias, st.floor_pct);
             st.ambient_lux = if reading.sensor_state == "ok" { lux_est } else { 0 };
             st.lighting_label = describe_lighting(reading.cct_k, eff_l, reading.sensor_state);
 
@@ -1238,9 +1266,12 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
 
             // Apply Auto-Brightness smoothly ONLY when sensor has an unobstructed view
             // and the user has NOT intentionally turned the backlight off (raw == 0).
-            if cfg.auto_brightness && reading.sensor_state == "ok" && !screen_off_by_user {
+            // Sampling takes seconds. If the level changed meanwhile (brightness keys,
+            // idle dim), leave it: the next cycle learns what the user chose.
+            let untouched = read_backlight_pct().map(|v| v.1) == raw_before && !idle_dimmed();
+            if cfg.auto_brightness && reading.sensor_state == "ok" && !screen_off_by_user && untouched {
                 st.target_brightness = brt_pct;
-                if let Some(actual) = animate_brightness_to(brt_pct) {
+                if let Some(actual) = animate_brightness_to(brt_pct, st.floor_pct) {
                     st.last_auto_brightness = Some(actual);
                     st.last_base_pct = Some(base_pct);
                 }
@@ -1384,6 +1415,7 @@ fn handle_command(cmd: &str, cfg: &mut Config, st: &mut LiveState, sampled: &mut
             if cfg.auto_brightness {
                 cfg.user_bias = 0.0;
                 st.last_auto_brightness = None;
+                st.floor_pct = MIN_AUTO_PCT;
             }
             save_config(cfg);
             cfg.auto_brightness
@@ -1578,10 +1610,32 @@ mod tests {
     fn learned_bias_reproduces_the_users_level() {
         let (base, _) = auto_brightness_base_pct(60.0, 90.0);
         for user in [25, 50, 70, 100] {
-            assert_eq!(biased_pct(base, learn_bias(user, base)), user);
+            assert_eq!(biased_pct(base, learn_bias(user, base), learned_floor(user)), user);
         }
-        assert_eq!(biased_pct(10.0, -50.0), 12);
-        assert_eq!(biased_pct(95.0, 50.0), 100);
+        assert_eq!(biased_pct(10.0, -50.0, MIN_AUTO_PCT), 12);
+        assert_eq!(biased_pct(95.0, 50.0, MIN_AUTO_PCT), 100);
+    }
+
+    #[test]
+    fn a_very_low_level_is_kept() {
+        for (user, base) in [(5, 15.0), (1, 98.0), (10, 82.0)] {
+            assert_eq!(biased_pct(base, learn_bias(user, base), learned_floor(user)), user);
+        }
+        // A brighter choice later restores the normal floor.
+        assert_eq!(learned_floor(40), MIN_AUTO_PCT);
+        assert_eq!(learned_floor(0), 1);
+    }
+
+    #[test]
+    fn night_shift_never_makes_the_screen_cooler() {
+        let cfg = |t| Config { night_shift: true, night_temperature: t, ..Default::default() };
+        assert_eq!(effective_display_temp(&cfg(6000), 4700), 4700);
+        assert_eq!(effective_display_temp(&cfg(4000), 6500), 4000);
+        for tt in (4700..=6500).step_by(50) {
+            for night in (2500..=6000).step_by(100) {
+                assert!(effective_display_temp(&cfg(night), tt) <= tt);
+            }
+        }
     }
 
     #[test]

@@ -36,6 +36,9 @@ use wayland_client::protocol::{
     wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
@@ -151,6 +154,53 @@ fn new_compose_state(ctx: &xkb::Context) -> Option<compose::State> {
     })
 }
 
+/// Result of a worker thread with the number of the request it answers.
+type Slot<T> = Arc<Mutex<Option<(u64, T)>>>;
+
+/// Hand a result to the UI thread. Workers may finish out of order: an older
+/// result must not push out a newer one that was not picked up yet.
+fn store_newest<T>(slot: &Mutex<Option<(u64, T)>>, seq: u64, value: T) {
+    let mut g = slot.lock().unwrap();
+    if g.as_ref().is_none_or(|(s, _)| *s <= seq) {
+        *g = Some((seq, value));
+    }
+}
+
+/// Wake the event loop from a worker thread.
+fn wake_ui(fd: i32) {
+    unsafe { libc::write(fd, b"x".as_ptr().cast(), 1) };
+}
+
+/// The compositor closed the connection: the session is over, not an error.
+fn is_hangup(e: &wayland_client::backend::WaylandError) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    matches!(e, wayland_client::backend::WaylandError::Io(io)
+        if matches!(io.kind(), BrokenPipe | ConnectionReset))
+}
+
+/// A second click this soon belongs to a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// Enter does nothing for this long after the selected process went away.
+const SELECTION_LOST: Duration = Duration::from_millis(1500);
+
+const ROW_H: f32 = 44.0;
+const SECTION_H: f32 = 26.0;
+
+/// Top of row `idx` in the list and the height of the whole list.
+fn list_layout(rows: &[RowItem], idx: usize) -> (f32, f32) {
+    let (mut y, mut top) = (0.0, 0.0);
+    for (i, row) in rows.iter().enumerate() {
+        if !row.section.is_empty() && (i == 0 || rows[i - 1].section != row.section) {
+            y += SECTION_H;
+        }
+        if i == idx {
+            top = y;
+        }
+        y += ROW_H;
+    }
+    (top, y)
+}
+
 struct AiReply {
     seq: u64,
     provider: String,
@@ -166,6 +216,8 @@ struct App {
     seat: Option<wl_seat::WlSeat>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    cursor_mgr: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    cursor: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     xkb_ctx: xkb::Context,
     xkb_state: Option<xkb::State>,
     compose: Option<compose::State>,
@@ -210,11 +262,20 @@ struct App {
     /// An irreversible action waits for a second Enter until this moment.
     confirm: Option<(String, Instant)>,
     tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
-    job_result: Arc<Mutex<Option<(u64, ExecOutcome)>>>,
+    job_result: Slot<ExecOutcome>,
     job_seq: u64,
-    file_search_result: Arc<Mutex<Option<(u64, Vec<RowItem>)>>>,
+    file_search_result: Slot<Vec<RowItem>>,
     file_search_pending: Option<(Instant, String)>,
     file_search_seq: u64,
+    /// Enter was pressed before the file search answered: open its first hit.
+    enter_pending: bool,
+    /// Last click that ran something.
+    last_run_click: Option<Instant>,
+    /// The selected process vanished from Force Quit and another took its place.
+    selection_lost_until: Option<Instant>,
+    pointer_inside: bool,
+    /// The notes in memory could not be written to disk.
+    notes_unsaved: bool,
     wake_write: i32,
 }
 
@@ -234,14 +295,24 @@ impl App {
         thread::spawn(move || {
             let items = Engine::fetch_tailclip_history(port);
             *slot.lock().unwrap() = Some(items);
-            let b: u8 = 1;
-            unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+            wake_ui(wake);
         });
     }
 
     fn flush_notes(&mut self) {
-        if self.notes_dirty_at.take().is_some() {
-            self.engine.save_notes(&self.ui.notes_text);
+        if self.notes_dirty_at.take().is_some() || self.notes_unsaved {
+            self.store_notes();
+        }
+    }
+
+    fn store_notes(&mut self) {
+        match self.engine.save_notes(&self.ui.notes_text) {
+            Ok(()) => self.notes_unsaved = false,
+            Err(e) => {
+                eprintln!("tinycast-rs: cannot save the notes: {e}");
+                self.notes_unsaved = true;
+                self.show_toast("Notes could not be saved".into());
+            }
         }
     }
 
@@ -258,6 +329,8 @@ impl App {
         self.ui.qr_title.clear();
         self.ui.qr_payload.clear();
         self.confirm = None;
+        self.enter_pending = false;
+        self.selection_lost_until = None;
         if self.ui.mode == "ai" {
             self.dirty = true;
             return;
@@ -308,6 +381,8 @@ impl App {
         self.ui.text_follow = self.ui.mode == "notes";
         self.follow_top = true;
         self.confirm = None;
+        self.enter_pending = false;
+        self.selection_lost_until = None;
         self.ui.actions_open = false;
         self.ui.mode_menu_open = false;
         self.ui.menu_selected = 0;
@@ -328,10 +403,15 @@ impl App {
             self.ui.calc_focused = false;
         }
         if self.ui.mode == "notes" {
-            self.ui.notes_text = self.engine.load_notes();
+            // Text that could not be saved exists only here: never replace it.
+            if !self.notes_unsaved {
+                self.ui.notes_text = self.engine.load_notes();
+            }
         } else if self.ui.mode == "clipboard" {
             self.trigger_tailclip_refresh();
             self.refresh_search();
+            // These are the cached clips; the newest one arrives in a moment.
+            self.follow_top = true;
         } else if self.ui.mode == "kill" {
             self.engine.refresh_processes();
             self.last_proc_tick = Instant::now();
@@ -392,6 +472,11 @@ impl App {
         self.toast_until = None;
         self.ui.toast.clear();
         self.confirm = None;
+        self.enter_pending = false;
+        self.selection_lost_until = None;
+        self.last_run_click = None;
+        self.pointer_inside = false;
+        self.job_seq += 1; // its output is not wanted any more, nor on the clipboard
         self.ui.hovered_row = None;
         if let Some(c) = &mut self.compose {
             c.reset();
@@ -427,7 +512,18 @@ impl App {
         // After typing, though, the best match is the one to select.
         let follow_top = std::mem::take(&mut self.follow_top);
         let prev_id = self.ui.rows.get(self.ui.selected).filter(|_| !follow_top).map(|r| r.id.clone());
+        // Someone who scrolled away to look around must not be pulled back by
+        // the refresh that runs every second.
+        let follow_selection = follow_top || self.selected_in_view();
         self.ui.rows = rows;
+        if prev_id.as_ref().is_some_and(|id| {
+            id.starts_with("kill:") && !self.ui.rows.iter().any(|r| &r.id == id)
+        }) {
+            // Another process is about to take the selected place. An Enter or an
+            // open menu was meant for the one that is gone.
+            self.ui.actions_open = false;
+            self.selection_lost_until = Some(Instant::now() + SELECTION_LOST);
+        }
         if let Some(idx) = prev_id.and_then(|id| self.ui.rows.iter().position(|r| r.id == id)) {
             self.ui.selected = idx;
         } else if follow_top || self.ui.rows.is_empty() {
@@ -435,8 +531,23 @@ impl App {
         } else if self.ui.selected >= self.ui.rows.len() {
             self.ui.selected = self.ui.rows.len() - 1;
         }
-        self.ensure_selected_visible();
+        if follow_selection {
+            self.ensure_selected_visible();
+        } else if !self.spring_active && self.last_scroll_at.is_none() {
+            self.scroll_raw = self.scroll_raw.clamp(0.0, self.max_scroll_y());
+            self.ui.scroll_y = self.scroll_raw;
+        }
         self.dirty = true;
+    }
+
+    fn selected_in_view(&self) -> bool {
+        let (top, _) = list_layout(&self.ui.rows, self.ui.selected);
+        top + ROW_H > self.ui.scroll_y && top < self.ui.scroll_y + self.ui.list_view_height()
+    }
+
+    /// A file search is still running for what was typed.
+    fn waiting_for_files(&self) -> bool {
+        self.follow_top && file_search_query(&self.ui.query, &self.ui.mode).is_some()
     }
 
     fn refresh_search(&mut self) {
@@ -451,7 +562,8 @@ impl App {
                 Duration::from_millis(65)
             };
             self.file_search_pending = Some((Instant::now() + delay, fq));
-            if self.ui.rows.is_empty() {
+            // Rows of another kind (apps, commands, processes) don't belong here.
+            if !self.ui.rows.iter().any(|r| r.id.starts_with("file:")) {
                 self.ui.rows = vec![RowItem {
                     id: "noop:searching".into(),
                     section: "Files".into(),
@@ -487,27 +599,12 @@ impl App {
         if self.ui.scroll_y < 0.0 {
             self.ui.scroll_y = 0.0;
         }
-        // Compute rough y offset of selected row
-        let mut y = 0.0f32;
-        for (i, row) in self.ui.rows.iter().enumerate() {
-            let hdr = i == 0 || self.ui.rows[i - 1].section != row.section;
-            if hdr && !row.section.is_empty() {
-                y += 26.0;
-            }
-            if i == self.ui.selected {
-                let vis_h = if self.ui.calc.is_some() && self.ui.mode == "root" {
-                    280.0
-                } else {
-                    360.0
-                };
-                if y < self.ui.scroll_y {
-                    self.ui.scroll_y = (y - 26.0).max(0.0);
-                } else if y + 44.0 > self.ui.scroll_y + vis_h {
-                    self.ui.scroll_y = (y + 44.0 - vis_h).min(max_s);
-                }
-                break;
-            }
-            y += 44.0;
+        let (y, _) = list_layout(&self.ui.rows, self.ui.selected);
+        let vis_h = self.ui.list_view_height();
+        if y < self.ui.scroll_y {
+            self.ui.scroll_y = (y - SECTION_H).max(0.0);
+        } else if y + ROW_H > self.ui.scroll_y + vis_h {
+            self.ui.scroll_y = (y + ROW_H - vis_h).clamp(0.0, max_s);
         }
         if (self.ui.scroll_y - prev_scroll).abs() > 0.01 {
             self.scroll_raw = self.ui.scroll_y;
@@ -535,12 +632,16 @@ impl App {
         thread::spawn(move || {
             let (provider, answer) = run_byok_ai(&prompt, include_clip);
             *slot.lock().unwrap() = Some(AiReply { seq, provider, answer });
-            let b: u8 = 1;
-            unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+            wake_ui(wake);
         });
     }
 
     fn run_selected(&mut self, extra: &str, qh: &QueueHandle<Self>) {
+        // The row behind a command's output or a QR code is not visible: a second
+        // Enter must not run the command again.
+        if !self.ui.shell_output.is_empty() || !self.ui.qr_payload.is_empty() {
+            return;
+        }
         if self.ui.mode == "ai" {
             let p = self.ui.query.clone();
             self.trigger_ai(p, false);
@@ -562,9 +663,18 @@ impl App {
                 return;
             }
         }
+        if self.waiting_for_files() {
+            self.enter_pending = extra.is_empty();
+            return;
+        }
         let Some(item) = self.ui.rows.get(self.ui.selected).cloned() else {
             return;
         };
+        if item.id.starts_with("kill:")
+            && self.selection_lost_until.is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
         if let Some(question) = engine::confirm_prompt(&item.id) {
             let now = Instant::now();
             let confirmed = self.confirm.take().is_some_and(|(id, until)| id == item.id && now < until);
@@ -585,9 +695,8 @@ impl App {
             let wake = self.wake_write;
             thread::spawn(move || {
                 let res = run_background_job(job);
-                *slot.lock().unwrap() = Some((seq, res));
-                let b: u8 = 1;
-                unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+                store_newest(&slot, seq, res);
+                wake_ui(wake);
             });
         }
         if item.id.starts_with("timer_cancel:") || (item.id.starts_with("win:") && extra == "close_win") {
@@ -637,6 +746,11 @@ impl App {
             self.open_with_mode(m, qh);
             return;
         }
+        // The menu is about the list, also while the calculator card has the focus.
+        if !self.ui.rows.is_empty() {
+            self.ui.calc_focused = false;
+        }
+        self.follow_top = false;
         match code {
             "open" => self.run_selected("", qh),
             "close_win" => self.run_selected("close_win", qh),
@@ -674,6 +788,28 @@ impl App {
             .find(|z| z.rect.contains(px, py))
             .map(|z| z.target.clone());
 
+        // A click beside an open menu only closes it.
+        let popup_open = self.ui.actions_open || self.ui.mode_menu_open;
+        let for_popup = matches!(
+            target,
+            Some(ClickTarget::ActionMenuItem(_) | ClickTarget::BottomModeMenu | ClickTarget::BottomActionsToggle)
+        );
+        if popup_open && !for_popup {
+            self.ui.actions_open = false;
+            self.ui.mode_menu_open = false;
+            self.dirty = true;
+            return;
+        }
+        // The second half of a double-click must not confirm "Shut Down", nor hit
+        // the row that moved under the pointer.
+        if matches!(target, Some(ClickTarget::Row(_) | ClickTarget::BottomPrimaryAction)) {
+            let now = Instant::now();
+            if self.last_run_click.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+                return;
+            }
+            self.last_run_click = Some(now);
+        }
+
         if let Some(t) = target {
             match t {
                 ClickTarget::ActionMenuItem(i) => self.run_action_menu_item(i, qh),
@@ -682,6 +818,8 @@ impl App {
                     self.ui.mode_menu_open = false;
                     self.ui.calc_focused = false;
                     self.ui.selected = i;
+                    self.follow_top = false;
+                    self.selection_lost_until = None;
                     self.run_selected("", qh);
                 }
                 ClickTarget::CalcCopy => {
@@ -722,29 +860,12 @@ impl App {
                     self.show_toast("Copied AI response".into());
                 }
             }
-        } else if self.ui.actions_open || self.ui.mode_menu_open {
-            self.ui.actions_open = false;
-            self.ui.mode_menu_open = false;
-            self.dirty = true;
         }
     }
 
     fn max_scroll_y(&self) -> f32 {
-        let mut content_h = 0.0f32;
-        for (i, row) in self.ui.rows.iter().enumerate() {
-            if i == 0 || self.ui.rows[i - 1].section != row.section {
-                if !row.section.is_empty() {
-                    content_h += 26.0;
-                }
-            }
-            content_h += 44.0;
-        }
-        let view_h = if self.ui.calc.is_some() && self.ui.mode == "root" {
-            280.0
-        } else {
-            364.0
-        };
-        (content_h - view_h).max(0.0)
+        let (_, content_h) = list_layout(&self.ui.rows, 0);
+        (content_h - self.ui.list_view_height()).max(0.0)
     }
 
     /// Apple UIScrollView / NSScrollView exact 0.55 asymptotic rubber-band clamp
@@ -821,7 +942,8 @@ impl App {
                 let mode = if cmd.mode.is_empty() { "root" } else { &cmd.mode };
                 match cmd.action.as_str() {
                     "toggle" => {
-                        if self.win.is_some() {
+                        // The shortcut of another view (clipboard, notes) switches to it.
+                        if self.win.is_some() && (mode == "root" || self.ui.mode == mode) {
                             self.close_palette();
                         } else {
                             self.open_with_mode(mode, qh);
@@ -835,7 +957,9 @@ impl App {
         }
         let maybe_reply = self.ai_result.lock().unwrap().take();
         if let Some(reply) = maybe_reply.filter(|r| r.seq == self.ai_seq) {
-            self.ui.text_scroll = 0.0;
+            if self.ui.mode == "ai" {
+                self.ui.text_scroll = 0.0;
+            }
             self.ui.ai_loading = false;
             self.ui.ai_provider = reply.provider;
             self.ui.ai_answer = reply.answer;
@@ -844,6 +968,9 @@ impl App {
         let maybe_job = self.job_result.lock().unwrap().take();
         if let Some((seq, out)) = maybe_job {
             if seq == self.job_seq && self.win.is_some() {
+                if let Some(text) = &out.copy {
+                    copy_to_clipboard(text);
+                }
                 // The user may have closed the output meanwhile; don't reopen it.
                 if let Some(sh) = out.shell_output.filter(|_| !self.ui.shell_output.is_empty()) {
                     self.ui.shell_output = sh;
@@ -870,9 +997,8 @@ impl App {
                     let wake = self.wake_write;
                     thread::spawn(move || {
                         let rows = search_files(&fq, 25);
-                        *slot.lock().unwrap() = Some((seq, rows));
-                        let b: u8 = 1;
-                        unsafe { libc::write(wake, &b as *const u8 as *const libc::c_void, 1) };
+                        store_newest(&slot, seq, rows);
+                        wake_ui(wake);
                     });
                 }
             }
@@ -884,6 +1010,9 @@ impl App {
                 && file_search_query(&self.ui.query, &self.ui.mode).is_some()
             {
                 self.apply_search_rows(rows);
+                if std::mem::take(&mut self.enter_pending) {
+                    self.run_selected("", qh);
+                }
             }
         }
         // Wayland key repeat tick (smooth Backspace / Arrow / character repeat)
@@ -892,10 +1021,12 @@ impl App {
                 let now = Instant::now();
                 if now >= next_at {
                     // Pressing Cmd while a key is held must not turn it into a shortcut.
-                    if self.key_repeats(kc) {
+                    // A held Backspace ends at the empty field: leaving the current
+                    // view takes a new key press.
+                    if self.key_repeats(kc) && !self.erased_all(kc) {
                         self.handle_key(kc, qh);
                     }
-                    if self.win.is_some() && self.held_key == Some(kc) && self.key_repeats(kc) {
+                    if self.win.is_some() && self.held_key == Some(kc) && self.key_repeats(kc) && !self.erased_all(kc) {
                         let interval_ms = (1000 / self.repeat_rate.max(1)).max(15) as u64;
                         self.repeat_next_at = Some(now + Duration::from_millis(interval_ms));
                     } else {
@@ -915,7 +1046,7 @@ impl App {
         if let Some(dirty_at) = self.notes_dirty_at {
             if Instant::now() >= dirty_at {
                 self.notes_dirty_at = None;
-                self.engine.save_notes(&self.ui.notes_text);
+                self.store_notes();
             }
         }
         // Auto-refresh Force Quit process list every 1s while kill mode is open
@@ -932,7 +1063,7 @@ impl App {
             && self.ui.mode == "root"
             && self.ui.query.is_empty()
             && self.last_timer_tick.elapsed() >= Duration::from_secs(1)
-            && engine::has_active_timers()
+            && self.timer_rows_due()
         {
             self.last_timer_tick = Instant::now();
             self.refresh_search();
@@ -945,6 +1076,41 @@ impl App {
         self.step_overscroll_spring();
     }
 
+    /// Timers tick, or a row is left of one that has just ended.
+    fn timer_rows_due(&self) -> bool {
+        engine::has_active_timers() || self.ui.rows.iter().any(|r| r.id.starts_with("timer_cancel:"))
+    }
+
+    fn erased_all(&self, keycode: u32) -> bool {
+        self.ui.mode != "notes"
+            && self.ui.query.is_empty()
+            && self
+                .xkb_state
+                .as_ref()
+                .is_some_and(|st| st.key_get_one_sym(keycode.into()) == xkb::Keysym::BackSpace)
+    }
+
+    fn target_under_pointer(&self) -> Option<ClickTarget> {
+        self.ui
+            .hit_zones
+            .iter()
+            .rev()
+            .find(|z| z.rect.contains(self.pointer_x, self.pointer_y))
+            .map(|z| z.target.clone())
+    }
+
+    /// Highlight the row that a click would run. True when that changed.
+    fn update_hover(&mut self) -> bool {
+        let popup_open = self.ui.actions_open || self.ui.mode_menu_open;
+        let hov = match self.target_under_pointer() {
+            Some(ClickTarget::Row(i)) if self.pointer_inside && !popup_open => Some(i),
+            _ => None,
+        };
+        let changed = hov != self.ui.hovered_row;
+        self.ui.hovered_row = hov;
+        changed
+    }
+
     fn next_poll_timeout_ms(&self) -> i32 {
         let mut best: Option<i32> = None;
         let mut consider = |ms: i32| {
@@ -954,6 +1120,9 @@ impl App {
                 None => clamped,
             });
         };
+        if self.dirty && self.win.as_ref().is_some_and(|w| w.configured) {
+            consider(1);
+        }
         if self.spring_active
             || (self.open_anim_started.is_some()
                 && self.win.as_ref().map(|w| w.configured).unwrap_or(false))
@@ -987,7 +1156,7 @@ impl App {
         if self.win.is_some()
             && self.ui.mode == "root"
             && self.ui.query.is_empty()
-            && engine::has_active_timers()
+            && self.timer_rows_due()
         {
             consider(500);
         }
@@ -1042,21 +1211,16 @@ impl App {
             if ptr == libc::MAP_FAILED {
                 return;
             }
-            let dst = std::slice::from_raw_parts_mut(ptr as *mut u8, byte_len);
-            let src = pix.data();
+            // mmap memory is page aligned, so it can be written pixel by pixel.
+            let dst = std::slice::from_raw_parts_mut(ptr as *mut u32, byte_len / 4);
+            let bgra = |c: [u8; 4]| u32::from_le_bytes(c).to_le(); // premultiplied
             if fade_alpha < 0.999 {
-                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                    d[0] = (s[2] as f32 * fade_alpha) as u8; // B (premultiplied)
-                    d[1] = (s[1] as f32 * fade_alpha) as u8; // G
-                    d[2] = (s[0] as f32 * fade_alpha) as u8; // R
-                    d[3] = (s[3] as f32 * fade_alpha) as u8; // A
+                for (d, p) in dst.iter_mut().zip(pix.pixels()) {
+                    *d = bgra([p.blue(), p.green(), p.red(), p.alpha()].map(|v| (v as f32 * fade_alpha) as u8));
                 }
             } else {
-                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                    d[0] = s[2]; // B
-                    d[1] = s[1]; // G
-                    d[2] = s[0]; // R
-                    d[3] = s[3]; // A
+                for (d, p) in dst.iter_mut().zip(pix.pixels()) {
+                    *d = bgra([p.blue(), p.green(), p.red(), p.alpha()]);
                 }
             }
             munmap(ptr, byte_len);
@@ -1091,7 +1255,8 @@ impl App {
                 old.destroy();
             }
         }
-        self.dirty = false;
+        // The list may have moved under a resting pointer.
+        self.dirty = self.update_hover();
     }
 
     fn handle_key(&mut self, keycode: u32, qh: &QueueHandle<Self>) {
@@ -1205,6 +1370,9 @@ impl App {
             if let Some(i) = digit_idx {
                 if i < self.ui.rows.len() {
                     self.ui.selected = i;
+                    self.ui.calc_focused = false;
+                    self.follow_top = false; // this row, not the best match still to come
+                    self.selection_lost_until = None;
                     self.run_selected("", qh);
                 }
                 return;
@@ -1222,8 +1390,8 @@ impl App {
             return;
         }
 
-        // Cmd+C -> copy active calc result, QR payload, shell output, or selected row
-        if super_down && matches!(sym, xkb::Keysym::c | xkb::Keysym::C) && self.ui.mode != "notes" {
+        // Cmd+C (Hyprland may deliver it as Ctrl+C) -> copy active calc result, QR payload, shell output, or selected row
+        if (super_down || ctrl_down) && matches!(sym, xkb::Keysym::c | xkb::Keysym::C) && self.ui.mode != "notes" {
             if !self.ui.qr_payload.is_empty() {
                 copy_to_clipboard(&self.ui.qr_payload);
                 self.show_toast("Copied QR payload".into());
@@ -1326,11 +1494,12 @@ impl App {
         let move_up = sym == xkb::Keysym::Up
             || (ctrl_down && !super_down && matches!(sym, xkb::Keysym::p | xkb::Keysym::P));
         // A list that is still on its way must not undo the user's own choice.
-        if move_down || move_up {
+        if move_down || move_up || matches!(sym, xkb::Keysym::Next | xkb::Keysym::Prior) {
             self.follow_top = false;
+            self.enter_pending = false;
+            self.selection_lost_until = None;
         }
         if matches!(sym, xkb::Keysym::Next | xkb::Keysym::Prior) && !self.ui.rows.is_empty() {
-            self.follow_top = false;
             self.ui.calc_focused = false;
             self.ui.selected = if sym == xkb::Keysym::Next {
                 (self.ui.selected + 7).min(self.ui.rows.len() - 1)
@@ -1474,6 +1643,13 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                 "wp_fractional_scale_manager_v1" => {
                     state.frac_mgr = Some(reg.bind(name, version.min(1), qh, ()));
                 }
+                "wp_cursor_shape_manager_v1" => {
+                    let mgr: wp_cursor_shape_manager_v1::WpCursorShapeManagerV1 =
+                        reg.bind(name, version.min(1), qh, ());
+                    // The pointer may have been announced first.
+                    state.cursor = state.pointer.as_ref().map(|p| mgr.get_pointer(p, qh, ()));
+                    state.cursor_mgr = Some(mgr);
+                }
                 "wl_seat" => {
                     if state.seat.is_none() {
                         state.seat = Some(reg.bind(name, version.min(7), qh, ()));
@@ -1497,11 +1673,9 @@ impl Dispatch<wl_output::WlOutput, ()> for App {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Mode { flags, height, .. } = event {
-            if let WEnum::Value(f) = flags {
-                if f.contains(wl_output::Mode::Current) && height > 0 {
-                    state.monitor_h = height;
-                }
+        if let wl_output::Event::Mode { flags: WEnum::Value(f), height, .. } = event {
+            if f.contains(wl_output::Mode::Current) && height > 0 {
+                state.monitor_h = height;
             }
         }
     }
@@ -1531,8 +1705,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
                 state.repeat_next_at = None;
             }
             if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
-                state.pointer = Some(seat.get_pointer(qh, ()));
+                let pointer = seat.get_pointer(qh, ());
+                state.cursor = state.cursor_mgr.as_ref().map(|m| m.get_pointer(&pointer, qh, ()));
+                state.pointer = Some(pointer);
             } else if !caps.contains(wl_seat::Capability::Pointer) {
+                if let Some(c) = state.cursor.take() {
+                    c.destroy();
+                }
                 if let Some(p) = state.pointer.take() {
                     if p.version() >= 3 {
                         p.release();
@@ -1614,11 +1793,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
                             }
                         }
                     }
-                    wl_keyboard::KeyState::Released => {
-                        if state.held_key == Some(kc) {
-                            state.held_key = None;
-                            state.repeat_next_at = None;
-                        }
+                    wl_keyboard::KeyState::Released if state.held_key == Some(kc) => {
+                        state.held_key = None;
+                        state.repeat_next_at = None;
                     }
                     _ => {}
                 }
@@ -1637,34 +1814,29 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
+        // Without this the pointer keeps the shape of the app behind the palette:
+        // a text cursor, or none at all.
+        if let (wl_pointer::Event::Enter { serial, .. }, Some(c)) = (&event, &state.cursor) {
+            c.set_shape(*serial, wp_cursor_shape_device_v1::Shape::Default);
+        }
         match event {
             wl_pointer::Event::Enter { surface_x, surface_y, .. }
             | wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
                 state.pointer_x = surface_x as f32;
                 state.pointer_y = surface_y as f32;
-                let hit = state
-                    .ui
-                    .hit_zones
-                    .iter()
-                    .rev()
-                    .find(|z| z.rect.contains(state.pointer_x, state.pointer_y))
-                    .map(|z| z.target.clone());
-                let hov = match hit {
-                    Some(ClickTarget::Row(i)) => Some(i),
-                    _ => None,
-                };
-                if let Some(ClickTarget::ActionMenuItem(i)) = hit {
+                state.pointer_inside = true;
+                if let Some(ClickTarget::ActionMenuItem(i)) = state.target_under_pointer() {
                     if state.ui.menu_selected != i {
                         state.ui.menu_selected = i;
                         state.dirty = true;
                     }
                 }
-                if hov != state.ui.hovered_row {
-                    state.ui.hovered_row = hov;
+                if state.update_hover() {
                     state.dirty = true;
                 }
             }
             wl_pointer::Event::Leave { .. } => {
+                state.pointer_inside = false;
                 if state.ui.hovered_row.is_some() {
                     state.ui.hovered_row = None;
                     state.dirty = true;
@@ -1774,6 +1946,8 @@ wayland_client::delegate_noop!(App: ignore wl_shm::WlShm);
 wayland_client::delegate_noop!(App: ignore wl_shm_pool::WlShmPool);
 wayland_client::delegate_noop!(App: ignore wl_buffer::WlBuffer);
 wayland_client::delegate_noop!(App: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+wayland_client::delegate_noop!(App: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
+wayland_client::delegate_noop!(App: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
 wayland_client::delegate_noop!(App: ignore wp_viewporter::WpViewporter);
 wayland_client::delegate_noop!(App: ignore wp_viewport::WpViewport);
 wayland_client::delegate_noop!(App: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
@@ -1846,6 +2020,8 @@ fn main() {
         seat: None,
         keyboard: None,
         pointer: None,
+        cursor_mgr: None,
+        cursor: None,
         xkb_ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
         xkb_state: None,
         compose: None,
@@ -1886,6 +2062,11 @@ fn main() {
         file_search_result: Arc::new(Mutex::new(None)),
         file_search_pending: None,
         file_search_seq: 0,
+        enter_pending: false,
+        last_run_click: None,
+        selection_lost_until: None,
+        pointer_inside: false,
+        notes_unsaved: false,
         wake_write,
     };
 
@@ -1948,6 +2129,11 @@ fn main() {
                 Err(wayland_client::backend::WaylandError::Io(ref e))
                     if e.kind() == std::io::ErrorKind::WouldBlock
                         || e.kind() == std::io::ErrorKind::Interrupted => {}
+                // A closed socket reports POLLIN together with POLLHUP.
+                Err(e) if is_hangup(&e) => {
+                    eprintln!("tinycast-rs: compositor hung up");
+                    std::process::exit(0);
+                }
                 Err(e) => {
                     eprintln!("tinycast-rs: Wayland read failed: {e}");
                     std::process::exit(1);
@@ -2024,6 +2210,39 @@ mod tests {
         assert!(rep(K::n, false, true, false, false));
         assert!(rep(K::a, false, false, false, true));
         assert!(!rep(K::Shift_L, false, false, false, false));
+    }
+
+    #[test]
+    fn an_older_result_never_replaces_a_newer_one() {
+        let slot = Mutex::new(None);
+        store_newest(&slot, 2, "new");
+        store_newest(&slot, 1, "old");
+        assert_eq!(*slot.lock().unwrap(), Some((2, "new")));
+        store_newest(&slot, 3, "newer");
+        assert_eq!(slot.lock().unwrap().take(), Some((3, "newer")));
+        store_newest(&slot, 1, "late");
+        assert_eq!(*slot.lock().unwrap(), Some((1, "late")));
+    }
+
+    #[test]
+    fn list_layout_counts_section_headers() {
+        let row = |section: &str| RowItem {
+            id: String::new(),
+            section: section.into(),
+            title: String::new(),
+            subtitle: String::new(),
+            badge: String::new(),
+            icon_path: String::new(),
+            glyph: String::new(),
+            running: false,
+            action_label: String::new(),
+        };
+        let rows = [row("A"), row("A"), row("B"), row("")];
+        assert_eq!(list_layout(&rows, 0), (26.0, 4.0 * 44.0 + 52.0));
+        assert_eq!(list_layout(&rows, 1).0, 70.0);
+        assert_eq!(list_layout(&rows, 2).0, 140.0);
+        assert_eq!(list_layout(&rows, 3).0, 184.0);
+        assert_eq!(list_layout(&[], 0), (0.0, 0.0));
     }
 
     #[test]

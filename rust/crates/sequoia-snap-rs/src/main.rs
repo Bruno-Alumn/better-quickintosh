@@ -72,6 +72,10 @@ fn read_snap_state() -> Option<SnapState> {
     }
 }
 
+/// One animation step. Every commit makes the compositor answer (buffer release),
+/// so without this the loop would redraw as fast as the CPU can.
+const FRAME: Duration = Duration::from_millis(16);
+
 const MIN_SIZE: i32 = 80;
 const MAX_SIZE: i32 = 8192;
 
@@ -296,6 +300,8 @@ struct App {
     surface_scale: f32,
     desired: SnapState,
     applied: SnapState,
+    /// No animation step before this moment.
+    next_frame: Instant,
 }
 
 impl App {
@@ -458,12 +464,18 @@ impl App {
             self.overlay = None;
             return;
         }
-        if self.is_animating() {
+        if self.is_animating() && Instant::now() >= self.next_frame {
             self.redraw(qh);
         }
     }
 
+    /// Milliseconds until the next animation step, -1 when nothing moves.
+    fn poll_timeout_ms(&self) -> i32 {
+        if self.is_animating() { ms_until(self.next_frame, Instant::now()) } else { -1 }
+    }
+
     fn redraw(&mut self, qh: &QueueHandle<Self>) {
+        self.next_frame = Instant::now() + FRAME;
         let Some(shm) = &self.shm else { return };
         let (alpha, inset, fade_finished) = {
             let Some(ref mut ov) = self.overlay else { return };
@@ -536,8 +548,7 @@ impl App {
                 let mut outer = Paint::default();
                 outer.set_color(Color::from_rgba(0.0, 0.0, 0.0, 0.18 * alpha).unwrap());
                 outer.anti_alias = true;
-                let mut stroke = Stroke::default();
-                stroke.width = 1.0;
+                let stroke = Stroke { width: 1.0, ..Default::default() };
                 pixmap.stroke_path(&fill_path, &outer, &stroke, tr, None);
             }
             if let Some(inner_path) =
@@ -546,8 +557,7 @@ impl App {
                 let mut inner = Paint::default();
                 inner.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.80 * alpha).unwrap());
                 inner.anti_alias = true;
-                let mut stroke = Stroke::default();
-                stroke.width = 1.5;
+                let stroke = Stroke { width: 1.5, ..Default::default() };
                 pixmap.stroke_path(&inner_path, &inner, &stroke, tr, None);
             }
         } else {
@@ -561,8 +571,7 @@ impl App {
                 let mut outer = Paint::default();
                 outer.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.56 * alpha).unwrap());
                 outer.anti_alias = true;
-                let mut stroke = Stroke::default();
-                stroke.width = 1.5;
+                let stroke = Stroke { width: 1.5, ..Default::default() };
                 pixmap.stroke_path(&fill_path, &outer, &stroke, tr, None);
             }
             if let Some(inner_path) =
@@ -571,8 +580,7 @@ impl App {
                 let mut inner = Paint::default();
                 inner.set_color(Color::from_rgba(1.0, 1.0, 1.0, 0.24 * alpha).unwrap());
                 inner.anti_alias = true;
-                let mut stroke = Stroke::default();
-                stroke.width = 1.0;
+                let stroke = Stroke { width: 1.0, ..Default::default() };
                 pixmap.stroke_path(&inner_path, &inner, &stroke, tr, None);
             }
         }
@@ -594,13 +602,10 @@ impl App {
             if ptr == libc::MAP_FAILED {
                 return;
             }
-            let dst = std::slice::from_raw_parts_mut(ptr as *mut u8, byte_len);
-            let src = pixmap.data();
-            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                d[0] = s[2]; // B
-                d[1] = s[1]; // G
-                d[2] = s[0]; // R
-                d[3] = s[3]; // A
+            // mmap memory is page aligned, so it can be written pixel by pixel.
+            let dst = std::slice::from_raw_parts_mut(ptr as *mut u32, byte_len / 4);
+            for (d, p) in dst.iter_mut().zip(pixmap.pixels()) {
+                *d = u32::from_le_bytes([p.blue(), p.green(), p.red(), p.alpha()]).to_le();
             }
             munmap(ptr, byte_len);
         }
@@ -635,6 +640,23 @@ impl App {
         }
         ov.needs_redraw = false;
     }
+}
+
+/// Rounded up, so that poll() does not return just before the moment.
+fn ms_until(t: Instant, now: Instant) -> i32 {
+    t.saturating_duration_since(now).as_micros().div_ceil(1000).min(1000) as i32
+}
+
+/// The compositor closed the connection: the session is over, not an error.
+fn is_hangup(e: &wayland_client::backend::WaylandError) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    matches!(e, wayland_client::backend::WaylandError::Io(io)
+        if matches!(io.kind(), BrokenPipe | ConnectionReset))
+}
+
+fn hung_up() -> ! {
+    eprintln!("sequoia-snap-rs: compositor hung up");
+    std::process::exit(0)
 }
 
 fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
@@ -713,6 +735,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
             wl_registry::Event::GlobalRemove { name } => {
                 if state.overlay.as_ref().is_some_and(|ov| ov.output == Some(name)) {
                     state.overlay = None;
+                    // Still dragging: place the preview again on what is left.
+                    state.applied = SnapState::default();
                 }
                 state.outputs.retain(|o| {
                     if o.name == name {
@@ -866,6 +890,7 @@ fn main() {
         surface_scale: 1.2,
         desired: SnapState::default(),
         applied: SnapState::default(),
+        next_frame: Instant::now(),
     };
 
     conn.display().get_registry(&qh, ());
@@ -890,7 +915,7 @@ fn main() {
 
         let Some(guard) = event_queue.prepare_read() else { continue };
 
-        let timeout_ms: i32 = if app.is_animating() { 16 } else { -1 };
+        let timeout_ms = app.poll_timeout_ms();
         let mut pfds = [
             libc::pollfd { fd: wl_fd, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: watch.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
@@ -907,11 +932,12 @@ fn main() {
                 Err(wayland_client::backend::WaylandError::Io(ref e))
                     if e.kind() == std::io::ErrorKind::WouldBlock
                         || e.kind() == std::io::ErrorKind::Interrupted => {}
+                // A closed socket reports POLLIN together with POLLHUP.
+                Err(e) if is_hangup(&e) => hung_up(),
                 Err(e) => fail("Wayland read failed", &e),
             }
         } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
-            eprintln!("sequoia-snap-rs: compositor hung up");
-            std::process::exit(0);
+            hung_up();
         } else {
             drop(guard);
         }
@@ -986,6 +1012,17 @@ mod tests {
             parse_look(r#"{"appearance":{"mode":"Light","reduceMotion":true}}"#),
             Look { light: true, reduce_motion: true }
         );
+    }
+
+    #[test]
+    fn animation_steps_are_paced_and_hangups_are_clean() {
+        let t = Instant::now();
+        assert_eq!(ms_until(t + FRAME, t), 16);
+        assert_eq!(ms_until(t + Duration::from_micros(200), t), 1);
+        assert_eq!(ms_until(t, t + FRAME), 0);
+        let io = |k: std::io::ErrorKind| wayland_client::backend::WaylandError::Io(k.into());
+        assert!(is_hangup(&io(std::io::ErrorKind::BrokenPipe)));
+        assert!(!is_hangup(&io(std::io::ErrorKind::PermissionDenied)));
     }
 
     #[test]

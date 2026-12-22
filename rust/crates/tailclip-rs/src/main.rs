@@ -1258,31 +1258,28 @@ fn start_embedded_agent(state: Arc<AppState>) {
             }
             let child = cmd.spawn();
 
-            match child {
-                Ok(mut proc) => {
-                    if let Some(stdout) = proc.stdout.take() {
-                        let mut lines = BufReader::new(stdout).lines();
-                        while let Ok(Some(_)) = lines.next_line().await {
-                            let suppressed = {
-                                let g = sync_state.lock().unwrap();
-                                Instant::now() < g.suppress_until
-                            };
-                            if suppressed {
-                                continue;
-                            }
-                            let st_c = Arc::clone(&state);
-                            let sync_c = Arc::clone(&sync_state);
-                            let wlp = wl_paste.clone();
-                            let dev = device.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                ingest_local_clipboard(&st_c, &sync_c, &wlp, &dev, max_auto);
-                            })
-                            .await;
+            if let Ok(mut proc) = child {
+                if let Some(stdout) = proc.stdout.take() {
+                    let mut lines = BufReader::new(stdout).lines();
+                    while let Ok(Some(_)) = lines.next_line().await {
+                        let suppressed = {
+                            let g = sync_state.lock().unwrap();
+                            Instant::now() < g.suppress_until
+                        };
+                        if suppressed {
+                            continue;
                         }
+                        let st_c = Arc::clone(&state);
+                        let sync_c = Arc::clone(&sync_state);
+                        let wlp = wl_paste.clone();
+                        let dev = device.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            ingest_local_clipboard(&st_c, &sync_c, &wlp, &dev, max_auto);
+                        })
+                        .await;
                     }
-                    let _ = proc.wait().await;
                 }
-                Err(_) => {}
+                let _ = proc.wait().await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }

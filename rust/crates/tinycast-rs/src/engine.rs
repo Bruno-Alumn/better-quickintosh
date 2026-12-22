@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -18,7 +18,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 // "~/" paths are expanded by spawn_detached_cmd (and by /bin/sh for app exec lines).
-const HYPRCTL: &str = "~/.local/share/quickintosh/bin/hyprctl";
 const QUICKINTOSH: &str = "~/.local/share/quickintosh/bin/quickintosh";
 const RICE_SHELL: &str = "~/.local/share/quickintosh/bin/rice-shell";
 // wl-clipboard comes from the Quickintosh bundle, which is on the session PATH.
@@ -220,7 +219,7 @@ pub struct Quicklink {
     pub url: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ExecOutcome {
     pub close: bool,
     pub switch_mode: Option<String>,
@@ -230,6 +229,8 @@ pub struct ExecOutcome {
     /// Slow work the UI thread must not wait for; main.rs runs it on a worker
     /// thread and shows the resulting outcome when it finishes.
     pub background: Option<BackgroundJob>,
+    /// For the clipboard, unless the user has moved on before the job finished.
+    pub copy: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -241,6 +242,7 @@ pub enum BackgroundJob {
 
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: usize = 1 << 20;
+const NO_OUTPUT: &str = "(no output)";
 
 struct BoundedOutput {
     success: bool,
@@ -345,13 +347,19 @@ fn run_shell_bounded(cmd_str: &str, limit: Duration) -> String {
         Ok(o) => o,
         Err(e) => return e.to_string(),
     };
-    let raw = if res.stdout.is_empty() { &res.stderr } else { &res.stdout };
-    let mut out = strip_terminal_codes(raw);
+    let mut out = strip_terminal_codes(if res.stdout.is_empty() { &res.stderr } else { &res.stdout });
+    // Why a command failed is usually on stderr, also after some normal output.
+    if !res.success && !res.stdout.is_empty() && !res.stderr.is_empty() {
+        out.push('\n');
+        out.push_str(&strip_terminal_codes(&res.stderr));
+    }
     if out.is_empty() {
-        out = "(no output)".into();
+        out = NO_OUTPUT.into();
     }
     if res.timed_out {
         out.push_str(&format!("\n(stopped after {} s)", limit.as_secs()));
+    } else if !res.success {
+        out.push_str("\n(command failed)");
     }
     out
 }
@@ -368,16 +376,47 @@ pub fn confirm_prompt(item_id: &str) -> Option<&'static str> {
 
 /// Returns how many entries could not be removed.
 fn empty_trash(trash: &Path) -> usize {
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().collect::<Vec<_>>();
     let mut failed = 0;
-    for sub in ["files", "info"] {
-        for e in fs::read_dir(trash.join(sub)).into_iter().flatten().flatten() {
-            // file_type() does not follow links: a trashed link to a folder is only a link.
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            let done = if is_dir { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
-            failed += done.is_err() as usize;
+    for e in entries(&files) {
+        failed += remove_any(&e).is_err() as usize;
+    }
+    // An item that is still there keeps its .trashinfo: without it no file manager
+    // shows it or knows where it came from.
+    for e in entries(&info) {
+        let name = e.file_name();
+        let item = Path::new(&name).with_extension("");
+        if Path::new(&name).extension().is_some_and(|x| x == "trashinfo")
+            && fs::symlink_metadata(files.join(item)).is_ok()
+        {
+            continue;
         }
+        failed += remove_any(&e).is_err() as usize;
     }
     failed
+}
+
+fn remove_any(e: &fs::DirEntry) -> std::io::Result<()> {
+    // file_type() does not follow links: a trashed link to a folder is only a link.
+    if !e.file_type()?.is_dir() {
+        return fs::remove_file(e.path());
+    }
+    fs::remove_dir_all(e.path()).or_else(|_| {
+        // Read-only folders (a Go module cache, for example) can't be emptied as they are.
+        make_dirs_writable(&e.path());
+        fs::remove_dir_all(e.path())
+    })
+}
+
+/// `dir` must be a real directory; links below it are not followed.
+fn make_dirs_writable(dir: &Path) {
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            make_dirs_writable(&e.path());
+        }
+    }
 }
 
 /// Runs on a worker thread (see main.rs).
@@ -385,19 +424,20 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
     match job {
         BackgroundJob::Shell(cmd) => {
             let out = run_shell_bounded(&cmd, SHELL_TIMEOUT);
-            copy_to_clipboard(&out);
+            let copy = !out.starts_with(NO_OUTPUT);
             ExecOutcome {
                 shell_output: Some(out.chars().take(64_000).collect()),
-                toast: Some("Output copied to clipboard".into()),
+                toast: copy.then(|| "Output copied to clipboard".into()),
+                copy: copy.then_some(out),
                 ..Default::default()
             }
         }
         BackgroundJob::Define(word) => {
             let def = lookup_definition(&word);
-            copy_to_clipboard(&def);
             ExecOutcome {
-                shell_output: Some(def),
-                toast: Some("Definition copied".into()),
+                toast: def.is_ok().then(|| "Definition copied".into()),
+                copy: def.as_ref().ok().cloned(),
+                shell_output: Some(def.unwrap_or_else(|e| e)),
                 ..Default::default()
             }
         }
@@ -410,19 +450,6 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
                 }),
                 ..Default::default()
             }
-        }
-    }
-}
-
-impl Default for ExecOutcome {
-    fn default() -> Self {
-        Self {
-            close: false,
-            switch_mode: None,
-            toast: None,
-            shell_output: None,
-            qr_display: None,
-            background: None,
         }
     }
 }
@@ -627,10 +654,9 @@ impl Engine {
                     continue;
                 };
                 if let Some(mut entry) = parse_desktop_file(&f, &content) {
-                    let key = entry.name.to_lowercase();
-                    if !seen.contains_key(&key) {
+                    if let Entry::Vacant(slot) = seen.entry(entry.name.to_lowercase()) {
                         entry.icon_path = self.resolve_icon(&entry.icon_path);
-                        seen.insert(key, entry);
+                        slot.insert(entry);
                     }
                 }
             }
@@ -657,25 +683,21 @@ impl Engine {
             ),
         ];
         for (nm, cmd, ic, wmc) in extras {
-            let key = nm.to_lowercase();
-            if !seen.contains_key(&key) {
+            if let Entry::Vacant(slot) = seen.entry(nm.to_lowercase()) {
                 let icon_path = self.resolve_icon(ic);
-                seen.insert(
-                    key,
-                    AppEntry {
-                        id: format!("app:{}", nm.to_lowercase().replace(' ', "-")),
-                        name: nm.into(),
-                        exec: cmd,
-                        icon_path,
-                        wm_class: wmc.into(),
-                        keywords: String::new(),
-                        terminal: false,
-                    },
-                );
+                slot.insert(AppEntry {
+                    id: format!("app:{}", nm.to_lowercase().replace(' ', "-")),
+                    name: nm.into(),
+                    exec: cmd,
+                    icon_path,
+                    wm_class: wmc.into(),
+                    keywords: String::new(),
+                    terminal: false,
+                });
             }
         }
         let mut list: Vec<AppEntry> = seen.into_values().collect();
-        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        list.sort_by_cached_key(|a| a.name.to_lowercase());
         self.apps = list;
     }
 
@@ -685,13 +707,13 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    pub fn save_notes(&self, text: &str) {
-        let _ = write_atomic(&config_dir().join("notes.md"), text.as_bytes());
+    pub fn save_notes(&self, text: &str) -> std::io::Result<()> {
+        write_atomic(&config_dir().join("notes.md"), text.as_bytes())
     }
 
     pub fn toggle_favorite(&self, app_name: &str) -> bool {
         let p = config_dir().join("favorites.json");
-        let mut favs: Vec<String> = read_json(&p).unwrap_or_default();
+        let mut favs: Vec<String> = read_json_for_update(&p);
         let pinned = if let Some(pos) = favs.iter().position(|x| x == app_name) {
             favs.remove(pos);
             false
@@ -1324,7 +1346,7 @@ impl Engine {
             ));
         }
 
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         let rows: Vec<RowItem> = scored.into_iter().take(22).map(|(_, r)| r).collect();
         (calc, rows)
     }
@@ -1332,7 +1354,7 @@ impl Engine {
     pub fn execute(&mut self, item_id: &str, extra: &str) -> ExecOutcome {
         if item_id.starts_with("app:") {
             let p = config_dir().join("usage.json");
-            let mut usage: HashMap<String, i32> = read_json(&p).unwrap_or_default();
+            let mut usage: HashMap<String, i32> = read_json_for_update(&p);
             *usage.entry(item_id.to_string()).or_insert(0) += 1;
             write_json(&p, &usage);
         }
@@ -1452,7 +1474,7 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                         ..Default::default()
                     };
                 }
-                if pid <= 1 || pid == std::process::id() || is_session_process(comm) {
+                if pid <= 1 || pid == std::process::id() || is_session_process(comm) || started_the_session(pid) {
                     return ExecOutcome {
                         toast: Some(format!("{} is part of the desktop and can't be force quit", comm)),
                         ..Default::default()
@@ -1492,8 +1514,7 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
         }
 
         if let Some(wmode) = item_id.strip_prefix("wm:") {
-            snap_window(wmode);
-            return ExecOutcome { close: true, ..Default::default() };
+            return window_outcome(snap_window(wmode));
         }
 
         if let Some(sid) = item_id.strip_prefix("snip:") {
@@ -1559,7 +1580,10 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                         .unwrap_or_else(|| format!("clip-{}.bin", cid));
                     let dl = home_dir().join("Downloads/TailClip");
                     let _ = fs::create_dir_all(&dl);
+                    let fname = free_download_name(&dl, &fname, cid);
                     let dest = dl.join(&fname);
+                    // Under its real name only once it is complete.
+                    let part = dl.join(format!(".{fname}.part"));
                     let url = format!(
                         "http://127.0.0.1:{}/api/files/{}",
                         self.tailclip_port,
@@ -1571,7 +1595,7 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                         let cfg = format!(
                             "header = \"X-TailClip-Token: {}\"\noutput = \"{}\"\n",
                             curl_escape(&tok),
-                            curl_escape(&dest.to_string_lossy())
+                            curl_escape(&part.to_string_lossy())
                         );
                         let ok = curl_with_stdin_config(
                             &[
@@ -1584,9 +1608,10 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                             ],
                             &cfg,
                         )
-                        .map(|o| o.status.success())
-                        .unwrap_or(false);
+                        .is_ok_and(|o| o.status.success())
+                            && fs::rename(&part, &dest).is_ok();
                         if !ok {
+                            let _ = fs::remove_file(&part);
                             let msg = format!("Download failed: {}", fname_owned);
                             spawn_detached_cmd("notify-send", &["-a", "TailClip", "-t", "3000", "TailClip", &msg]);
                             return;
@@ -1751,8 +1776,8 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
         }
 
         if let Some(layout) = item_id.strip_prefix("layout:") {
-            apply_multi_window_layout(layout);
-            return ExecOutcome { close: true, ..Default::default() };
+            let ratio = if layout == "split70" { 0.70 } else { 0.50 };
+            return window_outcome(hypr_eval_lua(&layout_lua(ratio)));
         }
 
         if let Some(word) = item_id.strip_prefix("define:") {
@@ -1814,25 +1839,8 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                 };
             }
             if act == "caffeine" {
-                let flag = runtime_dir().join("quickintosh-caffeine");
-                let enabled = if flag.exists() {
-                    let _ = fs::remove_file(flag);
-                    false
-                } else {
-                    let _ = fs::write(flag, "1\n");
-                    true
-                };
-                let msg = if enabled {
-                    "Caffeine ON — display will stay awake on battery"
-                } else {
-                    "Caffeine OFF — normal battery sleep restored"
-                };
-                spawn_detached_cmd("notify-send", &["-a", "Quickintosh", "-t", "2500", "Caffeine", msg]);
-                return ExecOutcome {
-                    close: true,
-                    toast: Some(msg.into()),
-                    ..Default::default()
-                };
+                std::thread::spawn(toggle_caffeine);
+                return ExecOutcome { close: true, ..Default::default() };
             }
             if act == "paste_plain" {
                 let txt = read_clipboard();
@@ -1884,6 +1892,8 @@ hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = sel }}))"#
                 "power_perf" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["performance"])),
                 "power_eco" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["eco"])),
                 "power_toggle" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["toggle"])),
+                "refresh_40" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["40hz"])),
+                "refresh_60" => Some(("~/.config/quickintosh/hypr/power-profile.sh", &["60hz"])),
                 "reboot" => Some(("systemctl", &["reboot"])),
                 "poweroff" => Some(("systemctl", &["poweroff"])),
                 _ => None,
@@ -2111,6 +2121,19 @@ fn stamp_dirs(dirs: Vec<PathBuf>) -> AppDirStamp {
         .collect()
 }
 
+/// A name that does not overwrite another file ("image.png" is a common one).
+/// The same clip downloaded again gets the same name.
+fn free_download_name(dir: &Path, name: &str, clip_id: &str) -> String {
+    if fs::symlink_metadata(dir.join(name)).is_err() {
+        return name.to_string();
+    }
+    let id: String = clip_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+    match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) {
+        Some((stem, ext)) => format!("{stem}-{id}.{ext}"),
+        None => format!("{name}-{id}"),
+    }
+}
+
 fn app_dirs() -> Vec<PathBuf> {
     let home = home_dir();
     let dirs = [
@@ -2210,6 +2233,20 @@ fn ensure_defaults() {
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
     fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// The contents before a change. A file with a typo in it is kept as "<name>.bad",
+/// because writing the changed value back would erase it.
+fn read_json_for_update<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+    let Ok(text) = fs::read(path) else { return T::default() };
+    serde_json::from_slice(&text).unwrap_or_else(|_| {
+        if !text.trim_ascii().is_empty() {
+            let mut bad = path.as_os_str().to_os_string();
+            bad.push(".bad");
+            let _ = fs::copy(path, bad);
+        }
+        T::default()
+    })
 }
 
 /// Like read_json for a list, but one bad entry does not hide all the others.
@@ -2372,6 +2409,31 @@ fn hypr_reply_ok(reply: Option<String>) -> bool {
         }
         None => false,
     }
+}
+
+/// The shell owns Keep Awake: it also holds the sleep inhibitor, shows the state
+/// and writes the flag file. Only without a shell is the flag changed directly.
+fn toggle_caffeine() {
+    let flag = runtime_dir().join("quickintosh-caffeine");
+    let before = flag.exists();
+    let mut cmd = Command::new(expand_home(QUICKINTOSH));
+    cmd.args(["ipc", "call", "rice", "keepAwake"]);
+    if run_bounded(cmd, None, Duration::from_secs(3)).is_ok_and(|o| o.success) {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while flag.exists() == before && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    } else if before {
+        let _ = fs::remove_file(&flag);
+    } else {
+        let _ = fs::write(&flag, "1\n");
+    }
+    let msg = if flag.exists() {
+        "Caffeine ON — display will stay awake on battery"
+    } else {
+        "Caffeine OFF — normal battery sleep restored"
+    };
+    spawn_detached_cmd("notify-send", &["-a", "Quickintosh", "-t", "2500", "Caffeine", msg]);
 }
 
 fn hypr_dispatch_lua(expr: &str) -> bool {
@@ -2696,42 +2758,38 @@ pub fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
         .collect()
 }
 
-fn snap_window(mode: &str) {
+fn window_outcome(ok: bool) -> ExecOutcome {
+    ExecOutcome {
+        close: ok,
+        toast: (!ok).then(|| "Could not arrange the window".into()),
+        ..Default::default()
+    }
+}
+
+fn snap_window(mode: &str) -> bool {
     match mode {
-        "close" => {
-            let _ = hypr_dispatch_lua("hl.dsp.window.close()");
-            return;
-        }
-        "float" => {
-            let _ = hypr_dispatch_lua(r#"hl.dsp.window.float({ action = "toggle" })"#);
-            return;
-        }
-        "fullscreen" => {
-            let _ = hypr_dispatch_lua("hl.dsp.window.fullscreen()");
-            return;
-        }
-        "minimize" => {
-            let _ = hypr_eval_lua(
+        "close" => hypr_dispatch_lua("hl.dsp.window.close()"),
+        "float" => hypr_dispatch_lua(r#"hl.dsp.window.float({ action = "toggle" })"#),
+        "fullscreen" => hypr_dispatch_lua("hl.dsp.window.fullscreen()"),
+        "minimize" => hypr_eval_lua(
                 r#"local w = hl.get_active_window()
 if w and w.address then
     if MACOS_MINIMIZE and MACOS_MINIMIZE.push then MACOS_MINIMIZE.push(w.address) end
     hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. w.address }))
 end"#,
-            );
-            return;
-        }
-        "restore_min" => {
-            let _ = hypr_dispatch_lua(r#"hl.dsp.workspace.toggle_special("minimized")"#);
-            return;
-        }
-        _ => {}
+        ),
+        "restore_min" => hypr_dispatch_lua(r#"hl.dsp.workspace.toggle_special("minimized")"#),
+        _ => hypr_eval_lua(&snap_lua(mode)),
     }
-    let lua = format!(
+}
+
+fn snap_lua(mode: &str) -> String {
+    format!(
         r#"
 local w = hl.get_active_window()
 if not w or not w.address then return end
 local sel = "address:" .. w.address
-local m = hl.get_focused_monitor()
+local m = (MACOS_SNAP and MACOS_SNAP.window_monitor and MACOS_SNAP.window_monitor(w)) or hl.get_active_monitor()
 local z = (MACOS_SNAP and MACOS_SNAP.compute_zones) and MACOS_SNAP.compute_zones(m) or nil
 local gap = (z and z.gap) or 10
 local wx, wy, ww, wh
@@ -2777,8 +2835,7 @@ hl.dispatch(hl.dsp.window.resize({{ x = tw, y = th, exact = true, window = sel }
 hl.dispatch(hl.dsp.window.move({{ x = tx, y = ty, exact = true, window = sel }}))
 "#,
         mode_json = serde_json::to_string(mode).unwrap_or_else(|_| "\"center\"".into())
-    );
-    spawn_detached_cmd(HYPRCTL, &["eval", &lua]);
+    )
 }
 
 // ============================================================================
@@ -2811,7 +2868,36 @@ fn is_session_process(comm: &str) -> bool {
         comm,
         "Hyprland" | ".Hyprland-wrapp" | "quickshell" | ".quickshell-wra" | "systemd" | "(sd-pam)"
             | "dbus-daemon" | "dbus-broker" | "dbus-broker-lau" | "hyprlock"
+            | "start-hyprland" | ".start-hyprland"
     )
+}
+
+/// The login shell, session manager or wrapper that Hyprland runs under. Which
+/// one it is differs per setup, but killing any of them ends the session.
+fn started_the_session(pid: u32) -> bool {
+    let Some(sig) = env::var_os("HYPRLAND_INSTANCE_SIGNATURE") else { return false };
+    let lock = runtime_dir().join("hypr").join(sig).join("hyprland.lock");
+    fs::read_to_string(lock)
+        .ok()
+        .and_then(|s| s.lines().next()?.trim().parse().ok())
+        .is_some_and(|hyprland| is_self_or_ancestor(pid, hyprland))
+}
+
+fn is_self_or_ancestor(pid: u32, of: u32) -> bool {
+    let mut cur = of;
+    for _ in 0..64 {
+        if cur == pid {
+            return true;
+        }
+        let parent = fs::read_to_string(format!("/proc/{cur}/status"))
+            .ok()
+            .and_then(|s| s.lines().find_map(|l| l.strip_prefix("PPid:")?.trim().parse().ok()));
+        match parent {
+            Some(p) if p > 1 => cur = p,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Names match loosely; PID and command line only as typed. Command lines are
@@ -2886,6 +2972,35 @@ pub fn fuzzy_score(query: &str, target: &str) -> i32 {
 // Safe Recursive-Descent Math, Units, Temp & Base Converter (Zero external deps!)
 // ============================================================================
 /// Whole numbers up to rounding noise (0.1 + 0.2 - 0.3), but 1e-10 is not zero.
+/// A number as people write it: "1,234.5", "1.234,5", "2,5". A single comma before
+/// exactly three digits separates thousands, any other one is a decimal comma.
+fn parse_number(s: &str) -> Option<f64> {
+    let s = s.trim();
+    let grouped = |int: &str, sep: char| -> Option<String> {
+        let digits = int.strip_prefix('-').unwrap_or(int);
+        let mut parts = digits.split(sep);
+        let first = parts.next()?;
+        let ok = (1..=3).contains(&first.len()) && !first.starts_with('0') && parts.all(|p| p.len() == 3);
+        ok.then(|| int.replace(sep, ""))
+    };
+    let plain = match (s.find(','), s.rfind(','), s.rfind('.')) {
+        (None, ..) => s.to_string(),
+        (Some(_), Some(comma), Some(dot)) if dot > comma => {
+            format!("{}{}", grouped(&s[..dot], ',')?, &s[dot..])
+        }
+        (Some(first), Some(comma), Some(_)) if first == comma => {
+            format!("{}.{}", grouped(&s[..comma], '.')?, &s[comma + 1..])
+        }
+        (Some(first), Some(comma), None) => match grouped(s, ',') {
+            Some(n) => n,
+            None if first == comma => s.replace(',', "."),
+            None => return None,
+        },
+        _ => return None,
+    };
+    plain.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 fn as_whole_number(val: f64) -> Option<i64> {
     let r = val.round();
     let noise = if r == 0.0 { 1e-15 } else { 1e-9 };
@@ -2976,9 +3091,9 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
 
     // 1. Percentage: "25% of 480"
     if let Some((left, right)) = low.split_once("% of ") {
-        if let (Ok(pct), Ok(base)) = (
-            left.trim().parse::<f64>(),
-            right.trim().replace(',', "").parse::<f64>(),
+        if let (Some(pct), Some(base)) = (
+            parse_number(left),
+            parse_number(right),
         ) {
             let res = (pct / 100.0) * base;
             let raw = raw_num(res, 6);
@@ -3038,7 +3153,7 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
             .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == ','))
             .unwrap_or(lhs.len());
         if split_pos > 0 && split_pos < lhs.len() {
-            if let Ok(val) = lhs[..split_pos].trim().replace(',', "").parse::<f64>() {
+            if let Some(val) = parse_number(&lhs[..split_pos]) {
                 let u1 = lhs[split_pos..].trim().trim_start_matches('°');
                 let u2 = rhs;
                 // Temperature
@@ -3381,12 +3496,8 @@ fn try_world_clock(s: &str) -> Option<CalcResult> {
     let low = s.to_lowercase();
     let city = if low == "utc" || low == "gmt" {
         "utc"
-    } else if let Some(c) = low.strip_prefix("time in ") {
-        c.trim()
-    } else if let Some(c) = low.strip_prefix("time ") {
-        c.trim()
     } else {
-        return None;
+        low.strip_prefix("time in ").or_else(|| low.strip_prefix("time "))?.trim()
     };
     // Standard UTC offset in minutes plus daylight saving rule (offline World Clock)
     let (label, offset_min, dst): (&str, i64, Dst) = match city {
@@ -3434,23 +3545,24 @@ fn try_world_clock(s: &str) -> Option<CalcResult> {
     })
 }
 
-fn lookup_definition(word: &str) -> String {
+/// The definition, or a message that says why there is none.
+fn lookup_definition(word: &str) -> Result<String, String> {
+    let unreachable = || "Could not reach the dictionary. Check the connection and try again.".to_string();
+    let not_found = || format!("No definition found for \"{word}\".");
     let url = format!(
         "https://api.dictionaryapi.dev/api/v2/entries/en/{}",
         urlencoding::encode(word)
     );
-    let Ok(out) = Command::new("curl")
+    let out = Command::new("curl")
         .args(["-fsS", "--max-time", "6", &url])
         .output()
-    else {
-        return format!("Could not look up \"{}\".", word);
-    };
+        .map_err(|_| unreachable())?;
     if !out.status.success() {
-        return format!("No definition found for \"{}\".", word);
+        // 22: the server answered with an HTTP error. A word it lacks is a 404.
+        let missing = out.status.code() == Some(22) && String::from_utf8_lossy(&out.stderr).contains("404");
+        return Err(if missing { not_found() } else { unreachable() });
     }
-    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return format!("No definition found for \"{}\".", word);
-    };
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| unreachable())?;
     let mut lines = Vec::new();
     if let Some(entry) = v.get(0) {
         let phon = entry
@@ -3471,10 +3583,11 @@ fn lookup_definition(word: &str) -> String {
             }
         }
     }
-    if lines.is_empty() {
-        format!("No definition found for \"{}\".", word)
+    // The first line is only the word itself.
+    if lines.len() < 2 {
+        Err(not_found())
     } else {
-        lines.join("\n\n")
+        Ok(lines.join("\n\n"))
     }
 }
 
@@ -4074,9 +4187,11 @@ const SYSTEM_COMMANDS: &[(&str, &str, &str, &str, &str)] = &[
     ("sys:cam_warm", "Webcam: Warm Key Light (4600K)", "Locked warm studio white balance", "Camera", "CAP"),
     ("sys:cam_reset", "Webcam: Reset to Auto", "Restore balanced camera defaults with 50 Hz anti-flicker", "Camera", "CAP"),
     ("sys:caffeine", "Toggle Caffeine (Keep Awake)", "Prevent idle dim, lock, or sleep on battery", "Power", "SYS"),
-    ("sys:power_toggle", "Toggle 60Hz / 40Hz Refresh Rate", "Switch hardware display between 60 Hz & 40 Hz Eco", "Power", "SYS"),
-    ("sys:power_perf", "Performance Mode (60 Hz)", "Full 60 Hz refresh & maximum desktop responsiveness", "Power", "SYS"),
-    ("sys:power_eco", "Ultra-Eco Battery Mode (40 Hz)", "Hardware 40 Hz display refresh for max battery life", "Power", "SYS"),
+    ("sys:power_toggle", "Toggle Low Power Mode", "Switch between Low Power and Automatic", "Power", "SYS"),
+    ("sys:power_perf", "High Power Mode", "Full CPU performance & active cooling", "Power", "SYS"),
+    ("sys:power_eco", "Low Power Mode", "Reduced CPU power cap & silent fan curve", "Power", "SYS"),
+    ("sys:refresh_40", "Display: 40 Hz (Eco)", "Lower refresh rate of the built-in display to save battery", "Power", "SYS"),
+    ("sys:refresh_60", "Display: 60 Hz", "Normal refresh rate of the built-in display", "Power", "SYS"),
     ("sys:audio_switch", "Switch Audio Output", "Cycle between B&O Speakers and Bluetooth / HDMI", "Audio", "SYS"),
     ("sys:paste_plain", "Convert Clipboard to Plain Text", "Strip rich HTML formatting from clipboard", "Clipboard", "CLIP"),
     ("sys:lock", "Lock Screen (Touch ID)", "Lock immediately with Touch ID / hyprlock", "System", "LOCK"),
@@ -4106,6 +4221,7 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
     let mut rest = spec.trim();
     let mut total = 0.0f64;
     let mut parts = 0;
+    let mut after_hours = false;
     loop {
         let num_len = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
         let Ok(val) = rest[..num_len].parse::<f64>() else { break };
@@ -4121,6 +4237,7 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
         if mult > 0.0 {
             total += val * mult;
             parts += 1;
+            after_hours = mult == 3600.0;
             rest = word_start[unit_len..].trim_start();
             continue;
         }
@@ -4133,6 +4250,9 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
             total = val * 60.0;
             parts = 1;
             rest = word_start;
+        } else if after_hours && after.is_empty() && val < 60.0 {
+            total += val * 60.0; // "1h30"
+            rest = "";
         }
         break;
     }
@@ -4236,7 +4356,7 @@ fn read_urandom(buf: &mut [u8]) -> bool {
 
 fn b64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -4553,11 +4673,13 @@ const EMOJI_LIST: &[(&str, &str, &str, &str)] = &[
     ("penguin", "Penguin", "🐧", "linux arch"),
 ];
 
-fn apply_multi_window_layout(layout: &str) {
-    let ratio = if layout == "split70" { 0.70 } else { 0.50 };
-    let lua = format!(
+/// The active window on the left, the one used before it on the right.
+fn layout_lua(ratio: f64) -> String {
+    format!(
         r#"
-local m = hl.get_focused_monitor()
+local aw = hl.get_active_window()
+if not aw or not aw.workspace then return end
+local m = (MACOS_SNAP and MACOS_SNAP.window_monitor and MACOS_SNAP.window_monitor(aw)) or hl.get_active_monitor()
 if not m then return end
 local z = (MACOS_SNAP and MACOS_SNAP.compute_zones) and MACOS_SNAP.compute_zones(m) or nil
 local gap = (z and z.gap) or 10
@@ -4572,14 +4694,15 @@ else
     wx, wy = mx + gap, my + top + gap
     ww, wh = mw - gap * 2, mh - top - gap * 2
 end
-local aw = hl.get_active_window()
-if not aw or not aw.workspace then return end
-local wins = hl.get_workspace_windows(aw.workspace)
+local rank = (MACOS_SNAP and MACOS_SNAP.focus_rank) or function(w)
+    local h = w.focus_history_id
+    return (type(h) == "number" and h >= 0) and h or 999998
+end
 local picked = {{ aw }}
-for _, w in ipairs(wins) do
-    if w.address ~= aw.address and not w.hidden then
-        table.insert(picked, w)
-        if #picked >= 2 then break end
+for _, w in ipairs(hl.get_workspace_windows(aw.workspace)) do
+    if w.address ~= aw.address and not w.hidden and not w.pinned
+        and (not picked[2] or rank(w) < rank(picked[2])) then
+        picked[2] = w
     end
 end
 if #picked == 1 then
@@ -4605,10 +4728,12 @@ for _, sp in ipairs(specs) do
     hl.dispatch(hl.dsp.window.resize({{ x = sp.w, y = sp.h, exact = true, window = sel }}))
     hl.dispatch(hl.dsp.window.move({{ x = sp.x, y = sp.y, exact = true, window = sel }}))
 end
-"#,
-        ratio = ratio
-    );
-    spawn_detached_cmd(HYPRCTL, &["eval", &lua]);
+-- Nothing may cover the pair; the active window ends on top.
+for i = 2, 1, -1 do
+    hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "address:" .. picked[i].address }}))
+end
+"#
+    )
 }
 
 #[cfg(test)]
@@ -4789,6 +4914,9 @@ mod tests {
         assert_eq!(t("10 mangos"), label(600, "mangos"));
         assert_eq!(t("25m 3 eggs"), label(1500, "3 eggs"));
         assert_eq!(t("0.5h"), label(1800, ""));
+        assert_eq!(t("1h30"), label(5400, ""));
+        assert_eq!(t("1h 30"), label(5400, ""));
+        assert_eq!(t("1h 2 eggs"), label(3600, "2 eggs"));
         for bad in ["", "tea", "0", "0s", "25h", "5x", "1.2.3m", "-5m", "."] {
             assert_eq!(t(bad), None, "{bad:?}");
         }
@@ -4909,6 +5037,8 @@ mod tests {
         assert_eq!(big.len(), MAX_OUTPUT);
         assert_eq!(run_shell_bounded("echo err >&2", Duration::from_secs(10)), "err");
         assert_eq!(run_shell_bounded("true", Duration::from_secs(10)), "(no output)");
+        assert_eq!(run_shell_bounded("echo a; echo why >&2; false", Duration::from_secs(10)), "a\nwhy\n(command failed)");
+        assert_eq!(run_shell_bounded("false", Duration::from_secs(10)), "(no output)\n(command failed)");
     }
 
     #[test]
@@ -4977,6 +5107,81 @@ mod tests {
         }
         assert_eq!(parse_ai_reply("ollama", &serde_json::json!({"error":"no model"})), Err("no model".into()));
         assert!(parse_ai_reply("gemini", &Value::Null).is_err());
+    }
+
+    #[test]
+    fn decimal_comma_and_thousands() {
+        for (s, v) in [
+            ("2,5", 2.5), ("0,125", 0.125), ("1,234", 1234.0), ("1,234,567", 1234567.0), ("1,234.5", 1234.5),
+            ("1.234,5", 1234.5), ("1.234", 1.234), ("-3,25", -3.25), (" 12 ", 12.0), ("1234,567", 1234.567),
+        ] {
+            assert_eq!(parse_number(s), Some(v), "{s:?}");
+        }
+        for s in ["", ",", "1,2,3", "1,23.4", "12.34,5", "nan", "1.2.3,4", "a"] {
+            assert_eq!(parse_number(s), None, "{s:?}");
+        }
+        assert_eq!(calc("2,5 km to m"), "2500");
+        assert_eq!(calc("10% of 2,5"), "0.25");
+    }
+
+    #[test]
+    fn window_scripts_use_functions_that_exist() {
+        // hl.get_focused_monitor() is not part of Hyprland's Lua API.
+        for lua in [snap_lua("left"), layout_lua(0.5)] {
+            assert!(!lua.contains("get_focused_monitor") && lua.contains("hl.get_active_monitor()"));
+            assert!(!lua.contains("{{"), "{lua}");
+        }
+    }
+
+    #[test]
+    fn trash_keeps_what_it_cannot_erase_restorable() {
+        let d = temp_dir("trash2");
+        fs::create_dir_all(d.join("files/ro/deep")).unwrap();
+        fs::create_dir_all(d.join("info")).unwrap();
+        fs::write(d.join("files/ro/deep/f"), "").unwrap();
+        for n in ["ro.trashinfo", "gone.txt.trashinfo"] {
+            fs::write(d.join("info").join(n), "").unwrap();
+        }
+        for p in ["files/ro/deep", "files/ro"] {
+            fs::set_permissions(d.join(p), fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        assert_eq!(empty_trash(&d), 0);
+        assert_eq!(fs::read_dir(d.join("files")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(d.join("info")).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn broken_json_is_kept_before_it_is_replaced() {
+        let d = temp_dir("bad");
+        let p = d.join("favorites.json");
+        assert_eq!(read_json_for_update::<Vec<String>>(&p), Vec::<String>::new());
+        fs::write(&p, r#"["A", "B",]"#).unwrap();
+        assert!(read_json_for_update::<Vec<String>>(&p).is_empty());
+        assert_eq!(fs::read_to_string(d.join("favorites.json.bad")).unwrap(), r#"["A", "B",]"#);
+        fs::write(&p, r#"["A"]"#).unwrap();
+        assert_eq!(read_json_for_update::<Vec<String>>(&p), ["A"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn downloads_never_overwrite() {
+        let d = temp_dir("dl");
+        assert_eq!(free_download_name(&d, "image.png", "a/b1"), "image.png");
+        fs::write(d.join("image.png"), "").unwrap();
+        fs::write(d.join(".rc"), "").unwrap();
+        assert_eq!(free_download_name(&d, "image.png", "a/b1"), "image-ab1.png");
+        assert_eq!(free_download_name(&d, ".rc", "x"), ".rc-x");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parents_of_the_compositor_are_found() {
+        let me = std::process::id();
+        let parent = std::os::unix::process::parent_id();
+        assert!(is_self_or_ancestor(me, me) && is_self_or_ancestor(parent, me));
+        assert!(!is_self_or_ancestor(me, parent));
+        assert!(!is_self_or_ancestor(me, u32::MAX));
     }
 
     #[test]

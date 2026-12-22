@@ -75,78 +75,82 @@ fn load_png(path: &Path, target: u32) -> Option<Pixmap> {
         return None;
     }
 
-    // Convert to RGBA8
-    let mut rgba = vec![0u8; w * h * 4];
-    match info.color_type {
-        png::ColorType::Rgba => {
-            rgba.copy_from_slice(&buf[..w * h * 4]);
-        }
-        png::ColorType::Rgb => {
-            for (dst, src) in rgba.chunks_exact_mut(4).zip(buf[..w * h * 3].chunks_exact(3)) {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-        }
-        png::ColorType::GrayscaleAlpha => {
-            for (dst, src) in rgba.chunks_exact_mut(4).zip(buf[..w * h * 2].chunks_exact(2)) {
-                dst[0] = src[0];
-                dst[1] = src[0];
-                dst[2] = src[0];
-                dst[3] = src[1];
-            }
-        }
-        png::ColorType::Grayscale => {
-            for (dst, &g) in rgba.chunks_exact_mut(4).zip(buf[..w * h].iter()) {
-                dst[0] = g;
-                dst[1] = g;
-                dst[2] = g;
-                dst[3] = 255;
-            }
-        }
-        _ => return None,
+    // Premultiplied RGBA
+    let px: fn(&[u8]) -> [u8; 4] = match info.color_type {
+        png::ColorType::Rgba => |p| [p[0], p[1], p[2], p[3]],
+        png::ColorType::Rgb => |p| [p[0], p[1], p[2], 255],
+        png::ColorType::GrayscaleAlpha => |p| [p[0], p[0], p[0], p[1]],
+        png::ColorType::Grayscale => |p| [p[0], p[0], p[0], 255],
+        png::ColorType::Indexed => return None,
+    };
+    let src: Vec<[f32; 4]> = buf[..info.buffer_size()]
+        .chunks_exact(info.color_type.samples())
+        .map(|p| {
+            let [r, g, b, a] = px(p).map(f32::from);
+            [r * a / 255.0, g * a / 255.0, b * a / 255.0, a]
+        })
+        .collect();
+    resample(&src, w, h, target)
+}
+
+/// The source pixels that make up target pixel `i`, with weights that add up to 1.
+/// Shrinking averages everything that falls into the pixel, so thin lines of a
+/// large icon don't break up. Enlarging interpolates between two neighbours.
+fn contributions(i: usize, from: usize, to: usize) -> Vec<(usize, f32)> {
+    let ratio = from as f32 / to as f32;
+    if ratio > 1.0 {
+        let (a, b) = (i as f32 * ratio, (i + 1) as f32 * ratio);
+        return (a as usize..(b.ceil() as usize).min(from))
+            .map(|k| (k, (b.min(k as f32 + 1.0) - a.max(k as f32)).max(0.0) / ratio))
+            .collect();
     }
+    let c = ((i as f32 + 0.5) * ratio - 0.5).clamp(0.0, (from - 1) as f32);
+    let k = c as usize;
+    vec![(k, 1.0 - c.fract()), ((k + 1).min(from - 1), c.fract())]
+}
 
-    // Bilinear downscale into premultiplied tiny_skia::Pixmap (sharp high-DPI icons)
+fn resample(src: &[[f32; 4]], w: usize, h: usize, target: u32) -> Option<Pixmap> {
     let mut pix = Pixmap::new(target, target)?;
-    let dst_data = pix.data_mut();
-    let tw = target as usize;
-    let th = target as usize;
-    for y in 0..th {
-        let sy = ((y as f32 + 0.5) * h as f32 / th as f32 - 0.5).clamp(0.0, (h - 1) as f32);
-        let y0 = sy.floor() as usize;
-        let y1 = (y0 + 1).min(h - 1);
-        let fy = sy - y0 as f32;
-        for x in 0..tw {
-            let sx = ((x as f32 + 0.5) * w as f32 / tw as f32 - 0.5).clamp(0.0, (w - 1) as f32);
-            let x0 = sx.floor() as usize;
-            let x1 = (x0 + 1).min(w - 1);
-            let fx = sx - x0 as f32;
-
-            let sample = |ix: usize, iy: usize| -> [f32; 4] {
-                let idx = (iy * w + ix) * 4;
-                let a = rgba[idx + 3] as f32 / 255.0;
-                [
-                    rgba[idx] as f32 * a,
-                    rgba[idx + 1] as f32 * a,
-                    rgba[idx + 2] as f32 * a,
-                    rgba[idx + 3] as f32,
-                ]
-            };
-            let p00 = sample(x0, y0);
-            let p10 = sample(x1, y0);
-            let p01 = sample(x0, y1);
-            let p11 = sample(x1, y1);
-            let mut out = [0u8; 4];
-            for c in 0..4 {
-                let top = p00[c] * (1.0 - fx) + p10[c] * fx;
-                let bot = p01[c] * (1.0 - fx) + p11[c] * fx;
-                out[c] = (top * (1.0 - fy) + bot * fy).clamp(0.0, 255.0) as u8;
+    let size = target as usize;
+    let cols: Vec<_> = (0..size).map(|x| contributions(x, w, size)).collect();
+    let data = pix.data_mut();
+    for y in 0..size {
+        let rows = contributions(y, h, size);
+        for (x, cols) in cols.iter().enumerate() {
+            let mut sum = [0.0f32; 4];
+            for &(sy, wy) in &rows {
+                for &(sx, wx) in cols {
+                    for (s, v) in sum.iter_mut().zip(src[sy * w + sx]) {
+                        *s += v * wx * wy;
+                    }
+                }
             }
-            let di = (y * tw + x) * 4;
-            dst_data[di..di + 4].copy_from_slice(&out);
+            let at = (y * size + x) * 4;
+            let a = sum[3].round().clamp(0.0, 255.0);
+            for (d, v) in data[at..at + 4].iter_mut().zip(sum) {
+                *d = v.round().clamp(0.0, a) as u8; // premultiplied: never above alpha
+            }
         }
     }
     Some(pix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampling_keeps_the_average() {
+        for (from, to) in [(1, 24), (7, 24), (24, 24), (25, 24), (256, 29), (1024, 24)] {
+            for i in 0..to {
+                let c = contributions(i, from, to);
+                assert!(c.iter().all(|&(k, _)| k < from));
+                assert!((c.iter().map(|&(_, w)| w).sum::<f32>() - 1.0).abs() < 1e-2, "{from}->{to} at {i}");
+            }
+        }
+        // One-pixel stripes become even grey instead of a random pattern.
+        let src: Vec<_> = (0..64 * 64).map(|i| [if i % 2 == 0 { 255.0 } else { 0.0 }, 0.0, 0.0, 255.0]).collect();
+        let p = resample(&src, 64, 64, 8).unwrap();
+        assert!(p.pixels().iter().all(|p| (127..=128).contains(&p.red()) && p.alpha() == 255));
+    }
 }
