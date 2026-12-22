@@ -53,8 +53,10 @@ Item {
 
     Component.onCompleted: root.refreshAvailableSinks()
 
+    // Every app that starts or stops playing changes the node count. The list is
+    // probed again whenever the panel is shown, so a hidden panel has no use for it.
     readonly property int _nodeCount: Pipewire.nodes.values.length
-    on_NodeCountChanged: root.refreshAvailableSinks()
+    on_NodeCountChanged: if (root.panelShown) root.refreshAvailableSinks()
 
     readonly property var outputs: {
         var all = []

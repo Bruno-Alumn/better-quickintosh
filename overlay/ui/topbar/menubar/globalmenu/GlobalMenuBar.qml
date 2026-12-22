@@ -208,17 +208,20 @@ RowLayout {
         }
     }
 
+    // Opening one of these two asks the other to close (StatusMenuState), while
+    // openIndex already names the new one. Only the menu that is open may clear it,
+    // or the new menu stays up with openIndex at -1 and nothing can close it.
     PopupMenu {
         id: popup
         opened: root.openIndex >= 0
         onStepRequested: direction => root.stepMenu(direction)
-        onCloseRequested: root.openIndex = -1
+        onCloseRequested: if (root.openIndex >= 0) root.openIndex = -1
     }
 
     PopupMenu {
         id: overflowPopup
         opened: root.openIndex === -2
         onStepRequested: direction => root.stepMenu(direction)
-        onCloseRequested: root.openIndex = -1
+        onCloseRequested: if (root.openIndex === -2) root.openIndex = -1
     }
 }
