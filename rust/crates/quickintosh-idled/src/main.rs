@@ -118,6 +118,8 @@ struct Watch {
     stage: Stage,
     secs: u32,
     phase: Phase,
+    /// `suspended_secs()` at the moment this stage went idle.
+    idle_since: f64,
     note: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
 }
 
@@ -152,21 +154,46 @@ impl App {
         self.watches.iter().any(|w| w.phase != Phase::Waiting)
     }
 
-    /// The system slept and woke up while the user was away. The compositor only
-    /// reports "idled" again after some input, so without this the laptop would
-    /// stay on, with the panel lit, until its battery is empty.
-    fn restart_after_resume(&mut self, qh: &QueueHandle<Self>) {
+    /// The compositor reported stage `i` idle.
+    fn on_idled(&mut self, i: usize, blocked: bool, suspended_now: f64) {
+        let w = &mut self.watches[i];
+        let (phase, action) = Phase::idled(w.stage, blocked);
+        w.phase = phase;
+        w.idle_since = suspended_now;
+        self.run(action);
+    }
+
+    /// Did the system sleep while a stage was idle? Each stage remembers the
+    /// suspend counter from when it went idle. One shared value, refreshed by the
+    /// event loop, is stale after any suspend that happened while the user was
+    /// active (nothing wakes the loop then): the next "idled" would look like a
+    /// resume and be undone at once.
+    fn slept_while_idle(&self, suspended_now: f64) -> bool {
+        self.watches
+            .iter()
+            .any(|w| w.phase != Phase::Waiting && suspended_now - w.idle_since > 1.0)
+    }
+
+    /// Undo every idle stage and drop all timers, to start them again from now.
+    fn disarm_all(&mut self) {
         for i in 0..self.watches.len() {
             let w = &mut self.watches[i];
-            if w.phase == Phase::Waiting {
-                continue;
-            }
             if let Some(n) = w.note.take() {
                 n.destroy();
             }
-            let undo = w.phase.undo(w.stage);
+            let undo = std::mem::replace(&mut w.phase, Phase::Waiting).undo(w.stage);
             self.run(undo);
         }
+    }
+
+    /// The system slept and woke up while the user was away. The compositor only
+    /// reports "idled" again after some input, so without this the laptop would
+    /// stay on, with the panel lit, until its battery is empty. A resume counts
+    /// as activity for every stage: the timers of the stages that had not fired
+    /// yet kept the time from before the sleep, and would lock or suspend again
+    /// moments after a wake-up.
+    fn restart_after_resume(&mut self, qh: &QueueHandle<Self>) {
+        self.disarm_all();
         self.arm(qh);
     }
 
@@ -309,9 +336,7 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, Stage> for App {
         };
         match event {
             ext_idle_notification_v1::Event::Idled => {
-                let (phase, action) = Phase::idled(*stage, idle_blocked_now());
-                state.watches[i].phase = phase;
-                state.run(action);
+                state.on_idled(i, idle_blocked_now(), suspended_secs());
             }
             ext_idle_notification_v1::Event::Resumed => {
                 let old = std::mem::replace(&mut state.watches[i].phase, Phase::Waiting);
@@ -373,14 +398,11 @@ fn event_loop(
 ) -> i32 {
     const IDLE_POLL_MS: i32 = 10_000;
     let qh = queue.handle();
-    let mut suspended = suspended_secs();
     loop {
         if let Err(e) = queue.dispatch_pending(app) {
             return connection_lost("Wayland error", &e);
         }
-        let now_suspended = suspended_secs();
-        if now_suspended - suspended > 1.0 {
-            suspended = now_suspended;
+        if app.slept_while_idle(suspended_secs()) {
             app.restart_after_resume(&qh);
         }
         if app.any_blocked() && !idle_blocked_now() {
@@ -472,7 +494,7 @@ fn main() {
     let qh = queue.handle();
     let watches = timeouts
         .iter()
-        .map(|&(stage, secs)| Watch { stage, secs, phase: Phase::Waiting, note: None })
+        .map(|&(stage, secs)| Watch { stage, secs, phase: Phase::Waiting, idle_since: 0.0, note: None })
         .collect();
     let mut app = App { seat: None, notifier: None, actions, watches };
     conn.display().get_registry(&qh, ());
@@ -551,6 +573,54 @@ mod tests {
         assert_eq!(Phase::Active.undo(Stage::Lock), Some("wake"));
         assert_eq!(Phase::Active.undo(Stage::Sleep), None);
         assert_eq!(Phase::Waiting.undo(Stage::Lock), None);
+    }
+
+    fn test_app(stages: &[Stage]) -> (App, std::sync::mpsc::Receiver<&'static str>) {
+        let (actions, rx) = channel();
+        let watches = stages
+            .iter()
+            .map(|&stage| Watch { stage, secs: 60, phase: Phase::Waiting, idle_since: 0.0, note: None })
+            .collect();
+        (App { seat: None, notifier: None, actions, watches }, rx)
+    }
+
+    #[test]
+    fn the_first_idle_after_an_unnoticed_resume_is_kept() {
+        // Lid closed while the user was active: nothing woke the loop, eight hours
+        // of sleep went by unseen. Much later the user walks away.
+        let (mut app, rx) = test_app(&[Stage::Dim, Stage::Lock]);
+        let slept = 8.0 * 3600.0;
+        assert!(!app.slept_while_idle(slept));
+        app.on_idled(0, false, slept);
+        assert_eq!(rx.try_recv(), Ok("dim"));
+        assert!(!app.slept_while_idle(slept + 0.4), "the dim would be undone at once");
+        assert_eq!(app.watches[0].phase, Phase::Active);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_resume_while_idle_restarts_every_stage() {
+        let (mut app, rx) = test_app(&[Stage::Dim, Stage::Lock, Stage::Sleep]);
+        app.on_idled(0, false, 5.0);
+        app.on_idled(1, false, 5.0);
+        assert_eq!((rx.try_recv(), rx.try_recv()), (Ok("dim"), Ok("lock")));
+        assert!(!app.slept_while_idle(5.5));
+        assert!(app.slept_while_idle(3605.0));
+        app.disarm_all();
+        assert_eq!((rx.try_recv(), rx.try_recv()), (Ok("undim"), Ok("wake")));
+        assert!(rx.try_recv().is_err());
+        assert!(app.watches.iter().all(|w| w.phase == Phase::Waiting && w.note.is_none()));
+        assert!(!app.slept_while_idle(3605.0));
+    }
+
+    #[test]
+    fn a_resume_on_mains_power_restarts_without_actions() {
+        let (mut app, rx) = test_app(&[Stage::Dim, Stage::Sleep]);
+        app.on_idled(0, true, 0.0);
+        assert_eq!(app.watches[0].phase, Phase::Blocked);
+        assert!(app.any_blocked() && app.slept_while_idle(60.0));
+        app.disarm_all();
+        assert!(rx.try_recv().is_err() && !app.any_idle());
     }
 
     #[test]

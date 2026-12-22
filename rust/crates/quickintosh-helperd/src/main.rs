@@ -1961,6 +1961,23 @@ fn rearm_pause(quick_exits: u32) -> Duration {
     })
 }
 
+/// How long fprintd gets to wake its sensor before a verify is started after a resume.
+const RESUME_SETTLE: Duration = Duration::from_millis(350);
+
+/// The re-arm pause, cut short by a resume from suspend. A lock that starts as
+/// the lid closes always collects a few quick failures (fprintd refuses work
+/// while it suspends its devices); the pause they earn does not count the time
+/// asleep, so it would run on after the lid is opened again.
+fn pause_until_resume(hyprlock: &mut ProcTracker, total: Duration, resumes: &AtomicU64, seen_resume: u64) {
+    let deadline = Instant::now() + total;
+    while resumes.load(Ordering::SeqCst) == seen_resume {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || !hyprlock.sleep_while_alive(left.min(Duration::from_millis(100))) {
+            return;
+        }
+    }
+}
+
 /// Keep re-arming fprintd-verify for as long as hyprlock stays open (seconds or hours!)
 fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
     // Like macOS: after a few failed fingerprints, require the password.
@@ -1979,6 +1996,17 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
                 thread::sleep(Duration::from_millis(500));
             }
             return;
+        }
+        // Resumed while no verify was running: there is no pre-suspend handle to
+        // throw away. Without this the verify started below would be taken for
+        // one and killed a moment later, with a finger perhaps already on it.
+        let cur_resume = RESUME_GEN.load(Ordering::SeqCst);
+        if cur_resume != seen_resume {
+            seen_resume = cur_resume;
+            quick_exits = 0;
+            if !hyprlock.sleep_while_alive(RESUME_SETTLE) {
+                return;
+            }
         }
         let spawned_at = Instant::now();
         let Ok(mut child) = spawn_fprintd_verify(user) else {
@@ -2049,7 +2077,7 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
         if cur_resume != seen_resume {
             seen_resume = cur_resume;
             quick_exits = 0;
-            hyprlock.sleep_while_alive(Duration::from_millis(350));
+            hyprlock.sleep_while_alive(RESUME_SETTLE);
             set_touchid_status(TOUCHID_READY);
         } else if saw_nomatch {
             quick_exits = 0;
@@ -2065,7 +2093,7 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
             if hinted {
                 set_touchid_status(TOUCHID_READY);
             }
-            hyprlock.sleep_while_alive(rearm_pause(quick_exits));
+            pause_until_resume(hyprlock, rearm_pause(quick_exits), &RESUME_GEN, seen_resume);
         }
     }
 }
@@ -2391,6 +2419,53 @@ mod tests {
         assert_eq!(rearm_pause(0), Duration::from_millis(400));
         assert_eq!(rearm_pause(3), Duration::from_millis(1500));
         assert_eq!(rearm_pause(u32::MAX), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_resume_ends_the_rearm_pause() {
+        // This test process stands in for a hyprlock that stays open.
+        let comm = std::fs::read_to_string("/proc/self/comm").unwrap();
+        let name: &'static str = Box::leak(comm.trim().to_string().into_boxed_str());
+        let mut lock = ProcTracker { name, pid: Some(std::process::id() as i32) };
+        assert!(lock.alive());
+
+        // Lid closed: quick failures earned the longest pause. Lid opened again.
+        // (A counter of its own: the real one belongs to the tests next to this.)
+        static RESUMES: AtomicU64 = AtomicU64::new(0);
+        let started = Instant::now();
+        thread::spawn(|| {
+            thread::sleep(Duration::from_millis(50));
+            RESUMES.fetch_add(1, Ordering::SeqCst);
+        });
+        pause_until_resume(&mut lock, rearm_pause(u32::MAX), &RESUMES, 0);
+        assert!(started.elapsed() < Duration::from_secs(5), "Touch ID stayed off after the resume");
+        assert_eq!(RESUMES.load(Ordering::SeqCst), 1);
+
+        // Without a resume the pause lasts its full time.
+        let started = Instant::now();
+        pause_until_resume(&mut lock, Duration::from_millis(150), &RESUMES, 1);
+        assert!(started.elapsed() >= Duration::from_millis(150));
+
+        // The lock screen is gone: no reason to wait at all.
+        let mut gone = ProcTracker::new("nonexistent_proc_9f8e7d6c");
+        let started = Instant::now();
+        pause_until_resume(&mut gone, Duration::from_secs(20), &RESUMES, 1);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn pl1_never_exceeds_25_watts() {
+        // AGENTS.md invariant 6, for every mode string a config file can hold.
+        for mode in ["auto", "silent", "balanced", "performance", "max", "manual", "", "turbo", "PERFORMANCE"] {
+            for on_ac in [false, true] {
+                let (pl1, pl2) = target_rapl_uw(on_ac, mode, false);
+                let (hot_pl1, hot_pl2) = target_rapl_uw(on_ac, mode, true);
+                assert!(pl1 <= 25_000_000 && hot_pl1 <= 25_000_000, "{mode:?} on_ac={on_ac}");
+                assert!(pl1 <= pl2 && hot_pl1 <= hot_pl2, "{mode:?} on_ac={on_ac}");
+                // The thermal failsafe never raises a limit.
+                assert!(hot_pl1 <= pl1 && hot_pl2 <= pl2, "{mode:?} on_ac={on_ac}");
+            }
+        }
     }
 
     #[test]
