@@ -27,14 +27,56 @@ local function isFinder(w)
     return cls == "org.gnome.Nautilus" or cls == "nautilus"
 end
 
-local function sendToActive(mods, key)
+-- A panel that holds the keyboard (Tinycast, Spotlight, a Control Center field, a file being
+-- renamed on the Desktop) is a layer, not a window. hl.get_active_window() still names the
+-- window behind it, and send_shortcut with a `window` moves the keyboard to that window for
+-- the keystroke: Cmd+V in Spotlight pasted into the app behind, Cmd+W closed its tab.
+-- All of these panels ask for exclusive keyboard focus (1), which Hyprland always grants, so
+-- one mapped layer in that mode means the keyboard is not the window's. A shortcut sent with
+-- no `window` reaches whatever has the keyboard.
+local POPUP = {} -- stands in for the active window while a panel has the keyboard
+local TINYCAST_NS = "quickintosh-tinycast"
+
+local function keyboardLayer()
+    local ok, layers = pcall(hl.get_layers)
+    if not ok or type(layers) ~= "table" then return nil end
+    for _, l in ipairs(layers) do
+        if l.mapped and l.keyboard_interactivity == 1 then return l end
+    end
+    return nil
+end
+
+-- What a forwarded shortcut is for: POPUP, the active window, or nil.
+local function shortcutTarget()
+    if keyboardLayer() then return POPUP end
     local w = hl.get_active_window()
-    if not w or not w.address then return end
-    hl.dispatch(hl.dsp.send_shortcut({
-        mods = mods,
-        key = key,
-        window = "address:" .. w.address,
-    }))
+    if w and w.address then return w end
+    return nil
+end
+
+local function sendTo(target, mods, key)
+    if target == POPUP then
+        hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
+    elseif target and target.address then
+        hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key, window = "address:" .. target.address }))
+    end
+end
+
+-- For the binds that turn a Mac chord into the Linux one (Cmd+V -> Ctrl+V). Tinycast reads
+-- Mac chords itself (Cmd+Backspace clears, Option+Backspace deletes a word), so while it has
+-- the keyboard it gets the chord as typed. `fn` gets shortcutTarget(), never nil.
+local function fwdBind(chord, fn, opts)
+    local mods, key = chord:match("^(.*) %+ ([^+]+)$")
+    hl.bind(chord, function()
+        local layer = keyboardLayer()
+        if layer and layer.namespace == TINYCAST_NS then
+            hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
+            return
+        end
+        local target = layer and POPUP or hl.get_active_window()
+        if target ~= POPUP and not (target and target.address) then return end
+        fn(target)
+    end, opts)
 end
 
 local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts)
@@ -43,15 +85,13 @@ local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts
         for k, v in pairs(opts) do bindOpts[k] = v end
     end
     hl.unbind("SUPER + " .. key)
-    hl.bind("SUPER + " .. key, function()
-        local w = hl.get_active_window()
-        if not w or not w.address then return end
+    fwdBind("SUPER + " .. key, function(w)
         if termMods == false and isTerminal(w) then
             return -- no safe terminal equivalent (see TERM_NOOP note below)
         elseif termMods and isTerminal(w) then
-            sendToActive(termMods, termKey or normalKey)
+            sendTo(w, termMods, termKey or normalKey)
         else
-            sendToActive(normalMods, normalKey)
+            sendTo(w, normalMods, normalKey)
         end
     end, bindOpts)
 end
@@ -65,8 +105,8 @@ cmdBind("V", "CTRL", "v", "CTRL + SHIFT", "v", "Mac: Paste")
 cmdBind("X", "CTRL", "x", false, nil, "Mac: Cut")
 cmdBind("A", "CTRL", "a", "CTRL + SHIFT", "a", "Mac: Select all")
 cmdBind("Z", "CTRL", "z", false, nil, "Mac: Undo")
-hl.bind("SUPER + SHIFT + Z", function()
-    sendToActive("CTRL + SHIFT", "z")
+fwdBind("SUPER + SHIFT + Z", function(w)
+    sendTo(w, "CTRL + SHIFT", "z")
 end, { description = "Mac: Redo" })
 cmdBind("S", "CTRL", "s", false, nil, "Mac: Save")
 cmdBind("F", "CTRL", "f", "CTRL + SHIFT", "f", "Mac: Find")
@@ -87,20 +127,18 @@ local SINGLE_WINDOW_CLASSES = {
 
 -- Tabs, windows, navigation & common app shortcuts
 cmdBind("T", "CTRL", "t", "CTRL + SHIFT", "t", "Mac: New tab")
-hl.bind("SUPER + SHIFT + T", function()
-    sendToActive("CTRL + SHIFT", "t")
+fwdBind("SUPER + SHIFT + T", function(w)
+    sendTo(w, "CTRL + SHIFT", "t")
 end, { description = "Mac: Reopen closed tab" })
 hl.unbind("SUPER + W")
-hl.bind("SUPER + W", function()
-    local w = hl.get_active_window()
-    if not w or not w.address then return end
+fwdBind("SUPER + W", function(w)
     local cls = winClass(w)
     if SINGLE_WINDOW_CLASSES[cls] then
         hl.dispatch(hl.dsp.window.close({ window = "address:" .. w.address }))
     elseif isTerminal(w) then
-        sendToActive("CTRL + SHIFT", "w")
+        sendTo(w, "CTRL + SHIFT", "w")
     else
-        sendToActive("CTRL", "w")
+        sendTo(w, "CTRL", "w")
     end
 end, { description = "Mac: Close tab or single-window utility" })
 hl.unbind("SUPER + Q")
@@ -130,32 +168,30 @@ cmdBind("O", "CTRL", "o", false, nil, "Mac: Open")
 cmdBind("K", "CTRL", "k", "CTRL", "l", "Mac: Command palette / Link (terminal: clear)")
 cmdBind("B", "CTRL", "b", false, nil, "Mac: Bold / Sidebar")
 hl.unbind("SUPER + I")
-hl.bind("SUPER + I", function()
-    local w = hl.get_active_window()
-    if not w or not w.address then return end
+fwdBind("SUPER + I", function(w)
     if isFinder(w) then
-        sendToActive("ALT", "Return")
+        sendTo(w, "ALT", "Return")
     else
-        sendToActive("CTRL", "i")
+        sendTo(w, "CTRL", "i")
     end
 end, { description = "Mac: Get Info (Finder) / Italic" })
 -- macOS Finder shortcuts: Cmd+Shift+N (New Folder; Night Shift elsewhere), Cmd+Shift+. (Hidden files), Cmd+Shift+G (Go to Folder)
 hl.unbind("SUPER + SHIFT + N")
 hl.bind("SUPER + SHIFT + N", function()
-    local w = hl.get_active_window()
+    local w = shortcutTarget()
     if isFinder(w) then
-        sendToActive("CTRL + SHIFT", "n")
+        sendTo(w, "CTRL + SHIFT", "n")
     else
         hl.dispatch(hl.dsp.global("quickintosh:nightlight"))
     end
 end, { description = "Mac: New Folder (Finder) / Toggle Night Shift" })
 hl.bind("SUPER + SHIFT + period", function()
-    local w = hl.get_active_window()
-    if isFinder(w) then sendToActive("CTRL", "h") end
+    local w = shortcutTarget()
+    if isFinder(w) then sendTo(w, "CTRL", "h") end
 end, { description = "Mac: Toggle hidden files in Finder" })
 hl.bind("SUPER + SHIFT + G", function()
-    local w = hl.get_active_window()
-    if isFinder(w) then sendToActive("CTRL", "l") end
+    local w = shortcutTarget()
+    if isFinder(w) then sendTo(w, "CTRL", "l") end
 end, { description = "Mac: Go to Folder in Finder" })
 cmdBind("comma", "CTRL", "comma", nil, nil, "Mac: Preferences")
 
@@ -171,32 +207,26 @@ cmdBind("0", "CTRL", "0", nil, nil, "Mac: Reset zoom")
 
 -- macOS Text Editing & Cursor Navigation (Option = word, Cmd = line/document)
 -- Option + Left/Right: jump by word
-hl.bind("ALT + left", function()
-    local w = hl.get_active_window()
-    if not w then return end
-    if isTerminal(w) then sendToActive("ALT", "b") else sendToActive("CTRL", "left") end
+fwdBind("ALT + left", function(w)
+    if isTerminal(w) then sendTo(w, "ALT", "b") else sendTo(w, "CTRL", "left") end
 end, { repeating = true, description = "Mac: Word left" })
 
-hl.bind("ALT + right", function()
-    local w = hl.get_active_window()
-    if not w then return end
-    if isTerminal(w) then sendToActive("ALT", "f") else sendToActive("CTRL", "right") end
+fwdBind("ALT + right", function(w)
+    if isTerminal(w) then sendTo(w, "ALT", "f") else sendTo(w, "CTRL", "right") end
 end, { repeating = true, description = "Mac: Word right" })
 
 -- Option + Shift + Left/Right: select by word
-hl.bind("ALT + SHIFT + left", function()
-    sendToActive("CTRL + SHIFT", "left")
+fwdBind("ALT + SHIFT + left", function(w)
+    sendTo(w, "CTRL + SHIFT", "left")
 end, { repeating = true, description = "Mac: Select word left" })
 
-hl.bind("ALT + SHIFT + right", function()
-    sendToActive("CTRL + SHIFT", "right")
+fwdBind("ALT + SHIFT + right", function(w)
+    sendTo(w, "CTRL + SHIFT", "right")
 end, { repeating = true, description = "Mac: Select word right" })
 
 -- Option + BackSpace: delete previous word
-hl.bind("ALT + BackSpace", function()
-    local w = hl.get_active_window()
-    if not w then return end
-    if isTerminal(w) then sendToActive("CTRL", "w") else sendToActive("CTRL", "BackSpace") end
+fwdBind("ALT + BackSpace", function(w)
+    if isTerminal(w) then sendTo(w, "CTRL", "w") else sendTo(w, "CTRL", "BackSpace") end
 end, { repeating = true, description = "Mac: Delete word" })
 
 -- Cmd + Left/Right: start/end of line (Ctrl+A / Ctrl+E in terminals)
@@ -205,51 +235,45 @@ cmdBind("right", "", "End", "CTRL", "e", "Mac: End of line", { repeating = true 
 
 -- Cmd + Shift + Left/Right: select to start/end of line
 hl.unbind("SUPER + SHIFT + left")
-hl.bind("SUPER + SHIFT + left", function()
-    sendToActive("SHIFT", "Home")
+fwdBind("SUPER + SHIFT + left", function(w)
+    sendTo(w, "SHIFT", "Home")
 end, { repeating = true, description = "Mac: Select to line start" })
 
 hl.unbind("SUPER + SHIFT + right")
-hl.bind("SUPER + SHIFT + right", function()
-    sendToActive("SHIFT", "End")
+fwdBind("SUPER + SHIFT + right", function(w)
+    sendTo(w, "SHIFT", "End")
 end, { repeating = true, description = "Mac: Select to line end" })
 
 -- Cmd + Up/Down: Enclosing folder / Open in Finder; Top / Bottom of document elsewhere
 hl.unbind("SUPER + up")
-hl.bind("SUPER + up", function()
-    local w = hl.get_active_window()
-    if not w then return end
-    if isFinder(w) then sendToActive("ALT", "Up") else sendToActive("CTRL", "Home") end
+fwdBind("SUPER + up", function(w)
+    if isFinder(w) then sendTo(w, "ALT", "Up") else sendTo(w, "CTRL", "Home") end
 end, { description = "Mac: Enclosing folder (Finder) / Top of document" })
 hl.unbind("SUPER + down")
-hl.bind("SUPER + down", function()
-    local w = hl.get_active_window()
-    if not w then return end
-    if isFinder(w) then sendToActive("", "Return") else sendToActive("CTRL", "End") end
+fwdBind("SUPER + down", function(w)
+    if isFinder(w) then sendTo(w, "", "Return") else sendTo(w, "CTRL", "End") end
 end, { description = "Mac: Open item (Finder) / Bottom of document" })
 
 -- Cmd + Shift + Up/Down: select to top/bottom of document
 hl.unbind("SUPER + SHIFT + up")
-hl.bind("SUPER + SHIFT + up", function()
-    sendToActive("CTRL + SHIFT", "Home")
+fwdBind("SUPER + SHIFT + up", function(w)
+    sendTo(w, "CTRL + SHIFT", "Home")
 end, { description = "Mac: Select to top of document" })
 
 hl.unbind("SUPER + SHIFT + down")
-hl.bind("SUPER + SHIFT + down", function()
-    sendToActive("CTRL + SHIFT", "End")
+fwdBind("SUPER + SHIFT + down", function(w)
+    sendTo(w, "CTRL + SHIFT", "End")
 end, { description = "Mac: Select to bottom of document" })
 
 -- Cmd + BackSpace: Move to Trash in Finder; delete to start of line elsewhere
-hl.bind("SUPER + BackSpace", function()
-    local w = hl.get_active_window()
-    if not w then return end
+fwdBind("SUPER + BackSpace", function(w)
     if isFinder(w) then
-        sendToActive("", "Delete")
+        sendTo(w, "", "Delete")
     elseif isTerminal(w) then
-        sendToActive("CTRL", "u")
+        sendTo(w, "CTRL", "u")
     else
-        sendToActive("SHIFT", "Home")
-        sendToActive("", "BackSpace")
+        sendTo(w, "SHIFT", "Home")
+        sendTo(w, "", "BackSpace")
     end
 end, { description = "Mac: Move to Trash (Finder) / Delete to line start" })
 
@@ -351,28 +375,28 @@ hl.bind("CTRL + ALT + C",      function() snapActive("center") end,       { desc
 -- Cmd+Return / Cmd+Shift+Return -> Ctrl+Return / Ctrl+Shift+Return (macOS submit / queue message in Antigravity, Slack, IDEs, browsers)
 hl.unbind("SUPER + Return")
 hl.unbind("SUPER + SHIFT + Return")
-hl.bind("SUPER + Return", function()
-    sendToActive("CTRL", "Return")
+fwdBind("SUPER + Return", function(w)
+    sendTo(w, "CTRL", "Return")
 end, { description = "Mac: Submit / Queue message (Ctrl+Enter)" })
-hl.bind("SUPER + KP_Enter", function()
-    sendToActive("CTRL", "Return")
+fwdBind("SUPER + KP_Enter", function(w)
+    sendTo(w, "CTRL", "Return")
 end, { description = "Mac: Submit / Queue message (Numpad)" })
-hl.bind("SUPER + SHIFT + Return", function()
-    sendToActive("CTRL + SHIFT", "Return")
+fwdBind("SUPER + SHIFT + Return", function(w)
+    sendTo(w, "CTRL + SHIFT", "Return")
 end, { description = "Mac: Ctrl+Shift+Enter" })
 
 -- Common IDE / App Cmd+Shift shortcuts (Antigravity / VS Code / Browsers)
 hl.unbind("SUPER + SHIFT + P")
-hl.bind("SUPER + SHIFT + P", function()
-    sendToActive("CTRL + SHIFT", "p")
+fwdBind("SUPER + SHIFT + P", function(w)
+    sendTo(w, "CTRL + SHIFT", "p")
 end, { description = "Mac: Command Palette (Ctrl+Shift+P)" })
 hl.unbind("SUPER + SHIFT + F")
-hl.bind("SUPER + SHIFT + F", function()
-    sendToActive("CTRL + SHIFT", "f")
+fwdBind("SUPER + SHIFT + F", function(w)
+    sendTo(w, "CTRL + SHIFT", "f")
 end, { description = "Mac: Find in Files (Ctrl+Shift+F)" })
 hl.unbind("SUPER + SHIFT + S")
-hl.bind("SUPER + SHIFT + S", function()
-    sendToActive("CTRL + SHIFT", "s")
+fwdBind("SUPER + SHIFT + S", function(w)
+    sendTo(w, "CTRL + SHIFT", "s")
 end, { description = "Mac: Save As (Ctrl+Shift+S)" })
 cmdBind("G", "CTRL", "g", nil, nil, "Mac: Find Next / Go to Line")
 

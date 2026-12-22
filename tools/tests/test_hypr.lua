@@ -335,6 +335,58 @@ test("spreading four fingers closes a panel before showing the desktop", functio
     mock.gesture("4/pinchout/"); assert(MACOS_REVEAL.is_active())
 end)
 
+local function sent() return table.concat(mock.state.shortcuts, "; ") end
+local function panel(namespace, interactivity)
+    mock.state.layers = { { namespace = "quickshell:dock", mapped = true, keyboard_interactivity = 2 },
+        { namespace = namespace, mapped = true, keyboard_interactivity = interactivity or 1 } }
+end
+
+test("Cmd shortcuts become the app's own, and a terminal's", function()
+    local app = mock.open({ class = "firefox" })
+    mock.press("SUPER + V"); mock.press("SUPER + BackSpace")
+    local to = " -> address:" .. app.address
+    eq(sent(), "CTRL+v" .. to .. "; SHIFT+Home" .. to .. "; +BackSpace" .. to)
+    mock.state.shortcuts = {}
+    local term = mock.open({ class = "com.mitchellh.ghostty" })
+    mock.press("SUPER + V"); mock.press("SUPER + Z"); mock.press("ALT + left")
+    to = " -> address:" .. term.address
+    eq(sent(), "CTRL + SHIFT+v" .. to .. "; ALT+b" .. to, "Cmd+Z must not suspend the shell")
+end)
+
+test("a panel that holds the keyboard gets the shortcut, not the window behind it", function()
+    local term = mock.open({ class = "com.mitchellh.ghostty" })
+    panel("quickshell:spotlight")
+    mock.press("SUPER + V"); mock.press("SUPER + W"); mock.press("SUPER + Return"); mock.press("ALT + BackSpace")
+    eq(sent(), "CTRL+v -> keyboard; CTRL+w -> keyboard; CTRL+Return -> keyboard; CTRL+BackSpace -> keyboard")
+    assert(term.mapped ~= false and wsOf(term) == "1", "the terminal behind was touched")
+    -- Finder shortcuts are for Finder, not for the panel in front of it.
+    mock.state.shortcuts = {}
+    mock.open({ class = "org.gnome.Nautilus" })
+    mock.press("SUPER + SHIFT + period"); mock.press("SUPER + up")
+    eq(sent(), "CTRL+Home -> keyboard")
+end)
+
+test("a panel takes shortcuts on an empty desktop, and one that only may take the keyboard does not", function()
+    panel("quickshell:cc")
+    mock.press("SUPER + A")
+    eq(sent(), "CTRL+a -> keyboard")
+    mock.state.shortcuts = {}
+    local app = mock.open({ class = "firefox" })
+    panel("quickshell:cc", 2)
+    mock.press("SUPER + A")
+    eq(sent(), "CTRL+a -> address:" .. app.address)
+    mock.state.layers = { { namespace = "quickshell:spotlight", mapped = false, keyboard_interactivity = 1 } }
+    mock.press("SUPER + C")
+    eq(mock.state.shortcuts[2], "CTRL+c -> address:" .. app.address, "an unmapped layer has no keyboard")
+end)
+
+test("Tinycast gets Mac chords as typed", function()
+    mock.open({ class = "firefox" })
+    panel("quickintosh-tinycast")
+    mock.press("SUPER + BackSpace"); mock.press("ALT + BackSpace"); mock.press("SUPER + SHIFT + Z"); mock.press("SUPER + K")
+    eq(sent(), "SUPER+BackSpace -> keyboard; ALT+BackSpace -> keyboard; SUPER + SHIFT+Z -> keyboard; SUPER+K -> keyboard")
+end)
+
 local failed = 0
 for _, t in ipairs(tests) do
     local ok, err = xpcall(function() boot(); t.fn() end, debug.traceback)

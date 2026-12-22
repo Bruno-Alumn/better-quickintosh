@@ -74,10 +74,8 @@ Scope {
     }
 
     function dispatchArg(mods, key) {
-        var modsLua = root.luaMods(mods)
-        return modsLua !== ""
-            ? "hl.dsp.send_shortcut({ mods = \"" + modsLua + "\", key = \"" + key + "\" })"
-            : "hl.dsp.send_shortcut({ key = \"" + key + "\" })"
+        // Hyprland rejects send_shortcut without `mods`, even for a bare key like F5.
+        return "hl.dsp.send_shortcut({ mods = \"" + root.luaMods(mods) + "\", key = \"" + key + "\" })"
     }
 
     property int keyboardIndex:-1

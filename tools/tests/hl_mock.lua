@@ -274,7 +274,13 @@ end
 
 function D.global(name) state.globals[#state.globals + 1] = name end
 function D.exec_cmd(cmd) state.commands[#state.commands + 1] = cmd end
-function D.send_shortcut(t) state.shortcuts[#state.shortcuts + 1] = t.mods .. "+" .. t.key end
+-- Recorded as "MODS+key -> where": a window selector, or "keyboard" (whatever has the keyboard)
+-- when no window is named. Hyprland wants `mods` even when it is empty.
+function D.send_shortcut(t)
+    if type(t.mods) ~= "string" then problem("hl.send_shortcut: 'mods' is required") end
+    if type(t.key) ~= "string" then problem("hl.send_shortcut: 'key' is required") end
+    state.shortcuts[#state.shortcuts + 1] = tostring(t.mods) .. "+" .. tostring(t.key) .. " -> " .. (t.window or "keyboard")
+end
 function D.dpms(t) toggled(t, true) end
 
 -- Known to Hyprland, without an effect here.
