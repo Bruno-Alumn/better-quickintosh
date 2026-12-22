@@ -4,10 +4,13 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,6 +29,7 @@ def load(path):
 rebase = load(REPO / "tools/rebase-store-paths.py")
 bq = load(REPO / "tools/bq-input.py")
 qml = load(REPO / "tools/lint-qml.py")
+api = load(REPO / "tools/check-hypr-api.py")
 H = {c: c * 32 for c in "abcdefgh"}
 
 
@@ -152,6 +156,168 @@ class LintQml(unittest.TestCase):
                 (Path(tmp) / "services").symlink_to("/nix/store")
                 self.assertEqual(qml.main(["x", tmp]), 1)
             self.assertIn("symbolic link", out.getvalue())
+
+
+class HyprApi(unittest.TestCase):
+    """tools/check-hypr-api.py: what Hyprland 0.57.2 refuses or misreads must be reported, in
+    every language the repo writes Lua in, and what the repo writes today must pass."""
+
+    def found(self, name, text):
+        checker = api.Checker()
+        checker.check_file(Path(name), text)
+        checker.quickshell_dispatch(Path(name), text)
+        return [f"{line}: {message}" for _, line, message in sorted(set(checker.findings))]
+
+    def refused(self, name, text, *wanted):
+        got = self.found(name, text)
+        self.assertEqual(len(got), len(wanted), f"{text}\n{got}")
+        for message, want in zip(got, wanted):
+            self.assertIn(want, message, text)
+
+    def test_names(self):
+        self.refused("a.lua", "hl.get_clients()", "no hl.get_clients")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.window.minimize())", "hl.dsp.window.minimize: no such dispatcher")
+        self.refused("a.lua", "hl.dsp.movewindow('l')", "no such dispatcher")
+        self.refused("a.lua", 'hl.on("window.focus", function() end)', 'hl.on("window.focus"): no such event')
+        self.refused("a.qml", "Process { command: ['hyprctl', 'eval', 'hl.notify(\"x\")'] }", "no hl.notify")
+        self.assertEqual(self.found("a.lua", """
+            -- hl.get_focused_monitor() is not part of the API
+            hl._ours = hl._ours or hl.bind
+            local d = hl.dsp.window
+            if hl.plugin.hyprglass then hl.plugin.hyprglass.enable() end
+            hl.on("window.open", function(w) end)
+            hl.notification.create({ text = "x" })
+        """), [])
+        self.assertEqual(self.found("a.rs", "    // hl.get_focused_monitor() is not part of Hyprland's Lua API."), [])
+
+    def test_dispatcher_tables_in_every_host_language(self):
+        # QML, single-quoted with a Lua string inside
+        self.refused("a.qml", """dockRoot.dispatchLua('hl.dsp.window.float({ action = "set", window = "address:' + addr + '" })')""",
+                     'action = "set" is not one of')
+        # QML, double-quoted with escaped Lua strings
+        self.refused("a.qml", r'''return "hl.dsp.send_shortcut({ mods = \"" + root.luaMods(mods) + "\" })"''', "'key' is required")
+        self.refused("a.qml", r'''return "hl.dsp.send_shortcut({ key = \"" + key + "\" })"''', "'mods' is required")
+        # Python, concatenated and as an f-string (doubled braces)
+        self.refused("a.py", """dispatch('hl.dsp.window.move({workspace='+str(ws)+',window='+json.dumps('address:'+a)+',silent=true})')""",
+                     "reads no field 'silent'")
+        self.refused("a.py", """dispatch(f'hl.dsp.window.move({{workspace={ws},window={json.dumps("address:" + a)},silent=true}})')""",
+                     "reads no field 'silent'")
+        # Rust raw string, shell
+        self.refused("a.rs", '''.args(["eval", r#"hl.dispatch(hl.dsp.dpms({ action = "wake" }))"#])''', 'action = "wake"')
+        self.refused("a.sh", """hyprctl eval 'hl.dispatch(hl.dsp.window.alter_zorder({ mode = "front" }))'""", 'mode = "front"')
+        # Lua
+        self.refused("a.lua", "hl.dispatch(hl.dsp.window.move({ x = 1 }))", "needs one of")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.window.move({ x = 1, y = 2, workspace = '3' }))",
+                     "'workspace' is not read together with x and y")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.focus({ workspace = 2, window = 'class:kitty' }))",
+                     "'window' is not read together with workspace")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.window.tag({ window = w }))", "'tag' is required")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.exit(1))", "takes no argument")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.exec_cmd())", "needs an argument")
+        self.refused("a.lua", "hl.dispatch(hl.dsp.exec_cmd({ cmd = 'kitty' }))", "takes no table")
+        self.refused("a.lua", 'hl.dispatch(hl.dsp.window.tag("+x"))', "takes a table, not a string")
+        self.assertEqual(self.found("a.lua", """
+            hl.dispatch(hl.dsp.window.move({ x = 10, y = 20, exact = true, window = "address:0x1" }))
+            hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = sel(w) }))
+            hl.dispatch(hl.dsp.window.resize())
+            hl.dispatch(hl.dsp.send_shortcut({ mods = "", key = "x=y, (", window = "title:a, b=c)" }))
+            hl.dispatch(hl.dsp.window.float({ action = on and "enable" or "disable" }))
+            hl.bind("SUPER + Q", hl.dsp.window.close())
+        """), [])
+
+    def test_what_the_overlay_writes_passes(self):
+        self.assertEqual(self.found("Dock.qml", r"""
+            dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + wsId + ', window = "address:' + a + '", follow = false })')
+            dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + a + '" })')
+            dockRoot.dispatchLua('hl.dsp.window.close({window='+JSON.stringify('address:'+inst.address)+'})')
+            dockRoot.dispatchLua('hl.dsp.exec_cmd(' + JSON.stringify(cmd) + ')')
+            Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", window = "address:' + a + '" })')
+            Quickshell.execDetached(["hyprctl","eval","hl.dispatch(hl.dsp.dpms({ action = \"disable\" }))"])
+            var lua = "hl.config({ decoration = { active_opacity = " + a + ", blur = " + root._luaTable(flat) + " } })\n"
+                + "hl.window_rule({ name = \"q-@TS@\", match = { class = \".*\" }, opacity = \"" + a + " override\" })\n"
+            cmd = "hyprshutdown -t 'Logging out...' || hyprctl dispatch 'hl.dsp.exit()'"
+            console.warn("Theme: hyprctl responded: " + out)
+        """), [])
+        self.assertEqual(self.found("backend.py", """
+def dispatch(expression):subprocess.run(['hyprctl','eval','hl.dispatch('+expression+')'],check=True)
+dispatch('hl.dsp.workspace.toggle_special('+json.dumps(short,ensure_ascii=False)+')')
+dispatch(f'hl.dsp.window.move({{workspace={active_ws},window={json.dumps("address:" + oaddr)},follow=false}})')
+checks={k:shutil.which(k) for k in ['Hyprland','hyprctl','quickintosh','rice-shell']}
+out = subprocess.run([shutil.which("hyprctl") or "hyprctl", "monitors", "-j"])
+command: ['hyprctl','-j','hyprglass','status']
+        """), [])
+
+    def test_config_and_rule_tables(self):
+        self.refused("a.lua", "hl.config({ general = { gap_inner = 4 } })", "unknown config key 'general.gap_inner'")
+        self.refused("a.qml", 'var lua = "hl.config({ decoration = { blurr = " + t + " } })"', "unknown config key 'decoration.blurr'")
+        self.refused("a.lua", 'hl.window_rule({ match = { klass = "kitty" }, floating = true })',
+                     "no 'floating' here", "unknown match property 'klass'")
+        self.refused("a.lua", 'hl.layer_rule({ match = { namespace = "x" }, blurr = true })', "no 'blurr' here")
+        self.refused("a.lua", 'hl.monitor({ output = "eDP-1", resolution = "1920x1080" })', "no 'resolution' here")
+        self.refused("a.lua", 'hl.bind("SUPER + A", function() end, { repeat_ = true })', "no bind option 'repeat_'")
+        self.assertEqual(self.found("a.lua", """
+            hl.config({ general = { gaps_in = 4, ["col.active_border"] = c }, plugin = { anything = { goes = 1 } }, input = tbl })
+            hl.window_rule({ name = "x", match = { class = "^a$", title = "b" }, float = true, opacity = "1.0 1.0", tag = "+t" })
+            hl.gesture({ fingers = 3, direction = "up", action = function() end })
+        """), [])
+
+    def test_object_fields(self):
+        self.refused("a.lua", "for _, w in ipairs(hl.get_windows()) do\n    if w.minimized then return w.class end\nend",
+                     "2: a window has no field 'minimized'")
+        self.refused("a.lua", 'hl.on("window.open", function(win)\n    print(win.workspace.monitor.resolution)\nend)',
+                     "a monitor has no field 'resolution'")
+        self.refused("a.lua", "local m = hl.get_active_monitor()\nreturn m.w", "a monitor has no field 'w'")
+        self.refused("a.lua", "return hl.get_active_workspace().windows_count", "a workspace has no field 'windows_count'")
+        self.refused("a.qml", """command:['hyprctl','eval','for _,w in ipairs(hl.get_windows()) do if w.name=="x" then end end']""",
+                     "a window has no field 'name'")
+        self.assertEqual(self.found("a.lua", """
+local function f()
+    local w = hl.get_active_window()
+    if not w or w.fullscreen > 0 then return w.workspace.name, w.monitor.active_workspace.id, w.at.x end
+    local m = hl.get_monitor_at_cursor()
+    for _, l in ipairs(hl.get_layers()) do print(l.namespace, l.keyboard_interactivity, l.monitor.name) end
+end
+local w = { nothing = 1 }
+return w.nothing
+        """), [])
+
+    def test_hyprctl(self):
+        self.refused("a.sh", "hyprctl dispatch workspace 2\n", "write the dispatcher as Lua")
+        self.refused("a.sh", "hyprctl keyword general:gaps_in 4\n", "hyprctl keyword: Hyprland 0.57.2 has no such command")
+        self.refused("a.sh", '"$HYPRCTL" setprop address:0x1 alpha 1\n', "hyprctl setprop")
+        self.refused("a.sh", "hyprctl --batch 'reload ; configerror'\n", "hyprctl configerror:")
+        self.refused("a.py", 'subprocess.run(["hyprctl", "keyword", "x", "1"])', "hyprctl keyword")
+        self.refused("a.rs", 'Command::new("hyprctl").arg("activewindows").output()', "hyprctl activewindows")
+        self.refused("a.rs", 'Command::new("hyprctl")\n    .args(["-j", "window"])', "hyprctl window:")
+        self.refused("a.qml", "Hyprland.dispatch('workspace 2')", "this must be Lua")
+        self.refused("a.sh", "hyprctl getoption general:gap_inner\n", "unknown option")
+        self.refused("README.md", "Run `hyprctl keyword x 1` to set it.\n", "hyprctl keyword")
+        self.refused("README.md", "Run `hyprctl dispatch workspace 2` to go there.\n", "write the dispatcher as Lua")
+        self.assertEqual(self.found("README.md", "Every `hyprctl eval` and `hyprctl dispatch` empties the list.\n"), [])
+        self.assertEqual(self.found("a.sh", "n=`hyprctl dispatch 'hl.dsp.exit()'` || true\n"), [])
+        self.assertEqual(self.found("a.sh", """
+# hyprctl is the client; hyprctl against the session
+hyprctl -j monitors | jq .
+"$HYPRCTL" --batch 'reload ; configerrors'
+hyprctl dispatch 'hl.dsp.exit()'
+hyprctl eval "hl.exec_cmd([==[$1]==])"
+hyprctl getoption general:gaps_in
+hyprctl hyprsunset temperature 4000
+hyprctl setcursor MacTahoe-cursors 31
+echo "hyprctl eval: $out" >&2
+        """), [])
+        self.assertEqual(self.found("README.md", "hyprctl talks to the compositor; hyprctl itself is fine.\n"), [])
+
+    def test_the_record_holds_together(self):
+        self.assertEqual(api.VERSION, "0.57.2")
+        for name, spec in api.DISPATCHERS.items():
+            fields = set(spec.get("fields", {}))
+            used = set(spec.get("required", [])) | set(spec.get("enums", {})) | set(spec.get("runtime_enums", {}))
+            for form in spec.get("forms", []):
+                used |= set(form["needs"]) | set(form.get("also", []))
+            self.assertLessEqual(used, fields, name)
+        self.assertGreater(len(api.CONFIG), 300)
+        self.assertGreater(len(api.API["keysyms"].split()), 2000)
 
 
 class Cli(unittest.TestCase):
@@ -303,6 +469,44 @@ class Cli(unittest.TestCase):
         out, runs, _ = self.lock("exit 0")
         self.assertEqual((out.returncode, runs), (0, 1), out.stderr)
 
+    def paste_plain(self, target, wtype=True, active="kitty"):
+        """Run paste-plain-text.sh; returns what was typed and what Hyprland was asked to do."""
+        log = self.home / "calls"
+        log.write_text("")
+        self.stub("wl-paste", 'case "$*" in *--list-types*) echo text/html; echo text/plain ;; *) printf "<b>x</b>" ;; esac\n')
+        self.stub("wl-copy", f"cat > {self.home}/clipboard\n")
+        self.stub("wtype", f'echo "wtype $*" >> {log}\n' if wtype else "exit 1\n")
+        self.stub("jq", f"echo {active}\n")
+        qi = self.home / ".local/share/quickintosh/bin"
+        qi.mkdir(parents=True, exist_ok=True)
+        (qi / "hyprctl").write_text(f'#!/bin/sh\necho "hyprctl $*" >> {log}\n')
+        (qi / "hyprctl").chmod(0o755)
+        out = self.run_it("bash", REPO / "hypr/paste-plain-text.sh", *([target] if target else []))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual((self.home / "clipboard").read_text(), "<b>x</b>")
+        return [line for line in log.read_text().splitlines() if "activewindow" not in line]
+
+    def test_paste_plain_text_types_what_the_keyboard_owner_takes(self):
+        ctrl_v, ctrl_shift_v = ["wtype -M ctrl -k v -m ctrl"], ["wtype -M ctrl -M shift -k v -m shift -m ctrl"]
+        self.assertEqual(self.paste_plain("terminal"), ctrl_shift_v)
+        self.assertEqual(self.paste_plain("window"), ctrl_v)
+        # A panel in front of a terminal: the panel has the keyboard, and takes Ctrl+V.
+        self.assertEqual(self.paste_plain("panel"), ctrl_v)
+        # Run by hand: the active window decides.
+        self.assertEqual(self.paste_plain(None), ctrl_shift_v)
+        self.assertEqual(self.paste_plain(None, active="firefox"), ctrl_v)
+
+    def test_paste_plain_text_without_wtype_names_no_window_for_a_panel(self):
+        (call,) = self.paste_plain("panel", wtype=False)
+        self.assertIn('hl.dsp.send_shortcut({ mods = "CTRL", key = "v" })', call)
+        self.assertNotIn("window", call)
+        (call,) = self.paste_plain("terminal", wtype=False)
+        self.assertIn('mods = "CTRL + SHIFT", key = "v", window = "address:" .. w.address', call)
+        for lua in (self.paste_plain("panel", wtype=False) + self.paste_plain("window", wtype=False)):
+            checker = api.Checker()
+            checker.check_file(Path("paste.sh"), lua)
+            self.assertEqual(checker.findings, [])
+
     def deploy(self, target, files):
         """Run deploy.sh from a small copy of the repo, without a Hyprland session."""
         repo = self.home / "repo"
@@ -362,6 +566,255 @@ class Cli(unittest.TestCase):
         (live / "a.sh").chmod(0o644)
         self.assertEqual((live / "a.sh").read_text(), "old\n")
 
+    def session(self):
+        """A Hyprland that keeps its error list the way 0.57.2 does: a reload fills it, every eval
+        and dispatch empties it. A line `-- ERROR: text` in an installed Lua file is an error."""
+        live = self.home / ".config/quickintosh/hypr"
+        live.unlink()
+        live.mkdir()
+        (self.home / "hypr/sig").mkdir(parents=True)
+        (self.home / "hypr/sig/.socket.sock").write_text("")
+        qi = self.home / ".local/share/quickintosh/bin"
+        qi.mkdir(parents=True)
+        (qi / "hyprctl").write_text(r"""#!/bin/sh
+echo "$*" >> "$HOME/hyprctl.log"
+load() { cat "$HOME"/.config/quickintosh/hypr/*.lua 2>/dev/null | sed -n 's/^-- ERROR: //p' > "$HOME/errors"; }
+case "$1" in
+    version) echo "Hyprland 0.57.2" ;;
+    eval|dispatch) : > "$HOME/errors"; echo ok ;;
+    reload) load; echo ok ;;
+    configerrors) : > "$HOME/errors" ;;  # by now the shell has sent a dispatch
+    --batch) [ "$2" = "reload ; configerrors" ] || { echo "unknown request"; exit 1; }
+        load; printf 'ok\n\n\n'; cat "$HOME/errors" ;;
+    *) echo "unknown request"; exit 1 ;;
+esac
+""")
+        (qi / "hyprctl").chmod(0o755)
+        return live
+
+    def test_deploy_hypr_puts_the_old_config_back_when_the_new_one_has_errors(self):
+        live = self.session()
+        (live / "a.lua").write_text("-- old\n")
+        out = self.deploy("hypr", {"hypr/a.lua": "-- new\n", "hypr/b.lua": "-- new file\n"})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("hyprland: reloaded", out.stdout)
+        self.assertEqual((live / "a.lua").read_text(), "-- new\n")
+        out = self.deploy("hypr", {"hypr/a.lua": "-- newer\n-- ERROR: a.lua:2: attempt to call a nil value\n",
+                                   "hypr/b.lua": "-- new file\n", "hypr/c.lua": "-- another\n"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("a.lua:2: attempt to call a nil value", out.stderr)
+        self.assertIn("previous config restored", out.stderr)
+        self.assertEqual((live / "a.lua").read_text(), "-- new\n")
+        self.assertFalse((live / "c.lua").exists())
+        # The session ends on the restored files, with nothing left of the broken ones.
+        self.assertEqual((self.home / "hyprctl.log").read_text().splitlines()[-1], "--batch reload ; configerrors")
+        self.assertEqual((self.home / "errors").read_text(), "")
+
+    def test_deploy_hypr_accepts_the_errors_the_old_config_had(self):
+        live = self.session()
+        (live / "a.lua").write_text("-- old\n-- ERROR: a.lua:2: unknown config key 'plugin.x'\n")
+        same = "-- new\n\n-- ERROR: a.lua:3: unknown config key 'plugin.x'\n"
+        out = self.deploy("hypr", {"hypr/a.lua": same})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("errors that were there before:\na.lua:3: unknown config key 'plugin.x'", out.stdout)
+        self.assertEqual((live / "a.lua").read_text(), same)
+        self.assertEqual((self.home / "errors").read_text(), "a.lua:3: unknown config key 'plugin.x'\n")
+        # One more error than before is refused, and nothing changed is not a failure.
+        out = self.deploy("hypr", {"hypr/a.lua": same + "-- ERROR: a.lua:4: no such dispatcher\n"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertEqual((live / "a.lua").read_text(), same)
+        out = self.deploy("hypr", {"hypr/a.lua": same})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("none of them from this deploy", out.stdout)
+
+    def test_deploy_hypr_goes_back_when_hyprland_does_not_answer_the_reload(self):
+        live = self.session()
+        (live / "a.lua").write_text("-- old\n")
+        hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"
+        hyprctl.write_text(hyprctl.read_text().replace("    --batch)", "    --batch) exit 1 ;;\n    --never)"))
+        out = self.deploy("hypr", {"hypr/a.lua": "-- new\n"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("reload FAILED", out.stderr)
+        self.assertEqual((live / "a.lua").read_text(), "-- old\n")
+        self.assertEqual((self.home / "hyprctl.log").read_text().splitlines()[-1], "reload")
+
+    # --- tools/smoke-live.sh, against a made-up laptop -------------------------------------
+
+    DAEMONS = ("quickintosh-helperd", "quickintosh-ambientd", "sequoia-snap-rs", "tinycast-rs", "hyprsunset")
+    SESSION = "0::/user.slice/user-1000.slice/session-2.scope\n"
+
+    def smoke_process(self, pid, argv, cgroup=None):
+        d = self.home / "proc" / str(pid)
+        d.mkdir(parents=True)
+        (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        (d / "cgroup").write_text(cgroup or self.SESSION)
+
+    def smoke_socket(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        here = os.getcwd()
+        os.chdir(path.parent)  # a socket path may be at most ~100 bytes
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            s.bind(path.name)
+            s.close()
+        finally:
+            os.chdir(here)
+
+    def smoke_laptop(self):
+        """A healthy session: every check of smoke-live.sh passes on it."""
+        home, rt, sys_ = self.home, self.home / "run", self.home / "sys"
+        self.env.update(XDG_RUNTIME_DIR=str(rt), SMOKE_PROC=str(home / "proc"), SMOKE_SYS=str(sys_), SMOKE_STRICT="1")
+        self.env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+        rt.mkdir(mode=0o700)
+        fake = home / "fake"
+        fake.mkdir()
+        source = (REPO / "plugin/macos-topbar-ceiling/macos_topbar_ceiling.cpp").read_text(encoding="utf-8")
+        version = re.search(r'return \{"macos-topbar-ceiling",.*"([0-9][0-9.]*)"\};', source).group(1)
+        (fake / "version").write_text("Hyprland 0.57.2 built from branch v0.57.2-b at commit abc (x).\nTag: v0.57.2, commits: 1\n")
+        (fake / "errors").write_text("")
+        (fake / "binds").write_text("bind\n\tflags: \n\tkey: Q\n\n" * 150)
+        (fake / "plugins").write_text(f"\nPlugin macos-topbar-ceiling by Quickintosh:\n\tHandle: 55\n\tVersion: {version}\n\tDescription: x\n")
+        qi = home / ".local/share/quickintosh/bin"
+        qi.mkdir(parents=True)
+        (qi / "hyprctl").write_text('''#!/bin/sh
+echo "$*" >> "$HOME/hyprctl.log"
+case "$*" in
+    version) cat "$HOME/fake/version" ;;
+    configerrors) cat "$HOME/fake/errors" ;;
+    binds) cat "$HOME/fake/binds" ;;
+    "getoption misc:allow_session_lock_restore") printf 'int: 1\\nset: true\\n' ;;
+    "plugin list") cat "$HOME/fake/plugins" ;;
+    "--batch reload ; configerrors") printf 'ok\\n\\n\\n'; cat "$HOME/fake/errors" ;;
+    *) echo "unknown request"; exit 1 ;;
+esac
+''')
+        (qi / "hyprctl").chmod(0o755)
+        sig = rt / "hypr" / "abc_1_2"
+        sig.mkdir(parents=True)
+        (sig / ".socket.sock").write_text("")
+        (sig / "hyprland.lock").write_text("100\nwayland-1\n")
+        self.smoke_process(100, ["Hyprland"])
+        overlay = str(home / ".local/share/quickintosh/overlay-quickintosh-source-custom")
+        self.smoke_process(200, ["/nix/store/x/bin/quickshell", "-p", overlay, "--no-duplicate"])
+        for i, name in enumerate(self.DAEMONS):
+            self.smoke_process(300 + i, [str(home / ".local/bin" / name)])
+        self.smoke_process(400, [str(home / ".local/bin/quickintosh-idled")],
+                           "0::/user.slice/user-1000.slice/user@1000.service/app.slice/quickintosh-idled.service\n")
+        self.smoke_process(500, ["sshd: someone"], "0::/user.slice/user-1000.slice/session-9.scope\n")
+        for name in ("quickintosh-brightness.sock", "quickintosh-ambient/cmd.sock", "hypr/abc_1_2/.hyprsunset.sock"):
+            self.smoke_socket(rt / name)
+        (rt / "quickintosh-ipc").mkdir()
+        for d in ("quickintosh-ipc", "quickintosh-ambient"):
+            (rt / d).chmod(0o700)
+        for name in ("quickintosh-helperd.lock", "quickintosh-fan-state.json", "quickintosh-ambient/state.json", "quickintosh-idled.lock"):
+            (rt / name).write_text("{}")
+        for name, value in (("class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "22000000"),
+                            ("class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "30000000"),
+                            ("devices/platform/hp-wmi/hwmon/hwmon7/pwm1_enable", "2"),
+                            ("class/backlight/intel_backlight/brightness", "12000"),
+                            ("class/backlight/intel_backlight/max_brightness", "24000")):
+            (sys_ / name).parent.mkdir(parents=True, exist_ok=True)
+            (sys_ / name).write_text(value + "\n")
+        self.stub("systemctl", 'case "$*" in *is-active*) echo active ;; esac\n')
+        self.stub("loginctl", f'echo "$*" >> {home}/loginctl.log\nprintf "Type=wayland\\nSeat=seat0\\nRemote=no\\n"\n')
+        self.stub("busctl", 'echo \'o "/net/reactivated/Fprint/Device/0"\'\n')
+        step = home / ".local/bin/brightness-send"
+        step.parent.mkdir(parents=True, exist_ok=True)
+        f = sys_ / "class/backlight/intel_backlight/brightness"
+        step.write_text(f'#!/bin/sh\necho "$1" >> {home}/steps\necho $(( $(cat {f}) + ($1) * 900 )) > {f}\n')
+        step.chmod(0o755)
+
+    def smoke(self, *args):
+        out = self.run_it("bash", REPO / "tools/smoke-live.sh", *args)
+        failed = [line[6:] for line in out.stdout.splitlines() if line.startswith("FAIL  ")]
+        self.assertEqual(out.returncode, 1 if failed else 0, out.stdout + out.stderr)
+        self.assertNotIn("SKIP", out.stdout)
+        self.assertEqual(out.stderr, "")
+        return failed, out.stdout
+
+    def test_smoke_passes_on_a_healthy_session_and_changes_nothing(self):
+        self.smoke_laptop()
+        failed, out = self.smoke()
+        self.assertEqual(failed, [], out)
+        self.assertIn("0 failed, 0 skipped", out)
+        for name in self.DAEMONS + ("Quickshell",):
+            self.assertIn(f"ok    {name} runs exactly once, in the graphical session", out)
+        self.assertEqual((self.home / "loginctl.log").read_text(), "show-session 2 -p Type -p Seat -p Remote\n")
+        # Looking only: no reload, no dispatch, no eval, no brightness step.
+        asked = set((self.home / "hyprctl.log").read_text().splitlines())
+        self.assertEqual(asked, {"version", "configerrors", "binds", "getoption misc:allow_session_lock_restore", "plugin list"})
+        self.assertFalse((self.home / "steps").exists())
+        self.assertEqual(self.run_it("bash", REPO / "tools/smoke-live.sh", "--help").returncode, 2)
+
+    def test_smoke_reports_each_thing_that_is_wrong(self):
+        home = self.home
+        rt, sys_, fake = home / "run", home / "sys", home / "fake"
+        rapl = sys_ / "class/powercap/intel-rapl:0/constraint_0_power_limit_uw"
+        other = "0::/user.slice/user-1000.slice/session-9.scope\n"
+        breakages = [
+            (lambda: self.smoke_process(310, [str(home / ".local/bin/quickintosh-helperd")]), "quickintosh-helperd runs exactly once"),
+            (lambda: shutil.rmtree(home / "proc/304"), "hyprsunset runs exactly once"),
+            (lambda: self.smoke_process(311, ["hyprsunset"]), "hyprsunset runs exactly once"),
+            (lambda: (home / "proc/303/cgroup").write_text(other), "tinycast-rs runs in the graphical session"),
+            (lambda: (home / "proc/200/cgroup").write_text(other), "Quickshell runs in the graphical session"),
+            (lambda: shutil.rmtree(home / "proc/200"), "Quickshell runs exactly once"),
+            (lambda: [(home / f"proc/{pid}/cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/x.service\n")
+                      for pid in (100, 200, 300, 301, 302, 303, 304)], "the compositor runs in a login session"),
+            (lambda: self.stub("loginctl", 'printf "Type=tty\\nSeat=\\nRemote=yes\\n"\n'), "the compositor's login session 2"),
+            (lambda: (fake / "errors").write_text("hyprland.lua:39: unknown config key 'plugin.x'\n"), "config errors"),
+            (lambda: (fake / "binds").write_text("bind\n\n" * 3), "key bindings"),
+            (lambda: (fake / "plugins").write_text("no plugins loaded\n"), "plugin macos-topbar-ceiling"),
+            (lambda: (fake / "plugins").write_text("\nPlugin macos-topbar-ceiling by Q:\n\tHandle: 1\n\tVersion: 0.0.1\n"), "plugin macos-topbar-ceiling"),
+            (lambda: (fake / "version").write_text("Hyprland 0.58.0 built from branch x at commit y (z).\n"), "Hyprland version"),
+            (lambda: (rt / "quickintosh-brightness.sock").unlink(), "brightness socket of helperd"),
+            (lambda: (rt / "quickintosh-ipc").chmod(0o755), "Tinycast IPC directory"),
+            (lambda: (rt / "quickintosh-ambient/state.json").chmod(0o666), "ambientd state"),
+            (lambda: rapl.write_text("28000000\n"), "RAPL long-term limit (PL1)"),
+            (lambda: rapl.write_text("\n"), "RAPL long-term limit (PL1)"),
+            (lambda: (sys_ / "devices/platform/hp-wmi/hwmon/hwmon7/pwm1_enable").write_text("1\n"), "fan mode"),
+            (lambda: (sys_ / "module/ec_sys/parameters").mkdir(parents=True) or
+             (sys_ / "module/ec_sys/parameters/write_support").write_text("Y\n"), "EC write access"),
+            (lambda: self.stub("busctl", 'echo "Call failed: The name is not activatable" >&2; exit 1\n'), "fprintd"),
+            (lambda: self.stub("systemctl", 'case "$*" in *idled*) echo inactive; exit 3 ;; *is-active*) echo active ;; esac\n'),
+             "quickintosh-idled.service"),
+            (lambda: self.stub("systemctl", 'case "$*" in *list-units*) echo "quickintosh-x.service loaded failed failed X" ;; *) echo active ;; esac\n'),
+             "failed user units"),
+        ]
+        for i, (break_it, wanted) in enumerate(breakages):
+            shutil.rmtree(home)
+            home.mkdir()
+            self.bin.mkdir()
+            self.smoke_laptop()
+            break_it()
+            failed, out = self.smoke()
+            self.assertEqual(failed, [wanted], f"breakage {i}\n{out}")
+
+    def test_smoke_without_a_session(self):
+        self.smoke_laptop()
+        (self.home / "fake/version").unlink()
+        failed, out = self.smoke()
+        self.assertEqual(failed[0], "Hyprland session", out)
+        self.assertIn("Quickshell runs in the graphical session", failed)
+
+    def test_smoke_active_reloads_and_steps_the_backlight_back(self):
+        self.smoke_laptop()
+        light = self.home / "sys/class/backlight/intel_backlight/brightness"
+        failed, out = self.smoke("--active")
+        self.assertEqual(failed, [], out)
+        self.assertIn("--batch reload ; configerrors", (self.home / "hyprctl.log").read_text())
+        self.assertEqual(((self.home / "steps").read_text().split(), light.read_text().strip()), (["+1", "-1"], "12000"))
+        # At full brightness: down first, then back up.
+        (self.home / "steps").unlink()
+        light.write_text("24000\n")
+        failed, out = self.smoke("--active")
+        self.assertEqual((failed, (self.home / "steps").read_text().split(), light.read_text().strip()), ([], ["-1", "+1"], "24000"), out)
+        # A reload that brings errors, and a helperd that does not react.
+        (self.home / "fake/errors").write_text("macos-keys.lua:5: attempt to call a nil value\n")
+        (self.home / ".local/bin/brightness-send").write_text("#!/bin/sh\nexit 0\n")
+        failed, out = self.smoke("--active")
+        self.assertEqual(failed, ["config errors after a reload", "brightness step"], out)
+        self.assertIn("attempt to call a nil value", out)
+
     def idle(self, action, supplies, locked=0):
         self.stub("brightnessctl", f'echo "$*" >> {self.home}/bright\necho "x,backlight,1,80%,100"\n')
         self.stub("pgrep", "exit 1\n")
@@ -385,6 +838,40 @@ class Cli(unittest.TestCase):
 
     def test_idle_does_nothing_on_any_mains_adapter(self):
         self.assertEqual(self.idle("dim", {"ACAD": ("Mains", "1")}), "")
+
+
+class Brightness(unittest.TestCase):
+    """overlay/tools/brightness.py: a polled read inside the cache window must not write the
+    file back. quickintosh-helperd publishes key presses without the lock, and a rewrite of the
+    older value would undo one."""
+
+    TOOL = REPO / "overlay/tools/brightness.py"
+
+    def get(self, runtime):
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+        return subprocess.run([sys.executable, str(self.TOOL), "get"], env=env, capture_output=True, text=True, timeout=20)
+
+    def publish(self, runtime, **extra):
+        state = Path(runtime) / "quickintosh-brightness"
+        state.mkdir(mode=0o700)
+        value = {"available": True, "value": 55.5, "backend": "backlight", "at": time.time(), **extra}
+        (state / "value.json").write_text(json.dumps(value) + "\n")
+        return state / "value.json", value
+
+    def test_a_cached_get_leaves_the_file_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, published = self.publish(tmp)
+            before = (cache.stat().st_ino, cache.stat().st_mtime_ns, cache.read_bytes())
+            time.sleep(0.05)
+            result = self.get(tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), published)
+            self.assertEqual((cache.stat().st_ino, cache.stat().st_mtime_ns, cache.read_bytes()), before)
+
+    def test_the_automatic_flag_survives_a_cached_get(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, ambient = self.publish(tmp, automatic=True)
+            self.assertEqual(json.loads(self.get(tmp).stdout), ambient)
 
 
 if __name__ == "__main__":

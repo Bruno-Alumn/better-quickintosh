@@ -33,7 +33,7 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
 | `config/` | User config: Ghostty, GTK, PipeWire/WirePlumber, fan curve, ambient settings | conf |
 | `config/quickintosh/menubar.d/` | Menu bar plugins (audio output, display and energy, TailClip): a JSON manifest plus an optional script. They replaced the tray icons helperd used to draw. Format: `docs/menubar-plugins.md`; CLI: `quickintosh-menubar` | JSON / sh / Python |
-| `tools/` | `verify-offline.sh` (every check that needs no laptop), `lint-qml.py`, `deploy.sh` (repo → live system), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
+| `tools/` | `verify-offline.sh` (every check that needs no laptop), `check-hypr-api.py` with `hypr-api.json` (every use of the Hyprland API in the repo, checked against the API of 0.57.2), `lint-qml.py`, `deploy.sh` (repo → live system), `smoke-live.sh` (health check of the running session), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
 
 ## Build and install
 
@@ -58,13 +58,23 @@ tools/deploy.sh plugin            # test, build and install the Hyprland plugin 
 Before deploying, run the offline checks on any Mac or Linux machine:
 
 ```sh
-tools/verify-offline.sh   # shell, Python, JSON, Lua, QML lint, C/C++ unit tests, repo rules
+tools/verify-offline.sh   # shell, Python, JSON, Lua, Hyprland API, QML lint, C/C++ unit tests, repo rules
 make -C c test            # only the auth and brightness unit tests
 make -C plugin/macos-topbar-ceiling test   # only the ceiling geometry tests
 ```
 
-The Lua check loads the whole Hyprland config against a small fake of the 0.57.2
-API and drives its shortcuts, gestures and drags.
+The Lua check loads the whole Hyprland config against a fake of the 0.57.2 API
+and drives its shortcuts, gestures and drags. The fake refuses what Hyprland
+refuses, because it reads the same record of the real API (`tools/hypr-api.json`,
+taken from the Hyprland source by `tools/hypr-api-extract.py`) as the check that
+scans the Lua inside the QML, Python, Rust and shell files.
+
+After a deploy, on the laptop:
+
+```sh
+tools/smoke-live.sh            # config errors, plugin, daemons, runtime files, power limits; changes nothing
+tools/smoke-live.sh --active   # also reloads the config and steps the backlight by one and back
+```
 
 Building needs `cargo`, `gcc`, `pkg-config`, and the `gtk4`, `libadwaita`,
 `polkit` and `gcr-4` development files. The plugin builds against the
@@ -76,8 +86,15 @@ alone.
 **polkit 127 and newer** can run the authentication helper from
 `polkit-agent-helper.socket` instead of a setuid binary. If every password
 dialog fails at once after an update, neither is available;
-`apply-root-fixes.sh` checks this and prints the command to run. It doesn't
-change anything about polkit itself.
+`apply-root-fixes.sh` checks this and prints the command to run.
+
+With the socket helper, a dialog you dismiss was counted by `pam_faillock` as
+a wrong password: three dismissed dialogs in 15 minutes locked password login
+for 10. `apply-root-fixes.sh` replaces `/etc/pam.d/polkit-1` with a version
+that stops counting those (wrong passwords still count). It only does so if
+that file and `/etc/pam.d/system-auth` are the ones it was written against,
+keeps a backup, and prints how to undo it. `sudo` and the login screen don't
+read this file.
 
 ## Security review (2026-12-17)
 
