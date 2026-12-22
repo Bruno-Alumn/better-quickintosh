@@ -63,7 +63,8 @@ Scope {
     onSubIndexChanged: {
         if (root.subIndex !== -1 && root.items[root.subIndex]) {
             root.subPrepared=true
-            root.subItems = root.items[root.subIndex].submenu
+            // An app's own submenu has no rows until the app answers.
+            root.subItems = root.items[root.subIndex].submenu || []
             root.subKeep = true
         }
     }
@@ -122,6 +123,23 @@ Scope {
                 return
             }
         }
+    }
+    function keyPressed(event){
+        // An open submenu gets the keys: its own window never has the keyboard.
+        if(root.subIndex!==-1 && subLoader.item && subLoader.item.opened){subLoader.item.keyPressed(event);return}
+        if(event.key===Qt.Key_Escape)root.closeRequested()
+        else if(event.key===Qt.Key_Left){if(root.menuDepth>0)root.backRequested();else root.stepRequested(-1)}
+        else if(event.key===Qt.Key_Down)root.nextEnabled(1)
+        else if(event.key===Qt.Key_Up)root.nextEnabled(-1)
+        else if([Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space,Qt.Key_Right].includes(event.key)){
+            const index=root.keyboardIndex<0 ? root.pointerIndex:root.keyboardIndex
+            const item=root.items[index]
+            if(!item || item.disabled || item.separator){if(event.key===Qt.Key_Right)root.stepRequested(1);event.accepted=true;return}
+            if((item.submenu && item.submenu.length>0) || item.nativeSubmenu){const row=root.keyboardRepeater.itemAt(index);const p=row.mapToItem(null,row.width,0);subSwitch.stop();root.openSub(index,p.x,p.y)}
+            else if(event.key===Qt.Key_Right)root.stepRequested(1)
+            else root.trigger(item)
+        }else{event.accepted=false;return}
+        event.accepted=true
     }
     property var actionTarget:({})
     Connections{target:root;function onOpenedChanged(){if(root.opened && root.menuDepth===0)root.actionTarget=Object.assign({},GlobalMenuService.windowSnapshot)}}
@@ -197,28 +215,17 @@ Scope {
                 exclusiveZone: -1
                 WlrLayershell.layer: WlrLayer.Overlay
                 WlrLayershell.namespace: "quickshell:globalmenu"
-                WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
+                // Only the first level takes the keyboard. Hyprland does not hand it back to
+                // this window when a focused submenu closes, which left the arrow keys and
+                // Escape dead until the pointer moved; keyPressed() passes keys down instead.
+                WlrLayershell.keyboardFocus: root.opened && root.menuDepth===0 ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
 
                 FocusScope{
                     id:menuKeyboard;anchors.fill:parent;focus:true
                     Component.onCompleted:Qt.callLater(()=>menuKeyboard.forceActiveFocus())
                     Connections{target:root;function onOpenedChanged(){if(root.opened)Qt.callLater(()=>menuKeyboard.forceActiveFocus())}}
                     Connections{target:panel;function onVisibleChanged(){if(panel.visible){root.resetSelection();menuKeyboard.forceActiveFocus()}}}
-                    Keys.onPressed:event=>{
-                        if(event.key===Qt.Key_Escape)root.closeRequested()
-                        else if(event.key===Qt.Key_Left){if(root.menuDepth>0)root.backRequested();else root.stepRequested(-1)}
-                        else if(event.key===Qt.Key_Down)root.nextEnabled(1)
-                        else if(event.key===Qt.Key_Up)root.nextEnabled(-1)
-                        else if([Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space,Qt.Key_Right].includes(event.key)){
-                            const index=root.keyboardIndex<0 ? root.pointerIndex:root.keyboardIndex
-                            const item=root.items[index]
-                            if(!item || item.disabled || item.separator){if(event.key===Qt.Key_Right)root.stepRequested(1);event.accepted=true;return}
-                            if((item.submenu && item.submenu.length>0) || item.nativeSubmenu){const row=menuItems.itemAt(index);const p=row.mapToItem(null,row.width,0);subSwitch.stop();root.openSub(index,p.x,p.y)}
-                            else if(event.key===Qt.Key_Right)root.stepRequested(1)
-                            else root.trigger(item)
-                        }else{event.accepted=false;return}
-                        event.accepted=true
-                    }
+                    Keys.onPressed:event=>root.keyPressed(event)
                 }
                 MouseArea {
                     anchors.fill: parent

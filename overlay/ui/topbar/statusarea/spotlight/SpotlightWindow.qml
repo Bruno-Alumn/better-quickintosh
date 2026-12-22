@@ -164,7 +164,7 @@ Scope {
         id: incrementalIndexProc
         command: ["bash", "-c",
             "idx=" + root.fileIndexCache + "; mkdir -p ~/.cache/quickintosh; touch \"$idx\"; " +
-            "new=$(find ~ " + root.findExcludes + " -type f -mmin -" + (Math.max(1, ShellConfig.options.spotlight.indexing.incrementalMinutes) + 1) + " -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
+            "new=$(find ~ " + root.findExcludes + " -type f -mmin -" + Math.max(2, root.incrementalWindow) + " -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
             "if [ -n \"$new\" ]; then " +
             "tmp=$(mktemp); printf '%s\\n' \"$new\" > \"$tmp\"; " +
             "grep -vFxf <(printf '%s\\n' \"$new\") \"$idx\" >> \"$tmp\"; " +
@@ -178,14 +178,26 @@ Scope {
 
     function startReindex() { indexProc.running = true }
 
+    // The list is only read while Spotlight is open, and walking the home folder every
+    // few minutes all day costs battery. Catch up when it opens instead: the walk
+    // reaches back to the one before it.
+    property double lastIndexWalk: Date.now()
+    property int incrementalWindow: 2
+    function runIncrementalIndex() {
+        if (indexProc.running || incrementalIndexProc.running) return
+        root.incrementalWindow = Math.ceil((Date.now() - root.lastIndexWalk) / 60000) + 1
+        root.lastIndexWalk = Date.now()
+        incrementalIndexProc.running = true
+    }
+
     readonly property var wallpaperList:WallpaperLibrary.personal.map(item=>({title:item.name,description:I18n.tr("Wallpaper"),path:item.path,thumb:(WallpaperLibrary.thumbnails[item.path] || "").replace(/^file:\/\//,""),isWallpaper:true,isVideo:item.video}))
     function refreshWallpaperList(){WallpaperLibrary.refresh()}
 
     Timer {
         interval: ShellConfig.options.spotlight.indexing.incrementalMinutes * 60 * 1000
-        running: true
+        running: root.opened
         repeat: true
-        onTriggered: incrementalIndexProc.running = true
+        onTriggered: root.runIncrementalIndex()
     }
 
     Timer {
@@ -220,6 +232,7 @@ Scope {
             root._spotlightLoaded = true
             if (wasLoaded) { spotlightLoader.item.reopen(); root.applyPending() }
             metadataRefresh.restart()
+            root.runIncrementalIndex()
         } else if (spotlightLoader.item) {
             spotlightLoader.item.closeGracefully()
         } else {
