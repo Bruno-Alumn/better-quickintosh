@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test stand-in: "seals" to a plain file. --user encrypt --name=N - OUT | --user decrypt --name=N IN -
+[ -z "$FAKE_DELAY" ] || sleep "$FAKE_DELAY"
+case $2 in
+encrypt) cat > "$5" ;;
+decrypt) cat "$4" ;;
+*) exit 64 ;;
+esac

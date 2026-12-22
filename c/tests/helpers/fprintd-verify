@@ -1,0 +1,5 @@
+#!/bin/sh
+# Test stand-in: reports $FAKE_FP, or holds the sensor when that is empty.
+[ -z "$FAKE_FP_PID" ] || { echo $$ > "$FAKE_FP_PID.new"; mv "$FAKE_FP_PID.new" "$FAKE_FP_PID"; }
+[ -n "$FAKE_FP" ] || exec sleep 60
+echo "Verify result: $FAKE_FP (done)"

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -33,8 +34,10 @@
 #define CRED_NAME         "touchid-keyring"
 #define IDLE_QUIT_SECONDS 15
 #define CRED_OP_SECONDS   10   /* give up on a stuck systemd-creds / unix_chkpwd */
-#define MAX_SECRET        4096
 #define MATCH_SHOW_US     (160 * 1000) /* how long "Touch ID Verified" stays visible */
+#ifndef HELPER_DIR /* overridden by tests */
+#define HELPER_DIR        "/usr/bin"
+#endif
 
 /* ---------- Credential Sealing ---------- */
 
@@ -85,14 +88,15 @@ cred_delete_all(void)
 }
 
 /* Changes whenever the login password may have (passwd replaces /etc/shadow; stat needs
- * no read permission) or the sealed credential is replaced. NULL if unavailable. */
+ * no read permission) or the sealed credential is replaced. NULL if unavailable. Without a
+ * credential (`cred_path` NULL or missing) it covers the login password alone. */
 static char *
 check_stamp(const char *cred_path)
 {
     struct stat sh, cr;
     if (stat("/etc/shadow", &sh) != 0)
         return NULL;
-    if (stat(cred_path, &cr) != 0)
+    if (!cred_path || stat(cred_path, &cr) != 0)
         memset(&cr, 0, sizeof cr);
     return g_strdup_printf("%lu.%ld.%09ld-%lu.%ld.%09ld",
                            (unsigned long)sh.st_ino, (long)sh.st_ctim.tv_sec, sh.st_ctim.tv_nsec,
@@ -120,6 +124,13 @@ check_result_save(const char *cred_path, const char *verdict, const char *stamp)
     g_autofree char *file = g_strconcat(cred_path, ".check", NULL);
     g_autofree char *line = g_strdup_printf("%s %s", verdict, stamp);
     g_file_set_contents_full(file, line, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+}
+
+static void
+check_result_forget(const char *cred_path)
+{
+    g_autofree char *file = g_strconcat(cred_path, ".check", NULL);
+    unlink(file);
 }
 
 /* Run a helper with a secret on stdin and/or a secret coming back on stdout. Blocks:
@@ -167,7 +178,7 @@ run_with_secret(const char *const *argv, const char *in, gsize in_len,
 static enum bq_login_check
 check_login_password(const char *password, GCancellable *cancel)
 {
-    const char *argv[] = { "/usr/bin/unix_chkpwd", g_get_user_name(), "nullok", NULL };
+    const char *argv[] = { HELPER_DIR "/unix_chkpwd", g_get_user_name(), "nullok", NULL };
     /* unix_chkpwd reads a NUL-terminated password from stdin */
     return bq_login_check_from_status(
         run_with_secret(argv, password, strlen(password) + 1, NULL, 0, NULL, cancel));
@@ -194,13 +205,18 @@ seal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *canc
 {
     (void)source;
     CredJob *job = task_data;
+    if (!bq_can_seal(job->password)) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                                "keyring password is too long");
+        return;
+    }
     g_autofree char *dir = g_path_get_dirname(job->path);
     g_mkdir_with_parents(dir, 0700);
 
+    g_autofree char *stamp = check_stamp(NULL);
     enum bq_login_check check = check_login_password(job->password, cancel);
     if (check == BQ_LOGIN_YES) {
         unlink(job->path); /* it holds an outdated password at best */
-        g_autofree char *stamp = check_stamp(job->path);
         check_result_save(job->path, "login", stamp);
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                                 "keyring password equals the login password");
@@ -212,8 +228,11 @@ seal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *canc
         return;
     }
 
-    g_autofree char *tmp = g_strdup_printf("%s.%d.tmp", job->path, (int)getpid());
-    const char *argv[] = { "/usr/bin/systemd-creds", "--user", "encrypt",
+    /* Unique per operation: an earlier seal may still be running. */
+    static gint seq = 0;
+    g_autofree char *tmp = g_strdup_printf("%s.%d-%d.tmp", job->path, (int)getpid(),
+                                           g_atomic_int_add(&seq, 1));
+    const char *argv[] = { HELPER_DIR "/systemd-creds", "--user", "encrypt",
                            "--name=" CRED_NAME, "-", tmp, NULL };
     unlink(tmp);
     int status = run_with_secret(argv, job->password, strlen(job->password), NULL, 0, NULL, cancel);
@@ -237,11 +256,12 @@ unseal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *ca
     (void)source;
     CredJob *job = task_data;
     g_autofree char *stamp = check_stamp(job->path);
-    char *buf = g_malloc0(MAX_SECRET + 1);
+    g_autofree char *login_stamp = check_stamp(NULL);
+    char *buf = g_malloc0(BQ_MAX_SECRET + 1);
     gsize len = 0;
-    const char *argv[] = { "/usr/bin/systemd-creds", "--user", "decrypt",
+    const char *argv[] = { HELPER_DIR "/systemd-creds", "--user", "decrypt",
                            "--name=" CRED_NAME, job->path, "-", NULL };
-    if (run_with_secret(argv, NULL, 0, buf, MAX_SECRET, &len, cancel) != 0 ||
+    if (run_with_secret(argv, NULL, 0, buf, BQ_MAX_SECRET, &len, cancel) != 0 ||
         len == 0 || strlen(buf) != len) {
         /* Keep the file: a transient systemd-creds failure must not unpair. */
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "systemd-creds decrypt failed");
@@ -252,8 +272,7 @@ unseal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *ca
         enum bq_login_check check = check_login_password(buf, cancel);
         if (check == BQ_LOGIN_YES) {
             unlink(job->path);
-            g_autofree char *gone = check_stamp(job->path);
-            check_result_save(job->path, "login", gone);
+            check_result_save(job->path, "login", login_stamp);
             g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
                                     "stored password is the login password");
             goto out;
@@ -267,7 +286,7 @@ unseal_thread(GTask *task, gpointer source, gpointer task_data, GCancellable *ca
     }
     g_task_return_pointer(task, g_strndup(buf, len), secure_free);
 out:
-    explicit_bzero(buf, MAX_SECRET + 1);
+    explicit_bzero(buf, BQ_MAX_SECRET + 1);
     g_free(buf);
 }
 
@@ -279,13 +298,17 @@ on_cred_op_timeout(gpointer user_data)
 }
 
 /* Runs `worker` in a thread. Takes ownership of `password`. Returns a new reference to the
- * operation's cancellable, which also fires by itself after CRED_OP_SECONDS. */
+ * operation's cancellable, which also fires by itself after CRED_OP_SECONDS.
+ *
+ * The task deliberately has no source object: the worker thread may drop the last reference
+ * to the task, and with it the last one to a prompt, whose dispose uses GTK. Pass a
+ * reference as `user_data` instead and drop it in `done`, which runs on the main thread. */
 static GCancellable *
-cred_op_start(gpointer source, const char *path, char *password,
-              GTaskThreadFunc worker, GAsyncReadyCallback done)
+cred_op_start(const char *path, char *password, GTaskThreadFunc worker,
+              GAsyncReadyCallback done, gpointer user_data)
 {
     GCancellable *cancel = g_cancellable_new();
-    g_autoptr(GTask) task = g_task_new(source, cancel, done, NULL);
+    g_autoptr(GTask) task = g_task_new(NULL, cancel, done, user_data);
     CredJob *job = g_new0(CredJob, 1);
     job->path = g_strdup(path);
     job->password = password;
@@ -367,6 +390,7 @@ struct _MacosPrompt {
     bool              offer_enroll;
     bool              used_touchid;
     char             *pending_seal_pw;
+    char             *pending_seal_path; /* cred_path may have moved on by then */
 
     /* GTK4 UI widgets */
     GtkWindow        *window;
@@ -501,8 +525,8 @@ finish_after_match(MacosPrompt *self)
 static void
 on_unsealed(GObject *source, GAsyncResult *res, gpointer user_data)
 {
-    (void)user_data;
-    MacosPrompt *self = MACOS_PROMPT(source);
+    (void)source;
+    g_autoptr(MacosPrompt) self = MACOS_PROMPT(user_data);
     g_autoptr(GError) err = NULL;
     char *pw = g_task_propagate_pointer(G_TASK(res), &err);
 
@@ -540,7 +564,7 @@ on_fingerprint_match(MacosPrompt *self)
     }
     /* Decrypt while the checkmark is showing. */
     self->unseal_cancel =
-        cred_op_start(self, self->cred_path, NULL, unseal_thread, on_unsealed);
+        cred_op_start(self->cred_path, NULL, unseal_thread, on_unsealed, g_object_ref(self));
 }
 
 static gboolean
@@ -639,15 +663,27 @@ read_next_fprint_line(MacosPrompt *self)
                                         g_object_ref(self));
 }
 
+/* Child, between fork and exec. If the prompter dies without cleaning up, a left-over
+ * fprintd-verify would keep the sensor from everyone until someone touches it. */
+static void
+die_with_parent(gpointer parent)
+{
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() != GPOINTER_TO_INT(parent))
+        _exit(1); /* it was already gone */
+}
+
 static void
 spawn_fprint(MacosPrompt *self)
 {
     reap_fprint(self);
     self->fprint_last = BQ_FP_END_OTHER;
-    self->fprint_proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE,
-        NULL,
-        "/usr/bin/fprintd-verify", NULL);
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
+    g_subprocess_launcher_set_child_setup(launcher, die_with_parent,
+                                          GINT_TO_POINTER((int)getpid()), NULL);
+    self->fprint_proc = g_subprocess_launcher_spawn(launcher, NULL,
+                                                    HELPER_DIR "/fprintd-verify", NULL);
     if (!self->fprint_proc) {
         expand_password_entry(self);
         set_hint(self, "Enter your password to allow this.", NULL);
@@ -756,7 +792,12 @@ submit_password(MacosPrompt *self)
     secure_free_string(&self->pending_seal_pw);
     if (self->offer_enroll && *pw && gtk_check_button_get_active(self->enroll_check)) {
         self->pending_seal_pw = g_strdup(pw);
+        g_free(self->pending_seal_path);
+        self->pending_seal_path = g_strdup(self->cred_path);
     }
+    /* "This is the login password" was said about the keyring's old password. */
+    if (self->password_new && !g_demo_mode)
+        check_result_forget(self->cred_path);
 
     finish_active_task(self, true, pw, GCR_PROMPT_REPLY_CONTINUE);
 }
@@ -956,13 +997,43 @@ ensure_window(MacosPrompt *self)
     gtk_box_append(GTK_BOX(btns), cancel);
 }
 
+/* The widget pointers die with the window; the helpers above skip NULL ones. */
+static void
+destroy_window(MacosPrompt *self)
+{
+    if (!self->window)
+        return;
+    GtkWindow *win = self->window;
+    self->window = NULL;
+    self->card_box = NULL;
+    self->icon_img = NULL;
+    self->title_lbl = self->desc_lbl = self->hint_lbl = NULL;
+    self->pw_entry = self->pw_confirm = NULL;
+    self->choice_check = self->enroll_check = NULL;
+    self->primary_btn = self->cancel_btn = NULL;
+    gtk_window_destroy(win);
+}
+
+/* gnome-keyring escapes the keyring's name in some descriptions ("Bob &amp; Co") but not in
+ * others. Undo it, so that it reads right and always names the same credential. */
+static char *
+unescape_text(const char *text)
+{
+    char *plain = NULL;
+    if (text && strchr(text, '&') && !strchr(text, '<') &&
+        pango_parse_markup(text, -1, 0, NULL, &plain, NULL, NULL))
+        return plain;
+    return g_strdup(text);
+}
+
 static void
 populate_and_show(MacosPrompt *self, bool password_mode)
 {
     ensure_window(self);
 
+    g_autofree char *description = unescape_text(self->description);
     char other[256];
-    bool is_other = bq_other_keyring_name(self->description, other, sizeof other) ||
+    bool is_other = bq_other_keyring_name(description, other, sizeof other) ||
                     bq_other_keyring_name(self->message, other, sizeof other);
     self->touchid_eligible = password_mode && is_keyring_unlock_prompt(self);
     g_free(self->cred_path);
@@ -974,8 +1045,8 @@ populate_and_show(MacosPrompt *self, bool password_mode)
                                    : ((self->title && *self->title) ? self->title : "Authentication Required"));
     gtk_label_set_text(self->title_lbl, title_txt);
 
-    if (self->description && *self->description) {
-        gtk_label_set_text(self->desc_lbl, self->description);
+    if (description && *description) {
+        gtk_label_set_text(self->desc_lbl, description);
         gtk_widget_set_visible(GTK_WIDGET(self->desc_lbl), TRUE);
     } else {
         gtk_widget_set_visible(GTK_WIDGET(self->desc_lbl), FALSE);
@@ -1157,18 +1228,14 @@ macos_prompt_close(GcrPrompt *prompt)
     if (self->pending_seal_pw && self->result_reply == GCR_PROMPT_REPLY_CONTINUE) {
         cred_op_hold();
         g_autoptr(GCancellable) cancel =
-            cred_op_start(NULL, self->cred_path, g_steal_pointer(&self->pending_seal_pw),
-                          seal_thread, on_sealed);
+            cred_op_start(self->pending_seal_path, g_steal_pointer(&self->pending_seal_pw),
+                          seal_thread, on_sealed, NULL);
     }
     secure_free_string(&self->pending_seal_pw);
 
     finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
     secure_free_string(&self->result_password);
-
-    if (self->window) {
-        gtk_window_destroy(self->window);
-        self->window = NULL;
-    }
+    destroy_window(self);
 }
 
 static void
@@ -1227,10 +1294,7 @@ macos_prompt_dispose(GObject *obj)
 {
     MacosPrompt *self = MACOS_PROMPT(obj);
     finish_active_task(self, false, NULL, GCR_PROMPT_REPLY_CANCEL);
-    if (self->window) {
-        gtk_window_destroy(self->window);
-        self->window = NULL;
-    }
+    destroy_window(self);
     G_OBJECT_CLASS(macos_prompt_parent_class)->dispose(obj);
 }
 
@@ -1247,6 +1311,7 @@ macos_prompt_finalize(GObject *obj)
     g_free(self->continue_label);
     g_free(self->cancel_label);
     g_free(self->cred_path);
+    g_free(self->pending_seal_path);
     secure_free_string(&self->result_password);
     secure_free_string(&self->pending_seal_pw);
     G_OBJECT_CLASS(macos_prompt_parent_class)->finalize(obj);

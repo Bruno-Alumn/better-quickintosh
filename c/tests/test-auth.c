@@ -20,10 +20,30 @@ static void test_conf(void) {
     bq_faillock_conf_line(&c, "dir = /var/lib/faillock\n");
     CHECK(c.deny == 5 && c.fail_interval == 60 && c.unlock_time == 0 && !strcmp(c.dir, "/var/lib/faillock"));
     bq_faillock_conf_line(&c, "deny = -1\n");
-    bq_faillock_conf_line(&c, "deny = 7x\n");
+    bq_faillock_conf_line(&c, "deny = 70000\n");
     bq_faillock_conf_line(&c, "deny\n");
+    bq_faillock_conf_line(&c, "denyx = 9\n");
+    bq_faillock_conf_line(&c, "deny2 = 9\n");
+    bq_faillock_conf_line(&c, "deny = # 9\n");
+    bq_faillock_conf_line(&c, "dir = relative\n");
     bq_faillock_conf_line(&c, "\n");
-    CHECK(c.deny == 5);
+    bq_faillock_conf_line(&c, "");
+    CHECK(c.deny == 5 && !strcmp(c.dir, "/var/lib/faillock"));
+    /* All of these work in pam_faillock, so they have to work here. */
+    bq_faillock_conf_line(&c, "deny 6\n");
+    CHECK(c.deny == 6);
+    bq_faillock_conf_line(&c, "deny=7x");
+    CHECK(c.deny == 7);
+    bq_faillock_conf_line(&c, "\tdeny\t=\t8\t\n");
+    CHECK(c.deny == 8);
+    bq_faillock_conf_line(&c, "unlock_time = 30\n");
+    bq_faillock_conf_line(&c, "unlock_time never  # note\n");
+    CHECK(c.unlock_time == 0);
+    CHECK(!c.admin_group);
+    bq_faillock_conf_line(&c, "admin_group =\n");
+    CHECK(!c.admin_group);
+    bq_faillock_conf_line(&c, "admin_group = wheel\n");
+    CHECK(c.admin_group);
 }
 
 static void test_eval(void) {
@@ -49,6 +69,14 @@ static void test_eval(void) {
     c.unlock_time = 0;
     s = bq_faillock_eval(&c, r, 3, 999999);
     CHECK(s.locked && s.unlock_in == 0);
+    c.admin_group = true;                       /* other rules may apply: no claims */
+    s = bq_faillock_eval(&c, r, 3, 1030);
+    CHECK(!s.known && !s.locked);
+    c.admin_group = false;
+    r[2].time = 2000;                           /* clock went backwards */
+    c.unlock_time = 600;
+    s = bq_faillock_eval(&c, r, 3, 1030);
+    CHECK(!s.locked && s.remaining == 1);
     c.deny = 0;
     CHECK(!bq_faillock_eval(&c, r, 3, 1030).known);
 }
@@ -68,6 +96,24 @@ static void test_read(void) {
     CHECK(s.known && s.remaining == 1);
     CHECK(!bq_faillock_read("/nonexistent", dir, "../me", 1030).known);
     CHECK(!bq_faillock_read("/nonexistent", dir, NULL, 1030).known);
+
+    /* A setting in the tail of an overlong comment is still a comment. */
+    char conf[64];
+    snprintf(conf, sizeof conf, "%s/conf", dir);
+    f = fopen(conf, "w");
+    fputc('#', f);
+    for (int i = 0; i < 510; i++) fputc('x', f);
+    fputs("deny = 1\ndeny = 4\n", f);
+    fclose(f);
+    s = bq_faillock_read(conf, dir, "me", 1030);
+    CHECK(s.known && !s.locked && s.remaining == 2);
+    unlink(conf);
+    f = fopen(path, "a");
+    fputs("torn", f);                           /* a record cut short does not count */
+    fclose(f);
+    s = bq_faillock_read("/nonexistent", dir, "me", 1030);
+    CHECK(s.known && s.remaining == 1);
+
     if (geteuid() != 0) {
         chmod(path, 0);
         CHECK(!bq_faillock_read("/nonexistent", dir, "me", 1030).known);
@@ -101,10 +147,19 @@ static void test_names(void) {
     CHECK(!bq_other_keyring_name("open “ only", n, sizeof n));
     CHECK(!bq_other_keyring_name(NULL, n, sizeof n));
     CHECK(bq_other_keyring_name("“Personal”", tiny, sizeof tiny) && !strcmp(tiny, "Per"));
+    CHECK(bq_other_keyring_name("“aaéé”", tiny, sizeof tiny) && !strcmp(tiny, "aa"));
+}
+
+static void test_can_seal(void) {
+    static char big[BQ_MAX_SECRET + 1];
+    memset(big, 'x', BQ_MAX_SECRET);
+    CHECK(!bq_can_seal(NULL) && !bq_can_seal("") && bq_can_seal("a") && !bq_can_seal(big));
+    big[BQ_MAX_SECRET - 1] = '\0';
+    CHECK(bq_can_seal(big));
 }
 
 int main(void) {
-    test_conf(); test_eval(); test_read(); test_policy(); test_names();
+    test_conf(); test_eval(); test_read(); test_policy(); test_names(); test_can_seal();
     if (!failures) puts("bq-auth: all passed");
     return failures != 0;
 }

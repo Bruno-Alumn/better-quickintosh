@@ -26,6 +26,12 @@ int main() {
     expect("move into the bar stops at it", clamp({100, 10, 800, 500}, cur, lap, bar, 0, true), {100, 35, 800, 500});
     expect("no bar, no ceiling", clamp({100, -50, 800, 500}, cur, lap, 0, 0, true), {100, -50, 800, 500});
     expect("borderless fullscreen covers the bar", clamp({0, 0, 1600, 900}, cur, lap, bar, 0, true), {0, 0, 1600, 900});
+    expect("a screen-sized window pushed up is not fullscreen", clamp({0, -400, 1600, 900}, {0, 35, 1600, 900}, lap, bar, 0, true), {0, 35, 1600, 900});
+    expect("nor is one pushed aside", clamp({300, 0, 1600, 900}, {300, 35, 1600, 900}, lap, bar, 0, false), {300, 35, 1600, 900});
+    expect("oversized borderless game", clamp({-160, -90, 1920, 1080}, cur, lap, bar, 0, true), {-160, -90, 1920, 1080});
+    expect("small window keeps its bottom edge", clamp({100, 0, 800, 100}, {100, 40, 800, 60}, lap, bar, 0, true), {100, 35, 800, 65});
+    expect("tall window is not squeezed flat", clamp({100, -200, 800, 260}, {100, -200, 800, 261}, lap, bar, 0, true), {100, 35, 800, 120});
+    expect("unplugged monitor", clamp({100, 10, 800, 500}, cur, {0, 0, 0, 0}, bar, 0, true), {100, 10, 800, 500});
     expect("top-edge resize keeps the bottom edge", clamp({100, 5, 800, 695}, cur, lap, bar, 0, true), {100, 35, 800, 665});
     expect("top-edge resize respects the minimum", clamp({100, 0, 800, 100}, {100, 40, 800, 60}, lap, bar, 300, true), {100, 35, 800, 300});
     expect("clamping twice changes nothing", clamp(clamp({100, 5, 800, 695}, cur, lap, bar, 0, true), cur, lap, bar, 0, true), {100, 35, 800, 665});
@@ -34,6 +40,7 @@ int main() {
     expect("right reach", clamp({1590, 100, 800, 500}, cur, lap, bar, 0, true), {1520, 100, 800, 500});
     expect("a live drag only has the ceiling", clamp({1590, 10, 800, 500}, cur, lap, bar, 0, false), {1590, 35, 800, 500});
     expect("display above", clamp({100, -1075, 800, 500}, cur, above, bar, 0, true), {100, -1045, 800, 500});
+    expect("display to the left, partly below zero", clamp({-1900, -290, 800, 500}, cur, {-1920, -300, 1920, 1080}, bar, 0, true), {-1900, -265, 800, 500});
     expect("rotated display", clamp({1700, -190, 800, 500}, cur, portrait, bar, 0, true), {1700, -165, 800, 500});
     expect("rotated fullscreen", clamp({1600, -200, 1080, 1920}, cur, portrait, bar, 0, true), {1600, -200, 1080, 1920});
 

@@ -30,6 +30,7 @@ struct bq_faillock_conf {
     uint64_t fail_interval;
     uint64_t unlock_time;   /* 0 = never unlocks by itself */
     char     dir[256];
+    bool     admin_group;   /* some users follow other rules: do not guess */
 };
 
 struct bq_faillock_state {
@@ -49,30 +50,44 @@ bq_faillock_conf_defaults(struct bq_faillock_conf *c)
     snprintf(c->dir, sizeof c->dir, "/run/faillock");
 }
 
-/* Apply one line of /etc/security/faillock.conf ("name = value", '#' comments). */
+/* Apply one line of /etc/security/faillock.conf, read like read_config_file() and
+ * set_conf_opt() do: '#' starts a comment, "name = value" and "name value" are the same,
+ * and a number may have anything after it. */
 static inline void
 bq_faillock_conf_line(struct bq_faillock_conf *c, const char *line)
 {
-    char name[32], value[256];
-    if (sscanf(line, " %31[a-z_] = %255[^ \t\r\n#]", name, value) != 2)
+    char name[32], value[256] = "";
+    int at = 0;
+    if (sscanf(line, " %31[a-z_]%n", name, &at) != 1 || !strchr(" \t\r\n=#", line[at]))
         return;
+    line += at + strspn(line + at, " \t\r\n");
+    if (*line == '=')
+        line++;
+    sscanf(line, " %255[^\r\n#]", value);
+    for (size_t n = strlen(value); n > 0 && (value[n - 1] == ' ' || value[n - 1] == '\t'); n--)
+        value[n - 1] = '\0';
+
     if (strcmp(name, "dir") == 0) {
-        snprintf(c->dir, sizeof c->dir, "%s", value);
+        if (value[0] == '/')
+            snprintf(c->dir, sizeof c->dir, "%s", value);
+        return;
+    }
+    if (strcmp(name, "admin_group") == 0) {
+        c->admin_group = value[0] != '\0';
         return;
     }
     if (strcmp(name, "unlock_time") == 0 && strcmp(value, "never") == 0) {
         c->unlock_time = 0;
         return;
     }
-    char *end = NULL;
-    unsigned long n = strtoul(value, &end, 10);
-    if (value[0] < '0' || value[0] > '9' || *end != '\0' || n > 604800)
+    if (value[0] < '0' || value[0] > '9')
         return;
-    if (strcmp(name, "deny") == 0)
+    unsigned long n = strtoul(value, NULL, 10);
+    if (strcmp(name, "deny") == 0 && n <= UINT16_MAX)
         c->deny = (unsigned)n;
-    else if (strcmp(name, "fail_interval") == 0)
+    else if (strcmp(name, "fail_interval") == 0 && n <= 604800)
         c->fail_interval = n;
-    else if (strcmp(name, "unlock_time") == 0)
+    else if (strcmp(name, "unlock_time") == 0 && n <= 604800)
         c->unlock_time = n;
 }
 
@@ -81,7 +96,9 @@ static inline struct bq_faillock_state
 bq_faillock_eval(const struct bq_faillock_conf *c, const struct bq_tally *rec,
                  size_t count, uint64_t now)
 {
-    struct bq_faillock_state st = { .known = c->deny > 0 };
+    /* Members of admin_group are never locked, or for another time; claiming a lock would
+     * keep them from entering a password that PAM accepts. */
+    struct bq_faillock_state st = { .known = c->deny > 0 && !c->admin_group };
     if (!st.known)
         return st;
     st.remaining = c->deny;
@@ -126,8 +143,12 @@ bq_faillock_read(const char *conf_path, const char *dir_override, const char *us
     FILE *f = fopen(conf_path, "re");
     if (f) {
         char line[512];
-        while (fgets(line, sizeof line, f))
-            bq_faillock_conf_line(&conf, line);
+        bool whole = true; /* the rest of an overlong comment is not a setting */
+        while (fgets(line, sizeof line, f)) {
+            if (whole)
+                bq_faillock_conf_line(&conf, line);
+            whole = strchr(line, '\n') != NULL;
+        }
         fclose(f);
     }
     if (dir_override)
@@ -201,11 +222,28 @@ bq_other_keyring_name(const char *text, char *out, size_t cap)
     if (!b || b == a)
         return false;
     size_t n = (size_t)(b - a);
-    if (n >= cap)
+    if (n >= cap) {
         n = cap - 1;
+        while (n > 0 && ((unsigned char)a[n] & 0xC0) == 0x80)
+            n--; /* never end inside a UTF-8 character */
+    }
     memcpy(out, a, n);
     out[n] = '\0';
     return strcasecmp(out, "login") != 0;
+}
+
+/* ---------- Sealed keyring passwords ---------- */
+
+#define BQ_MAX_SECRET 4096
+
+/* Whether `password` survives being sealed and read back as a NUL-terminated string of at
+ * most BQ_MAX_SECRET - 1 bytes. Anything else would pair Touch ID with a password that can
+ * never be unsealed. */
+static inline bool
+bq_can_seal(const char *password)
+{
+    size_t n = password ? strlen(password) : 0;
+    return n > 0 && n < BQ_MAX_SECRET;
 }
 
 #endif

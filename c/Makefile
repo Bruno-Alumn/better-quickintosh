@@ -2,6 +2,7 @@
 #   make           build into ../build
 #   make install   also copy to ~/.local/bin
 #   make test      unit tests of the toolkit-free parts; needs only a C compiler (macOS too)
+#   make test-gtk  the dialogs against stand-in helpers; needs GTK and a display (xvfb-run)
 # make predefines CC=cc, so ?= would never apply.
 ifeq ($(origin CC),default)
 CC         := gcc
@@ -56,5 +57,20 @@ $(TESTS):
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do $$t; done
 
-.PHONY: all install test
+GTK_TESTS := $(BUILD)/test-polkit $(BUILD)/test-keyring
+
+$(BUILD)/test-polkit:  PKGS := gtk4 libadwaita-1 polkit-agent-1
+$(BUILD)/test-keyring: PKGS := gtk4 libadwaita-1 gcr-4
+$(BUILD)/test-polkit:  tests/test-polkit.c macos-polkit-agent/macos-polkit-agent.c $(COMMON) | $(BUILD)
+$(BUILD)/test-keyring: tests/test-keyring.c macos-keyring-prompter/macos-keyring-prompter.c $(COMMON) | $(BUILD)
+$(GTK_TESTS):
+	$(CC) -O1 -g $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< \
+	  $$($(PKG_CONFIG) --cflags --libs $(PKGS)) -lm
+
+# GTK, Pango and fontconfig keep caches for good, so leak reports would be noise.
+test-gtk: $(GTK_TESTS)
+	@set -e; for t in $(GTK_TESTS); do \
+	  ASAN_OPTIONS=detect_leaks=0 G_DEBUG=fatal-criticals $$t; done
+
+.PHONY: all install test test-gtk
 .DELETE_ON_ERROR:

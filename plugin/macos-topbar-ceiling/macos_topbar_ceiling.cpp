@@ -19,10 +19,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <wayland-server-core.h>
 #include <hyprland/protocols/xdg-shell.hpp>
@@ -39,11 +43,14 @@
 
 #include "ceiling.hpp"
 
-inline HANDLE         PHANDLE            = nullptr;
-inline CFunctionHook* g_pHook            = nullptr;
-inline CFunctionHook* g_pDragHook        = nullptr;
-inline CFunctionHook* g_pWmCapsHook      = nullptr;
-inline CFunctionHook* g_pUpdateStateHook = nullptr;
+static HANDLE         PHANDLE            = nullptr;
+static CFunctionHook* g_pHook            = nullptr;
+static CFunctionHook* g_pDragHook        = nullptr;
+static CFunctionHook* g_pWmCapsHook      = nullptr;
+static CFunctionHook* g_pUpdateStateHook = nullptr;
+
+// Start of each hooked function; CFunctionHook keeps its own copy private.
+static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
 
 using SetPositionGlobalFn  = CBox (*)(void* thisptr, SP<Layout::ITarget> t, const CBox& box);
 using TargetSetPositionFn  = void (*)(Layout::ITarget* thisptr, const CBox& box, uint8_t flags);
@@ -114,7 +121,8 @@ static PHLMONITOR monitorAt(const Vector2D& point, const PHLWINDOW& w) {
                 return m;
         }
     }
-    return w->m_monitor.lock();
+    const auto own = w->m_monitor.lock();
+    return own && own->m_enabled ? own : nullptr; // unplugged mid-drag: no bar to respect
 }
 
 static CBox applyCeiling(Layout::ITarget& t, const CBox& box, const Vector2D& point, bool reachable) {
@@ -168,8 +176,10 @@ static CFunctionHook* installHook(const std::string& name, std::initializer_list
         if (!m.address || !std::ranges::all_of(needles, [&](const auto& n) { return m.demangled.contains(n); }))
             continue;
         auto* hook = HyprlandAPI::createFunctionHook(PHANDLE, m.address, replacement);
-        if (hook && hook->hook())
+        if (hook && hook->hook()) {
+            g_hookSource[hook] = reinterpret_cast<uintptr_t>(m.address);
             return hook;
+        }
         if (hook)
             HyprlandAPI::removeFunctionHook(PHANDLE, hook);
         return nullptr;
@@ -177,10 +187,21 @@ static CFunctionHook* installHook(const std::string& name, std::initializer_list
     return nullptr;
 }
 
+// CFunctionHook::unhook() (0.57.2) makes only the first page of the function writable before it
+// restores the patched bytes. If those run into the next page, unloading would crash the
+// compositor, so open that page too. (hook() handles both pages.)
 static void removeHook(CFunctionHook*& hook) {
     if (!hook)
         return;
+    constexpr uintptr_t MAX_PATCH = 32; // a 5-byte jump rounded up to whole instructions
+    const uintptr_t     page      = sysconf(_SC_PAGE_SIZE);
+    const auto          source    = g_hookSource[hook];
+    void* const         next      = reinterpret_cast<void*>((source / page + 1) * page);
+    const bool          crosses   = source % page + MAX_PATCH > page && mprotect(next, page, PROT_READ | PROT_WRITE | PROT_EXEC) == 0;
     hook->unhook();
+    if (crosses)
+        mprotect(next, page, PROT_READ | PROT_EXEC);
+    g_hookSource.erase(hook);
     HyprlandAPI::removeFunctionHook(PHANDLE, hook);
     hook = nullptr;
 }
@@ -214,7 +235,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!missing.empty())
         HyprlandAPI::addNotification(PHANDLE, "macos-topbar-ceiling: could not hook:" + missing, CHyprColor{1.0, 0.6, 0.2, 1.0}, 8000);
 
-    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.0"};
+    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.1"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

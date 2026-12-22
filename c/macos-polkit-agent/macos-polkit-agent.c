@@ -43,7 +43,9 @@
 /* pam_faillock's default is deny=3; stopping at 2 keeps one typo in reserve so a
  * mistyped dialog never locks sudo, login and the lock screen for 10 minutes. */
 #define MAX_PASSWORD_ATTEMPTS 2
+#ifndef FAILLOCK_CONF /* overridden by tests */
 #define FAILLOCK_CONF     "/etc/security/faillock.conf"
+#endif
 #define REGISTER_RETRIES  15
 #ifndef HELPER_SOCKET /* overridden by tests */
 #define HELPER_SOCKET     "/run/polkit/agent-helper.socket"
@@ -153,9 +155,10 @@ typedef struct {
     PolkitAgentSession  *session;          /* NULL when not running */
     bool                 awaiting_request; /* PAM is waiting for an answer */
     bool                 received_any_request;
+    bool                 echo_on;          /* that answer is not a password */
     bool                 touchid_active;   /* pam_fprintd holds the sensor */
     gint64               start_us;
-    char                *sent_password;    /* last answer, for drain_session() */
+    char                *sent_password;    /* last password sent, for drain_session() */
 } AuthSession;
 
 struct _AuthRequest {
@@ -295,7 +298,8 @@ faillock_state(AuthRequest *req)
     if (!POLKIT_IS_UNIX_USER(req->selected_identity))
         return unknown;
     uid_t uid = (uid_t)polkit_unix_user_get_uid(POLKIT_UNIX_USER(req->selected_identity));
-    struct passwd *pw = uid == getuid() ? getpwuid(uid) : NULL;
+    /* root follows even_deny_root and root_unlock_time instead */
+    struct passwd *pw = uid != 0 && uid == getuid() ? getpwuid(uid) : NULL;
     return pw ? bq_faillock_read(FAILLOCK_CONF, NULL, pw->pw_name, (uint64_t)time(NULL))
               : unknown;
 }
@@ -508,6 +512,16 @@ start_typed_session_if_needed(AuthRequest *req)
         set_hint(req, "Waiting for Touch ID to finish…", NULL);
 }
 
+/* Is `as` busy checking a password, or about to be given the one that is waiting? Until it
+ * is done, the other session must not touch the UI. */
+static bool
+is_checking(const AuthSession *as)
+{
+    const AuthRequest *req = as->req;
+    return as->session && !as->awaiting_request &&
+           (as->received_any_request || (as == &req->typed && req->pending_password));
+}
+
 static void
 answer_request(AuthSession *as, char *response)
 {
@@ -515,6 +529,10 @@ answer_request(AuthSession *as, char *response)
     as->req->has_error_hint = false;
     set_hint(as->req, "Authenticating…", NULL);
     polkit_agent_session_response(as->session, response);
+    if (as->echo_on) {
+        secure_free(response); /* a one-time code: useless to the other session */
+        return;
+    }
     secure_free_string(&as->sent_password);
     as->sent_password = response;
 }
@@ -613,6 +631,7 @@ on_session_request(PolkitAgentSession *session,
 
     as->awaiting_request = true;
     as->received_any_request = true;
+    as->echo_on = echo_on;
     as->touchid_active = false;
 
     /* The user already submitted a password: send it now */
@@ -620,8 +639,9 @@ on_session_request(PolkitAgentSession *session,
         answer_request(as, g_steal_pointer(&req->pending_password));
         return;
     }
-    /* Touch ID ran out while a typed password is being checked: leave the UI alone. */
-    if (as == &req->main && req->typed.session && !req->typed.awaiting_request)
+    /* Touch ID ran out while a typed password is being checked, or the second session came
+     * up only after the first one took the password: leave the UI alone. */
+    if (is_checking(as == &req->main ? &req->typed : &req->main))
         return;
 
     g_autofree char *ph = clean_prompt_placeholder(request);
@@ -695,13 +715,15 @@ on_session_completed(PolkitAgentSession *session,
         return;
     }
 
-    /* The typed password is still being checked. */
-    if (other == &req->typed && other->session && !other->awaiting_request)
+    /* The other session is still checking a password. */
+    if (is_checking(other))
         return;
 
     /* Authentication failed (e.g. wrong password) -> shake + retry. Touch ID keeps
-     * running if it still is; otherwise start over. */
-    clear_inputs(req);
+     * running if it still is; otherwise start over. Without a request no password was
+     * rejected, so keep what the user is in the middle of typing. */
+    if (had_request)
+        clear_inputs(req);
     set_inputs_sensitive(req, TRUE);
     req->has_error_hint = true;
     trigger_shake(req);

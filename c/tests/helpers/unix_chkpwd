@@ -1,0 +1,5 @@
+#!/bin/sh
+# Test stand-in: the login password is $FAKE_LOGIN_PW.
+[ -z "$FAKE_DELAY" ] || sleep "$FAKE_DELAY"
+[ "$(tr -d '\0')" = "$FAKE_LOGIN_PW" ] && exit 0
+exit 7
