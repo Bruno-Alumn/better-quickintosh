@@ -135,6 +135,27 @@ local function getTopBarH(m)
     return rT
 end
 
+-- Monitor a window lives on (not the one under the cursor: keyboard snapping, timers and
+-- open/close hooks act on windows the pointer may be nowhere near).
+local function windowMonitor(w)
+    local m = w and w.monitor
+    if m and m.width then return m end
+    return hl.get_monitor_at_cursor() or hl.get_active_monitor()
+end
+
+-- focus_history_id is 0 for the most recent window and -1 for one that was never focused;
+-- map the latter to "last" so it can't outrank the front window.
+local function focusRank(w)
+    local h = w and w.focus_history_id
+    return (type(h) == "number" and h >= 0) and h or 999998
+end
+
+local function sameWorkspace(a, b)
+    -- `id` is nil for special and named workspaces, so compare names.
+    return a ~= nil and b ~= nil and a.name ~= nil and a.name == b.name
+end
+
+-- `width`/`height` are the panel's untransformed pixels: a 90/270 degree output needs a swap.
 local function monitorMetrics(m)
     m = m or hl.get_monitor_at_cursor() or hl.get_active_monitor()
     local sc = (m and m.scale and m.scale > 0) and m.scale or 1.0
@@ -212,7 +233,7 @@ local function detectZone(cx, cy, z, currentShown)
 end
 
 -- Pre-snap geometry per window address for Sequoia tear-off restore
-local preSnapGeom = {} -- [addr] = { w, h, zone }
+local preSnapGeom = {} -- [addr] = { x, y, w, h, zone }
 
 local function clampWindowBounds(w, m, isResize)
     if not w or not w.address or not w.floating then return false end
@@ -251,14 +272,14 @@ local function clampWindowBounds(w, m, isResize)
     return false
 end
 
-local function applySnap(addr, zoneName, rect, startW, startH)
+local function applySnap(addr, zoneName, rect, startW, startH, startX, startY)
     if not addr or not zoneName or not rect then return end
     local sel = "address:" .. addr
     local w = hl.get_active_window()
     if not w or w.address ~= addr then return end
 
     if not preSnapGeom[addr] and startW and startH and startW >= 200 and startH >= 140 then
-        preSnapGeom[addr] = { w = startW, h = startH, zone = zoneName }
+        preSnapGeom[addr] = { x = startX, y = startY, w = startW, h = startH, zone = zoneName }
     elseif preSnapGeom[addr] then
         preSnapGeom[addr].zone = zoneName
     end
@@ -273,10 +294,32 @@ local function applySnap(addr, zoneName, rect, startW, startH)
         }))
     end
     if not w.floating then
-        hl.dispatch(hl.dsp.window.float({ action = "set", window = sel }))
+        hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
     end
     hl.dispatch(hl.dsp.window.resize({ x = rect.w, y = rect.h, exact = true, window = sel }))
     hl.dispatch(hl.dsp.window.move({ x = rect.x, y = rect.y, exact = true, window = sel }))
+end
+
+-- Put a snapped/filled window back to its pre-snap frame. Returns false if it isn't snapped.
+local function restorePreSnap(w)
+    local pre = w and w.address and preSnapGeom[w.address]
+    if not pre or not pre.w or not pre.h then return false end
+    preSnapGeom[w.address] = nil
+    local z = computeZones(windowMonitor(w))
+    local tw = math.min(pre.w, z.mw)
+    local th = math.min(pre.h, z.mh - z.topBarH)
+    local x, y = pre.x, pre.y
+    local midX, midY = (x or 0) + tw / 2, (y or 0) + th / 2
+    if not x or not y or midX < z.mx or midX > z.mx + z.mw or midY < z.my or midY > z.my + z.mh then
+        -- Unknown origin, or it was on another display: centre on this one.
+        x = z.fill.x + math.floor((z.fill.w - tw) / 2)
+        y = z.fill.y + math.floor((z.fill.h - th) / 2)
+    end
+    y = math.max(z.my + z.topBarH, y)
+    local sel = "address:" .. w.address
+    hl.dispatch(hl.dsp.window.resize({ x = tw, y = th, window = sel }))
+    hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = sel }))
+    return true
 end
 
 -- Two-stage adaptive drag state (0 timers on wallpaper/dock/popup clicks; 60ms idle watch -> 32ms active drag).
@@ -292,6 +335,7 @@ local state = {
     cachedZones = nil,
     startWx = 0, startWy = 0, startWw = 0, startWh = 0,
     startCx = 0, startCy = 0,
+    origX = nil, origY = nil, -- frame origin to restore to after a snap
     candidateZone = nil,
     dwellMs = 0,
     shownZone = nil,
@@ -326,28 +370,31 @@ local function resetState()
 end
 
 local function findWindowAtPoint(cx, cy)
-    local ws = hl.get_active_workspace()
+    local m = hl.get_monitor_at_cursor() or hl.get_active_monitor()
+    local ws = (m and (m.active_special_workspace or m.active_workspace)) or hl.get_active_workspace()
     if not ws then return nil end
     local wins = hl.get_workspace_windows(ws)
     local active = hl.get_active_window()
     local margin = 6
-    if active and active.address and active.workspace and active.workspace.id == ws.id and not active.hidden then
+    if active and active.address and sameWorkspace(active.workspace, ws) and not active.hidden then
         local ax, ay = vecXY(active.at)
         local aw, ah = vecXY(active.size)
         if aw and ah and cx >= ax - margin and cx <= ax + aw + margin and cy >= ay - margin and cy <= ay + ah + margin then
             return active
         end
     end
+    local best, bestRank = nil, 999999
     for _, w in ipairs(wins) do
         if w and w.address and not w.hidden and w.visible then
             local wx, wy = vecXY(w.at)
             local ww, wh = vecXY(w.size)
             if ww and wh and cx >= wx - margin and cx <= wx + ww + margin and cy >= wy - margin and cy <= wy + wh + margin then
-                return w
+                local rank = focusRank(w)
+                if rank < bestRank then best, bestRank = w, rank end
             end
         end
     end
-    return nil
+    return best
 end
 
 local function getDragZones()
@@ -385,6 +432,7 @@ local function onDragTick()
     if savedPre and not state.tornOff and (math.abs(dcx) >= 28 or math.abs(dcy) >= 28) then
         state.tornOff = true
         preSnapGeom[w.address] = nil
+        state.origX, state.origY = savedPre.x, savedPre.y
         local tw = math.min(savedPre.w, zones.mw - GAP * 2)
         local th = math.min(savedPre.h, zones.mh - zones.topBarH - GAP * 2)
         local grabRelX = cx - wx
@@ -452,6 +500,7 @@ local function onWatchTick()
         state.addr = w.address
         state.startWx, state.startWy, state.startWw, state.startWh = wx, wy, ww, wh
         state.startCx, state.startCy = cx, cy
+        state.origX, state.origY = wx, wy
         return
     end
 
@@ -475,7 +524,12 @@ local function onWatchTick()
         hl.dispatch(hl.dsp.window.fullscreen_state({
             internal = 0, client = 0, action = "set", layout_aware = false, window = sel,
         }))
-        hl.dispatch(hl.dsp.window.float({ action = "set", window = sel }))
+        -- "enable", not "set": Hyprland reads any unknown action as a toggle, which
+        -- tiled an already-floating window in the middle of the drag.
+        hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
+        -- Snapping from here must restore the un-maximized frame, not the maximized one.
+        state.startWw, state.startWh = vecXY(w.size)
+        state.origX, state.origY = vecXY(w.at)
         state.dragging = true
         if watchTimer then watchTimer:set_enabled(false) end
         if dragTimer then dragTimer:set_enabled(true) end
@@ -523,6 +577,7 @@ hl.bind("mouse:272", function()
     state.startWx, state.startWy = vecXY(hitW.at)
     state.startWw, state.startWh = vecXY(hitW.size)
     state.startCx, state.startCy = cx, cy
+    state.origX, state.origY = state.startWx, state.startWy
     watchTimer:set_enabled(true)
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: drag watch start" })
 
@@ -535,6 +590,7 @@ hl.bind("mouse:272", function()
     local pendingTearOff = state.pendingTearOff
     local startX, startY = state.startWx, state.startWy
     local startW, startH = state.startWw, state.startWh
+    local origX, origY = state.origX, state.origY
     resetState()
 
     if snapAddr and not wasDragging and not wasResizing then
@@ -554,7 +610,7 @@ hl.bind("mouse:272", function()
     if snapAddr and snapZone and snapRect then
         local origW = (pendingTearOff and pendingTearOff.w) or startW
         local origH = (pendingTearOff and pendingTearOff.h) or startH
-        applySnap(snapAddr, snapZone, snapRect, origW, origH)
+        applySnap(snapAddr, snapZone, snapRect, origW, origH, origX, origY)
     elseif snapAddr and (wasDragging or wasResizing) then
         local w = hl.get_active_window()
         local m = hl.get_monitor_at_cursor() or hl.get_active_monitor()
@@ -576,7 +632,7 @@ hl.bind("mouse:272", function()
             hl.timer(function()
                 local w2 = hl.get_active_window()
                 if w2 and w2.address == snapAddr then
-                    clampWindowBounds(w2, hl.get_active_monitor(), wasResizing)
+                    clampWindowBounds(w2, windowMonitor(w2), wasResizing)
                     if MACOS_WINDOWS and MACOS_WINDOWS.remember then
                         MACOS_WINDOWS.remember(snapAddr)
                     end
@@ -607,6 +663,9 @@ MACOS_SNAP = {
         end
     end,
     clear_snap = function(addr) if addr then preSnapGeom[addr] = nil end end,
+    restore_pre_snap = restorePreSnap,
+    window_monitor = windowMonitor,
+    focus_rank = focusRank,
     top_bar_height = getTopBarH,
     clamp_window = clampWindowBounds,
     compute_zones = computeZones,

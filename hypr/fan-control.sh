@@ -19,8 +19,18 @@ fi
 update_cfg() {
     local mode="$1"
     local pct="$2" # JSON number or "null"
-    local tmp="${CFG}.tmp"
-    jq --arg m "$mode" --argjson p "$pct" '.mode = $m | .manual_percent = $p' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
+    local tmp
+    # Same directory for an atomic rename; unique name because the menu bar, Tinycast and
+    # power-profile.sh can all call this at once.
+    tmp="$(mktemp "${CFG}.XXXXXX")"
+    if jq --arg m "$mode" --argjson p "$pct" '.mode = $m | .manual_percent = $p' "$CFG" > "$tmp" && [ -s "$tmp" ]; then
+        chmod 644 "$tmp"
+        mv -f "$tmp" "$CFG"
+    else
+        rm -f "$tmp"
+        echo "Could not update $CFG" >&2
+        return 1
+    fi
 }
 
 notify() {
@@ -63,13 +73,14 @@ case "$CMD" in
         notify -a "Fan Control" -t 2200 "Fan Curve · ${CMD^}" "Active temperature curve switched to ${CMD}."
         ;;
     *)
-        if [[ "$CMD" =~ ^[0-9]+$ ]] && (( CMD >= 0 && CMD <= 100 )); then
+        if [[ "$CMD" =~ ^[0-9]{1,3}$ ]] && (( 10#$CMD <= 100 )); then
+            CMD=$((10#$CMD)) # "08" is neither octal nor valid JSON
             update_cfg "manual" "$CMD"
             EC_ON=$(jq -r '.ec.enabled' "$CFG")
             if [[ "$EC_ON" == "true" ]]; then
                 notify -a "Fan Control" -t 2200 "Fan Speed · ${CMD}%" "Manual EC fan speed locked to ${CMD}% (93°C safety override active)."
             else
-                notify -a "Fan Control" -t 2800 "Fan Target · ${CMD}%" "Saved ${CMD}% target (run apply-hardware-unlock.sh to unlock granular EC PWM; hp-wmi active now)."
+                notify -a "Fan Control" -t 2800 "Fan Target · ${CMD}%" "Saved ${CMD}%. This laptop only offers automatic or maximum fan, so the closest one is used."
             fi
         else
             echo "Usage: $0 [auto|max|silent|balanced|performance|0..100|status]" >&2

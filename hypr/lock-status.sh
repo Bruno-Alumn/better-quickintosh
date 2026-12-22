@@ -40,9 +40,9 @@ case "$MODE" in
         fi
         ;;
     bat-icon)
-        cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || echo "100")
+        cap=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null || true)
+        case "$cap" in ''|*[!0-9]*) cap=100 ;; esac
         st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null || echo "")
-        ac=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null || echo "0")
         if [ "$st" = "Charging" ]; then
             printf '%s/battery-charging.png\n' "$ICON_DIR"
         elif [ "$cap" -ge 88 ]; then printf '%s/battery-100.png\n' "$ICON_DIR"

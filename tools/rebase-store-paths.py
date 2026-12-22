@@ -28,20 +28,29 @@ STORE_RE = re.compile(r"/nix/store/([a-z0-9]{32})-([A-Za-z0-9._+=?-]+)")
 
 def bundle_path() -> Path:
     state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    data = json.loads((state / "quickintosh-arch/installation.json").read_text())
+    data = json.loads((state / "quickintosh-arch/installation.json").read_text(encoding="utf-8"))
     return Path(data["bundle"]).resolve(strict=True)
 
 
 def closure(bundle: Path) -> list[str]:
-    cache_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+    # Never a world-writable directory: another user could plant a cache there.
+    cache_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache/quickintosh")
     cache = cache_dir / f"qi-closure-{bundle.name}.txt"
-    if cache.is_file():
-        return cache.read_text().split()
+    try:
+        cached = cache.read_text(encoding="utf-8").split()
+    except OSError:
+        cached = []
+    if cached:
+        return cached
     out = subprocess.run(
         ["nix-store", "-qR", str(bundle)], check=True, capture_output=True, text=True
     ).stdout
     try:
-        cache.write_text(out)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        # deploy.sh runs this once per file: never let another run read half a list.
+        tmp = cache.with_name(f"{cache.name}.{os.getpid()}")
+        tmp.write_text(out, encoding="utf-8")
+        tmp.replace(cache)
     except OSError:
         pass
     return out.split()
@@ -63,23 +72,31 @@ def main(argv: list[str]) -> int:
     ref = None
     if "--ref" in args:
         i = args.index("--ref")
+        if i + 1 >= len(args):
+            print("rebase: --ref needs a file", file=sys.stderr)
+            return 2
         ref = args[i + 1]
         del args[i : i + 2]
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     src, dst = args
-    text = Path(src).read_text()
+    text = Path(src).read_text(encoding="utf-8")
     ours = distinct_by_name(text)
 
     mapping: dict[str, str] = {}
     missing = [(n, r) for n, roots in ours.items() for r in roots if not os.path.exists(r)]
     if missing:
-        theirs = distinct_by_name(Path(ref).read_text()) if ref and os.path.isfile(ref) else {}
+        theirs = distinct_by_name(Path(ref).read_text(encoding="utf-8")) if ref and os.path.isfile(ref) else {}
         by_name: dict[str, list[str]] = {}
         need_closure = any(n not in theirs for n, _ in missing)
         if need_closure:
-            for p in closure(bundle_path()):
+            try:
+                paths = closure(bundle_path())
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+                print(f"rebase: {src}: can't read the installed bundle: {e}", file=sys.stderr)
+                return 1
+            for p in paths:
                 m = STORE_RE.fullmatch(p)
                 if m:
                     by_name.setdefault(m.group(2), []).append(p)
@@ -101,9 +118,10 @@ def main(argv: list[str]) -> int:
             return 1
 
     for old, new in mapping.items():
-        text = text.replace(old, new)
         print(f"rebase: {src}: {old} -> {new}", file=sys.stderr)
-    Path(dst).write_text(text)
+    # One pass over the original text, so a new path can never be rewritten a second time.
+    text = STORE_RE.sub(lambda m: mapping.get(m.group(0), m.group(0)), text)
+    Path(dst).write_text(text, encoding="utf-8")
     return 0
 
 

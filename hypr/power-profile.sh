@@ -24,6 +24,21 @@ current_profile() {
     esac
 }
 
+# Change only the refresh rate of the built-in panel: keep its place in a multi-monitor
+# layout, its scale and its rotation.
+set_refresh() {
+    local rule
+    rule="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r --arg mode "$1" '
+        first(.[] | select(.name | startswith("eDP")))
+        | "output = \"\(.name)\", mode = \"\($mode)\", position = \"\(.x)x\(.y)\", scale = \(.scale), transform = \(.transform // 0)"
+    ' 2>/dev/null || true)"
+    if [ -z "$rule" ]; then
+        echo "power-profile: built-in display is not active" >&2
+        return 1
+    fi
+    "$HYPRCTL" eval "hl.monitor({ $rule })" >/dev/null 2>&1
+}
+
 apply_profile() {
     local target="$1"
     local quiet="${2:-0}"
@@ -49,18 +64,8 @@ apply_profile() {
                 notify-send -a "Battery" -t 2200 "High Power Mode" "Full CPU performance & active cooling enabled" >/dev/null 2>&1 || true
             fi
             ;;
-        40|40hz)
-            local cur_scale
-            cur_scale="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r '.[] | select(.name=="eDP-1") | .scale' 2>/dev/null | head -n1 || true)"
-            [ -n "$cur_scale" ] && [ "$cur_scale" != "null" ] || cur_scale="1.2"
-            "$HYPRCTL" eval "hl.monitor({ output = \"eDP-1\", mode = \"1920x1080@40.022\", position = \"0x0\", scale = $cur_scale })" >/dev/null 2>&1 || true
-            ;;
-        60|60hz)
-            local cur_scale
-            cur_scale="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r '.[] | select(.name=="eDP-1") | .scale' 2>/dev/null | head -n1 || true)"
-            [ -n "$cur_scale" ] && [ "$cur_scale" != "null" ] || cur_scale="1.2"
-            "$HYPRCTL" eval "hl.monitor({ output = \"eDP-1\", mode = \"1920x1080@60.033\", position = \"0x0\", scale = $cur_scale })" >/dev/null 2>&1 || true
-            ;;
+        40|40hz) set_refresh "1920x1080@40.022" ;;
+        60|60hz) set_refresh "1920x1080@60.033" ;;
     esac
 }
 
@@ -92,5 +97,9 @@ case "$CMD" in
         else
             apply_profile power-saver 0
         fi
+        ;;
+    *)
+        echo "Usage: $0 [toggle|status|power-saver|balanced|performance|40hz|60hz|set <profile>]" >&2
+        exit 2
         ;;
 esac

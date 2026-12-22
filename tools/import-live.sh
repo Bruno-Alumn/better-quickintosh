@@ -1,11 +1,27 @@
 #!/usr/bin/env bash
 # Copy the live sources on this machine into the repo (live -> repo).
 # Use this to pick up edits made directly on the system; review with `git diff`.
+# It replaces whole directories, so it refuses to run over uncommitted work
+# (IMPORT_FORCE=1 to do it anyway).
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 S="$HOME/.gemini/antigravity/scratch"
 OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
 HY="$HOME/.config/quickintosh/hypr"
+
+# Check everything before deleting anything.
+for d in "$OV" "$HY" "$S/macos-topbar-ceiling" "$S/quickintosh-rust" "$S/quickintosh-ambientd" \
+    "$S/macos-polkit-agent" "$S/macos-keyring-prompter" "$S/tailclip-bundle"; do
+    if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
+        echo "import-live: $d is missing or empty; nothing was changed" >&2
+        exit 1
+    fi
+done
+if [ "${IMPORT_FORCE:-0}" != 1 ] && [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null)" ]; then
+    echo "import-live: the repo has uncommitted changes; commit them or set IMPORT_FORCE=1" >&2
+    exit 1
+fi
+
 RS=(rsync -a --delete --exclude target --exclude __pycache__ --exclude '*.pyc')
 
 mkdir -p "$REPO"/{plugin,rust,c,hypr,overlay,config,system}
@@ -28,7 +44,9 @@ cp "$HOME/.config/hypr/hyprlock.conf" "$REPO/hypr/hyprlock.conf"
 
 mkdir -p "$REPO/config/quickintosh" "$REPO/config/systemd-user"
 for f in fan-curve.json ambient.json macos-scroll-scale; do
-    [ -f "$HOME/.config/quickintosh/$f" ] && cp "$HOME/.config/quickintosh/$f" "$REPO/config/quickintosh/"
+    if [ -f "$HOME/.config/quickintosh/$f" ]; then
+        cp "$HOME/.config/quickintosh/$f" "$REPO/config/quickintosh/"
+    fi
 done
 cp "$HOME/.config/ghostty/config" "$REPO/config/ghostty.config" 2>/dev/null || true
 echo "imported into $REPO"

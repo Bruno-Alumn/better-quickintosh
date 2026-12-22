@@ -2,107 +2,230 @@
 # Manage modular macOS-style menu bar items (~/.config/quickintosh/menubar.d/*.json).
 # Usage:
 #   quickintosh-menubar list
+#   quickintosh-menubar validate [manifest.json...]
 #   quickintosh-menubar reload
 #   quickintosh-menubar open <id>
 #   quickintosh-menubar add <manifest.json> [name.json]
+#   quickintosh-menubar enable|disable <id-or-filename>
 #   quickintosh-menubar remove <id-or-filename>
 #   quickintosh-menubar scaffold <id> [title]
 set -euo pipefail
 
 DIR="$HOME/.config/quickintosh/menubar.d"
-QS="$(command -v quickshell 2>/dev/null || ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
+QI="$HOME/.local/share/quickintosh/bin/quickintosh"
+OVERLAY="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
 
-mkdir -p "$DIR"
+usage() { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p;}' "$0"; }
+die() { echo "quickintosh-menubar: $*" >&2; exit 1; }
 
-notify_reload() {
-    if [ -n "$QS" ]; then
-        "$QS" ipc call menubarExtras reload >/dev/null 2>&1 || true
-    fi
+# Call the running shell. A bare `quickshell ipc` only finds the default config, never this one.
+shell_ipc() {
+    local qs
+    if [ -x "$QI" ] && "$QI" ipc call menubarExtras "$@" 2>/dev/null; then return 0; fi
+    qs="$(command -v quickshell 2>/dev/null || true)"
+    [ -n "$qs" ] && "$qs" -p "$OVERLAY" ipc call menubarExtras "$@" 2>/dev/null
 }
 
+reload_shell() {
+    shell_ipc reload >/dev/null || echo "note: the shell is not running; changes apply when it starts" >&2
+}
+
+# All JSON work: the shell never pastes user text into JSON.
+manifest() {
+    python3 - "$DIR" "$@" <<'PYEOF'
+import glob, json, os, re, sys, tempfile
+
+directory, action, *args = sys.argv[1:]
+
+
+def fail(msg):
+    sys.exit(f"quickintosh-menubar: {msg}")
+
+
+def load(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def problems(obj):
+    """Why the menu bar would ignore or misdraw this manifest."""
+    if not isinstance(obj, dict):
+        return ["the manifest must be a JSON object"]
+    out = []
+    if "id" in obj and (not isinstance(obj["id"], str) or not obj["id"].strip()):
+        out.append('"id" must be a non-empty string')
+    order = obj.get("order", 100)
+    if isinstance(order, bool) or not isinstance(order, (int, float)):
+        out.append('"order" must be a number')
+    if not isinstance(obj.get("items", []), list):
+        out.append('"items" must be a list')
+    else:
+        for i, item in enumerate(obj.get("items", [])):
+            if not isinstance(item, dict):
+                out.append(f"items[{i}] must be an object")
+            elif "command" in item and not is_command(item["command"]):
+                out.append(f'items[{i}]: "command" must be a list of strings')
+    if "menuCommand" in obj and not is_command(obj["menuCommand"]):
+        out.append('"menuCommand" must be a list of strings')
+    return out
+
+
+def is_command(value):
+    return isinstance(value, list) and value and all(isinstance(a, str) for a in value)
+
+
+def ident_of(obj, path):
+    """Like the menu bar: the id defaults to the file name."""
+    return obj.get("id") or os.path.splitext(os.path.basename(path))[0]
+
+
+def manifests():
+    return sorted(glob.glob(os.path.join(directory, "*.json")))
+
+
+def find(target):
+    """Installed manifests by file name (with or without .json) or by id."""
+    if os.sep not in target:
+        for name in (target, target + ".json"):
+            path = os.path.join(directory, name)
+            if name.endswith(".json") and os.path.isfile(path):
+                return [path]
+    hits = []
+    for path in manifests():
+        try:
+            obj = load(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(obj, dict) and ident_of(obj, path) == target:
+            hits.append(path)
+    if not hits:
+        fail(f"not found: {target}")
+    return hits
+
+
+def save(path, obj):
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".menubar-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def check(path):
+    try:
+        return problems(load(path))
+    except (OSError, ValueError) as e:
+        return [str(e)]
+
+
+if action == "list":
+    rows = []
+    for path in manifests():
+        name = os.path.basename(path)
+        bad = check(path)
+        if bad:
+            rows.append((float("inf"), name, f"[bad]    -  {name}: {'; '.join(bad)}"))
+            continue
+        obj = load(path)
+        order = obj.get("order", 100)
+        state = "off" if obj.get("enabled", True) is False else "on "
+        rows.append((order, name, f"[{state}] {order:>4g}  {ident_of(obj, path):20s}  {str(obj.get('title') or ''):24s}  ({name})"))
+    for row in sorted(rows):
+        print(row[2])
+elif action == "validate":
+    failed = False
+    for path in args or manifests():
+        bad = check(path)
+        failed |= bool(bad)
+        print(f"{path}: {'; '.join(bad) if bad else 'ok'}")
+    sys.exit(failed)
+elif action == "add":
+    src, name = args
+    if os.path.basename(name) != name or name.startswith("."):
+        fail(f"invalid file name: {name}")
+    bad = check(src)
+    if bad:
+        fail(f"{src}: {'; '.join(bad)}")
+    save(os.path.join(directory, name), load(src))
+    print(f"installed {os.path.join(directory, name)}")
+elif action == "remove":
+    for path in find(args[0]):
+        os.unlink(path)
+        print(f"removed {path}")
+elif action in ("enable", "disable"):
+    for path in find(args[0]):
+        try:
+            obj = load(path)
+        except ValueError as e:
+            fail(f"{path}: {e}")
+        if not isinstance(obj, dict):
+            fail(f"{path}: the manifest must be a JSON object")
+        obj["enabled"] = action == "enable"
+        save(path, obj)
+        print(f"{action}d {path}")
+elif action == "scaffold":
+    ident, title = args
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", ident):
+        fail("the id may only contain letters, digits, '.', '_' and '-'")
+    path = os.path.join(directory, f"50-{ident}.json")
+    if os.path.exists(path):
+        fail(f"{path} already exists")
+    save(path, {
+        "id": ident,
+        "order": 50,
+        "title": title,
+        "text": title,
+        "width": 240,
+        "items": [
+            {"type": "header", "label": title},
+            {"type": "item", "label": f"Hello from {title}",
+             "command": ["notify-send", title, "Menu bar action triggered!"]},
+        ],
+    })
+    print(f"created {path}")
+PYEOF
+}
+
+mkdir -p "$DIR"
 cmd="${1:-help}"
-shift || true
+[ $# -gt 0 ] && shift
 
 case "$cmd" in
-    list)
-        python3 - "$DIR" << 'PYEOF'
-import glob, json, os, sys
-d = sys.argv[1]
-rows = []
-for p in sorted(glob.glob(os.path.join(d, "*.json"))):
-    try:
-        o = json.load(open(p, encoding="utf-8"))
-        rows.append((o.get("order", 100), o.get("id", os.path.basename(p)), o.get("title", ""), o.get("enabled", True), os.path.basename(p)))
-    except Exception as e:
-        rows.append((999, os.path.basename(p), f"INVALID: {e}", False, os.path.basename(p)))
-rows.sort()
-for order, pid, title, en, fn in rows:
-    state = "on " if en else "off"
-    print(f"[{state}] {order:3d}  {pid:20s}  {title:24s}  ({fn})")
-PYEOF
-        ;;
+    list) manifest list ;;
+    validate) manifest validate "$@" ;;
     reload)
-        notify_reload
+        shell_ipc reload >/dev/null || die "the shell is not running or did not answer"
         echo "reloaded $DIR"
         ;;
     open)
         id="${1:?usage: quickintosh-menubar open <id>}"
-        [ -n "$QS" ] && "$QS" ipc call menubarExtras open "$id"
+        reply="$(shell_ipc open "$id")" || die "the shell is not running or did not answer"
+        case "$reply" in not-found:*) die "no menu bar item with id '$id'" ;; esac
         ;;
     add)
         src="${1:?usage: quickintosh-menubar add <manifest.json> [dest-name.json]}"
-        dest_name="${2:-$(basename "$src")}"
-        [[ "$dest_name" == *.json ]] || dest_name="${dest_name}.json"
-        python3 -m json.tool "$src" >/dev/null
-        install -Dm644 "$src" "$DIR/$dest_name"
-        notify_reload
-        echo "installed $DIR/$dest_name"
+        name="${2:-$(basename "$src")}"
+        manifest add "$src" "${name%.json}.json"
+        reload_shell
         ;;
-    remove)
-        target="${1:?usage: quickintosh-menubar remove <id-or-filename>}"
-        removed=0
-        if [ -f "$DIR/$target" ]; then
-            rm -f "$DIR/$target"; removed=1
-        elif [ -f "$DIR/${target}.json" ]; then
-            rm -f "$DIR/${target}.json"; removed=1
-        else
-            for p in "$DIR"/*.json; do
-                [ -f "$p" ] || continue
-                pid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$p" 2>/dev/null || true)"
-                if [ "$pid" = "$target" ]; then
-                    rm -f "$p"; removed=1
-                fi
-            done
-        fi
-        if [ "$removed" = 1 ]; then
-            notify_reload
-            echo "removed $target"
-        else
-            echo "not found: $target" >&2
-            exit 1
-        fi
+    enable|disable|remove)
+        manifest "$cmd" "${1:?usage: quickintosh-menubar $cmd <id-or-filename>}"
+        reload_shell
         ;;
     scaffold)
         id="${1:?usage: quickintosh-menubar scaffold <id> [title]}"
-        title="${2:-$id}"
-        dest="$DIR/50-${id}.json"
-        cat > "$dest" << EOF
-{
-  "id": "$id",
-  "order": 50,
-  "title": "$title",
-  "text": "$title",
-  "width": 240,
-  "items": [
-    { "type": "header", "label": "$title" },
-    { "type": "item", "label": "Hello from $title", "command": ["notify-send", "$title", "Menu bar action triggered!"] }
-  ]
-}
-EOF
-        notify_reload
-        echo "created $dest"
+        manifest scaffold "$id" "${2:-$id}"
+        reload_shell
         ;;
+    help|-h|--help) usage ;;
     *)
-        sed -n '2,9p' "$0" | sed 's/^# \?//'
+        echo "quickintosh-menubar: unknown command: $cmd" >&2
+        usage >&2
+        exit 2
         ;;
 esac

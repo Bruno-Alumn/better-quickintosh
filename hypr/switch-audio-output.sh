@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
 # Smart macOS-style audio output cycler (HP ENVY B&O Speakers <-> connected Bluetooth / USB / active HDMI).
 set -euo pipefail
+# pactl translates its text output; the parsing below needs the C strings.
+export LC_ALL=C.UTF-8 LANGUAGE=
 
-HAS_BO=$(pactl list short sinks 2>/dev/null | awk '$2=="effect_input.hp_envy_bo_speakers"{print 1}' | head -n1 || true)
-
-# Parse sinks and exclude virtual echo-cancel sink, raw speaker (when B&O EQ exists), and unplugged HDMI sinks
-mapfile -t SINKS < <(pactl list sinks 2>/dev/null | awk -v has_bo="$HAS_BO" '
-    /^Sink #/ { name=""; avail=1; is_hdmi=0 }
-    /^\tName: / { name=$2; if (name ~ /HDMI|hdmi/) is_hdmi=1 }
-    /^\t\t.*not available/ { if (is_hdmi) avail=0 }
-    /^\tActive Port:/ {
-        if (name != "" && name !~ /^echo_cancel_sink\./) {
-            if (!(has_bo == "1" && name ~ /HiFi__Speaker__sink/)) {
-                if (!is_hdmi || avail == 1) print name
-            }
-        }
-    }
-    END {
-        if (has_bo == "1") print "effect_input.hp_envy_bo_speakers"
-    }
-' | awk '!seen[$0]++')
+# Selectable outputs: hardware sinks (ALSA, Bluetooth) plus the B&O EQ, which stands in for the
+# raw speaker. Skips virtual sinks and HDMI/DisplayPort outputs with nothing plugged in.
+# USB and Bluetooth devices may have no ports at all, so a missing port means available.
+mapfile -t SINKS < <(pactl -f json list sinks 2>/dev/null | jq -r '
+    "effect_input.hp_envy_bo_speakers" as $bo
+    | (any(.[]; .name == $bo)) as $has_bo
+    | ( .[]
+        | select(.name | test("^(alsa_output|bluez_output)[.]"))
+        | select(($has_bo and (.name | test("HiFi__Speaker__sink"))) | not)
+        | . as $s
+        | (first((.ports // [])[] | select(.name == $s.active_port)) // {}) as $port
+        | select(($port.availability // "availability unknown") != "not available")
+        | .name ),
+      (if $has_bo then $bo else empty end)
+' 2>/dev/null || true)
 
 if [ "${1:-}" = "--list" ]; then
     printf '%s\n' "${SINKS[@]}"
@@ -47,11 +46,8 @@ move_active_streams() {
 }
 
 sink_description() {
-    local target="$1"
-    pactl list sinks 2>/dev/null | awk -v t="$target" '
-        $1=="Name:" { found=($2==t) }
-        found && $1=="Description:" { sub(/^.*Description: /,""); print; exit }
-    '
+    pactl -f json list sinks 2>/dev/null |
+        jq -r --arg t "$1" 'first(.[] | select(.name == $t) | .description) // empty' 2>/dev/null || true
 }
 
 CUR="$(pactl get-default-sink 2>/dev/null || true)"

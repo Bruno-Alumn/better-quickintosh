@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Dynamic macOS menu generator for the Audio Output menu bar extra.
 set -euo pipefail
+# pactl translates "Mute: yes"; the parsing below needs the C strings.
+export LC_ALL=C.UTF-8 LANGUAGE=
 
 SWITCHER="$HOME/.config/quickintosh/hypr/switch-audio-output.sh"
 SETSINK="$HOME/.config/quickintosh/menubar.d/scripts/audio-set-sink.sh"
 
 python3 - "$SWITCHER" "$SETSINK" << 'PYEOF'
-import json, os, subprocess, sys
+import json, subprocess, sys
 
 switcher, setsink = sys.argv[1], sys.argv[2]
 
@@ -16,31 +18,20 @@ def run(cmd):
     except Exception:
         return ""
 
+# One JSON call gives names, descriptions, mute and volume of every sink.
 cur_sink = run(["pactl", "get-default-sink"])
-muted_out = run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"])
-is_muted = "yes" in muted_out.lower()
-vol_out = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
-vol_pct = ""
-for tok in vol_out.split():
-    if tok.endswith("%"):
-        vol_pct = tok
-        break
-
-sinks_raw = run([switcher, "--list"])
-sink_names = [s.strip() for s in sinks_raw.splitlines() if s.strip()]
-
-# Map sink name -> human description
-descs = {}
 try:
-    j = json.loads(run(["pactl", "-f", "json", "list", "sinks"]) or "[]")
-    for s in j:
-        name = s.get("name", "")
-        desc = (s.get("description") or name).strip()
-        if name == "effect_input.hp_envy_bo_speakers":
-            desc = "HP ENVY B&O Speakers"
-        descs[name] = desc
-except Exception:
-    pass
+    sinks = {s["name"]: s for s in json.loads(run(["pactl", "-f", "json", "list", "sinks"]) or "[]")}
+except (ValueError, KeyError, TypeError):
+    sinks = {}
+cur = sinks.get(cur_sink, {})
+is_muted = bool(cur.get("mute"))
+vols = [v.get("value_percent", "").strip() for v in (cur.get("volume") or {}).values()]
+vol_pct = max((v for v in vols if v.rstrip("%").isdigit()), key=lambda v: int(v.rstrip("%")), default="")
+
+sink_names = [s.strip() for s in run([switcher, "--list"]).splitlines() if s.strip()]
+descs = {name: (s.get("description") or name).strip() for name, s in sinks.items()}
+descs["effect_input.hp_envy_bo_speakers"] = "HP ENVY B&O Speakers"
 
 items = []
 detail = "Muted" if is_muted else (vol_pct or "")
@@ -70,7 +61,7 @@ if len(sink_names) > 1:
 
 items.append({
     "type": "item",
-    "label": "Unmute Audio" if is_muted else "Mute Audio",
+    "label": "Mute",
     "checked": is_muted,
     "command": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]
 })

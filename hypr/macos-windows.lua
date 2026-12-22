@@ -13,7 +13,8 @@
 local STATE_DIR = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/quickintosh"
 local STATE_FILE = STATE_DIR .. "/window-geometry.tsv"
 local WIDGETS_FILE = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/quickintosh/core/widgets.json"
-local HITBOXES_FILE = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/quickintosh-desktop-hitboxes.tsv"
+local RUNTIME_DIR = os.getenv("XDG_RUNTIME_DIR")
+local HITBOXES_FILE = RUNTIME_DIR and (RUNTIME_DIR .. "/quickintosh-desktop-hitboxes.tsv") or nil
 local TOP_BAR_FALLBACK = 35
 local DOCK_H = 78
 local GAP = 10
@@ -33,13 +34,16 @@ hl.window_rule({
 -- Forward declarations so rememberWindow ALWAYS sees active Exposé / Reveal states!
 local reveal = {
     active = false,
-    workspaceId = nil,
+    workspaceSel = nil, -- selector to move windows back to
+    workspaceName = nil,
+    monitorName = nil,
     prevFocusAddr = nil,
     windows = {},
 }
 local expose = {
     active = false,
-    workspaceId = nil,
+    workspaceName = nil,
+    monitorName = nil,
     saved = {},
     order = {},
 }
@@ -179,8 +183,38 @@ local function vecXY(v)
     return nil, nil
 end
 
-local function monitorBox()
-    local m = (hl.get_monitor_at_cursor and hl.get_monitor_at_cursor()) or hl.get_active_monitor()
+-- focus_history_id is 0 for the most recent window and -1 for one that was never focused:
+-- rank the latter last instead of first.
+local function focusRank(w)
+    local h = w and w.focus_history_id
+    return (type(h) == "number" and h >= 0) and h or 999998
+end
+
+-- `workspace.id` is nil for special and named workspaces in Hyprland 0.57, so never compare
+-- it with a number; `special` and `name` always exist.
+local function sameWorkspace(a, b)
+    return a ~= nil and b ~= nil and a.name ~= nil and a.name == b.name
+end
+
+local function workspaceSelector(ws)
+    if not ws then return nil end
+    if ws.id then return tostring(ws.id) end
+    if ws.special then return ws.name end
+    return "name:" .. (ws.addressable_name or ws.name)
+end
+
+local function cursorMonitor()
+    return (hl.get_monitor_at_cursor and hl.get_monitor_at_cursor()) or hl.get_active_monitor()
+end
+
+local function monitorOf(w)
+    local m = w and w.monitor
+    if m and m.width then return m end
+    return cursorMonitor()
+end
+
+local function monitorBox(m)
+    m = m or cursorMonitor()
     local sc = (m and m.scale and m.scale > 0) and m.scale or 1.0
     local mx = (m and m.x) or 0
     local my = (m and m.y) or 0
@@ -194,15 +228,15 @@ local function monitorBox()
     return mx, my, mw, mh, topH
 end
 
-local function workArea()
+local function workArea(m)
+    m = m or cursorMonitor()
     if MACOS_SNAP and MACOS_SNAP.compute_zones then
-        local m = (hl.get_monitor_at_cursor and hl.get_monitor_at_cursor()) or hl.get_active_monitor()
         local z = MACOS_SNAP.compute_zones(m)
         if z and z.fill then
             return z.fill.x, z.fill.y, z.fill.w, z.fill.h
         end
     end
-    local mx, my, mw, mh, topH = monitorBox()
+    local mx, my, mw, mh, topH = monitorBox(m)
     return mx + GAP, my + topH + GAP, mw - GAP * 2, mh - topH - GAP * 2
 end
 
@@ -219,8 +253,41 @@ end
 
 local geomMap = loadGeometry()
 local restoring = {}
-local zoomedPrev = {} -- [addr] = { x, y, w, h }
+local zoomedPrev = {} -- [addr] = { x, y, w, h, zx, zy, zw, zh } (frame before / after zoom)
 local lastFocused = hl.get_active_window and hl.get_active_window() or nil
+
+-- Zoom record of a window, dropped once the user moved or resized the zoomed window: from
+-- then on its frame is an ordinary one (remember it, and zoom again on double-click).
+local function zoomRecord(w)
+    local z = w and w.address and zoomedPrev[w.address]
+    if not z then return nil end
+    local ax, ay = vecXY(w.at)
+    local aw, ah = vecXY(w.size)
+    if ax and aw and math.abs(ax - z.zx) <= 24 and math.abs(ay - z.zy) <= 24
+        and math.abs(aw - z.zw) <= 24 and math.abs(ah - z.zh) <= 24
+    then
+        return z
+    end
+    zoomedPrev[w.address] = nil
+    return nil
+end
+
+-- Saved positions are absolute. If one belongs to another display, carry it over to the same
+-- relative place on `m` rather than letting the clamp push it against an edge.
+local function translateToMonitor(x, y, w, h, m)
+    local cx, cy = x + w / 2, y + h / 2
+    local function holds(mon)
+        local mx, my, mw, mh = monitorBox(mon)
+        return cx >= mx and cx < mx + mw and cy >= my and cy < my + mh, mx, my
+    end
+    local inside, tx, ty = holds(m)
+    if inside then return x, y end
+    for _, other in ipairs(hl.get_monitors() or {}) do
+        local hit, ox, oy = holds(other)
+        if hit then return x - ox + tx, y - oy + ty end
+    end
+    return x, y
+end
 
 local function hasLargerSibling(w, cls, bw, bh)
     for _, other in ipairs(hl.get_windows()) do
@@ -238,7 +305,7 @@ local function rememberWindow(w)
     if not w or not w.address or restoring[w.address] then return end
     if expose.active or reveal.active then return end
     if not w.floating or (w.fullscreen and w.fullscreen ~= 0) then return end
-    if zoomedPrev[w.address] then return end
+    if zoomRecord(w) then return end
     if MACOS_SNAP and MACOS_SNAP.is_snapped and MACOS_SNAP.is_snapped(w.address) then return end
     if isSystemModal(w) or isDialogTitle(w.title) then return end
     local cls = classOf(w)
@@ -250,7 +317,7 @@ local function rememberWindow(w)
     if bw < MIN_MAIN_W or bh < MIN_MAIN_H or bw > 16384 or bh > 16384 then return end
     if hasLargerSibling(w, cls, bw, bh) then return end
 
-    local _, my, _, mh, topH = monitorBox()
+    local _, my, _, mh, topH = monitorBox(monitorOf(w))
     local maxUsableH = mh - topH
     if bh > maxUsableH then bh = maxUsableH end
     if by < my + topH then by = my + topH end
@@ -316,7 +383,7 @@ hl.on("layer.opened", refreshPopupLayerState)
 
 local function pointHitsDesktopItem(cx, cy, mx, my, topH)
     -- Prefer live icon + widget hitboxes published by DesktopLayer.qml (monitor-relative px)
-    local f = io.open(HITBOXES_FILE, "r")
+    local f = HITBOXES_FILE and io.open(HITBOXES_FILE, "r")
     if f then
         local rx = cx - mx
         local ry = cy - my
@@ -349,7 +416,7 @@ local function pointHitsVisibleWindow(cx, cy, ws)
     if not ws then return nil end
     local wins = hl.get_workspace_windows(ws)
     local active = hl.get_active_window()
-    if active and active.address and active.workspace and active.workspace.id == ws.id and not active.hidden then
+    if active and active.address and sameWorkspace(active.workspace, ws) and not active.hidden then
         local ax, ay = vecXY(active.at)
         local aw, ah = vecXY(active.size)
         if ax and ay and aw and ah and cx >= ax and cx <= ax + aw and cy >= ay and cy <= ay + ah then
@@ -362,8 +429,7 @@ local function pointHitsVisibleWindow(cx, cy, ws)
             local ax, ay = vecXY(w.at)
             local aw, ah = vecXY(w.size)
             if ax and ay and aw and ah and cx >= ax and cx <= ax + aw and cy >= ay and cy <= ay + ah then
-                local okh, fh = pcall(function() return w.focus_history_id end)
-                local rank = (okh and type(fh) == "number") and fh or 1000
+                local rank = focusRank(w)
                 if rank < bestHist then
                     best = w
                     bestHist = rank
@@ -374,10 +440,21 @@ local function pointHitsVisibleWindow(cx, cy, ws)
     return best
 end
 
+-- Window under the pointer on the pointer's own display; an open special workspace is on top.
+local function windowAtCursor(cx, cy, m)
+    if not m then return pointHitsVisibleWindow(cx, cy, hl.get_active_workspace()) end
+    return pointHitsVisibleWindow(cx, cy, m.active_special_workspace)
+        or pointHitsVisibleWindow(cx, cy, m.active_workspace)
+end
+
+local exitExpose -- defined with Exposé below
+
 -- ============================================================================
 -- macOS Sonoma/Sequoia "Click Wallpaper to Reveal Desktop" (plus Cmd+F3 / F11)
 -- ============================================================================
 local function enterRevealDesktop()
+    -- Hide the windows at their real frames, not at their Exposé thumbnails.
+    if expose.active then exitExpose(nil) end
     local ws = hl.get_active_workspace()
     if not ws or ws.special then return false end
     local wins = hl.get_workspace_windows(ws)
@@ -400,27 +477,32 @@ local function enterRevealDesktop()
     if #toHide == 0 then return false end
 
     reveal.active = true
-    reveal.workspaceId = ws.id
+    reveal.workspaceSel = workspaceSelector(ws)
+    reveal.workspaceName = ws.name
+    reveal.monitorName = ws.monitor and ws.monitor.name or nil
     reveal.prevFocusAddr = activeAddr
     reveal.windows = toHide
 
     for _, item in ipairs(toHide) do
         hl.dispatch(hl.dsp.window.move({
             workspace = "special:desktop_reveal",
-            silent = true,
+            follow = false,
             window = "address:" .. item.addr,
         }))
     end
     return true
 end
 
-local function exitRevealDesktop(keepNewWindowAddr)
+-- `noFocus`: put the windows back without focusing one (the user moved to another Space).
+local function exitRevealDesktop(keepNewWindowAddr, noFocus)
     if not reveal.active then return false end
-    local targetWs = reveal.workspaceId
+    local targetWs = reveal.workspaceSel
     local prevFocus = reveal.prevFocusAddr
     local items = reveal.windows
     reveal.active = false
-    reveal.workspaceId = nil
+    reveal.workspaceSel = nil
+    reveal.workspaceName = nil
+    reveal.monitorName = nil
     reveal.prevFocusAddr = nil
     reveal.windows = {}
 
@@ -436,7 +518,7 @@ local function exitRevealDesktop(keepNewWindowAddr)
             restoring[item.addr] = true
             hl.dispatch(hl.dsp.window.move({
                 workspace = targetWs,
-                silent = true,
+                follow = false,
                 window = sel,
             }))
             if item.floating and item.w and item.h and item.x and item.y and item.fullscreen == 0 then
@@ -449,8 +531,9 @@ local function exitRevealDesktop(keepNewWindowAddr)
 
     if keepNewWindowAddr and existing[keepNewWindowAddr] then
         local sel = "address:" .. keepNewWindowAddr
-        hl.dispatch(hl.dsp.window.move({ workspace = targetWs, silent = true, window = sel }))
+        hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sel }))
     end
+    if noFocus then return true end
     local focusTarget = (keepNewWindowAddr and existing[keepNewWindowAddr]) and keepNewWindowAddr
         or ((prevFocus and existing[prevFocus]) and prevFocus or nil)
     if focusTarget then
@@ -462,13 +545,13 @@ end
 
 local function rescueStrandedRevealWindows()
     local ws = hl.get_active_workspace()
-    local targetWs = (ws and not ws.special and ws.id) or 1
+    local targetWs = (ws and not ws.special and workspaceSelector(ws)) or "1"
     local rescued = false
     for _, w in ipairs(hl.get_windows()) do
         if w and w.address and w.workspace and w.workspace.name == "special:desktop_reveal" then
             hl.dispatch(hl.dsp.window.move({
                 workspace = targetWs,
-                silent = true,
+                follow = false,
                 window = "address:" .. w.address,
             }))
             rescued = true
@@ -500,12 +583,13 @@ MACOS_REVEAL = {
 -- ============================================================================
 -- Native macOS Mission Control / Exposé (3-finger swipe up or Ctrl+Up)
 -- ============================================================================
-local function exitExpose(focusAddr)
+exitExpose = function(focusAddr)
     if not expose.active then return false end
     local saved = expose.saved
     local order = expose.order
     expose.active = false
-    expose.workspaceId = nil
+    expose.workspaceName = nil
+    expose.monitorName = nil
     expose.saved = {}
     expose.order = {}
 
@@ -518,9 +602,20 @@ local function exitExpose(focusAddr)
         if g and existing[addr] then
             local sel = "address:" .. addr
             restoring[addr] = true
-            if g.floating and g.w and g.h and g.x and g.y then
+            if g.w and g.h and g.x and g.y then
                 hl.dispatch(hl.dsp.window.resize({ x = g.w, y = g.h, exact = true, window = sel }))
                 hl.dispatch(hl.dsp.window.move({ x = g.x, y = g.y, exact = true, window = sel }))
+            end
+            if not g.floating then
+                hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))
+            end
+            if g.fullscreen ~= 0 or g.fullscreenClient ~= 0 then
+                hl.dispatch(hl.dsp.window.fullscreen_state({
+                    internal = g.fullscreen, client = g.fullscreenClient,
+                    action = "set", layout_aware = false, window = sel,
+                }))
+                -- fullscreen_state turns sync off when the modes differ (see toggleDecoratedZoom).
+                hl.dispatch(hl.dsp.window.set_prop({ prop = "sync_fullscreen", value = "1", window = sel }))
             end
             restoring[addr] = nil
         end
@@ -555,11 +650,11 @@ local function enterExpose(onlyAddrs)
         local fallbackWs = nil
         for _, w in ipairs(hl.get_windows()) do
             if w and w.address and wanted[w.address:lower()] and not w.hidden and w.workspace then
-                if w.workspace.id == ws.id then
+                if sameWorkspace(w.workspace, ws) then
                     onActive = true
                     break
-                elseif not w.workspace.special and w.workspace.id and w.workspace.id > 0 and not fallbackWs then
-                    fallbackWs = w.workspace.id
+                elseif not w.workspace.special and not fallbackWs then
+                    fallbackWs = workspaceSelector(w.workspace)
                 end
             end
         end
@@ -580,7 +675,7 @@ local function enterExpose(onlyAddrs)
     end
     if #list == 0 then return false end
 
-    local wx, wy, ww, wh = workArea()
+    local wx, wy, ww, wh = workArea(ws.monitor)
     local pad = 18
     local n = #list
     local cols = math.ceil(math.sqrt(n))
@@ -589,14 +684,26 @@ local function enterExpose(onlyAddrs)
     local cellH = math.floor((wh - pad * (rows + 1)) / rows)
 
     expose.active = true
-    expose.workspaceId = ws.id
+    expose.workspaceName = ws.name
+    expose.monitorName = ws.monitor and ws.monitor.name or nil
     expose.saved = {}
     expose.order = {}
 
     for i, w in ipairs(list) do
+        local fs, fsClient = w.fullscreen or 0, w.fullscreen_client or 0
+        if fs ~= 0 or fsClient ~= 0 then
+            -- Hyprland refuses to move or resize fullscreen/maximized windows.
+            hl.dispatch(hl.dsp.window.fullscreen_state({
+                internal = 0, client = 0, action = "set", layout_aware = false,
+                window = "address:" .. w.address,
+            }))
+        end
         local ax, ay = vecXY(w.at)
         local aw, ah = vecXY(w.size)
-        expose.saved[w.address] = { x = ax, y = ay, w = aw, h = ah, floating = w.floating }
+        expose.saved[w.address] = {
+            x = ax, y = ay, w = aw, h = ah, floating = w.floating,
+            fullscreen = fs, fullscreenClient = fsClient,
+        }
         expose.order[#expose.order + 1] = w.address
 
         local idx = i - 1
@@ -635,6 +742,21 @@ MACOS_EXPOSE = {
     is_active = function() return expose.active end,
 }
 
+-- Leaving the Space (swipe, Ctrl+arrow, Dock click) ends Exposé / Show Desktop. Deferred: the
+-- event fires in the middle of the switch, where moving windows is not safe.
+hl.on("workspace.active", function(ws)
+    if not ws or not (expose.active or reveal.active) then return end
+    local name, mon = ws.name, ws.monitor and ws.monitor.name or nil
+    hl.timer(function()
+        if expose.active and name ~= expose.workspaceName and (not mon or mon == expose.monitorName) then
+            exitExpose(nil)
+        end
+        if reveal.active and name ~= reveal.workspaceName and (not mon or mon == reveal.monitorName) then
+            exitRevealDesktop(nil, true)
+        end
+    end, { timeout = 15, type = "oneshot" })
+end)
+
 hl.bind("CTRL + up", toggleExpose, { description = "Mac: Mission Control (Exposé)" })
 
 -- ============================================================================
@@ -644,8 +766,12 @@ local function toggleTitlebarZoom(w)
     if not w or not w.address or not w.floating then return end
     if w.fullscreen and w.fullscreen ~= 0 then return end
     local sel = "address:" .. w.address
-    local prev = zoomedPrev[w.address]
-    if prev then
+    local prev = zoomRecord(w)
+    local snap = MACOS_SNAP and MACOS_SNAP.get_pre_snap and MACOS_SNAP.get_pre_snap(w.address)
+    if snap and snap.zone == "fill" and MACOS_SNAP.restore_pre_snap(w) then
+        -- Filled by keyboard or edge drag: double-click un-fills, like the green button.
+        zoomedPrev[w.address] = nil
+    elseif prev then
         zoomedPrev[w.address] = nil
         hl.dispatch(hl.dsp.window.resize({ x = prev.w, y = prev.h, exact = true, window = sel }))
         hl.dispatch(hl.dsp.window.move({ x = prev.x, y = prev.y, exact = true, window = sel }))
@@ -653,10 +779,19 @@ local function toggleTitlebarZoom(w)
         local ax, ay = vecXY(w.at)
         local aw, ah = vecXY(w.size)
         if not ax or not ay or not aw or not ah then return end
-        zoomedPrev[w.address] = { x = ax, y = ay, w = aw, h = ah }
-        local wx, wy, ww, wh = workArea()
+        local wx, wy, ww, wh = workArea(monitorOf(w))
+        zoomedPrev[w.address] = { x = ax, y = ay, w = aw, h = ah, zx = wx, zy = wy, zw = ww, zh = wh }
         hl.dispatch(hl.dsp.window.resize({ x = ww, y = wh, exact = true, window = sel }))
         hl.dispatch(hl.dsp.window.move({ x = wx, y = wy, exact = true, window = sel }))
+        -- Apps with size limits settle on another frame: compare against that one later.
+        local rec = zoomedPrev[w.address]
+        hl.timer(function()
+            local zx, zy = vecXY(w.at)
+            local zw, zh = vecXY(w.size)
+            if zx and zw and zoomedPrev[w.address] == rec then
+                rec.zx, rec.zy, rec.zw, rec.zh = zx, zy, zw, zh
+            end
+        end, { timeout = 120, type = "oneshot" })
     end
     hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
 end
@@ -684,11 +819,11 @@ hl.bind("mouse:272", function()
     clickTrack.downX = cx
     clickTrack.downY = cy
 
-    local mx, my, mw, mh, topH = monitorBox()
+    local mon = cursorMonitor()
+    local mx, my, mw, mh, topH = monitorBox(mon)
     if cy < my + topH then return end
 
-    local ws = hl.get_active_workspace()
-    local hitW = pointHitsVisibleWindow(cx, cy, ws)
+    local hitW = windowAtCursor(cx, cy, mon)
     if hitW and hitW.address then
         clickTrack.hitWinAddr = hitW.address
         -- Authentic macOS click-to-focus & raise ONLY on the exact clicked window
@@ -779,8 +914,7 @@ hl.bind("mouse:272", function()
     if reveal.active then
         exitRevealDesktop(nil)
     else
-        local ws = hl.get_active_workspace()
-        if not pointHitsVisibleWindow(cx, cy, ws) then
+        if not windowAtCursor(cx, cy, cursorMonitor()) then
             enterRevealDesktop()
         end
     end
@@ -802,9 +936,11 @@ hl.bind("SUPER + ALT + H", function()
             if MACOS_MINIMIZE and MACOS_MINIMIZE.push then
                 MACOS_MINIMIZE.push(w.address)
             end
+            -- Same tag Cmd+H sets, so un-hiding one window brings back the whole app.
+            hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. w.address }))
             hl.dispatch(hl.dsp.window.move({
                 workspace = "special:minimized",
-                silent = true,
+                follow = false,
                 window = "address:" .. w.address,
             }))
         end
@@ -833,11 +969,13 @@ hl.on("window.open", function(w)
         exitRevealDesktop(w.address)
     end
     if isSystemModal(w) then return end
+    if expose.active then exitExpose(w.address) end
     local cls = classOf(w)
     if not cls then return end
     local sel = "address:" .. w.address
-    local mx, my, mw, mh, topH = monitorBox()
-    local wx, wy, ww, wh = workArea()
+    local mon = monitorOf(w)
+    local mx, my, mw, mh, topH = monitorBox(mon)
+    local wx, wy, ww, wh = workArea(mon)
 
     restoring[w.address] = true
     if not w.floating then
@@ -853,8 +991,9 @@ hl.on("window.open", function(w)
         local maxH = mh - topH
         local tw = math.max(MIN_MAIN_W, math.min(saved.w, mw))
         local th = math.max(MIN_MAIN_H, math.min(saved.h, maxH))
-        local tx = math.max(mx, math.min(saved.x, mx + mw - tw))
-        local ty = math.max(my + topH, math.min(saved.y, my + mh - th))
+        local sx, sy = translateToMonitor(saved.x, saved.y, saved.w, saved.h, mon)
+        local tx = math.max(mx, math.min(sx, mx + mw - tw))
+        local ty = math.max(my + topH, math.min(sy, my + mh - th))
 
         local tries = 0
         while tries < 6 and hasSiblingAt(w, cls, tx, ty) do
@@ -897,25 +1036,25 @@ end)
 local minimizedOriginWs = {}
 local wasMaximized = {}
 
-local function focusTopRemainingOn(wsId, excludeAddr)
-    if not wsId or wsId < 1 then return end
+-- Address of the front-most window on `wsName` besides `excludeAddr`: the one macOS focuses once
+-- that window is minimized or hidden. Ask before moving it away: Hyprland then focuses some
+-- other window by itself, which would make that one the most recent.
+local function topRemainingOn(wsName, excludeAddr)
+    if not wsName or wsName == "" then return nil end
     local best, bestHist = nil, 999999
     for _, win in ipairs(hl.get_windows()) do
         if win and win.address and win.address ~= excludeAddr
             and not win.hidden and win.visible
-            and win.workspace and win.workspace.id == wsId
+            and win.workspace and win.workspace.name == wsName
         then
-            local okh, fh = pcall(function() return win.focus_history_id end)
-            local rank = (okh and type(fh) == "number") and fh or 1000
+            local rank = focusRank(win)
             if rank < bestHist then
                 best = win
                 bestHist = rank
             end
         end
     end
-    if best and best.address then
-        hl.dispatch(hl.dsp.focus({ window = "address:" .. best.address }))
-    end
+    return best and best.address or nil
 end
 
 hl.on("window.minimize", function(w, minimized)
@@ -923,19 +1062,24 @@ hl.on("window.minimize", function(w, minimized)
     local addr = w.address
     local ws = w.workspace
     local wsName = (ws and ws.name) or ""
-    local wsId = (ws and ws.id) or 0
+    local stashed = ws ~= nil and ws.special == true
 
     if minimized == false then
         -- Un-minimize request (e.g., foreign-toplevel / XWayland activate)
-        if wsId < 0 or wsName:sub(1, 8) == "special:" then
+        if stashed then
+            if wsName == "special:desktop_reveal" and reveal.active then
+                exitRevealDesktop(addr)
+                return
+            end
             local m = hl.get_active_monitor()
-            local activeWs = (m and m.active_workspace and m.active_workspace.id) or 1
+            local activeWs = workspaceSelector(m and m.active_workspace) or "1"
             local targetWs = minimizedOriginWs[addr] or activeWs
             minimizedOriginWs[addr] = nil
             if targetWs ~= activeWs then
                 hl.dispatch(hl.dsp.focus({ workspace = targetWs }))
             end
-            hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), window = "address:" .. addr, follow = false }))
+            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, window = "address:" .. addr, follow = false }))
+            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. addr }))
             hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))
             hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. addr }))
         end
@@ -946,18 +1090,22 @@ hl.on("window.minimize", function(w, minimized)
     if wsName == "special:minimized" or wsName == "special:desktop_reveal" or wsName:sub(1, 15) == "special:hidden_" then
         return
     end
-    if wsId > 0 then
-        minimizedOriginWs[addr] = wsId
+    if not stashed then
+        minimizedOriginWs[addr] = workspaceSelector(ws)
     end
     if MACOS_MINIMIZE and MACOS_MINIMIZE.push then
         MACOS_MINIMIZE.push(addr)
     end
+    local active = hl.get_active_window()
+    local nextAddr = (not active or active.address == addr) and topRemainingOn(wsName, addr) or nil
     hl.dispatch(hl.dsp.window.move({
         workspace = "special:minimized",
-        silent = true,
+        follow = false,
         window = "address:" .. addr,
     }))
-    focusTopRemainingOn(wsId, addr)
+    if nextAddr then
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. nextAddr }))
+    end
 end)
 
 hl.on("window.fullscreen", function(w)
@@ -982,7 +1130,7 @@ hl.on("window.fullscreen", function(w)
                 end
                 if not cur or not cur.floating or (cur.fullscreen and cur.fullscreen ~= 0) then return end
                 local bw, bh = vecXY(cur.size)
-                local wx, wy, ww, wh = workArea()
+                local wx, wy, ww, wh = workArea(monitorOf(cur))
                 if bw and bh and ww > 200 and wh > 200 and bw >= (ww - 24) and bh >= (wh - 24) then
                     local nw = math.max(MIN_MAIN_W, math.floor(ww * 0.82))
                     local nh = math.max(MIN_MAIN_H, math.floor(wh * 0.84))
@@ -1027,8 +1175,7 @@ hl.on("layer.closed", function()
         local best, bestHist = nil, 999999
         for _, w in ipairs(hl.get_workspace_windows(ws)) do
             if w and w.address and not w.hidden and w.visible then
-                local okh, fh = pcall(function() return w.focus_history_id end)
-                local rank = (okh and type(fh) == "number") and fh or 1000
+                local rank = focusRank(w)
                 if rank < bestHist then
                     best = w
                     bestHist = rank
@@ -1041,13 +1188,16 @@ hl.on("layer.closed", function()
     end, { timeout = 35, type = "oneshot" })
 end)
 
+local function leaveOverviews()
+    if expose.active then exitExpose(nil) end
+    if reveal.active then exitRevealDesktop(nil) end
+end
+
+-- A reload wipes this Lua state, including the frames Exposé has to restore.
+hl.on("config.unload", leaveOverviews)
+
 hl.on("hyprland.shutdown", function()
-    if expose.active then
-        exitExpose(nil)
-    end
-    if reveal.active then
-        exitRevealDesktop(nil)
-    end
+    leaveOverviews()
     for _, w in ipairs(hl.get_windows()) do
         rememberWindow(w)
     end
@@ -1063,6 +1213,7 @@ MACOS_WINDOWS = {
             end
         end
     end,
+    top_remaining = topRemainingOn,
     reload_widgets = function()
         desktopWidgetBoxes = loadDesktopWidgetBoxes()
     end,

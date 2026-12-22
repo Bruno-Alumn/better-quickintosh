@@ -119,6 +119,9 @@ hl.config({
         disable_splash_rendering = true,
         mouse_move_enables_dpms = true,
         key_press_enables_dpms = true,
+        -- If hyprlock crashes the session stays locked; let lock-screen.sh start a new one
+        -- instead of leaving a dead lock screen that only a TTY login can clear.
+        allow_session_lock_restore = true,
         enable_swallow = true,
         swallow_regex = "^(kitty)$",
     },
@@ -166,7 +169,8 @@ local hyprCanvasOk, hyprCanvasErr = pcall(function()
     hyprCanvasLoad(hyprCanvasPlugin)
 end)
 if not hyprCanvasOk then
-    local log = io.open("/tmp/hypr-canvas-load-error.log", "a")
+    local stateDir = os.getenv("XDG_STATE_HOME") or (HOME .. "/.local/state")
+    local log = io.open(stateDir .. "/hypr-canvas-load-error.log", "a")
     if log then
         log:write(os.date("%Y-%m-%d %H:%M:%S"), " ", tostring(hyprCanvasErr), "\n")
         log:close()

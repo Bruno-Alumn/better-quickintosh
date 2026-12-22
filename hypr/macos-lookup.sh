@@ -7,6 +7,7 @@ if [ -z "${RAW// /}" ]; then
     RAW="$(wl-paste --no-newline 2>/dev/null || true)"
 fi
 
+RAW="${RAW:0:400}" # a whole selected document is not a word
 WORD="$(printf '%s' "$RAW" | tr '\n\r\t' '   ' | sed -E 's/^[^[:alnum:]]+//; s/[^[:alnum:] -].*$//' | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
 if [ -z "$WORD" ] || [ "${#WORD}" -gt 48 ]; then
     notify-send -a "Look Up" -i accessories-dictionary "Look Up" "Highlight or copy a word first, then press Cmd+Ctrl+D."
@@ -14,7 +15,7 @@ if [ -z "$WORD" ] || [ "${#WORD}" -gt 48 ]; then
 fi
 
 RESULT="$(python3 - "$WORD" <<'PY'
-import sys, json, urllib.request, urllib.parse
+import sys, json, urllib.error, urllib.request, urllib.parse
 w = sys.argv[1]
 url = f"https://api.dictionaryapi.dev/api/v2/entries/en/{urllib.parse.quote(w)}"
 try:
@@ -40,9 +41,15 @@ try:
     body = "\n".join(lines)[:360] or "No definition found."
     print(title)
     print(body)
+except urllib.error.HTTPError as e:
+    print(w)
+    print("No English definition found." if e.code == 404 else f"The dictionary service returned an error ({e.code}).")
+except OSError:
+    print(w)
+    print("Can't reach the dictionary. Check your internet connection.")
 except Exception:
     print(w)
-    print("No offline/online English definition found for this word.")
+    print("No English definition found.")
 PY
 )"
 

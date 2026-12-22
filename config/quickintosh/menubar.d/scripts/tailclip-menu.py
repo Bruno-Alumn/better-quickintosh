@@ -2,6 +2,7 @@
 """Dynamic macOS menu generator for the TailClip Universal Clipboard menu bar extra."""
 import json
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def main():
         pass
 
     online = False
+    problem = "" if token else "Not Set Up"
     peers = []
     history = []
 
@@ -36,8 +38,11 @@ def main():
             info = api_get("/api/info", token)
             peers = info.get("peers") or []
             online = True
+        except urllib.error.HTTPError as e:
+            # The hub is running, so offering to start it would do nothing.
+            problem = "Wrong Token" if e.code in (401, 403) else f"Error {e.code}"
         except Exception:
-            online = False
+            problem = "Offline"
 
         if online:
             try:
@@ -46,7 +51,7 @@ def main():
             except Exception:
                 history = []
 
-    detail = f"Online · {len(peers)} device{'s' if len(peers) != 1 else ''}" if online else "Offline"
+    detail = f"Online · {len(peers)} device{'s' if len(peers) != 1 else ''}" if online else problem
     items = [{"type": "header", "label": "TailClip", "detail": detail}]
 
     if online and history:
@@ -76,6 +81,10 @@ def main():
                 })
     elif online:
         items.append({"type": "info", "label": "No recent synced items"})
+    elif not token:
+        items.append({"type": "info", "label": "No TailClip token on this computer"})
+    elif problem != "Offline":
+        items.append({"type": "info", "label": "The hub is running but refused the request"})
     else:
         items.append({
             "type": "item",

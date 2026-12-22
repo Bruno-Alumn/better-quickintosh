@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tinycast-RS CLI toggle/control helper (<3 ms latency via dedicated IPC inotify trigger).
 set -eu
-IPC_DIR="${XDG_RUNTIME_DIR:-/tmp}/quickintosh-ipc"
+IPC_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-ipc"
 mkdir -p -m 700 "$IPC_DIR"
 CMD_FILE="$IPC_DIR/tinycast-cmd.json"
 SUB="${1:-toggle}"
@@ -28,6 +28,7 @@ case "$SUB" in
         ps -o pid,rss,pcpu,cmd -p "$(pgrep -x tinycast-rs | tr '\n' ',' | sed 's/,$//')" 2>/dev/null || echo "tinycast-rs not running"
         ;;
     *)
-        echo "Usage: tinycast [toggle | open | close | windows | kill | clipboard | snippets | files | notes | ai | status]"
+        echo "Usage: tinycast [toggle | open | close | windows | kill | clipboard | snippets | files | notes | ai | status]" >&2
+        exit 2
         ;;
 esac

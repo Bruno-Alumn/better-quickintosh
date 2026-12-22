@@ -2,31 +2,38 @@
 # macOS Live Text Anywhere (Cmd+Shift+O): OCR any screen region (EN+ES) -> Universal TailClip Clipboard.
 set -euo pipefail
 
-GRIM="$(command -v grim || echo grim)"
-SLURP="$(command -v slurp || echo slurp)"
-TESS="$(command -v tesseract || echo tesseract)"
-WL_COPY="$(command -v wl-copy || echo wl-copy)"
-PAPLAY="$(command -v paplay || echo paplay)"
+export LC_ALL=C.UTF-8 # character-safe text handling
 
-GEOM="$("$SLURP" -b '#0e131188' -c '#a7c080ff' -w 2 2>/dev/null || true)"
+for tool in grim slurp tesseract wl-copy; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        notify-send -a "Live Text OCR" -t 3500 "Live Text Unavailable" "Missing program: $tool" >/dev/null 2>&1 || true
+        exit 1
+    fi
+done
+
+RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+GEOM="$(slurp -b '#0e131188' -c '#a7c080ff' -w 2 2>/dev/null || true)"
 [ -z "$GEOM" ] && exit 0
 
-TMP="$(mktemp /tmp/live-text-ocr-XXXXXX.png)"
+TMP="$(mktemp "$RUNTIME/live-text-ocr-XXXXXX.png")"
 trap 'rm -f "$TMP"' EXIT
 
-"$GRIM" -g "$GEOM" "$TMP"
-TEXT="$("$TESS" "$TMP" stdout -l eng+spa --psm 6 2>/dev/null | sed -e 's/[[:space:]]*$//' | awk 'NF{p=1} p' || true)"
+grim -g "$GEOM" "$TMP"
+# Use the languages that are installed; one missing language file makes tesseract fail outright.
+LANGS="$(tesseract --list-langs 2>/dev/null | grep -xE 'eng|spa' | paste -sd+ - || true)"
+TEXT="$(tesseract "$TMP" stdout -l "${LANGS:-eng}" --psm 6 2>/dev/null | sed -e 's/[[:space:]]*$//' | awk 'NF{p=1} p' || true)"
 
 if [ -z "$TEXT" ]; then
     notify-send -a "Live Text OCR" -t 2500 "No Text Detected" "Try selecting a sharper or larger region." >/dev/null 2>&1 || true
     exit 0
 fi
 
-printf '%s' "$TEXT" | "$WL_COPY" --type "text/plain;charset=utf-8"
+printf '%s' "$TEXT" | wl-copy --type "text/plain;charset=utf-8"
 SND="$HOME/.local/share/quickintosh/sounds/complete.wav"
 if [ -r "$SND" ]; then
-    (pw-play --volume 0.55 "$SND" >/dev/null 2>&1 || "$PAPLAY" "$SND" >/dev/null 2>&1 || true) &
+    (pw-play --volume 0.55 "$SND" >/dev/null 2>&1 || paplay "$SND" >/dev/null 2>&1 || true) &
 fi
 
-PREVIEW="$(printf '%s' "$TEXT" | tr '\n' ' ' | cut -c1-120)"
+PREVIEW="${TEXT//$'\n'/ }"
+[ "${#PREVIEW}" -gt 120 ] && PREVIEW="${PREVIEW:0:119}…"
 notify-send -a "Live Text OCR" -t 3500 "Copied Text to Clipboard" "$PREVIEW" >/dev/null 2>&1 || true

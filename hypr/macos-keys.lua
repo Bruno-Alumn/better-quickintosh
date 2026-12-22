@@ -269,72 +269,48 @@ hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { descriptio
 local function snapActive(mode)
     local w = hl.get_active_window()
     if not w or not w.address then return end
+    if not MACOS_SNAP then return end
     local sel = "address:" .. w.address
-    local m = hl.get_active_monitor()
-
-    local z
-    if MACOS_SNAP and MACOS_SNAP.compute_zones then
-        z = MACOS_SNAP.compute_zones(m)
-    else
-        local sc = (m and m.scale and m.scale > 0) and m.scale or 1.0
-        local mx = (m and m.x) or 0
-        local my = (m and m.y) or 0
-        local mw = math.floor(((m and m.width) or 1920) / sc + 0.5)
-        local mh = math.floor(((m and m.height) or 1080) / sc + 0.5)
-        local topReserved = 35
-        local gap = 10
-        local wx = mx + gap
-        local wy = my + topReserved + gap
-        local ww = mw - gap * 2
-        local wh = mh - topReserved - gap * 2
-        local lw = math.floor((ww - gap) / 2)
-        local rw = ww - gap - lw
-        local th = math.floor((wh - gap) / 2)
-        local bh = wh - gap - th
-        z = {
-            mx = mx, my = my, mw = mw, mh = mh, topBarH = topReserved, gap = gap,
-            fill         = { x = wx,          y = wy,          w = ww, h = wh },
-            left         = { x = wx,          y = wy,          w = lw, h = wh },
-            right        = { x = wx + lw + gap, y = wy,        w = rw, h = wh },
-            top          = { x = wx,          y = wy,          w = ww, h = th },
-            bottom       = { x = wx,          y = wy + th + gap, w = ww, h = bh },
-            top_left     = { x = wx,          y = wy,          w = lw, h = th },
-            top_right    = { x = wx + lw + gap, y = wy,        w = rw, h = th },
-            bottom_left  = { x = wx,          y = wy + th + gap, w = lw, h = bh },
-            bottom_right = { x = wx + lw + gap, y = wy + th + gap, w = rw, h = bh },
-        }
-    end
+    -- The window's own display: focus can be on another one than the pointer.
+    local z = MACOS_SNAP.compute_zones(MACOS_SNAP.window_monitor(w))
     local fill = z.fill
 
-    if mode == "maximize" then
-        if w.fullscreen and w.fullscreen ~= 0 then
-            hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }))
-        end
-        if not w.floating then
-            hl.dispatch(hl.dsp.window.float({ action = "set", window = sel }))
-        end
-        local pre = MACOS_SNAP and MACOS_SNAP.get_pre_snap and MACOS_SNAP.get_pre_snap(w.address) or nil
-        if pre and pre.zone == "fill" and pre.w and pre.h then
-            MACOS_SNAP.clear_snap(w.address)
-            local rx = pre.x or (fill.x + math.floor((fill.w - pre.w) / 2))
-            local ry = math.max(z.my + z.topBarH, pre.y or (fill.y + math.floor((fill.h - pre.h) / 2)))
-            hl.dispatch(hl.dsp.window.resize({ x = pre.w, y = pre.h, exact = true, window = sel }))
-            hl.dispatch(hl.dsp.window.move({ x = rx, y = ry, exact = true, window = sel }))
-        else
-            if MACOS_SNAP and MACOS_SNAP.record_pre_snap then
-                MACOS_SNAP.record_pre_snap(w, "fill")
-            end
-            hl.dispatch(hl.dsp.window.resize({ x = fill.w, y = fill.h, exact = true, window = sel }))
-            hl.dispatch(hl.dsp.window.move({ x = fill.x, y = fill.y, exact = true, window = sel }))
-        end
-        return
-    end
-
+    -- Leave fullscreen first: Hyprland refuses to move a fullscreen window, and the frame to
+    -- restore later is the one it returns to.
     if w.fullscreen and w.fullscreen ~= 0 then
         hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }))
     end
     if not w.floating then
-        hl.dispatch(hl.dsp.window.float({ action = "set", window = sel }))
+        hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
+    end
+
+    if mode == "maximize" then
+        local pre = MACOS_SNAP.get_pre_snap(w.address)
+        if pre and pre.zone == "fill" then
+            MACOS_SNAP.restore_pre_snap(w)
+        else
+            MACOS_SNAP.record_pre_snap(w, "fill")
+            hl.dispatch(hl.dsp.window.resize({ x = fill.w, y = fill.h, window = sel }))
+            hl.dispatch(hl.dsp.window.move({ x = fill.x, y = fill.y, window = sel }))
+        end
+        return
+    end
+
+    if mode == "center" then
+        -- macOS "Center" keeps the window's size.
+        local cw = w.size and w.size.x or fill.w
+        local ch = w.size and w.size.y or fill.h
+        local tw, th = math.min(cw, fill.w), math.min(ch, fill.h)
+        if MACOS_SNAP.is_snapped(w.address) then MACOS_SNAP.record_pre_snap(w, "center") end
+        if tw ~= cw or th ~= ch then
+            hl.dispatch(hl.dsp.window.resize({ x = tw, y = th, window = sel }))
+        end
+        hl.dispatch(hl.dsp.window.move({
+            x = fill.x + math.floor((fill.w - tw) / 2),
+            y = fill.y + math.floor((fill.h - th) / 2),
+            window = sel,
+        }))
+        return
     end
 
     local zoneMap = {
@@ -348,23 +324,11 @@ local function snapActive(mode)
         bottom_right = "bottom_right",
     }
     local zoneKey = zoneMap[mode]
-    local rect = zoneKey and z[zoneKey] or nil
-    if MACOS_SNAP and MACOS_SNAP.record_pre_snap then
-        MACOS_SNAP.record_pre_snap(w, zoneKey or mode)
-    end
-
-    local tx, ty, tw, th = fill.x, fill.y, fill.w, fill.h
-    if rect then
-        tx, ty, tw, th = rect.x, rect.y, rect.w, rect.h
-    elseif mode == "center" then
-        tw = math.floor(fill.w * 0.78)
-        th = math.floor(fill.h * 0.82)
-        tx = fill.x + math.floor((fill.w - tw) / 2)
-        ty = fill.y + math.floor((fill.h - th) / 2)
-    end
-
-    hl.dispatch(hl.dsp.window.resize({ x = tw, y = th, exact = true, window = sel }))
-    hl.dispatch(hl.dsp.window.move({ x = tx, y = ty, exact = true, window = sel }))
+    local rect = zoneKey and z[zoneKey]
+    if not rect then return end
+    MACOS_SNAP.record_pre_snap(w, zoneKey)
+    hl.dispatch(hl.dsp.window.resize({ x = rect.w, y = rect.h, window = sel }))
+    hl.dispatch(hl.dsp.window.move({ x = rect.x, y = rect.y, window = sel }))
 end
 
 hl.bind("CTRL + ALT + left",   function() snapActive("left") end,         { description = "Mac: Snap left half" })
@@ -490,25 +454,58 @@ local switcher = {
 }
 local switcherWatchTimer = nil
 
-local function buildAppMru()
-    local wins = hl.get_windows()
+-- focus_history_id is 0 for the most recent window and -1 for one that was never focused:
+-- rank the latter last instead of first.
+local function focusRank(w)
+    local h = w and w.focus_history_id
+    return (type(h) == "number" and h >= 0) and h or 999998
+end
+
+local function sortByRecency(wins)
     table.sort(wins, function(a, b)
-        local fa = (type(a.focus_history_id) == "number") and a.focus_history_id or 999999
-        local fb = (type(b.focus_history_id) == "number") and b.focus_history_id or 999999
-        if fa ~= fb then return fa < fb end
+        local ra, rb = focusRank(a), focusRank(b)
+        if ra ~= rb then return ra < rb end
         return tostring(a.address or "") < tostring(b.address or "")
     end)
-    local seen = {}
-    local apps = {}
-    for _, w in ipairs(wins) do
+    return wins
+end
+
+-- Minimized, hidden and scratchpad windows live on special workspaces. Their `workspace.id`
+-- is nil in Hyprland 0.57, so an `id < 0` test either misses them or raises an error.
+local function isStashed(w)
+    return w ~= nil and w.workspace ~= nil and w.workspace.special == true
+end
+
+local function workspaceSelector(ws)
+    if not ws then return nil end
+    if ws.id then return tostring(ws.id) end
+    if ws.special then return ws.name end
+    return "name:" .. (ws.addressable_name or ws.name)
+end
+
+local function activeWorkspaceSelector()
+    local m = hl.get_active_monitor()
+    return workspaceSelector(m and m.active_workspace) or "1"
+end
+
+-- One entry per app, most recent first. The entry points at the app's most recent window that
+-- is on screen, or at a minimized one only if the app has nothing else.
+local function buildAppMru()
+    local byClass, apps = {}, {}
+    for _, w in ipairs(sortByRecency(hl.get_windows())) do
         local cls = winClass(w)
-        if cls ~= "" and w.address and not seen[cls] then
-            seen[cls] = true
-            table.insert(apps, {
-                cls = cls,
-                addr = w.address,
-                ws = (w.workspace and w.workspace.id) or 0,
-            })
+        if cls ~= "" and w.address then
+            local app = byClass[cls]
+            if not app or (app.stashed and not isStashed(w)) then
+                if not app then
+                    app = { cls = cls }
+                    byClass[cls] = app
+                    table.insert(apps, app)
+                end
+                app.addr = w.address
+                app.stashed = isStashed(w)
+                app.ws = workspaceSelector(w.workspace)
+            end
         end
     end
     return apps
@@ -526,36 +523,43 @@ end
 
 local function quickSwitchApp(dir)
     local apps = buildAppMru()
-    if #apps < 2 then return end
-    local target = (dir >= 0) and apps[2] or apps[#apps]
-    if not target or not target.addr then return end
-    local m = hl.get_active_monitor()
-    local curWs = (m and m.active_workspace and m.active_workspace.id) or 1
+    local activeCls = winClass(hl.get_active_window())
+    -- Previous app for a tap, least recent one for Shift. With no focused window (everything
+    -- minimized) the most recent app itself is the target.
+    local target = nil
+    for i = 1, #apps do
+        local app = (dir >= 0) and apps[i] or apps[#apps + 1 - i]
+        if app.cls ~= activeCls then target = app; break end
+    end
+    if not target then return end
+    local curWs = activeWorkspaceSelector()
     local sel = "address:" .. target.addr
-    local restoredAnyHidden = false
     for _, win in ipairs(hl.get_windows()) do
         if win.address and winClass(win) == target.cls and hasHiddenTag(win) then
             local wsel = "address:" .. win.address
-            local wsId = (win.workspace and win.workspace.id) or 0
-            if wsId < 0 then
-                hl.dispatch(hl.dsp.window.move({ workspace = tostring(curWs), silent = true, window = wsel }))
-                restoredAnyHidden = true
+            if isStashed(win) then
+                hl.dispatch(hl.dsp.window.move({ workspace = curWs, follow = false, window = wsel }))
             end
             hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = wsel }))
         end
     end
-    if target.ws < 0 then
-        hl.dispatch(hl.dsp.window.move({ workspace = tostring(curWs), window = sel }))
-    elseif not restoredAnyHidden and target.ws > 0 and target.ws ~= curWs then
-        hl.dispatch(hl.dsp.focus({ workspace = tostring(target.ws) }))
+    local win = hl.get_window(sel)
+    if isStashed(win) then
+        hl.dispatch(hl.dsp.window.move({ workspace = curWs, follow = false, window = sel }))
     end
+    -- Focusing a window on another Space switches to it.
     hl.dispatch(hl.dsp.focus({ window = sel }))
     hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
 end
 
+-- Hyprland passes XKB keycodes (evdev + 8) everywhere: to `input.keyboard.key` and to
+-- hl.is_key_down(). Raw evdev numbers name other keys (56 is "b", 28 is "t").
+local XKB_ESCAPE, XKB_RETURN = 9, 36
+local XKB_CMD = { [64] = true, [133] = true, [134] = true } -- physical Left Alt, Left/Right Win
+
 local function snapshotCmdKeys()
     local held = {}
-    for _, k in ipairs({ "Super_L", "Super_R", "Alt_L", 56, 125 }) do
+    for _, k in ipairs({ "Super_L", "Super_R" }) do
         local ok, down = pcall(hl.is_key_down, k)
         if ok and down == true then
             table.insert(held, k)
@@ -619,6 +623,9 @@ end, { timeout = 10, type = "repeat" })
 switcherWatchTimer:set_enabled(false)
 
 local function onCmdTab(dir)
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active and MACOS_EXPOSE.is_active() then
+        MACOS_EXPOSE.exit(nil)
+    end
     if MACOS_REVEAL and MACOS_REVEAL.is_active and MACOS_REVEAL.is_active() then
         MACOS_REVEAL.exit()
     end
@@ -645,13 +652,17 @@ hl.unbind("SUPER + SHIFT + Tab")
 hl.bind("SUPER + Tab",         function() onCmdTab(1) end,  { description = "Mac: Switch apps (next)" })
 hl.bind("SUPER + SHIFT + Tab", function() onCmdTab(-1) end, { description = "Mac: Switch apps (prev)" })
 
--- Immediate 0ms key-release hook (handles both evdev 56/125/1/28 and XKB 64/133/9/36 + isCmdStillHeld).
+-- Frozen window order of the current Cmd+` run (see cycleSameApp); nil when none is running.
+local windowCycle = nil
+
+-- Immediate 0ms key-release hook.
 hl.on("input.keyboard.key", function(keycode, _time, state)
+    if state == 0 and XKB_CMD[keycode] then windowCycle = nil end
     if not switcher.active then return end
-    if state == 1 and (keycode == 1 or keycode == 9 or keycode == 28 or keycode == 36) then
+    if state == 1 and (keycode == XKB_ESCAPE or keycode == XKB_RETURN) then
         resetSwitcher()
     elseif state == 0 then
-        if (not isCmdStillHeld()) or keycode == 56 or keycode == 64 or keycode == 125 or keycode == 133 then
+        if XKB_CMD[keycode] or not isCmdStillHeld() then
             finishSwitcher()
         end
     end
@@ -662,7 +673,10 @@ _G.MACOS_SWITCHER = {
     is_visual = function() return switcher.active and switcher.visualShown end,
 }
 
--- macOS Cmd+` / Cmd+Shift+` (Spanish º key above Tab): cycle cleanly through windows of the SAME app!
+-- macOS Cmd+` / Cmd+Shift+` (Spanish º key above Tab): cycle through the windows of the same app,
+-- most recent first. One tap flips between the last two windows; holding Cmd and tapping on walks
+-- through all of them. The order is frozen while Cmd is held, because every step changes the
+-- focus history and re-sorting would bounce between two windows forever.
 local function cycleSameApp(dir)
     local active = hl.get_active_window()
     if not active or not active.address then return end
@@ -672,31 +686,37 @@ local function cycleSameApp(dir)
         hl.dispatch(hl.dsp.window.bring_to_top())
         return
     end
-    local same = {}
+    local same, alive = {}, {}
     for _, win in ipairs(hl.get_windows()) do
-        if win and win.address and not win.hidden and winClass(win) == cls then
-            local ws = win.workspace and win.workspace.id or 0
-            if ws >= 0 then
-                table.insert(same, win)
-            end
+        if win.address and not win.hidden and winClass(win) == cls and not isStashed(win) then
+            same[#same + 1] = win
+            alive[win.address] = true
         end
     end
     if #same <= 1 then return end
-    table.sort(same, function(a, b) return tostring(a.address) < tostring(b.address) end)
-    local idx = 1
-    for i, win in ipairs(same) do
-        if win.address == active.address then idx = i; break end
-    end
-    local target = same[((idx - 1 + dir) % #same) + 1]
-    if target and target.address then
-        local activeWs = active.workspace and active.workspace.id or 0
-        local targetWs = target.workspace and target.workspace.id or 0
-        if targetWs > 0 and targetWs ~= activeWs then
-            hl.dispatch(hl.dsp.focus({ workspace = tostring(targetWs) }))
+
+    local run = windowCycle
+    if not run or run.cls ~= cls or run.order[run.index] ~= active.address then
+        run = { cls = cls, order = {}, index = 1 }
+        for _, win in ipairs(sortByRecency(same)) do
+            -- The focused window always starts the run, whatever its history says.
+            if win.address == active.address then
+                table.insert(run.order, 1, win.address)
+            else
+                run.order[#run.order + 1] = win.address
+            end
         end
-        hl.dispatch(hl.dsp.focus({ window = "address:" .. target.address }))
-        hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. target.address }))
+        windowCycle = run
     end
+
+    local n = #run.order
+    for _ = 1, n do
+        run.index = (run.index - 1 + dir) % n + 1
+        if alive[run.order[run.index]] then break end -- skip windows closed or minimized mid-run
+    end
+    local sel = "address:" .. run.order[run.index]
+    hl.dispatch(hl.dsp.focus({ window = sel }))
+    hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
 end
 
 hl.bind("SUPER + masculine",         function() cycleSameApp(1) end,  { description = "Mac: Next window of active app" })
@@ -739,20 +759,43 @@ hl.bind("SUPER + ALT + D", hl.dsp.global("quickintosh:dock-autohide"), { descrip
 -- Cmd+Option+M (LIFO restore to current workspace, or toggle shelf if empty).
 local minimizedStack = {}
 
-local function pushMinimized(addr)
-    if not addr then return end
+local function forgetMinimized(addr)
     for i = #minimizedStack, 1, -1 do
         if minimizedStack[i] == addr then table.remove(minimizedStack, i) end
     end
+end
+
+local function pushMinimized(addr)
+    if not addr then return end
+    forgetMinimized(addr)
     table.insert(minimizedStack, addr)
+end
+
+-- `follow = false` is what keeps the move silent: Hyprland ignores a `silent` key and would open
+-- the special workspace over the desktop.
+local function stashWindow(addr, hide)
+    pushMinimized(addr)
+    if hide then
+        hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. addr }))
+    end
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. addr }))
+end
+
+-- Stash the focused window and focus the one behind it.
+local function stashActive(w, hide)
+    local nextAddr = MACOS_WINDOWS and w.workspace and MACOS_WINDOWS.top_remaining(w.workspace.name, w.address)
+    stashWindow(w.address, hide)
+    if nextAddr then
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. nextAddr }))
+    end
 end
 _G.MACOS_MINIMIZE = { push = pushMinimized }
 
 hl.bind("SUPER + M", function()
     local w = hl.get_active_window()
     if not w or not w.address then return end
-    pushMinimized(w.address)
-    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
+    if isStashed(w) and w.workspace.name == "special:minimized" then return end
+    stashActive(w, false)
 end, { description = "Mac: Minimize window" })
 
 hl.unbind("SUPER + H")
@@ -764,61 +807,40 @@ hl.bind("SUPER + H", function()
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local cls = winClass(w)
-    if cls == "" then
-        pushMinimized(w.address)
-        hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. w.address }))
-        hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
-        return
-    end
-    local moved = 0
     for _, win in ipairs(hl.get_windows()) do
-        if win.address and not win.hidden and not win.pinned and (winClass(win) == cls) then
-            local ws = win.workspace and win.workspace.id or 0
-            if ws >= 0 then
-                pushMinimized(win.address)
-                hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. win.address }))
-                hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. win.address }))
-                moved = moved + 1
-            end
+        if win.address and win.address ~= w.address and cls ~= "" and winClass(win) == cls
+            and not win.hidden and not win.pinned and not isStashed(win)
+        then
+            stashWindow(win.address, true)
         end
     end
-    if moved == 0 then
-        pushMinimized(w.address)
-        hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. w.address }))
-        hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", silent = true, window = "address:" .. w.address }))
-    end
+    stashActive(w, true) -- last, so Cmd+Option+M brings this one to the front
 end, { description = "Mac: Hide application (all windows)" })
 
 hl.unbind("SUPER + ALT + M")
 hl.bind("SUPER + ALT + M", function()
-    local m = hl.get_active_monitor()
-    local targetWs = (m and m.active_workspace and m.active_workspace.id) or 1
-    local byAddr = {}
-    for _, win in ipairs(hl.get_windows()) do
-        if win.address then byAddr[win.address] = win end
-    end
+    local targetWs = activeWorkspaceSelector()
     while #minimizedStack > 0 do
         local addr = table.remove(minimizedStack)
-        local win = byAddr[addr]
-        if win and win.workspace and win.workspace.id < 0 then
-            if hasHiddenTag(win) then
-                local cls = winClass(win)
-                if cls ~= "" then
-                    for _, sib in ipairs(hl.get_windows()) do
-                        if sib.address and sib.address ~= addr and winClass(sib) == cls and hasHiddenTag(sib) then
-                            local sws = (sib.workspace and sib.workspace.id) or 0
-                            if sws < 0 then
-                                hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), silent = true, window = "address:" .. sib.address }))
-                            end
-                            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. sib.address }))
+        local sel = "address:" .. addr
+        local win = hl.get_window(sel)
+        if isStashed(win) then
+            local cls = winClass(win)
+            if cls ~= "" and hasHiddenTag(win) then
+                for _, sib in ipairs(hl.get_windows()) do
+                    if sib.address and sib.address ~= addr and winClass(sib) == cls and hasHiddenTag(sib) then
+                        local sibSel = "address:" .. sib.address
+                        if isStashed(sib) then
+                            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sibSel }))
                         end
+                        hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sibSel }))
                     end
                 end
             end
-            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. addr }))
-            hl.dispatch(hl.dsp.window.move({ workspace = tostring(targetWs), window = "address:" .. addr }))
-            hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))
-            hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. addr }))
+            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sel }))
+            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sel }))
+            hl.dispatch(hl.dsp.focus({ window = sel }))
+            hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
             return
         end
     end
@@ -883,7 +905,7 @@ local function togglePictureInPicture()
     if saved then
         pipSaved[w.address] = nil
         if w.pinned then
-            hl.dispatch(hl.dsp.window.pin({ window = sel }))
+            hl.dispatch(hl.dsp.window.pin({ action = "disable", window = sel }))
         end
         if saved.w and saved.h then
             hl.dispatch(hl.dsp.window.resize({ x = saved.w, y = saved.h, exact = true, window = sel }))
@@ -891,37 +913,39 @@ local function togglePictureInPicture()
         if saved.x and saved.y then
             hl.dispatch(hl.dsp.window.move({ x = saved.x, y = saved.y, exact = true, window = sel }))
         end
+        if saved.tiled then
+            hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))
+        end
         return
+    end
+    -- Fullscreen off first, so the saved frame is the one to come back to.
+    if w.fullscreen and w.fullscreen ~= 0 then
+        hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }))
     end
     local ax = w.at and (w.at.x or w.at[1]) or 100
     local ay = w.at and (w.at.y or w.at[2]) or 80
     local aw = w.size and (w.size.x or w.size[1]) or 900
     local ah = w.size and (w.size.y or w.size[2]) or 600
-    pipSaved[w.address] = { x = ax, y = ay, w = aw, h = ah }
-    if w.fullscreen and w.fullscreen ~= 0 then
-        hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 0, client = 0, action = "set", layout_aware = false, window = sel }))
-    end
+    pipSaved[w.address] = { x = ax, y = ay, w = aw, h = ah, tiled = not w.floating }
     if not w.floating then
-        hl.dispatch(hl.dsp.window.float({ action = "set", window = sel }))
+        hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
     end
-    local m = hl.get_active_monitor()
-    local sc = (m and m.scale and m.scale > 0) and m.scale or 1.0
-    local mx = (m and m.x) or 0
-    local my = (m and m.y) or 0
-    local mw = math.floor(((m and m.width) or 1920) / sc + 0.5)
-    local mh = math.floor(((m and m.height) or 1080) / sc + 0.5)
+    local z = MACOS_SNAP.compute_zones(MACOS_SNAP.window_monitor(w))
     local pw, ph = 480, 270
-    local px = mx + mw - pw - 18
-    local py = my + mh - ph - 24
+    local px = z.mx + z.mw - pw - 18
+    local py = z.my + z.mh - ph - 24
     hl.dispatch(hl.dsp.window.resize({ x = pw, y = ph, exact = true, window = sel }))
     hl.dispatch(hl.dsp.window.move({ x = px, y = py, exact = true, window = sel }))
     if not w.pinned then
-        hl.dispatch(hl.dsp.window.pin({ window = sel }))
+        hl.dispatch(hl.dsp.window.pin({ action = "enable", window = sel }))
     end
 end
 
 hl.on("window.close", function(w)
-    if w and w.address then pipSaved[w.address] = nil end
+    if w and w.address then
+        pipSaved[w.address] = nil
+        forgetMinimized(w.address)
+    end
 end)
 
 hl.layer_rule({ name = "quickintosh-tinycast", match = { namespace = "^quickintosh-tinycast$" }, no_anim = true, blur = true, ignore_alpha = 0.05 })

@@ -5,6 +5,8 @@
 set -u
 pgrep -x sequoia-snap-rs >/dev/null 2>&1 && exit 0
 LOG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sequoia-snap-rs.log"
+# Keep one previous log instead of appending for the whole session.
+[ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 262144 ] && mv -f "$LOG" "$LOG.old"
 tries=0
 while [ "$tries" -lt 5 ]; do
     started=$(date +%s)

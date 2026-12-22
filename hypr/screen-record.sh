@@ -27,7 +27,13 @@ live_pid() {
     [ -r "$PID_FILE" ] || return 1
     local p
     p="$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null || true)"
-    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && printf '%s\n' "$p"
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    # A stale file can name a recycled PID: only ever signal a recorder (Nix wraps it as
+    # ".wf-recorder-wrapped", cut to 15 characters).
+    case "$(cat "/proc/$p/comm" 2>/dev/null || true)" in
+        *wf-recorder*) printf '%s\n' "$p" ;;
+        *) return 1 ;;
+    esac
 }
 
 # Stop an active recording by its tracked PID (never blindly pkill another recorder's process)
@@ -35,7 +41,8 @@ if REC_PID="$(live_pid)"; then
     FILE="$(cat "$STATE" 2>/dev/null || true)"
     rm -f "$STATE" "$PID_FILE"
     kill -INT "$REC_PID" 2>/dev/null || true
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+    # The MP4 index is written on exit; give long recordings time before using the file.
+    for _ in $(seq 1 80); do
         kill -0 "$REC_PID" 2>/dev/null || break
         sleep 0.1
     done
@@ -53,7 +60,7 @@ if REC_PID="$(live_pid)"; then
 fi
 
 # Guard against starting a second encoder if an untracked wf-recorder is already running
-if pgrep -x wf-recorder >/dev/null 2>&1; then
+if pgrep '^\.?wf-recorder' >/dev/null 2>&1; then
     notify-send -a "Screen Recorder" -t 2500 "Recording Already Active" "Stop the current recording before starting a new one." >/dev/null 2>&1 || true
     exit 0
 fi

@@ -33,8 +33,14 @@ if [ -z "$REAL_HYPR" ]; then
     done
     unset IFS
 fi
-# 3. The pinned path.
+# 3. The pinned path, else any installed bundle: this is the login session, so a stale pin
+# must not leave the user without a desktop.
 [ -z "$REAL_HYPR" ] && REAL_HYPR="$PINNED_HYPR"
+if [ ! -x "$REAL_HYPR" ]; then
+    for h in /nix/store/*-quickintosh-arch-bundle/runtime/bin/Hyprland; do
+        [ -x "$h" ] && REAL_HYPR="$h"
+    done
+fi
 
 # Quirks data for the patched libinput: pinned path, else any store copy of the same version.
 QUIRKS="$PINNED_QUIRKS"
@@ -49,7 +55,8 @@ if [ -n "$QUIRKS" ] && [ -r "$MAC_LIB" ] && LD_PRELOAD="$MAC_LIB" "$REAL_HYPR" -
     SCALE="0.45"
     if [ -r "$SCALE_FILE" ]; then
         S="$(head -n 1 "$SCALE_FILE" | tr -d '[:space:]')"
-        [ -n "$S" ] && SCALE="$S"
+        # A plain positive number only: libinput gets this from the environment.
+        printf '%s\n' "$S" | grep -qxE '[0-9]+([.][0-9]+)?' && SCALE="$S"
     fi
     export LD_PRELOAD="$MAC_LIB"
     export LIBINPUT_QUIRKS_DIR="$QUIRKS"

@@ -1,45 +1,67 @@
 #!/bin/sh
 # Battery-only idle actions invoked by quickintosh-idled (ext-idle-notify-v1).
-# Never dims, blanks, locks, or sleeps when plugged into AC (ADP1/online == 1).
+# Never dims, blanks, locks, or sleeps when plugged into AC.
 set -eu
 
 ACTION="${1:-}"
-AC_FILE="/sys/class/power_supply/ADP1/online"
+POWER_DIR="${QI_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PREV_BRIGHT="$RUNTIME/mac-idle-prev-brightness"
-BRIGHTCTL="/usr/bin/brightnessctl"
+BRIGHTCTL="$(command -v brightnessctl || echo /usr/bin/brightnessctl)"
+HELPERD="$HOME/.local/bin/quickintosh-helperd"
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 
 on_ac() {
     [ -f "$RUNTIME/quickintosh-caffeine" ] && return 0
-    [ -r "$AC_FILE" ] && [ "$(cat "$AC_FILE" 2>/dev/null || echo 0)" = "1" ]
+    # Any mains adapter, whatever the firmware calls it (ADP1, AC, ACAD...).
+    for supply in "$POWER_DIR"/*; do
+        [ "$(cat "$supply/type" 2>/dev/null || true)" = "Mains" ] || continue
+        [ "$(cat "$supply/online" 2>/dev/null || true)" = "1" ] && return 0
+    done
+    return 1
+}
+
+# Locked means the compositor says so. A hyprlock process that is still starting (or failed
+# to lock) doesn't count, or the screen would go dark over an unlocked session.
+session_locked() {
+    if [ -x "$HELPERD" ]; then
+        "$HELPERD" --session-locked >/dev/null 2>&1
+    else
+        pgrep -x hyprlock >/dev/null 2>&1
+    fi
+}
+
+restore_brightness() {
+    [ -r "$PREV_BRIGHT" ] || return 0
+    PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
+    rm -f "$PREV_BRIGHT"
+    case "$PREV" in
+        ''|*[!0-9]*) ;;
+        *) "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true ;;
+    esac
 }
 
 case "$ACTION" in
     dim)
         on_ac && exit 0
         CUR="$("$BRIGHTCTL" -c backlight -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%')"
-        if [ -n "$CUR" ] && [ "$CUR" -gt 22 ]; then
+        case "$CUR" in ''|*[!0-9]*) exit 0 ;; esac
+        if [ "$CUR" -gt 22 ]; then
             printf '%s\n' "$CUR" > "$PREV_BRIGHT"
             "$BRIGHTCTL" -c backlight set 20% >/dev/null 2>&1 || true
         fi
         ;;
     undim)
-        if [ -r "$PREV_BRIGHT" ]; then
-            PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
-            rm -f "$PREV_BRIGHT"
-            [ -n "$PREV" ] && "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true
-        fi
+        restore_brightness
         ;;
     lock)
         on_ac && exit 0
-        if ! pgrep -x hyprlock >/dev/null 2>&1; then
+        if ! session_locked; then
             "$HOME/.config/quickintosh/hypr/lock-screen.sh" >/dev/null 2>&1 &
         fi
-        HELPERD="$HOME/.local/bin/quickintosh-helperd"
         LOCKED=0
         for _ in 1 2 3 4 5 6 7 8 9 10; do
-            if ([ -x "$HELPERD" ] && "$HELPERD" --session-locked >/dev/null 2>&1) || pgrep -x hyprlock >/dev/null 2>&1; then
+            if session_locked; then
                 LOCKED=1
                 break
             fi
@@ -51,11 +73,7 @@ case "$ACTION" in
         ;;
     wake)
         "$HYPRCTL" eval 'hl.dispatch(hl.dsp.dpms({ action = "enable" }))' >/dev/null 2>&1 || true
-        if [ -r "$PREV_BRIGHT" ]; then
-            PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
-            rm -f "$PREV_BRIGHT"
-            [ -n "$PREV" ] && "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true
-        fi
+        restore_brightness
         ;;
     sleep)
         on_ac && exit 0

@@ -21,8 +21,11 @@ chmod 0700 /sys/kernel/debug 2>/dev/null || true
 modprobe -r ec_sys 2>/dev/null && echo "    ec_sys unloaded" || echo "    ec_sys busy/not loaded (gone after reboot)"
 
 echo "==> 2. Stop 02-mx250-runtimepm.conf overriding the battery profile"
-save /etc/tlp.d/02-mx250-runtimepm.conf
-install -m644 "$HERE/etc/tlp.d/02-mx250-runtimepm.conf" /etc/tlp.d/02-mx250-runtimepm.conf
+# Both files together: the battery ASPM setting moved from 02 to 01.
+for f in 01-battery.conf 02-mx250-runtimepm.conf; do
+    save "/etc/tlp.d/$f"
+    install -Dm644 "$HERE/etc/tlp.d/$f" "/etc/tlp.d/$f"
+done
 command -v tlp >/dev/null && tlp start >/dev/null && echo "    TLP reapplied"
 
 echo

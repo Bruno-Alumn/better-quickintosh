@@ -22,12 +22,15 @@ def run(cmd):
 # Monitor resolution & refresh rate
 res_str = "1920×1080"
 hz = 60.0
+builtin = False
 try:
     mons = json.loads(run([hyprctl, "monitors", "-j"]) or "[]")
     if mons:
-        m = mons[0]
+        # The 40/60 Hz items act on the built-in panel, so describe that one.
+        m = next((x for x in mons if str(x.get("name", "")).startswith("eDP")), mons[0])
         res_str = f"{m.get('width', 1920)}×{m.get('height', 1080)}"
         hz = float(m.get("refreshRate", 60.0))
+        builtin = str(m.get("name", "")).startswith("eDP")
 except Exception:
     pass
 
@@ -43,7 +46,8 @@ fan_max = False
 try:
     st_path = os.path.join(runtime, "quickintosh-fan-state.json")
     if os.path.exists(st_path):
-        st = json.load(open(st_path))
+        with open(st_path, encoding="utf-8") as fh:
+            st = json.load(fh)
         t = st.get("temp_c")
         mode = st.get("mode", "")
         if isinstance(t, (int, float)):
@@ -61,16 +65,16 @@ caffeine_path = os.path.join(runtime, "quickintosh-caffeine")
 caffeine_on = os.path.exists(caffeine_path)
 if not caffeine_on:
     try:
-        scfg = json.load(open(os.path.join(home, ".config/quickintosh/shell-config.json")))
+        with open(os.path.join(home, ".config/quickintosh/shell-config.json"), encoding="utf-8") as fh:
+            scfg = json.load(fh)
         caffeine_on = bool(scfg.get("session", {}).get("keepAwake", False))
     except Exception:
         pass
-qs_bin = (sorted(__import__("glob").glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell")) or [""])[0]
-shell_dir = os.path.join(home, ".local/share/quickintosh/overlay-quickintosh-source-custom")
+qi_cli = os.path.join(home, ".local/share/quickintosh/bin/quickintosh")
 
-items = [
-    {"type": "header", "label": "Display", "detail": f"{res_str} · {hz_label}"},
-    {
+items = [{"type": "header", "label": "Display", "detail": f"{res_str} · {hz_label}"}]
+if builtin:  # not with the lid closed on an external display
+    items += [{
         "type": "item",
         "label": "60 Hz (Smooth)",
         "checked": not is_40,
@@ -81,7 +85,8 @@ items = [
         "label": "40 Hz (Battery Saver)",
         "checked": is_40,
         "command": [power_sh, "40hz"]
-    },
+    }]
+items += [
     {"type": "separator"},
     {"type": "header", "label": "Energy & Cooling", "detail": temp_detail},
     {
@@ -115,8 +120,9 @@ items = [
         "checked": caffeine_on,
         "command": [
             "sh", "-c",
-            f'if [ -x "{qs_bin}" ] && "{qs_bin}" -p "{shell_dir}" ipc call rice keepAwake >/dev/null 2>&1; then exit 0; fi; '
-            f'if [ -f "{caffeine_path}" ]; then rm -f "{caffeine_path}"; else : > "{caffeine_path}"; fi'
+            '"$1" ipc call rice keepAwake >/dev/null 2>&1 && exit 0; '
+            'if [ -f "$2" ]; then rm -f "$2"; else : > "$2"; fi',
+            "sh", qi_cli, caffeine_path,
         ]
     },
     {"type": "separator"},

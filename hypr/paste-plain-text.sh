@@ -18,14 +18,16 @@ TXT="$("$WL_PASTE" --no-newline --type "text/plain;charset=utf-8" 2>/dev/null ||
 
 printf '%s' "$TXT" | "$WL_COPY" --type "text/plain;charset=utf-8"
 sleep 0.04
-if [ -x "$WTYPE" ]; then
-    CLS="$("$HYPRCTL" activewindow -j 2>/dev/null | jq -r '.class // ""' || true)"
-    case "$CLS" in
-        com.mitchellh.ghostty|kitty|Alacritty|foot|org.wezfurlong.wezterm|konsole|org.gnome.Terminal)
-            "$WTYPE" -M ctrl -M shift -k v -m shift -m ctrl
-            ;;
-        *)
-            "$WTYPE" -M ctrl -k v -m ctrl
-            ;;
-    esac
+CLS="$("$HYPRCTL" activewindow -j 2>/dev/null | jq -r '.class // ""' || true)"
+case "$CLS" in
+    com.mitchellh.ghostty|kitty|Alacritty|foot|org.wezfurlong.wezterm|konsole|org.gnome.Terminal)
+        MODS="CTRL + SHIFT"
+        KEYS=(-M ctrl -M shift -k v -m shift -m ctrl) ;;
+    *)
+        MODS="CTRL"
+        KEYS=(-M ctrl -k v -m ctrl) ;;
+esac
+if ! { [ -x "$WTYPE" ] && "$WTYPE" "${KEYS[@]}"; }; then
+    # No wtype: let the compositor send the shortcut, as macos-keys.lua does.
+    "$HYPRCTL" eval "local w = hl.get_active_window(); if w then hl.dispatch(hl.dsp.send_shortcut({ mods = \"$MODS\", key = \"v\", window = \"address:\" .. w.address })) end" >/dev/null 2>&1 || true
 fi

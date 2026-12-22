@@ -5,7 +5,7 @@
 --    (MacBookPro18,3 HIDAccelCurves, tracking_speed = 0.875) sampled into
 --    libinput's 64-point custom profile, calibrated to this exact hardware:
 --      - Touchpad sensor: 12.0 units/mm (1272x612 over 106x51 mm, from HID descriptor)
---      - Display eDP-1:   1920x1080 @ scale 1, 290x170 mm (1.318927 px / macOS point)
+--      - Display eDP-1:   1920x1080, 290x170 mm (1.318927 px / macOS point)
 --
 -- 2. Apple Two-Finger Scrolling:
 --    - When running under the maccurves-patched libinput 1.31.3
@@ -14,7 +14,7 @@
 --      (1.3x-2.6x lift boost, 0.1s plateau, ~7%/60Hz exponential decay, instant
 --      touch-to-stop). Here we pass identity scroll_points ("1 0 1") and
 --      scroll_factor = 1.0 so speed is controlled cleanly from one place:
---      ~/.config/quickintosh/macos-scroll-scale (default 0.45).
+--      ~/.config/quickintosh/macos-scroll-scale (deployed default 1.0).
 --    - In a stock-libinput session (before relogin), we apply an Apple-proportioned
 --      progressive scroll_points curve (0.50x slow precision -> 1.65x fast flicks)
 --      so slow reading stays crisp while fast swipes cover long pages smoothly.
@@ -26,13 +26,13 @@
 -- 4. Full Apple MacBook Multi-Touch Trackpad Gesture Suite:
 --    - 3-finger or 4-finger swipe left/right: 1:1 smooth macOS Spaces (workspaces)
 --    - 3-finger swipe up:                     macOS Mission Control / Window Exposé
---    - 3-finger swipe down:                   Exit Exposé / Dismiss active panel / Reveal Desktop restore
+--    - 3-finger swipe down:                   Exit Exposé / restore Reveal Desktop / dismiss open panel
 --    - 3-finger pinch in:                     Open Tinycast Command Palette (Cmd+Space)
 --    - 3-finger pinch out:                    Toggle Notification Center
 --    - 4-finger pinch in (thumb + 3 fingers): Open Launchpad
---    - 4-finger pinch out (spread 4 fingers): macOS Show / Reveal Desktop!
+--    - 4-finger pinch out (spread 4 fingers): Close open panel or Exposé, else Show Desktop
 --    - 4-finger swipe up:                     Open Launchpad (ergonomic on compact 51 mm trackpad)
---    - 4-finger swipe down:                   Toggle Reveal Desktop / Close Launchpad
+--    - 4-finger swipe down:                   Same as 4-finger pinch out
 --    - Cmd + 3-finger swipe:                  1:1 smooth window drag (move) without clicking!
 --    - Cmd + 3-finger pinch:                  1:1 smooth window resize!
 --    - Cmd + Option + 3-finger swipe up:      1:1 native fullscreen toggle
@@ -123,8 +123,10 @@ hl.gesture({
     fingers = 3,
     direction = "up",
     action = function()
+        -- Up only ever opens Mission Control (down closes it), so a repeated or
+        -- overshooting swipe can't bounce it shut.
         if MACOS_EXPOSE then
-            MACOS_EXPOSE.toggle()
+            MACOS_EXPOSE.enter()
         end
     end,
 })
@@ -170,15 +172,18 @@ hl.gesture({
         hl.dispatch(hl.dsp.global("quickintosh:launchpad"))
     end,
 })
-hl.gesture({
-    fingers = 4,
-    direction = "pinchout",
-    action = function()
-        if MACOS_REVEAL then
-            MACOS_REVEAL.toggle()
-        end
-    end,
-})
+-- Spreading undoes the pinch that opened Launchpad or a panel; on a bare desktop it shows it.
+local function spreadOrShowDesktop()
+    local panelOpen = MACOS_WINDOWS and MACOS_WINDOWS.has_popup and MACOS_WINDOWS.has_popup()
+    hl.dispatch(hl.dsp.global("quickintosh:close-panels"))
+    if panelOpen then return end
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then
+        MACOS_EXPOSE.exit(nil)
+    elseif MACOS_REVEAL then
+        MACOS_REVEAL.toggle()
+    end
+end
+hl.gesture({ fingers = 4, direction = "pinchout", action = spreadOrShowDesktop })
 
 -- 5. 4-finger vertical swipes (easy alternative on compact 51 mm laptop trackpad)
 hl.gesture({
@@ -188,17 +193,7 @@ hl.gesture({
         hl.dispatch(hl.dsp.global("quickintosh:launchpad"))
     end,
 })
-hl.gesture({
-    fingers = 4,
-    direction = "down",
-    action = function()
-        local panelOpen = MACOS_WINDOWS and MACOS_WINDOWS.has_popup and MACOS_WINDOWS.has_popup()
-        hl.dispatch(hl.dsp.global("quickintosh:close-panels"))
-        if not panelOpen and MACOS_REVEAL then
-            MACOS_REVEAL.toggle()
-        end
-    end,
-})
+hl.gesture({ fingers = 4, direction = "down", action = spreadOrShowDesktop })
 
 -- 6. Modifier + 3-finger continuous 1:1 window manipulation (move, resize, fullscreen)
 hl.gesture({ fingers = 3, direction = "swipe", mods = "SUPER", action = "move" })

@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
 #   tools/deploy.sh overlay|hypr|sounds|rust|units|scripts|c|config|all
+#   tools/deploy.sh restart-daemons [helperd|ambientd|snap|tinycast...]
+#   tools/deploy.sh check          (offline checks only, changes nothing)
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
+# Works the same from a terminal in the session and over SSH: it finds the running
+# Hyprland by itself and starts everything through it, so nothing ends up in the SSH
+# login's scope (no seat0, and killed or refused by logind/polkit).
+# Env: DEPLOY_NO_RESTART=1  install new daemons without restarting them
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
@@ -40,20 +46,167 @@ deploy_overlay() {
     done
 }
 
+# --- the running session ------------------------------------------------------------------
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
+[ -x "$HYPRCTL" ] || HYPRCTL="$(command -v hyprctl || true)"
+LIVE=0   # 1 when a Hyprland instance of this user answers
+
+find_session() {
+    local sock sig
+    [ -n "$HYPRCTL" ] || return 0
+    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && "$HYPRCTL" version >/dev/null 2>&1; then
+        LIVE=1
+        return 0
+    fi
+    # Dead instances leave their directory behind, so ask each one, newest first.
+    while IFS= read -r sock; do
+        [ -n "$sock" ] || continue
+        sig="$(basename "$(dirname "$sock")")"
+        if HYPRLAND_INSTANCE_SIGNATURE="$sig" "$HYPRCTL" version >/dev/null 2>&1; then
+            export HYPRLAND_INSTANCE_SIGNATURE="$sig"
+            LIVE=1
+            return 0
+        fi
+    done < <(ls -1t "$XDG_RUNTIME_DIR"/hypr/*/.socket.sock 2>/dev/null || true)
+}
+
+# Run a shell command as a child of Hyprland, i.e. in the graphical login's session scope.
+in_session() {
+    local out
+    out="$("$HYPRCTL" eval "hl.exec_cmd([==[$1]==])" 2>&1)" || true
+    [ "$out" = ok ] || { echo "hyprctl eval: $out" >&2; return 1; }
+}
+
+# PIDs of one of our daemons. The kernel cuts process names to 15 characters, so
+# `pgrep -x quickintosh-helperd` never matches; confirm the full name from argv[0].
+daemon_pids() {
+    local pid arg0
+    for pid in $(pgrep -u "$(id -u)" -x "$(printf '%.15s' "$1")" 2>/dev/null || true); do
+        arg0="$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | head -n1 || true)"
+        if [ "${arg0##*/}" = "$1" ]; then echo "$pid"; fi
+    done
+}
+
+# The daemons hold a lock file, so the old one must be gone before a new one starts.
+stop_daemon() {
+    local pids i
+    pids="$(daemon_pids "$1")"
+    [ -n "$pids" ] || return 0
+    # shellcheck disable=SC2086
+    kill $pids 2>/dev/null || true
+    for ((i = 0; i < 50; i++)); do
+        [ -n "$(daemon_pids "$1")" ] || return 0
+        sleep 0.1
+    done
+    echo "daemon: $1 did not stop within 5 s, killing it" >&2
+    # shellcheck disable=SC2046
+    kill -KILL $(daemon_pids "$1") 2>/dev/null || true
+    sleep 0.3
+}
+
+# start_daemon NAME COMMAND: start it in the session, then check that it stayed up and landed
+# in the same scope as the compositor.
+start_daemon() {
+    local name="$1" pid="" i hypr_pid
+    in_session "$2" || { echo "daemon: $name NOT started"; return 1; }
+    for ((i = 0; i < 50; i++)); do
+        pid="$(daemon_pids "$name" | head -n1)"
+        [ -n "$pid" ] && break
+        sleep 0.1
+    done
+    sleep 0.7
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+        echo "daemon: $name did NOT stay up"
+        return 1
+    fi
+    hypr_pid="$(head -n1 "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" 2>/dev/null || true)"
+    if [ -n "$hypr_pid" ] && [ -r "/proc/$hypr_pid/cgroup" ] && ! cmp -s "/proc/$hypr_pid/cgroup" "/proc/$pid/cgroup"; then
+        echo "daemon: $name runs OUTSIDE the graphical session: $(cat "/proc/$pid/cgroup")"
+        return 1
+    fi
+    echo "daemon: $name restarted (pid $pid, in session)"
+}
+
+restart_daemon() {
+    local bin="$HOME/.local/bin"
+    case "$1" in
+        helperd|quickintosh-helperd)
+            stop_daemon quickintosh-helperd
+            start_daemon quickintosh-helperd "$bin/quickintosh-helperd" ;;
+        ambientd|quickintosh-ambientd)
+            # It owns hyprsunset; never touch that process from here.
+            stop_daemon quickintosh-ambientd
+            start_daemon quickintosh-ambientd "$bin/quickintosh-ambientd" ;;
+        snap|sequoia-snap-rs)
+            # Its supervisor restarts the overlay when it is killed: stop that first.
+            pkill -u "$(id -u)" -f '/start-snap-overlay[.]sh$' 2>/dev/null || true
+            stop_daemon sequoia-snap-rs
+            start_daemon sequoia-snap-rs "$HY/start-snap-overlay.sh" ;;
+        tinycast|tinycast-rs)
+            stop_daemon tinycast-rs
+            start_daemon tinycast-rs "$bin/tinycast-rs" ;;
+        idled|quickintosh-idled)
+            # A systemd user service with the session environment already imported.
+            systemctl --user try-restart quickintosh-idled.service && echo "daemon: quickintosh-idled restarted (systemd)" ;;
+        *) echo "daemon: unknown name '$1' (helperd, ambientd, snap, tinycast, idled)" >&2; return 2 ;;
+    esac
+}
+
+# TailClip has its own installer and service: it is deliberately not in this list.
+restart_daemons() {
+    local rc=0 d
+    if [ "$LIVE" != 1 ]; then
+        echo "daemons: no running Hyprland session found; they start at the next login"
+        return 0
+    fi
+    [ $# -gt 0 ] || set -- helperd ambientd snap
+    for d in "$@"; do restart_daemon "$d" || rc=1; done
+    return "$rc"
+}
+
+# Parse a Lua file without running it, with Hyprland's own Lua when possible: a syntax error
+# in the live config means emergency mode, without a single key binding.
+lua_syntax_ok() {
+    local out lc
+    if [ "$LIVE" = 1 ]; then
+        out="$("$HYPRCTL" eval "assert(loadfile([==[$1]==]))" 2>&1)" || true
+        [ "$out" = ok ] || { echo "$out" >&2; return 1; }
+        return 0
+    fi
+    for lc in luac5.5 luac luac5.4; do
+        if command -v "$lc" >/dev/null 2>&1; then "$lc" -p "$1"; return; fi
+    done
+    echo "hypr: no Lua compiler found, $(basename "$1") installed unchecked" >&2
+}
+
+HYPR_CHANGED=()   # "name<TAB>destination" of every file deploy_hypr replaced
 deploy_hypr() {
+    local f n dst s mode i
+    local names=() dsts=() files=() modes=()
     for f in "$REPO"/hypr/*; do
         n="$(basename "$f")"
         [ -f "$f" ] || continue
         case "$n" in hyprlock.conf) dst="$HOME/.config/hypr/hyprlock.conf" ;; *) dst="$HY/$n" ;; esac
         s="$(stage "$f" "$BUNDLE/hypr/$n")" || { echo "hypr: $n SKIPPED (store path)"; continue; }
-        if ! cmp -s "$s" "$dst"; then
-            backup "$dst" "hypr/$n"
-            install -Dm"$( [ -x "$f" ] && echo 755 || echo 644 )" "$s" "$dst"
-            echo "hypr: $n"
-        fi
+        cmp -s "$s" "$dst" && continue
+        case "$n" in
+            *.lua) lua_syntax_ok "$s" || { echo "hypr: $n has a syntax error; NOTHING was installed" >&2; return 1; } ;;
+        esac
+        mode=644; [ -x "$f" ] && mode=755
+        names+=("$n"); dsts+=("$dst"); files+=("$s"); modes+=("$mode")
+    done
+    # Install only once every file has passed: the Lua modules depend on each other.
+    for ((i = 0; i < ${#names[@]}; i++)); do
+        backup "${dsts[$i]}" "hypr/${names[$i]}"
+        install -Dm"${modes[$i]}" "${files[$i]}" "${dsts[$i]}"
+        HYPR_CHANGED+=("${names[$i]}"$'\t'"${dsts[$i]}")
+        echo "hypr: ${names[$i]}"
     done
 }
 
+CHANGED_DAEMONS=()
 deploy_rust() {
     ( cd "$REPO/rust" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
     ( cd "$REPO/rust-ambientd" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
@@ -64,9 +217,19 @@ deploy_rust() {
             backup "$HOME/.local/bin/$b" "bin/$b"
             install -m755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
             mv -f "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b"
-            echo "bin: $b (restart it to take effect)"
+            CHANGED_DAEMONS+=("$b")
+            echo "bin: $b"
         fi
     done
+}
+
+restart_changed_daemons() {
+    [ "${#CHANGED_DAEMONS[@]}" -gt 0 ] || return 0
+    if [ "${DEPLOY_NO_RESTART:-0}" = 1 ]; then
+        echo "daemons: not restarted: ${CHANGED_DAEMONS[*]} (run: $0 restart-daemons)"
+        return 0
+    fi
+    restart_daemons "${CHANGED_DAEMONS[@]}"
 }
 
 deploy_sounds() {
@@ -197,11 +360,11 @@ deploy_scripts() {
 # Hyprland (`hl.exec_cmd`) so Quickshell runs inside the local graphical
 # `session-*.scope` (preserving seat0 Polkit/logind access for brightness, etc.).
 restart_shell() {
-    if [ "${QUICKINTOSH_SESSION:-}" = 1 ]; then
+    if [ "$LIVE" = 1 ]; then
         if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
             local old_pid cur_pid qs
             old_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
-            hyprctl eval "hl.exec_cmd(\"$HOME/.local/share/quickintosh/bin/rice-shell restart\")" >/dev/null
+            in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || return 1
             qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
             for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
                 sleep 0.5
@@ -223,23 +386,59 @@ restart_shell() {
             fi
         done
     else
-        echo "shell: run 'rice-shell restart' from inside the session"
+        echo "shell: no running Hyprland session found; it starts at the next login"
     fi
 }
 
-# Hyprland does not re-read the Lua config by itself.
-reload_hypr() { hyprctl reload >/dev/null && echo "hyprland: reloaded"; }
+# Error messages without their line numbers, which shift with every edit.
+config_errors() { "$HYPRCTL" configerrors 2>/dev/null | sed 's/[0-9][0-9]*/N/g' | grep -v '^[[:space:]]*$' | sort -u || true; }
+
+# Hyprland does not re-read the Lua config by itself. If the new config brings errors, put the
+# previous files back: a broken one leaves the session without key bindings.
+reload_hypr() {
+    local before after entry n dst
+    if [ "$LIVE" != 1 ]; then
+        echo "hyprland: no running session found; the config applies at the next login"
+        return 0
+    fi
+    before="$STAGE/errors-before"; after="$STAGE/errors-after"
+    config_errors > "$before"
+    "$HYPRCTL" reload >/dev/null || { echo "hyprland: reload FAILED" >&2; return 1; }
+    sleep 1.5
+    config_errors > "$after"
+    if [ -z "$(comm -13 "$before" "$after")" ]; then
+        echo "hyprland: reloaded"
+        [ ! -s "$after" ] || { echo "hyprland: errors that were there before:"; "$HYPRCTL" configerrors; }
+        return 0
+    fi
+    echo "hyprland: the new config has errors:" >&2
+    "$HYPRCTL" configerrors >&2
+    [ "${#HYPR_CHANGED[@]}" -gt 0 ] || return 1
+    for entry in "${HYPR_CHANGED[@]}"; do
+        n="${entry%%$'\t'*}"; dst="${entry#*$'\t'}"
+        if [ -e "$BK/hypr/$n" ]; then cp -a "$BK/hypr/$n" "$dst"; else rm -f "$dst"; fi
+    done
+    "$HYPRCTL" reload >/dev/null || true
+    echo "hyprland: previous config restored" >&2
+    return 1
+}
+
+find_session
 
 case "${1:-all}" in
     overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
-    rust) deploy_rust ;;
+    rust) deploy_rust; restart_changed_daemons ;;
     units) deploy_units ;;
     scripts) deploy_scripts ;;
     c) deploy_c ;;
     config) deploy_config ;;
-    all) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; deploy_rust; deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config ;;
-    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|config|all" >&2; exit 2 ;;
+    all)
+        deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; deploy_rust
+        deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config; restart_changed_daemons ;;
+    restart-daemons) shift; restart_daemons "$@" ;;
+    check) "$REPO/tools/verify-offline.sh" ;;
+    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|config|all|restart-daemons|check" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi
