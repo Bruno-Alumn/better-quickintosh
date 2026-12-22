@@ -79,7 +79,32 @@ const skip={}
             focus: true
             Connections{target:WidgetState;function onResizingIdChanged(){if(WidgetState.resizingId!=="")Qt.callLater(()=>stage.forceActiveFocus())}}
 
+            // The widget menu keeps an Escape shortcut on this window even while it is closed, and a
+            // shortcut is tried before a key handler: claim Escape back while a name is being edited,
+            // or it cannot cancel the rename.
+            Keys.onShortcutOverride: function(event) {
+                if (event.key === Qt.Key_Escape && DesktopFiles.renaming !== "") event.accepted = true
+            }
+            // True while the key press that ended a rename is still being delivered.
+            property bool renameJustEnded: false
+            Connections {
+                target: DesktopFiles
+                function onRenamingChanged() {
+                    if (DesktopFiles.renaming !== "") return
+                    stage.renameJustEnded = true
+                    // The name field is only hidden, and a hidden field keeps the keyboard: the next
+                    // Return would rename the file to whatever text was left in it. Not right now:
+                    // the field still counts as editing and would take losing focus as a commit.
+                    Qt.callLater(function() {
+                        stage.renameJustEnded = false
+                        if (DesktopFiles.renaming === "" && !WidgetState.typing) stage.forceActiveFocus()
+                    })
+                }
+            }
+
             Keys.onPressed: function(event) {
+                // The field passes its Return on to here, where it would start renaming the old name again.
+                if(stage.renameJustEnded){event.accepted=true;return}
                 if(!WidgetState.showDesktopIcons){event.accepted=false;return}
                 if(DesktopFiles.renaming!=="" || WidgetState.typing){event.accepted=false;return}
                 if(event.matches(StandardKey.Copy)){DesktopFiles.copySelection(false);event.accepted=true;return}
@@ -197,6 +222,21 @@ const skip={}
                 var names = stage.fileNames()
                 var paths = {}
                 for (var n = 0; n < DesktopFiles.model.count; n++) paths[DesktopFiles.model.get(n, "fileName")] = DesktopFiles.model.get(n, "filePath")
+                // Files that were here and are gone (removed or renamed by another program) must leave
+                // the rename and the selection. A file that vanishes while being renamed takes its text
+                // field with it, so nothing else would end the rename and this layer would keep the
+                // keyboard; and Return on a stale selection would start such a rename.
+                var present = {}
+                for (var now in paths) present[paths[now]] = true
+                var gone = {}, anyGone = false
+                for (var before in stage.iconPaths) {
+                    if (!present[stage.iconPaths[before]]) { gone[stage.iconPaths[before]] = true; anyGone = true }
+                }
+                if (anyGone) {
+                    if (gone[DesktopFiles.renaming]) DesktopFiles.renaming = ""
+                    var kept = DesktopFiles.selection.filter(function(path) { return !gone[path] })
+                    if (kept.length !== DesktopFiles.selection.length) DesktopFiles.selection = kept
+                }
                 stage.iconPaths = paths
                 var saved = WidgetState.iconPositions
                 var widgetBlocked = stage.widgetBlockedCells()
@@ -445,6 +485,8 @@ const skip={}
                 function onModelReset() { stage.relayout() }
                 function onRowsInserted() { stage.relayout() }
                 function onRowsRemoved() { stage.relayout() }
+                // A rename keeps the count, so the model only reports changed rows.
+                function onDataChanged() { stage.relayout() }
             }
 
             Connections {

@@ -343,7 +343,9 @@ Scope {
   stdout:SplitParser {onRead:line=>{
    try{
     const e=JSON.parse(line)
-    if(e.type==='ready'){root.workerReady=true;root.send({action:'identities',clients:root.identityClients});root.recentApps=e.apps;root.trashCount=e.trash;root.remember();root.refreshPreviews()}
+    if(e.type==='ready'){root.workerReady=true;root.send({action:'identities',clients:root.identityClients});root.recentApps=e.apps;root.trashCount=e.trash;root.remember();root.refreshPreviews()
+     // A stack clicked while the worker was starting was never asked for: ask now, or the Dock waits for it for good.
+     if(root.stackPending)root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
     else if(e.type==='identities'){if(JSON.stringify(e.clients)!==JSON.stringify(root.processIdentities))root.processIdentities=e.clients}
     else if(e.type==='apps')root.recentApps=e.apps
     else if(e.type==='files' && e.folder===root.folder && (root.stackPending || root.stackOpen)){root.files=e.items;root.stackOpen=true;root.stackPending=false}

@@ -39,6 +39,10 @@ def main():
    try:latest=json.loads(cache.read_text())
    except (OSError,ValueError):latest={}
    if latest.get('available') and latest.get('at',0)>old.get('at',0):current,cached=latest,True
+  if op=='get' and cached:
+   # Nothing new to publish. Writing it back could undo a key press the helper, which
+   # does not take the lock, published since the cache was read.
+   print(json.dumps(current));return
   if not cached or op in ('set','change'):current['at']=time.time()
   # Write in-place (under flock) to preserve inode for Quickshell FileView watchChanges.
   payload=json.dumps(current)+'\n'
