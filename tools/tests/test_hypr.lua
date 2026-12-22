@@ -161,6 +161,30 @@ test("a client's minimize button round-trips", function()
     eq(wsOf(b), "1"); eq(active(), b)
 end)
 
+test("un-minimizing does not return to a Space the window has left since", function()
+    local w = mock.open({ class = "a" })
+    mock.emit("window.minimize", w, true) -- from Space 1
+    hl.dispatch(hl.dsp.focus({ workspace = 2 }))
+    mock.press("SUPER + ALT + M")
+    eq(wsOf(w), "2")
+    mock.press("SUPER + M")
+    mock.emit("window.minimize", w, false)
+    eq(wsOf(w), "2"); eq(laptop.active_workspace.name, "2")
+end)
+
+test("snapping and PiP during Exposé use the real frame, not the thumbnail", function()
+    for _, chord in ipairs({ "CTRL + ALT + Return", "SUPER + ALT + P" }) do
+        local w = openAt({ class = chord }, 200, 200)
+        MACOS_EXPOSE.enter()
+        assert(frame(w) ~= "200,200 800x600")
+        mock.press(chord)
+        assert(not MACOS_EXPOSE.is_active(), chord)
+        mock.press(chord)
+        eq(frame(w), "200,200 800x600", chord)
+        mock.close(w)
+    end
+end)
+
 test("snapping uses the window's display, rotated or not", function()
     local w = openAt({ class = "a" }, 200, 200)
     mock.state.cursor = { x = 1700, y = 500 } -- pointer on the other display

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install repo -> live system (user-level parts only; root parts live in system/).
 #   tools/deploy.sh overlay|hypr|sounds|rust|units|scripts|c|config|all
+#   tools/deploy.sh plugin         (test, build and install the Hyprland plugin; never part of `all`)
 #   tools/deploy.sh restart-daemons [helperd|ambientd|snap|tinycast...]
 #   tools/deploy.sh check          (offline checks only, changes nothing)
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
@@ -15,7 +16,20 @@ HY="$HOME/.config/quickintosh/hypr"
 BK="$HOME/.local/state/better-quickintosh/backup/$(date +%Y%m%d-%H%M%S)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/src/bq-target}"
 
-backup() { mkdir -p "$BK/$(dirname "$2")"; [ -e "$1" ] && cp -a "$1" "$BK/$2" || true; }
+RC=0   # exit status: a step that failed without making the later steps pointless sets it to 1
+
+# Fails (and so stops the deploy) if the copy can't be made: never replace a file without one.
+backup() {
+    [ -e "$1" ] || return 0
+    mkdir -p "$BK/$(dirname "$2")"
+    cp -a "$1" "$BK/$2"
+}
+
+# same SRC INSTALLED [MODE_OF]: identical content, and executable if MODE_OF is.
+same() {
+    cmp -s "$1" "$2" || return 1
+    [ -z "${3:-}" ] || [ ! -x "$3" ] || [ -x "$2" ]
+}
 
 # The installed Quickintosh bundle (a generation directory holding the upstream
 # originals of the shell and Hyprland files) - used to rebase stale /nix/store paths.
@@ -34,12 +48,33 @@ stage() {
     echo "$out"
 }
 
+# The live overlay is a tree of links into the read-only /nix/store, and a whole directory can be
+# one link. Turn such parents of overlay/$1 into real directories of links, or the file can't be
+# written there.
+unlink_overlay_parents() {
+    local rel="$1" d="$OV" target
+    while [ "$rel" != "${rel#*/}" ]; do
+        d="$d/${rel%%/*}"; rel="${rel#*/}"
+        [ -L "$d" ] || continue
+        rm -rf -- "$d.bq-new"
+        mkdir "$d.bq-new"
+        if [ -d "$d" ]; then
+            target="$(cd "$d" && pwd -P)"
+            find "$target" -mindepth 1 -maxdepth 1 -exec ln -s {} "$d.bq-new/" \;
+        fi
+        rm -- "$d"
+        mv -- "$d.bq-new" "$d"
+        echo "overlay: ${d#"$OV"/}/ is now a real directory (was a link)"
+    done
+}
+
 deploy_overlay() {
     ( cd "$REPO/overlay" && find . -type f ) | while read -r f; do
         f="${f#./}"
         s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; continue; }
         if ! cmp -s "$s" "$OV/$f"; then
             backup "$OV/$f" "overlay/$f"
+            unlink_overlay_parents "$f"
             install -Dm644 "$s" "$OV/$f"
             echo "overlay: $f"
         fi
@@ -149,7 +184,11 @@ restart_daemon() {
             start_daemon tinycast-rs "$bin/tinycast-rs" ;;
         idled|quickintosh-idled)
             # A systemd user service with the session environment already imported.
-            systemctl --user try-restart quickintosh-idled.service && echo "daemon: quickintosh-idled restarted (systemd)" ;;
+            if ! systemctl --user is-active --quiet quickintosh-idled.service; then
+                echo "daemon: quickintosh-idled is not running (systemctl --user enable --now quickintosh-idled)"
+                return 0
+            fi
+            systemctl --user restart quickintosh-idled.service && echo "daemon: quickintosh-idled restarted (systemd)" ;;
         *) echo "daemon: unknown name '$1' (helperd, ambientd, snap, tinycast, idled)" >&2; return 2 ;;
     esac
 }
@@ -190,10 +229,11 @@ deploy_hypr() {
         [ -f "$f" ] || continue
         case "$n" in hyprlock.conf) dst="$HOME/.config/hypr/hyprlock.conf" ;; *) dst="$HY/$n" ;; esac
         s="$(stage "$f" "$BUNDLE/hypr/$n")" || { echo "hypr: $n SKIPPED (store path)"; continue; }
-        cmp -s "$s" "$dst" && continue
+        same "$s" "$dst" "$f" && continue
         case "$n" in
-            *.lua) lua_syntax_ok "$s" || { echo "hypr: $n has a syntax error; NOTHING was installed" >&2; return 1; } ;;
-        esac
+            *.lua) lua_syntax_ok "$s" ;;
+            *.sh) bash -n "$s" ;;
+        esac || { echo "hypr: $n has a syntax error; NOTHING was installed" >&2; return 1; }
         mode=644; [ -x "$f" ] && mode=755
         names+=("$n"); dsts+=("$dst"); files+=("$s"); modes+=("$mode")
     done
@@ -260,7 +300,35 @@ deploy_sounds() {
     fi
 }
 
-deploy_c() { make -C "$REPO/c" install; }
+# The auth dialogs guard sudo and the keyring: install them only if their tests pass.
+deploy_c() {
+    local b changed=0
+    make -C "$REPO/c" test
+    make -C "$REPO/c" all
+    for b in macos-polkit-agent macos-keyring-prompter brightness-send; do
+        if cmp -s "$REPO/build/$b" "$HOME/.local/bin/$b"; then continue; fi
+        backup "$HOME/.local/bin/$b" "bin/$b"
+        # Rename into place: a running agent keeps its old copy.
+        install -Dm755 "$REPO/build/$b" "$HOME/.local/bin/$b.new"
+        mv -f "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b"
+        echo "bin: $b"; changed=1
+    done
+    if [ "$changed" = 1 ]; then echo "c: a running polkit agent keeps the old version until the next login"; fi
+}
+
+# Not in `all`: the plugin hooks compositor internals and is pinned to one Hyprland version, so
+# replacing it is a decision. The Makefile refuses other headers and renames into place;
+# Hyprland loads the new file at the next login.
+deploy_plugin() {
+    local so="macos-topbar-ceiling-v3.so"
+    local src="$REPO/plugin/macos-topbar-ceiling" dst="$HOME/.local/lib/quickintosh-plugins/$so"
+    make -C "$src" test
+    make -C "$src" all
+    if cmp -s "$REPO/build/$so" "$dst"; then echo "plugin: unchanged"; return 0; fi
+    backup "$dst" "plugins/$so"
+    make -C "$src" install
+    echo "plugin: $so (loaded at next login)"
+}
 
 deploy_config() {
     install_cfg() {
@@ -282,6 +350,7 @@ deploy_config() {
         fi
     }
     install_cfg "$REPO/config/ghostty.config" "$HOME/.config/ghostty/config" "ghostty/config"
+    install_cfg "$REPO/config/ghostty-headerbar.css" "$HOME/.config/ghostty/headerbar.css" "ghostty/headerbar.css"
     install_cfg "$REPO/config/inputrc" "$HOME/.inputrc" "inputrc"
     install_cfg "$REPO/config/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css" "gtk-3.0/gtk.css"
     install_cfg "$REPO/config/gtk-3.0/settings.ini" "$HOME/.config/gtk-3.0/settings.ini" "gtk-3.0/settings.ini"
@@ -308,7 +377,7 @@ deploy_menubar_plugins() {
     ( cd "$src_dir" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ) | while read -r f; do
         f="${f#./}"
         local src="$src_dir/$f" dst="$dst_dir/$f"
-        if ! cmp -s "$src" "$dst"; then
+        if ! same "$src" "$dst" "$src"; then
             backup "$dst" "menubar.d/$f"
             install -Dm"$( [ -x "$src" ] && echo 755 || echo 644 )" "$src" "$dst"
             echo "menubar.d: $f"
@@ -362,20 +431,30 @@ deploy_scripts() {
 restart_shell() {
     if [ "$LIVE" = 1 ]; then
         if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
-            local old_pid cur_pid qs
+            local old_pid cur_pid qs up=0
             old_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
-            in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || return 1
+            in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || { RC=1; return 0; }
             qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
             for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
                 sleep 0.5
                 cur_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
-                if [ -n "$cur_pid" ] && [ "$cur_pid" != "$old_pid" ] && [ -x "$qs" ] && "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
+                [ -n "$cur_pid" ] && [ "$cur_pid" != "$old_pid" ] || continue
+                if [ ! -x "$qs" ] || "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
+                    up=1
                     break
                 fi
             done
-            echo "shell: restarted (in-session via hyprctl)"
+            if [ "$up" = 1 ]; then
+                echo "shell: restarted (in-session via hyprctl)"
+            else
+                echo "shell: did NOT come back within 12 s (backups: $BK)" >&2
+                RC=1
+            fi
+        elif "$HOME/.local/share/quickintosh/bin/rice-shell" restart; then
+            echo "shell: restarted"
         else
-            "$HOME/.local/share/quickintosh/bin/rice-shell" restart && echo "shell: restarted"
+            echo "shell: restart FAILED" >&2
+            RC=1
         fi
         # Dismiss any stale Quickshell crash-reporter dialog (.quickshell-wrapped with no -p arg)
         # that can be spawned during teardown when restarting a running shell.
@@ -396,14 +475,18 @@ config_errors() { "$HYPRCTL" configerrors 2>/dev/null | sed 's/[0-9][0-9]*/N/g' 
 # Hyprland does not re-read the Lua config by itself. If the new config brings errors, put the
 # previous files back: a broken one leaves the session without key bindings.
 reload_hypr() {
-    local before after entry n dst
+    local before after
     if [ "$LIVE" != 1 ]; then
         echo "hyprland: no running session found; the config applies at the next login"
         return 0
     fi
     before="$STAGE/errors-before"; after="$STAGE/errors-after"
     config_errors > "$before"
-    "$HYPRCTL" reload >/dev/null || { echo "hyprland: reload FAILED" >&2; return 1; }
+    if ! "$HYPRCTL" reload >/dev/null; then
+        echo "hyprland: reload FAILED" >&2
+        restore_hypr
+        return 0
+    fi
     sleep 1.5
     config_errors > "$after"
     if [ -z "$(comm -13 "$before" "$after")" ]; then
@@ -413,14 +496,19 @@ reload_hypr() {
     fi
     echo "hyprland: the new config has errors:" >&2
     "$HYPRCTL" configerrors >&2
-    [ "${#HYPR_CHANGED[@]}" -gt 0 ] || return 1
+    restore_hypr
+}
+
+restore_hypr() {
+    local entry n dst
+    RC=1
+    [ "${#HYPR_CHANGED[@]}" -gt 0 ] || return 0
     for entry in "${HYPR_CHANGED[@]}"; do
         n="${entry%%$'\t'*}"; dst="${entry#*$'\t'}"
         if [ -e "$BK/hypr/$n" ]; then cp -a "$BK/hypr/$n" "$dst"; else rm -f "$dst"; fi
     done
     "$HYPRCTL" reload >/dev/null || true
     echo "hyprland: previous config restored" >&2
-    return 1
 }
 
 find_session
@@ -429,16 +517,18 @@ case "${1:-all}" in
     overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
-    rust) deploy_rust; restart_changed_daemons ;;
+    rust) deploy_rust; restart_changed_daemons || RC=1 ;;
     units) deploy_units ;;
     scripts) deploy_scripts ;;
     c) deploy_c ;;
+    plugin) deploy_plugin ;;
     config) deploy_config ;;
     all)
         deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; deploy_rust
-        deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config; restart_changed_daemons ;;
-    restart-daemons) shift; restart_daemons "$@" ;;
-    check) "$REPO/tools/verify-offline.sh" ;;
-    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|config|all|restart-daemons|check" >&2; exit 2 ;;
+        deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config; restart_changed_daemons || RC=1 ;;
+    restart-daemons) shift; restart_daemons "$@" || RC=1 ;;
+    check) "$REPO/tools/verify-offline.sh" || RC=1 ;;
+    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all|restart-daemons|check" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi
+exit "$RC"

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ def load(path):
 
 rebase = load(REPO / "tools/rebase-store-paths.py")
 bq = load(REPO / "tools/bq-input.py")
+qml = load(REPO / "tools/lint-qml.py")
 H = {c: c * 32 for c in "abcdefgh"}
 
 
@@ -117,6 +119,39 @@ class BqInput(unittest.TestCase):
                 bq.run(["hold cmd", "move 1 1"])
             dev.return_value.key.assert_called_with(bq.KEYS["cmd"], False)
             dev.return_value.close.assert_called_once()
+
+
+class LintQml(unittest.TestCase):
+    def lines(self, text):
+        return [line for line, _ in qml.lint(text)]
+
+    def test_handler_named_properties(self):
+        self.assertEqual(self.lines("property color accent\nreadonly property color onAccent: 'red'"), [2])
+        self.assertEqual(self.lines("signal tap(int x)\nproperty var onTap: null"), [2])
+        for fine in ("property color accent\nproperty alias onAccent: ink.value",  # what Theme.qml does
+                     "readonly property bool onBattery: UPower.onBattery",
+                     "property color accent\nproperty color onAccent",
+                     "property color accent\n// property color onAccent: 1"):
+            self.assertEqual(self.lines(fine), [], fine)
+
+    def test_fractional_pixel_size(self):
+        for bad in ("Text{\nfont.pixelSize:12.5;color:'red'}", "Text {\nfont.pixelSize: big ? 13 : 11.5\n}",
+                    "Text {\nfont { bold: true; pixelSize: .5 }}", "Text {\nfont.pixelSize: root.h * 0.4\n}"):
+            self.assertEqual(self.lines(bad), [2], bad)
+        for fine in ("font.pixelSize: 12", "font.pixelSize: 12.0", "font.pixelSize: Math.round(12.5 * k)",
+                     "font.pointSize: 9.5", "font.pixelSize:11;opacity:0.5", "// font.pixelSize: 12.5",
+                     "text: 'font.pixelSize: 12.5'"):
+            self.assertEqual(self.lines(fine), [], fine)
+
+    def test_links_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.qml").write_text("Item {}\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(qml.main(["x", tmp]), 0)
+                (Path(tmp) / "services").symlink_to("/nix/store")
+                self.assertEqual(qml.main(["x", tmp]), 1)
+            self.assertIn("symbolic link", out.getvalue())
 
 
 class Cli(unittest.TestCase):
@@ -214,6 +249,118 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.run_it("bash", boost, "status").stdout.strip(), want)
         self.assertEqual(self.run_it("bash", fan, "101").returncode, 1)
         self.assertEqual([p.name for p in cfg.parent.glob("fan-curve.json.*")], [])
+
+    def lock(self, hyprlock, shell_locks=True, locked=True):
+        """Run lock-screen.sh with a fake hyprlock. Returns (result, hyprlock runs, shell lock calls)."""
+        log = self.home / "calls"
+        log.write_text("")
+        self.stub("pgrep", "exit 1\n")
+        self.stub("logger", "exit 0\n")
+        qi = self.home / ".local/share/quickintosh/bin"
+        qi.mkdir(parents=True, exist_ok=True)
+        helperd = self.home / ".local/bin/quickintosh-helperd"
+        helperd.parent.mkdir(parents=True, exist_ok=True)
+        for path, body in ((qi / "hyprctl", "exit 0"), (qi / "rice-shell", f'echo "shell $*" >> {log}'),
+                           (qi / "quickintosh", f"echo {str(shell_locks).lower()}"),
+                           (helperd, f"exit {0 if locked else 1}")):
+            path.write_text(f"#!/bin/sh\n{body}\n")
+            path.chmod(0o755)
+        self.env["QI_HYPRLOCK"] = str(self.home / "none")
+        if hyprlock is not None:
+            self.env["QI_HYPRLOCK"] = str(self.stub("fake-hyprlock", f"echo hyprlock >> {log}\n{hyprlock}\n"))
+        out = self.run_it("bash", REPO / "hypr/lock-screen.sh")
+        calls = log.read_text().splitlines()
+        self.assertFalse((self.home / "quickintosh-lock-active").exists())
+        return out, calls.count("hyprlock"), calls.count("shell action lock")
+
+    def test_lock_normal_unlock(self):
+        out, runs, shell = self.lock("exit 0")
+        self.assertEqual((out.returncode, runs, shell), (0, 1, 0), out.stderr)
+
+    def test_lock_crash_loop_ends_in_the_shell_lock(self):
+        out, runs, shell = self.lock("exit 1")
+        self.assertEqual((out.returncode, runs, shell), (0, 3, 1), out.stderr)
+        # Never locked: the desktop is visible, so hand over sooner.
+        out, runs, shell = self.lock("kill -SEGV $$", locked=False)
+        self.assertEqual((out.returncode, runs, shell), (0, 2, 1), out.stderr)
+
+    def test_lock_recovers_from_one_crash(self):
+        out, runs, shell = self.lock(f'[ "$(grep -c hyprlock {self.home}/calls)" -ge 2 ]')
+        self.assertEqual((out.returncode, runs, shell), (0, 2, 0), out.stderr)
+
+    def test_lock_without_hyprlock(self):
+        out, runs, shell = self.lock(None)
+        self.assertEqual((out.returncode, runs, shell), (0, 0, 1), out.stderr)
+
+    def test_lock_failure_is_reported(self):
+        out, runs, shell = self.lock("exit 1", shell_locks=False)
+        self.assertEqual((out.returncode, runs, shell), (1, 3, 1))
+        self.assertIn("did not start either", out.stderr)
+
+    def test_lock_without_a_lock_file(self):
+        self.stub("flock", "exit 1\n")  # what flock says about a descriptor that never opened
+        self.env["XDG_RUNTIME_DIR"] = str(self.home / "missing")
+        out, runs, _ = self.lock("exit 0")
+        self.assertEqual((out.returncode, runs), (0, 1), out.stderr)
+
+    def deploy(self, target, files):
+        """Run deploy.sh from a small copy of the repo, without a Hyprland session."""
+        repo = self.home / "repo"
+        shutil.rmtree(repo, ignore_errors=True)
+        (repo / "tools").mkdir(parents=True)
+        shutil.copy(REPO / "tools/deploy.sh", repo / "tools/deploy.sh")
+        for name, text in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o755 if name.endswith(".sh") else 0o644)
+        # BSD install (macOS) has no -D.
+        self.stub("install", 'mode=644\nwhile [ $# -gt 2 ]; do case "$1" in -*m*) mode="${1##*m}" ;; esac; shift; done\n'
+                             'mkdir -p "$(dirname "$2")" && rm -f "$2" && cp "$1" "$2" && chmod "$mode" "$2"\n')
+        return self.run_it("bash", repo / "tools/deploy.sh", target)
+
+    def test_deploy_overlay_into_a_linked_directory(self):
+        store = self.home / "store/services"
+        store.mkdir(parents=True)
+        (store / "Old.qml").write_text("old")
+        (store / "Theme.qml").write_text("upstream")
+        store.chmod(0o555)
+        self.addCleanup(store.chmod, 0o755)
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        live.mkdir(parents=True)
+        (live / "services").symlink_to(store)
+        out = self.deploy("overlay", {"overlay/services/New.qml": "new", "overlay/services/Theme.qml": "ours"})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertFalse((live / "services").is_symlink())
+        self.assertEqual({p.name: p.read_text() for p in (live / "services").iterdir()},
+                         {"New.qml": "new", "Theme.qml": "ours", "Old.qml": "old"})
+        self.assertEqual((store / "Theme.qml").read_text(), "upstream")
+        saved = list(self.home.glob(".local/state/better-quickintosh/backup/*/overlay/services/Theme.qml"))
+        self.assertEqual([p.read_text() for p in saved], ["upstream"])
+
+    def test_deploy_hypr_checks_scripts_and_fixes_modes(self):
+        live = self.home / ".config/quickintosh/hypr"
+        live.unlink()
+        live.mkdir()
+        (live / "a.sh").write_text("true\n")
+        out = self.deploy("hypr", {"hypr/a.sh": "true\n", "hypr/b.sh": "if\n"})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("b.sh has a syntax error; NOTHING was installed", out.stderr)
+        self.assertFalse(os.access(live / "a.sh", os.X_OK))
+        out = self.deploy("hypr", {"hypr/a.sh": "true\n"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(os.access(live / "a.sh", os.X_OK))
+
+    def test_deploy_stops_when_the_backup_fails(self):
+        live = self.home / ".config/quickintosh/hypr"
+        live.unlink()
+        live.mkdir()
+        (live / "a.sh").write_text("old\n")
+        (live / "a.sh").chmod(0)  # cp can't read it
+        self.addCleanup((live / "a.sh").chmod, 0o644)
+        self.assertNotEqual(self.deploy("hypr", {"hypr/a.sh": "true\n"}).returncode, 0)
+        (live / "a.sh").chmod(0o644)
+        self.assertEqual((live / "a.sh").read_text(), "old\n")
 
     def idle(self, action, supplies, locked=0):
         self.stub("brightnessctl", f'echo "$*" >> {self.home}/bright\necho "x,backlight,1,80%,100"\n')

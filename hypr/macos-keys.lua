@@ -265,8 +265,14 @@ hl.bind("SUPER + SHIFT + 5", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/
 hl.bind("SUPER + SHIFT + 6", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/screen-record.sh"), { description = "Mac: Toggle VA-API screen recording" })
 hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { description = "Mac: Emoji picker" })
 
+-- Exposé thumbnails are not real window frames: restore those before reading or changing one.
+local function leaveExpose()
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then MACOS_EXPOSE.exit(nil) end
+end
+
 -- macOS Sequoia / Rectangle Window Snapping (Ctrl + Option + Arrows / U,I,J,K / Return / C)
 local function snapActive(mode)
+    leaveExpose()
     local w = hl.get_active_window()
     if not w or not w.address then return end
     if not MACOS_SNAP then return end
@@ -623,9 +629,7 @@ end, { timeout = 10, type = "repeat" })
 switcherWatchTimer:set_enabled(false)
 
 local function onCmdTab(dir)
-    if MACOS_EXPOSE and MACOS_EXPOSE.is_active and MACOS_EXPOSE.is_active() then
-        MACOS_EXPOSE.exit(nil)
-    end
+    leaveExpose()
     if MACOS_REVEAL and MACOS_REVEAL.is_active and MACOS_REVEAL.is_active() then
         MACOS_REVEAL.exit()
     end
@@ -678,6 +682,7 @@ _G.MACOS_SWITCHER = {
 -- through all of them. The order is frozen while Cmd is held, because every step changes the
 -- focus history and re-sorting would bounce between two windows forever.
 local function cycleSameApp(dir)
+    leaveExpose()
     local active = hl.get_active_window()
     if not active or not active.address then return end
     local cls = winClass(active)
@@ -898,6 +903,7 @@ _G.TRIGGER_TINYCAST = triggerTinycast
 -- macOS Floating Picture-in-Picture (Cmd+Option+P): pin & float active window in bottom-right corner across all workspaces
 local pipSaved = {}
 local function togglePictureInPicture()
+    leaveExpose()
     local w = hl.get_active_window()
     if not w or not w.address then return end
     local sel = "address:" .. w.address

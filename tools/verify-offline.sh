@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check the repo without the laptop: runs on macOS (bash 3.2) and Linux, installs nothing and
 # writes only to a temporary directory.
-#   tools/verify-offline.sh [shell|python|json|lua|rules ...]     (default: all)
+#   tools/verify-offline.sh [shell|python|json|lua|qml|native|rules ...]     (default: all)
 # Exits 1 if a check fails. A check whose tool is missing is reported as SKIP; with
 # VERIFY_STRICT=1 that is a failure too.
 set -uo pipefail
@@ -144,6 +144,21 @@ check_lua() {
     fi
 }
 
+check_qml() {
+    have python3 || { skip "qml"; return; }
+    local out
+    if out="$(python3 tools/lint-qml.py overlay 2>&1)"; then ok "qml lint ($out files)"; else bad "qml lint" "$out"; fi
+}
+
+# The C and C++ tests that need no Linux headers. They build in the temporary directory.
+check_native() {
+    local out d
+    have make && { have gcc || have cc; } || { skip "native tests"; return; }
+    for d in c plugin/macos-topbar-ceiling; do
+        if out="$(make -C "$d" test BUILD="$TMP/build" 2>&1)"; then ok "make -C $d test"; else bad "make -C $d test" "$out"; fi
+    done
+}
+
 # Rules from AGENTS.md that a grep can enforce.
 check_rules() {
     local out f
@@ -183,11 +198,11 @@ check_rules() {
     if [ -z "$out" ]; then ok "window moves use follow = false"; else bad "window.move ignores silent = true" "$out"; fi
 }
 
-[ $# -gt 0 ] || set -- shell python json lua rules
+[ $# -gt 0 ] || set -- shell python json lua qml native rules
 for group in "$@"; do
     case "$group" in
-        shell|python|json|lua|rules) "check_$group" ;;
-        *) echo "usage: $0 [shell|python|json|lua|rules ...]" >&2; exit 2 ;;
+        shell|python|json|lua|qml|native|rules) "check_$group" ;;
+        *) echo "usage: $0 [shell|python|json|lua|qml|native|rules ...]" >&2; exit 2 ;;
     esac
 done
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

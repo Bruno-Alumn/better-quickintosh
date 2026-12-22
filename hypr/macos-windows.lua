@@ -1108,6 +1108,14 @@ hl.on("window.minimize", function(w, minimized)
     end
 end)
 
+-- Restored by any other route (Cmd+Tab, Cmd+Option+M, the Dock): forget where it was minimized
+-- from, or a later un-minimize would jump back to that old Space.
+hl.on("window.move_to_workspace", function(w, ws)
+    if w and w.address and ws and not ws.special then
+        minimizedOriginWs[w.address] = nil
+    end
+end)
+
 hl.on("window.fullscreen", function(w)
     if not w or not w.address then return end
     local addr = w.address

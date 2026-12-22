@@ -8,36 +8,46 @@ This repository contains native C/C++/Rust daemons, a Hyprland plugin, Lua windo
 
 ## Repository Layout
 
-- `plugin/macos-topbar-ceiling/` — Hyprland 0.57.2 C++ plugin (hard menu-bar ceiling + universal `xdg_toplevel` minimize/maximize capabilities & event routing). **ABI-pinned to Hyprland 0.57.2**; rebuild after any Hyprland upgrade.
+- `plugin/macos-topbar-ceiling/` — Hyprland 0.57.2 C++ plugin (hard menu-bar ceiling + universal `xdg_toplevel` minimize/maximize capabilities & event routing). **ABI-pinned to Hyprland 0.57.2**; rebuild after any Hyprland upgrade. Its `Makefile` has `all`, `install` and `test` (geometry tests, run anywhere) and refuses headers of another version.
 - `rust/` — Cargo workspace (`CARGO_TARGET_DIR=~/src/bq-target` on laptop):
-  - `crates/quickintosh-helperd` — Hardware daemon (suspend-lock inhibitor, brightness datagram socket, AC/battery power & RAPL, low-battery alerts, SNI menubar tray icons, headphone auto-pause, Tinycast timer watcher, fan curve + 93 °C failsafe, lock-screen Touch ID watchdog).
+  - `crates/quickintosh-helperd` — Hardware daemon (suspend-lock inhibitor, brightness datagram socket, AC/battery power & RAPL, low-battery alerts, headphone auto-pause, Tinycast timer watcher, fan curve + 93 °C failsafe, lock-screen Touch ID watchdog).
   - `crates/quickintosh-idled` — Systemd user service (`quickintosh-idled.service`) using `ext-idle-notify-v1` → `hypr/battery-idle-action.sh`.
   - `crates/sequoia-snap-rs` — Lightweight Wayland layer-shell glass overlay for Sequoia edge-drag snapping.
   - `crates/tinycast-rs` — Native Wayland frosted-glass launcher (apps, calc, clipboard, snippets, notes, Force Quit, window switcher, file search, BYOK AI, bounded shell commands).
   - `crates/tailclip-rs` — Historical copy kept only for tests. **Do not install or manage TailClip from this repo** — it lives in `https://github.com/Bruno-Alumn/TailClip` and self-updates.
 - `rust-ambientd/` — Standalone Rust V4L2 webcam photometer/colorimeter for True Tone, Auto-Brightness, and Night Shift (`hyprsunset` owner).
-- `c/` — GTK4/libadwaita `macos-polkit-agent` and `macos-keyring-prompter` (Touch ID + password), plus zero-fork `brightness-send`.
-- `hypr/` — Hyprland Lua config (`hyprland.lua`, `macos-keys.lua`, `macos-windows.lua`, `macos-snap.lua`, `macos-trackpad.lua`, `cursor-locate.lua`), `hyprlock.conf`, and helper scripts.
+- `c/` — GTK4/libadwaita `macos-polkit-agent` and `macos-keyring-prompter` (Touch ID + password), plus zero-fork `brightness-send`. `make -C c test` runs the toolkit-free unit tests (macOS too).
+- `hypr/` — Hyprland Lua config (`hyprland.lua`, `macos-keys.lua`, `macos-windows.lua`, `macos-snap.lua`, `macos-trackpad.lua`, `cursor-locate.lua`, `remember-floating.lua`), `hyprlock.conf`, and helper scripts.
 - `overlay/` — **Only** the modified Quickshell QML/JS/Python files that override upstream Quickintosh (`~/.local/share/quickintosh/overlay-quickintosh-source-custom`).
-- `config/` — User configs (Ghostty, GTK, PipeWire/WirePlumber, `fan-curve.json`, `ambient.json`, `macos-scroll-scale`, systemd user units).
+- `config/` — User configs (Ghostty, GTK, PipeWire/WirePlumber, `fan-curve.json`, `ambient.json`, `macos-scroll-scale`, systemd user units) and `config/quickintosh/menubar.d/`: the menu bar plugins (JSON manifests + scripts, drawn by `overlay/.../MenuBarExtras.qml`, managed with `scripts/quickintosh-menubar`). They replaced helperd's SNI tray icons; add new menu bar items here, not in Rust. See `docs/menubar-plugins.md`.
 - `system/` — Root-level `/etc` configs (PAM, TLP, udev, logind, sysctl, sshd, firewalld) + `apply-root-fixes.sh`.
-- `tools/` — `sync-to-laptop.sh`, `deploy.sh`, `rebase-store-paths.py`, `import-live.sh`, `bq-input.py`.
-- `docs/` — Review notes (e.g. `docs/review-2026-12-17.md`).
+- `tools/` — `verify-offline.sh` (all offline checks; tests in `tools/tests/`), `lint-qml.py`, `sync-to-laptop.sh`, `deploy.sh`, `rebase-store-paths.py`, `import-live.sh`, `bq-input.py`.
+- `docs/` — `menubar-plugins.md` (plugin format) and review notes (`review-2026-12-17.md`, a snapshot: many findings are fixed since).
 
 ---
 
 ## Dev, Deploy & Live-Testing Loop
 
-Always edit in this repo locally, then sync and deploy to `hplaptop`:
+Always edit in this repo locally, check offline, then sync and deploy to `hplaptop`:
 
 ```sh
+# 0. Offline checks: shell, Python, JSON, Lua against a fake Hyprland API, QML lint, C/C++ unit
+#    tests, AGENTS.md rules. Needs no laptop. Must end in "0 failed, 0 skipped".
+./tools/verify-offline.sh            # or some groups: shell python json lua qml native rules
+
 # 1. Mirror local working tree to the laptop (Mac -> hplaptop:~/src/better-quickintosh/)
 ./tools/sync-to-laptop.sh
 
 # 2. Build & install specific targets on the laptop (or `all`)
 # Note: non-interactive SSH needs ~/.cargo/bin + Quickintosh bin on PATH + Hyprland env vars
-ssh hplaptop 'export PATH="$HOME/.cargo/bin:$HOME/.local/share/quickintosh/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)" HYPRLAND_INSTANCE_SIGNATURE="$(ls -t /run/user/$(id -u)/hypr | head -n1)"; ~/src/better-quickintosh/tools/deploy.sh overlay|hypr|rust|units|scripts|c|config|all'
+ssh hplaptop 'export PATH="$HOME/.cargo/bin:$HOME/.local/share/quickintosh/bin:$PATH" XDG_RUNTIME_DIR="/run/user/$(id -u)" HYPRLAND_INSTANCE_SIGNATURE="$(ls -t /run/user/$(id -u)/hypr | head -n1)"; ~/src/better-quickintosh/tools/deploy.sh overlay|hypr|sounds|rust|units|scripts|c|config|all'
 ```
+
+- `deploy.sh` finds the running Hyprland itself and starts everything inside the graphical session, so daemons keep seat0 access when deployed over SSH. It exits non-zero if a step failed.
+- `deploy.sh rust` restarts the daemons it replaced (`DEPLOY_NO_RESTART=1` skips that). `deploy.sh restart-daemons [helperd|ambientd|snap|tinycast|idled]` restarts them on their own (default: the first three). Never start them from an SSH shell.
+- `deploy.sh hypr` restores the previous config if the new one brings errors.
+- `deploy.sh c` runs `make -C c test` first. A running polkit agent keeps its old version until the next login.
+- `deploy.sh plugin` tests, builds and installs the Hyprland plugin for the next login. It is not part of `all`.
 
 ### Live Inspection & UI Automation over SSH
 
@@ -65,7 +75,7 @@ ssh hplaptop 'XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY="wayland-1" H
 ## Critical Invariants & Guardrails
 
 1. **Quickshell hot-reload creates duplicate panels:** Always use a full `rice-shell restart` after deploying `overlay/` changes (`deploy.sh overlay` handles this when `QUICKINTOSH_SESSION=1`).
-2. **Hyprland Lua errors drop into emergency mode:** Always verify Lua syntax (`luac -p` or `lua -e 'assert(loadfile(...))'` when available) and check `hyprctl configerrors` after `deploy.sh hypr`.
+2. **Hyprland Lua errors drop into emergency mode:** Always verify Lua syntax (`luac -p` or `lua -e 'assert(loadfile(...))'` when available) and check `hyprctl configerrors` after `deploy.sh hypr`. `verify-offline.sh lua` loads the whole config and drives its bindings.
 3. **Never touch TailClip deployment from here:** `deploy.sh` intentionally builds `tailclip-rs` only for compilation checks and never installs `tailclip-rs` or `tailclip-hub.service`.
 4. **No hardcoded `/home/hotpe` or raw `/tmp` shared state:** Use `$HOME` / `~` / `os.getenv("HOME")` and `$XDG_RUNTIME_DIR` for sockets, locks, flags, and IPC state.
 5. **Preserve Nix bundle update resilience:** Never add new hardcoded `/nix/store/<hash>` paths; prefer `PATH` lookup or let `tools/rebase-store-paths.py` rebase upstream references.
@@ -75,6 +85,9 @@ ssh hplaptop 'XDG_RUNTIME_DIR="/run/user/$(id -u)" WAYLAND_DISPLAY="wayland-1" H
    - `system/etc/tlp.d/02-mx250-runtimepm.conf` must never override `*_ON_BAT` settings from `01-battery.conf`.
 7. **Single owner for `hyprsunset`:** `quickintosh-ambientd` owns display color temperature (True Tone + Night Shift). Other daemons must not spawn or `pkill` `hyprsunset` directly.
 8. **Auth dialogs:** Never deadlock GLib cancellables inside cancel callbacks, keep the polkit password attempt cap (`MAX_PASSWORD_ATTEMPTS 2`) below `pam_faillock`'s limit, and never store the user's login password in a user-decryptable credential.
+   - **polkit 127+** can run its helper from `polkit-agent-helper.socket` instead of setuid root. libpolkit-agent uses `/run/polkit/agent-helper.socket` when it exists and the setuid helper otherwise; with neither, every dialog fails. `apply-root-fixes.sh` reports which one is active. A socket helper outlives a cancelled dialog and can count as a failed password, so keep `drain_session()` in the polkit agent.
+9. **The lock screen must always end in a usable lock:** `lock-screen.sh` restarts a crashed `hyprlock` (needs `misc:allow_session_lock_restore`), and after 3 crashes in a row (2 if the session never locked) hands over to the Quickshell lock. `rice-shell action lock` must stay independent of `lock-screen.sh`, or the two would call each other forever.
+10. **QML traps** (checked by `tools/lint-qml.py`): a property named `onX: ...` beside a property `x` is parsed as a signal handler, so use an alias (see `Theme.onAccent`); `font.pixelSize` is an int; no symbolic links in `overlay/`. On the laptop, upstream directories of the overlay can be links into the read-only `/nix/store`: let `deploy.sh` write there, not `cp`.
 
 ---
 

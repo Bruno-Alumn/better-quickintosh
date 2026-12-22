@@ -13,7 +13,7 @@
 --      measured 135 -> 228 px/in scroll curve PLUS 240 Hz inertial momentum glide
 --      (1.3x-2.6x lift boost, 0.1s plateau, ~7%/60Hz exponential decay, instant
 --      touch-to-stop). Here we pass identity scroll_points ("1 0 1") and
---      scroll_factor = 1.0 so speed is controlled cleanly from one place:
+--      scroll_factor = 0.65 so speed is controlled cleanly from one place:
 --      ~/.config/quickintosh/macos-scroll-scale (deployed default 1.0).
 --    - In a stock-libinput session (before relogin), we apply an Apple-proportioned
 --      progressive scroll_points curve (0.50x slow precision -> 1.65x fast flicks)
@@ -85,7 +85,7 @@ hl.device({
 -- stays identical both before and after activating maccurves momentum glide):
 --   - Chromium / Electron apps amplify Wayland wl_pointer::axis deltas ~12-20x
 --   - Firefox / Gecko apps amplify ~4x
---   - Native GTK4 / Qt6 / Ghostty / Finder use device scroll_factor (0.50)
+--   - Native GTK4 / Qt6 / Ghostty / Finder use device scroll_factor (0.65)
 hl.window_rule({
     name = "apple-scroll-chromium-electron",
     match = { class = "(?i)^(antigravity|ardia|chromium|google-chrome|brave-browser|vivaldi.*|microsoft-edge.*|discord|vesktop|code|code-oss|cursor|obsidian|spotify|slack|electron)$" },

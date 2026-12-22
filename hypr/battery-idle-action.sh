@@ -31,13 +31,27 @@ session_locked() {
     fi
 }
 
+publish_automatic_brightness() {
+    val="$1"
+    dir="$RUNTIME/quickintosh-brightness"
+    mkdir -p "$dir" 2>/dev/null || return 0
+    now="$(date +%s 2>/dev/null || echo 0)"
+    # Write in-place (preserving inode for QFileSystemWatcher) and mark automatic so
+    # idle dim/undim updates the slider without flashing the manual brightness HUD.
+    printf '{"available": true, "value": %s, "backend": "backlight", "automatic": true, "at": %s}\n' "$val" "$now" > "$dir/value.json" 2>/dev/null || true
+}
+
 restore_brightness() {
     [ -r "$PREV_BRIGHT" ] || return 0
     PREV="$(cat "$PREV_BRIGHT" 2>/dev/null || true)"
     rm -f "$PREV_BRIGHT"
     case "$PREV" in
         ''|*[!0-9]*) ;;
-        *) "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1 || true ;;
+        *)
+            if "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1; then
+                publish_automatic_brightness "$PREV"
+            fi
+            ;;
     esac
 }
 
@@ -48,7 +62,9 @@ case "$ACTION" in
         case "$CUR" in ''|*[!0-9]*) exit 0 ;; esac
         if [ "$CUR" -gt 22 ]; then
             printf '%s\n' "$CUR" > "$PREV_BRIGHT"
-            "$BRIGHTCTL" -c backlight set 20% >/dev/null 2>&1 || true
+            if "$BRIGHTCTL" -c backlight set 20% >/dev/null 2>&1; then
+                publish_automatic_brightness 20
+            fi
         fi
         ;;
     undim)

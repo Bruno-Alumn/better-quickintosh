@@ -49,4 +49,5 @@ for f in fan-curve.json ambient.json macos-scroll-scale; do
     fi
 done
 cp "$HOME/.config/ghostty/config" "$REPO/config/ghostty.config" 2>/dev/null || true
+cp "$HOME/.config/ghostty/headerbar.css" "$REPO/config/ghostty-headerbar.css" 2>/dev/null || true
 echo "imported into $REPO"

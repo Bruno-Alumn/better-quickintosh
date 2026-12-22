@@ -5,17 +5,34 @@ RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 HELPERD="$HOME/.local/bin/quickintosh-helperd"
 QI_BIN="$HOME/.local/share/quickintosh/bin"
 CACHE="$HOME/.cache/quickintosh"
+HYPRLOCK="${QI_HYPRLOCK:-/usr/bin/hyprlock}" # overridden by tests
+MAX_CRASHES=3 # in a row, each within a minute of its start
+
+log() { echo "lock-screen: $*" >&2; logger -t quickintosh-lock -- "$*" 2>/dev/null || true; }
+
+# Quickshell's own lock screen (upstream LockScreen.qml, not this script again). `rice-shell`
+# exits 0 even when the shell is not running, so ask the shell whether it really locked.
+shell_lock() {
+    "$QI_BIN/rice-shell" action lock >/dev/null 2>&1 9>&-
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        case "$("$QI_BIN/quickintosh" ipc call lock isLocked 2>/dev/null 9>&-)" in *true*) return 0 ;; esac
+        sleep 0.3 # it waits up to 1.5 s for the wallpaper
+    done
+    log "the Quickintosh lock did not start either"
+    return 1
+}
 
 # Idle, lid and Ctrl+Cmd+Q can fire together: only the first caller gets the lock. The kernel
-# drops it when this script ends, however it ends.
-exec 9>"$RUNTIME/quickintosh-lock-screen.lock"
-if command -v flock >/dev/null 2>&1; then
+# drops it when this script ends, however it ends. Without a lock file, still lock the screen.
+if { exec 9>"$RUNTIME/quickintosh-lock-screen.lock"; } 2>/dev/null && command -v flock >/dev/null 2>&1; then
     flock -n 9 || exit 0
 fi
 pgrep -x hyprlock >/dev/null 2>&1 && exit 0
 
-if [ ! -x /usr/bin/hyprlock ]; then
-    exec "$QI_BIN/rice-shell" action lock 9>&-
+if [ ! -x "$HYPRLOCK" ]; then
+    log "$HYPRLOCK is missing, using the Quickintosh lock"
+    shell_lock
+    exit
 fi
 
 # Sync lockscreen wallpaper from Quickintosh shell-config.json
@@ -38,24 +55,29 @@ if [ -x "$STATUS_SH" ]; then
 fi
 
 trap 'rm -f "$RUNTIME/quickintosh-lock-active" "$RUNTIME/quickintosh-touchid-status"' EXIT
-tries=0
+crashes=0
+status=0
 while :; do
     touch "$RUNTIME/quickintosh-lock-active"
     printf '<span weight="medium">Touch ID or Enter Password</span>\n' > "$RUNTIME/quickintosh-touchid-status"
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/hyprlock 9>&-
+    started=$SECONDS
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$HYPRLOCK" 9>&-
     rc=$?
     [ "$rc" -eq 0 ] && break
     # hyprlock died without unlocking. The compositor keeps the session locked with nothing to
-    # type into, so start it again (needs misc:allow_session_lock_restore).
-    tries=$((tries + 1))
-    [ "$tries" -ge 5 ] && break
-    if [ -x "$HELPERD" ] && ! "$HELPERD" --session-locked >/dev/null 2>&1; then
-        # It never got as far as locking: one more try, then the shell's own lock.
-        if [ "$tries" -ge 2 ]; then
-            "$QI_BIN/rice-shell" action lock 9>&-
-            break
-        fi
+    # type into, so start it again (needs misc:allow_session_lock_restore). If it keeps dying
+    # (bad config, broken GPU driver), hand over to the shell's lock instead of looping.
+    [ $((SECONDS - started)) -ge 60 ] && crashes=0
+    crashes=$((crashes + 1))
+    limit=$MAX_CRASHES
+    # It never got as far as locking, so the desktop is exposed: only one more try.
+    if [ -x "$HELPERD" ] && ! "$HELPERD" --session-locked >/dev/null 2>&1; then limit=2; fi
+    log "hyprlock exited with $rc (crash $crashes of $limit)"
+    if [ "$crashes" -ge "$limit" ]; then
+        shell_lock || status=1
+        break
     fi
     sleep 0.3
 done
 "$QI_BIN/hyprctl" eval 'hl.dispatch(hl.dsp.dpms({ action = "enable" }))' >/dev/null 2>&1 || true
+exit "$status"

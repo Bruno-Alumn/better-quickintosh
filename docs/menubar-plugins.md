@@ -77,6 +77,9 @@ Keyboard navigation (`Up` / `Down` / `Return` / `Escape`) works in every dropdow
 quickintosh-menubar list
 quickintosh-menubar scaffold my-tool "My Tool"
 quickintosh-menubar add ./my-plugin.json
+quickintosh-menubar validate              # or: validate ./my-plugin.json
+quickintosh-menubar open my-tool          # open its dropdown
+quickintosh-menubar disable my-tool       # hide without deleting; enable brings it back
 quickintosh-menubar remove my-tool
 quickintosh-menubar reload
 ```

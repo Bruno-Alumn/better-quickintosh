@@ -5,7 +5,8 @@ A set of native daemons, a Hyprland plugin and shell patches on top of
 that make an Arch/EndeavourOS laptop behave more like a Mac: real minimize,
 a menu-bar ceiling for windows, Touch ID everywhere, True Tone and
 auto-brightness from the webcam, a Raycast-style launcher, Sequoia window
-snapping and a clipboard that syncs with your other devices over Tailscale.
+snapping, menu bar plugins and a clipboard that syncs with your other devices
+over Tailscale.
 
 It is built for and tested on one machine: an **HP ENVY 13-aq1xxx**
 (i7-10510U, Intel UHD + MX250, Synaptics 06cb:00c9 fingerprint reader).
@@ -31,7 +32,8 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `overlay/` | Modified Quickintosh QML files (only the files that differ from upstream) | QML / JS / Python |
 | `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
 | `config/` | User config: Ghostty, GTK, PipeWire/WirePlumber, fan curve, ambient settings | conf |
-| `tools/` | `deploy.sh` (repo → live system), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
+| `config/quickintosh/menubar.d/` | Menu bar plugins (audio output, display and energy, TailClip): a JSON manifest plus an optional script. They replaced the tray icons helperd used to draw. Format: `docs/menubar-plugins.md`; CLI: `quickintosh-menubar` | JSON / sh / Python |
+| `tools/` | `verify-offline.sh` (every check that needs no laptop), `lint-qml.py`, `deploy.sh` (repo → live system), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
 
 ## Build and install
 
@@ -45,12 +47,37 @@ sudo system/apply-root-fixes.sh   # root-only changes (see below)
 `deploy.sh` backs up every file it replaces under
 `~/.local/state/better-quickintosh/backup/`. It reloads Hyprland after config
 changes and restarts the shell after overlay changes. Quickshell's hot reload
-leaves duplicate panels on this config, so a full restart is needed.
+leaves duplicate panels on this config, so a full restart is needed. If a new
+Hyprland config brings errors, it puts the previous one back.
+
+```sh
+tools/deploy.sh restart-daemons   # helperd, ambientd and the snap overlay, in the session
+tools/deploy.sh plugin            # test, build and install the Hyprland plugin (next login)
+```
+
+Before deploying, run the offline checks on any Mac or Linux machine:
+
+```sh
+tools/verify-offline.sh   # shell, Python, JSON, Lua, QML lint, C/C++ unit tests, repo rules
+make -C c test            # only the auth and brightness unit tests
+make -C plugin/macos-topbar-ceiling test   # only the ceiling geometry tests
+```
+
+The Lua check loads the whole Hyprland config against a small fake of the 0.57.2
+API and drives its shortcuts, gestures and drags.
 
 Building needs `cargo`, `gcc`, `pkg-config`, and the `gtk4`, `libadwaita`,
 `polkit` and `gcr-4` development files. The plugin builds against the
 Hyprland 0.57.2 headers. It hooks Hyprland internals, so **rebuild it
-after every Hyprland update**, or hold the package.
+after every Hyprland update**, or hold the package. The plugin's Makefile
+refuses to build against other headers, and `deploy.sh all` leaves the plugin
+alone.
+
+**polkit 127 and newer** can run the authentication helper from
+`polkit-agent-helper.socket` instead of a setuid binary. If every password
+dialog fails at once after an update, neither is available;
+`apply-root-fixes.sh` checks this and prints the command to run. It doesn't
+change anything about polkit itself.
 
 ## Security review (2026-12-17)
 
@@ -93,10 +120,10 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - **Status files out of `/tmp`:** the snap preview, lock-screen Touch ID text,
   caffeine flag, fan/power/recording state and timers now live in
   `$XDG_RUNTIME_DIR` (private to the user). Before, any local account could,
-  for example, put text on the lock screen or turn off idle lock. Screenshot
-  and OCR temp files and the upstream infinite-desktop flags still use `/tmp`.
+  for example, put text on the lock screen or turn off idle lock. Spotlight's
+  image-search temp file and the upstream infinite-desktop flags still use `/tmp`.
 - **Paths:** `/home/hotpe` is gone from code and config (`$HOME`, `%h`, `~`,
-  `os.getenv("HOME")`) except `config/ghostty.config`. The Rust daemons find
+  `os.getenv("HOME")`). The Rust daemons find
   `wl-clipboard`, `hyprsunset` and `.desktop` files through `PATH` instead of
   pinned `/nix/store` hashes.
 - **Survives Quickintosh updates:** files here pin `/nix/store` paths from the

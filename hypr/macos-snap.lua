@@ -613,7 +613,7 @@ hl.bind("mouse:272", function()
         applySnap(snapAddr, snapZone, snapRect, origW, origH, origX, origY)
     elseif snapAddr and (wasDragging or wasResizing) then
         local w = hl.get_active_window()
-        local m = hl.get_monitor_at_cursor() or hl.get_active_monitor()
+        local m = (wasResizing and w and windowMonitor(w)) or hl.get_monitor_at_cursor() or hl.get_active_monitor()
         if w and w.address == snapAddr then
             if pendingTearOff and w.floating then
                 local c = hl.get_cursor_pos()
