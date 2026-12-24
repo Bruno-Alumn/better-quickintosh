@@ -4,6 +4,23 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.6.2 - 2026-12-24
+
+### Fixed
+
+- The menu under the name of Activity Monitor in the menu bar opens again. It used
+  a JavaScript method that Qt does not have, which only shows when it is called.
+
+### Added
+
+- `lint-qml.py` reports JavaScript that Qt's engine lacks (`flatMap`, `replaceAll`,
+  `Object.fromEntries`, `||=` and others), in QML and in the libraries beside it.
+
+### Not tested
+
+- The menu itself on the laptop. That the method is missing, and that its
+  replacement works, was checked in Quickshell 0.3.2 with Qt 6.12.
+
 ## 0.6.1 - 2026-12-24
 
 ### Fixed

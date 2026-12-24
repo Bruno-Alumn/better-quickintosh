@@ -156,6 +156,14 @@ class LintQml(unittest.TestCase):
                      "Item {\nproperty var state2\nfunction refresh() { const status = 1 }\n}"):
             self.assertEqual(self.lines(fine), [], fine)
 
+    def test_javascript_that_qt_does_not_have(self):
+        for bad in ("Item {\nproperty var x: list.flatMap(a => a)\n}", "Item {\nfunction f() { cache[k] ||= [] }\n}",
+                    "const a = 1\nconst b = text.replaceAll('a', 'b')", "Item {\nproperty var x: Object.fromEntries(y)\n}"):
+            self.assertEqual(self.lines(bad), [2], bad)
+        for fine in ("property var x: [].concat(...list.map(a => a))", "property bool x: a || b == c",
+                     "property bool x: a ?? b", "// list.flatMap(a)", "text: 'a.flat() ||= b'"):
+            self.assertEqual(self.lines(fine), [], fine)
+
     def test_links_are_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.qml").write_text("Item {}\n")

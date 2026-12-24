@@ -20,7 +20,7 @@ Text {
     Connections{target:GlobalMenuService;function onAppIdChanged(){activeWindowText.appMenuOpen=false}}
     // What this app adds to its own menu, above Hide and Quit.
     function ownItems(){
-        if(String(currentAppId).toLowerCase()==='org.quickintosh.activitymonitor')return NativeAppMenus.menus.flatMap(menu=>menu.submenu || menu.items || []).filter(item=>item.label===I18n.tr('Close Window'))
+        if(String(currentAppId).toLowerCase()==='org.quickintosh.activitymonitor')return [].concat(...NativeAppMenus.menus.map(menu=>menu.submenu || menu.items || [])).filter(item=>item.label===I18n.tr('Close Window'))
         switch(GlobalMenuService.category){
         case 'filemanager':return FinderMenus.applicationMenu
         case 'settings':return [SettingsMenus.item('About Quickintosh','about'),{separator:true},SettingsMenus.item('Close Window','close')]
