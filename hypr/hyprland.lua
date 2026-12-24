@@ -194,13 +194,16 @@ local playerctl = HOME .. "/.local/share/quickintosh/bin/playerctl"
 local function riceAction(name)
     return hl.dsp.exec_cmd(rice .. " action " .. name)
 end
-local shellActions = {}
+local shellActions = nil
 local capabilities = io.popen(rice .. " capabilities --lua")
 if capabilities then
     local chunk = load(capabilities:read("*a"), "shell capabilities", "t", {})
     capabilities:close()
-    if chunk then local ok, result = pcall(chunk); if ok then shellActions = result end end
+    if chunk then local ok, result = pcall(chunk); if ok and type(result) == "table" and next(result) then shellActions = result end end
 end
+-- No answer (the launcher is missing or broken, an update is running): take everything for supported.
+-- Without this the config ends here, and with it every shortcut and all window handling.
+shellActions = shellActions or setmetatable({}, { __index = function() return true end })
 local shortcutOverrides = {}
 if shellActions["switcher-next"] then
     hl.config({misc={focus_on_activate=true}})

@@ -1,5 +1,5 @@
 # The checks of AGENTS.md, plus a build of everything against today's Arch packages.
-# Not here: the Hyprland plugin (it needs the headers of one exact release) and real hardware.
+# Not here: Hyprland with the plugin (hyprland.yml), the shell (shell.yml) and real hardware.
 name: check
 on:
   push:

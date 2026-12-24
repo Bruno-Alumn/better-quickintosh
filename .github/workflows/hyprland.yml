@@ -1,0 +1,40 @@
+# Run hypr/ and the plugin in a real Hyprland on a virtual graphics card (tools/hypr-rig/README.md).
+name: hyprland
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "47 5 * * 1"   # with today's Arch: did Hyprland move on from the version of the plugin?
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hyprland-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  hyprland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Virtual graphics card
+        run: |
+          sudo modprobe vkms || {
+            sudo apt-get update -q && sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe vkms
+          }
+          sudo modprobe vgem
+          sudo modprobe uinput || true
+      # The network of the host: what udev says about a new keyboard does not reach another one.
+      - run: >
+          docker run --rm --privileged --net=host -v /dev:/dev -v /run/udev:/run/udev:ro -v "$PWD:/repo"
+          -e ARCH_DATE archlinux:latest bash /repo/tools/hypr-rig/arch.sh
+        env:
+          ARCH_DATE: ${{ github.event_name != 'schedule' && '2026/12/23' || '' }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyprland
+          path: build/hypr-rig/*.*
+          retention-days: 7
+          if-no-files-found: ignore
