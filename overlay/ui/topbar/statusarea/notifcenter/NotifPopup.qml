@@ -3,10 +3,10 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import qs.services
 import qs.components
 import qs.components.glass
+import qs.ui.topbar.statusarea
 import qs.ui.topbar.statusarea.notifcenter
 Scope{
  id:root
@@ -21,9 +21,10 @@ Scope{
  }
  Component.onCompleted:syncPreparation()
  Component.onDestruction:if(preparationHeld)GlassPrewarm.activePanels=Math.max(0,GlassPrewarm.activePanels-1)
- property var displayScreen:Quickshell.screens[0]
+ readonly property var displayScreen:bannerScreen.screen
+ FocusedScreen{id:bannerScreen;held:root.hasPopups}
  readonly property bool hasPopups:NotifService.popupModel.count>0
- onHasPopupsChanged:{syncPreparation();if(hasPopups){displayScreen=Quickshell.screens.find(s=>s.name===Hyprland.focusedMonitor?.name) || Quickshell.screens[0];warmed=true}}
+ onHasPopupsChanged:{syncPreparation();if(hasPopups)warmed=true}
  readonly property int popupWidth:Math.min(378,(root.displayScreen?.width || 1920)-40)
  IpcHandler{target:'notificationBanners';function state():string{return JSON.stringify({count:NotifService.popupModel.count,regions:root.inputRegions.length,present:bannerLoader.item?.visible || false,banners:bannerLoader.item?.snapshot() || []})}}
  Loader{

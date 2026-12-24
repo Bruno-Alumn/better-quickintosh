@@ -2,3 +2,6 @@ StatusArea StatusArea.qml
 StatusSubMenuWindow StatusSubMenuWindow.qml
 ScreenSharingIndicator ScreenSharingIndicator.qml
 MenuBarExtras MenuBarExtras.qml
+FocusedScreen FocusedScreen.qml
+singleton MenuBarExtrasState MenuBarExtrasState.qml
+singleton BatteryEstimate BatteryEstimate.qml

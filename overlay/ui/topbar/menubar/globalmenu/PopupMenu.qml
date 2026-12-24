@@ -9,6 +9,7 @@ import qs.components.glass
 import qs.components
 import qs.ui.topbar.menubar.globalmenu
 import qs.services
+import "AppMenu.js" as AppMenu
 
 Scope {
     id: root
@@ -37,6 +38,9 @@ Scope {
     }}
     property bool opened: false
     property int menuDepth:0
+    // The bar this menu hangs from. Without it the compositor picks the focused monitor,
+    // and a submenu could open on the monitor the pointer has moved to.
+    property var hostScreen:null
     property bool subPrepared:false
     Timer{interval:2600;running:true;onTriggered:if(root.menuDepth===0)root.subPrepared=true}
     property int xPos: 0
@@ -155,6 +159,7 @@ Scope {
                 const url=modelData.helpAction==='finder' ? 'https://github.com/Quickintosh/quickintosh/tree/main/modules/quickintosh/finder':'https://github.com/Quickintosh/quickintosh'
                 MenuActions.command(['xdg-open',url]);return
             }
+            if(modelData.appAction){const lua=AppMenu.lua(modelData.appAction,target.address);if(lua)MenuActions.command(['hyprctl','eval',lua]);return}
             if(modelData.windowAction){MenuActions.windowAction(target,modelData.windowAction);return}
             if(modelData.finderAction){FinderMenus.execute(modelData.finderAction);return}
             if(modelData.userDirectory){MenuActions.location(modelData.userDirectory);return}
@@ -191,6 +196,7 @@ Scope {
         sourceComponent: Component {
             PanelWindow {
                 id: panel
+                screen: root.hostScreen
                 BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.glassEnabled ? menuContainer:null;radius:menuContainer.radius}
                 visible:presence.present
                 // A submenu is its own window above its parent. It must take input only
@@ -430,6 +436,7 @@ Scope {
         source: "PopupMenu.qml"
         onLoaded: {
             item.menuDepth=root.menuDepth+1
+            item.hostScreen=Qt.binding(function(){return root.hostScreen})
             item.opened = Qt.binding(function() { return root.subIndex !== -1 })
             item.actionTarget = Qt.binding(function(){return root.actionTarget})
             item.xPos = Qt.binding(function() { return root.subX })

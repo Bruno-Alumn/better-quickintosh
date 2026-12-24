@@ -6,6 +6,7 @@ import qs.ui.topbar.menubar.globalmenu
 import qs.ui.topbar.menubar.globalmenu.data
 import qs.components
 import qs.services
+import "AppMenu.js" as AppMenu
 
 RowLayout {
     id: root
@@ -13,6 +14,11 @@ RowLayout {
     spacing: MenuBarMetrics.controlGap
     visible: GlobalMenuService.hasWindow
     property int openIndex: -1
+    readonly property var hostScreen: QsWindow.window ? QsWindow.window.screen : null
+    // Apps that export no menu get one by category from GlobalMenuService. A window
+    // always has a Window menu too; the desktop and our own windows bring theirs.
+    readonly property var menus: GlobalMenuService.desktopMode || !GlobalMenuService.appId
+        ? GlobalMenuService.menus : AppMenu.withWindowMenu(GlobalMenuService.menus, I18n.tr, I18n.lang)
     function closeMenus(){root.openIndex=-1}
     onOpenIndexChanged:if(openIndex===-1)MenuCoordinator.release(root)
     Component.onDestruction:MenuCoordinator.release(root)
@@ -59,7 +65,7 @@ RowLayout {
 
     function openMenu(index, x, items) {
         if(GlobalMenuService.category==='settings')SettingsMenus.refresh()
-        const menu = GlobalMenuService.menus[index]
+        const menu = root.menus[index]
         if (menu && menu.nativeAction !== undefined)
             NativeAppMenus.open(menu.nativeOwner, menu.nativeAction)
         MenuCoordinator.claim(root)
@@ -81,8 +87,8 @@ RowLayout {
 
     function hiddenMenus() {
         var hidden = []
-        for (var i = root.overflowStart; i < GlobalMenuService.menus.length; i++) {
-            hidden.push(Object.assign({}, GlobalMenuService.menus[i], { submenu: GlobalMenuService.menus[i].items }))
+        for (var i = root.overflowStart; i < root.menus.length; i++) {
+            hidden.push(Object.assign({}, root.menus[i], { submenu: root.menus[i].items }))
         }
         return hidden
     }
@@ -106,11 +112,11 @@ RowLayout {
 
     onWidthChanged: root.recomputeOverflow()
     Connections {
-        target: GlobalMenuService
+        target: root
         function onMenusChanged() {
             root.recomputeOverflow()
             if (root.openIndex >= 0) {
-                const menu = GlobalMenuService.menus[root.openIndex]
+                const menu = root.menus[root.openIndex]
                 if (menu) popup.items = menu.items
                 else root.openIndex = -1
             } else if (root.openIndex === -2) {
@@ -119,6 +125,9 @@ RowLayout {
                 else root.openIndex = -1
             }
         }
+    }
+    Connections {
+        target: GlobalMenuService
         function onAppIdChanged() {
             root.openIndex = -1
         }
@@ -128,7 +137,7 @@ RowLayout {
     Repeater {
         id: repeaterMain
         onCountChanged:Qt.callLater(root.recomputeOverflow)
-        model: GlobalMenuService.menus
+        model: root.menus
 
         delegate: Text {
             id: menuLabel
@@ -174,7 +183,7 @@ RowLayout {
     Text {
         id: overflowBtn
         objectName:"global-menu-overflow"
-        visible: root.overflowStart < GlobalMenuService.menus.length
+        visible: root.overflowStart < root.menus.length
         text: I18n.tr("··")
         leftPadding:MenuBarMetrics.controlPadding;rightPadding:MenuBarMetrics.controlPadding
         topPadding:0;bottomPadding:0
@@ -213,6 +222,7 @@ RowLayout {
     // or the new menu stays up with openIndex at -1 and nothing can close it.
     PopupMenu {
         id: popup
+        hostScreen: root.hostScreen
         opened: root.openIndex >= 0
         onStepRequested: direction => root.stepMenu(direction)
         onCloseRequested: if (root.openIndex >= 0) root.openIndex = -1
@@ -220,6 +230,7 @@ RowLayout {
 
     PopupMenu {
         id: overflowPopup
+        hostScreen: root.hostScreen
         opened: root.openIndex === -2
         onStepRequested: direction => root.stepMenu(direction)
         onCloseRequested: if (root.openIndex === -2) root.openIndex = -1

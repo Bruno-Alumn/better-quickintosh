@@ -9,8 +9,8 @@ import Quickshell.Wayland
 import Quickshell.Io
 import Quickshell.Bluetooth
 import Quickshell.Services.Pipewire
-import Quickshell.Hyprland
 import qs.ui.topbar.statusarea.controlcenter.panels
+import qs.ui.topbar.statusarea
 import qs.ui.topbar.statusarea.notifcenter
 import qs.services
 import qs.components
@@ -294,6 +294,8 @@ Scope {
         onTriggered: if(!root.opened && !root._ccAnimating)root.finishControlCenterClose()
     }
 
+    FocusedScreen { id: panelScreen; held: root._ccLoaderActive }
+
     Loader {
         id:controlPanelLoader
         active: root._ccLoaderActive || root._ccWarmed
@@ -303,14 +305,7 @@ Scope {
                 id: ccWindow
                 visible: root._ccLoaderActive
 
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) { return sc.name === focused.name })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: panelScreen.screen
 
                 WlrLayershell.namespace:     "quickshell:cc"
                 WlrLayershell.keyboardFocus: root.opened && (root.subOpened || root.playerExpanded) ? WlrKeyboardFocus.Exclusive : root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

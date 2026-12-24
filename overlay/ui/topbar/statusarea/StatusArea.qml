@@ -6,6 +6,8 @@ import QtQuick.VectorImage
 import QtQuick.Effects
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Hyprland
+import Quickshell.Services.UPower
 import qs.components
 import qs.services
 import qs.ui.topbar.statusarea.systemtray
@@ -35,12 +37,43 @@ RowLayout {
     readonly property color rightTint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
     readonly property bool needsTintLayer: !(rightTint.r > 0.96 && rightTint.g > 0.96 && rightTint.b > 0.96)
 
+    // The panels open on the focused monitor: only the bar there lights its button.
+    property bool panelsHere: true
+    Connections {
+        target: StatusMenuState
+        function onOpenedPanelsChanged() {
+            const open = StatusMenuState.openedPanels
+            if (!Object.keys(open).some(key => open[key])) return
+            const focused = Hyprland.focusedMonitor, here = root.hostWindow ? root.hostWindow.screen : null
+            root.panelsHere = !focused || !here || Quickshell.screens.length < 2 || focused.name === here.name
+        }
+    }
+
+    // An item for hardware this machine does not have says nothing. Each shows until
+    // its service has answered, and Bluetooth stays once an adapter was seen: a radio
+    // switched off by rfkill can take its adapter away.
+    readonly property bool hasBattery: !UPower.displayDevice.ready || UPower.displayDevice.isLaptopBattery
+    readonly property bool hasWifi: NetworkManager.adapterPresent || !!Wired.wifi || NetworkManager.simulating
+    readonly property var btAdapter: Bluetooth.defaultAdapter
+    property bool hasBluetooth: false
+    onBtAdapterChanged: if (root.btAdapter) root.hasBluetooth = true
+    Component.onCompleted: if (root.btAdapter) root.hasBluetooth = true
+    // Starts averaging now, not when the battery panel is first opened.
+    readonly property bool _estimating: root.hasBattery && BatteryEstimate.settling
+
+    // On a narrow or strongly scaled screen the menus on the left keep `menuReserve`.
+    // What does not fit goes in this order, like macOS: tray icons, then plugins.
+    property real menuReserve: 240
+    readonly property real room: root.barWidth > 0 ? root.barWidth - root.menuReserve : Infinity
+    readonly property bool extrasFit: otherControlsRow.implicitWidth + menuBarExtras.implicitWidth + 2 * root.spacing <= root.room
+    readonly property bool trayFits: otherControlsRow.implicitWidth + menuBarExtras.implicitWidth + systemTray.implicitWidth + 2 * root.spacing <= root.room
+
     Item {
         id: systemTrayItem
         Layout.alignment: Qt.AlignVCenter
         implicitWidth:  systemTray.implicitWidth
         implicitHeight: systemTray.implicitHeight
-        visible: ShellConfig.options.topbar.showSystemTray && systemTray.implicitWidth > 0
+        visible: ShellConfig.options.topbar.showSystemTray && systemTray.implicitWidth > 0 && root.trayFits
 
         SystemTray {
             id: systemTray
@@ -54,6 +87,7 @@ RowLayout {
         id: menuBarExtras
         Layout.alignment: Qt.AlignVCenter
         hostWindow: root.hostWindow
+        visible: plugins.length > 0 && root.extrasFit
     }
 
     Item {
@@ -86,7 +120,7 @@ RowLayout {
             Layout.alignment:Qt.AlignVCenter
             visible:ShellConfig.options.topbar.volumeVisible
             MouseArea{anchors.fill:parent;onClicked:root.toggleVolume(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:StatusMenuState.openedPanels.volumeOpened===true}
+            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.volumeOpened===true}
         Volume {
             id: volumeIcon
             z:1;anchors.centerIn:parent
@@ -99,9 +133,9 @@ RowLayout {
             implicitWidth:batteryIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.batteryVisible
+            visible:ShellConfig.options.topbar.batteryVisible && root.hasBattery
             MouseArea{anchors.fill:parent;onClicked:root.toggleBattery(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:StatusMenuState.openedPanels.batteryOpened===true}
+            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.batteryOpened===true}
         Battery {
             id: batteryIcon
             z:1;anchors.centerIn:parent
@@ -114,9 +148,9 @@ RowLayout {
             implicitWidth:btIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.showBluetooth
+            visible:ShellConfig.options.topbar.showBluetooth && root.hasBluetooth
             MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:StatusMenuState.openedPanels.bluetoothOpened===true}
+            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.bluetoothOpened===true}
 
             Item {
                 id: btIcon
@@ -185,9 +219,9 @@ RowLayout {
             implicitWidth:wifiIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.showWifi || NetworkManager.simulating
+            visible:(ShellConfig.options.topbar.showWifi && root.hasWifi) || NetworkManager.simulating
             MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleWifi(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:StatusMenuState.openedPanels.wifiOpened===true}
+            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.wifiOpened===true}
 
             Item {
                 id: wifiIcon
@@ -241,7 +275,7 @@ RowLayout {
             visible: ShellConfig.options.topbar.showEthernet && !!Wired.first
             Accessible.role: Accessible.Button
             Accessible.name: "Ethernet · " + Wired.status(Wired.first)
-            BarMenuHighlight { active: StatusMenuState.openedPanels.ethernetOpened === true }
+            BarMenuHighlight { active: root.panelsHere && StatusMenuState.openedPanels.ethernetOpened === true }
             ConnectionIcon {
                 anchors.centerIn: parent
                 icon: "ethernet.png"
@@ -309,7 +343,7 @@ RowLayout {
             objectName: "menubar-target-ccOpened"
             width: 14 + 2 * MenuBarMetrics.controlPadding
             height: MenuBarMetrics.controlHeight
-            BarMenuHighlight { active: StatusMenuState.openedPanels.ccOpened === true }
+            BarMenuHighlight { active: root.panelsHere && StatusMenuState.openedPanels.ccOpened === true }
             Layout.alignment: Qt.AlignVCenter
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
