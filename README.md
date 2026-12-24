@@ -74,6 +74,17 @@ leaves duplicate panels on this config, so a full restart is needed. If a new
 Hyprland config brings errors, it puts the previous one back. `deploy.sh all`
 builds everything first, so a failed build installs nothing.
 
+If a deploy makes something worse, take it back:
+
+```sh
+tools/deploy.sh rollback          # undo the last deploy (run it again to redo it)
+tools/deploy.sh history           # earlier deploys; `rollback STAMP` goes back to before one
+tools/deploy.sh version           # which release is installed
+```
+
+This covers everything `deploy.sh` replaces or adds, the plugin included, but not
+`system/apply-root-fixes.sh`. Changes per release are in [CHANGELOG.md](CHANGELOG.md).
+
 ```sh
 tools/deploy.sh restart-daemons   # helperd, ambientd and the snap overlay, in the session
 tools/deploy.sh plugin            # test, build and install the Hyprland plugin (next login)

@@ -75,8 +75,8 @@ print(count)
 sys.exit(bool(bad))
 PY
 )"; then ok "python syntax ($out files)"; else bad "python syntax" "$out"; fi
-    if out="$(python3 -m unittest discover -s tools/tests -p 'test_*.py' 2>&1)"; then
-        ok "python unit tests ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) .*/\1/p') tests)"
+    if out="$(python3 tools/tests/run.py 2>&1)"; then
+        ok "python unit tests ($(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) tests$/\1/p') tests)"
     else
         bad "python unit tests" "$out"
     fi
@@ -231,6 +231,31 @@ check_rules() {
 }
 
 [ $# -gt 0 ] || set -- shell python json lua api qml native rules
+# Several groups run side by side, each in a process of its own. Their reports come in order.
+if [ $# -gt 1 ]; then
+    i=0; pids=()
+    for group in "$@"; do
+        i=$((i + 1))
+        bash "$REPO/tools/verify-offline.sh" "$group" > "$TMP/group-$i" 2>&1 &
+        pids+=("$!")
+    done
+    i=0
+    for group in "$@"; do
+        i=$((i + 1))
+        wait "${pids[$((i - 1))]}"; rc=$?
+        sed '$d' "$TMP/group-$i" | sed '$d'
+        # shellcheck disable=SC2046
+        set -- $(sed -n '$s/^\([0-9]*\) passed, \([0-9]*\) failed, \([0-9]*\) skipped$/\1 \2 \3/p' "$TMP/group-$i")
+        if [ $# -eq 3 ] && { [ "$rc" = 0 ] || [ "$2" -gt 0 ]; }; then
+            PASS=$((PASS + $1)); FAIL=$((FAIL + $2)); SKIP=$((SKIP + $3))
+        else
+            bad "group $group stopped early (exit $rc)" "$(cat "$TMP/group-$i")"
+        fi
+    done
+    printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
+    [ "$FAIL" -eq 0 ]
+    exit
+fi
 for group in "$@"; do
     case "$group" in
         shell|python|json|lua|api|qml|native|rules) "check_$group" ;;

@@ -3,6 +3,10 @@
 #   tools/deploy.sh overlay|hypr|sounds|rust|units|scripts|c|config|all
 #   tools/deploy.sh plugin         (test, build and install the Hyprland plugin; never part of `all`)
 #   tools/deploy.sh restart-daemons [helperd|ambientd|snap|tinycast...]
+#   tools/deploy.sh history        (what was deployed when, newest first; changes nothing)
+#   tools/deploy.sh rollback [STAMP]   (undo the last deploy, or every deploy back to and
+#                                   including STAMP from `history`; can itself be rolled back)
+#   tools/deploy.sh version        (which release is installed, and which one this checkout is)
 #   tools/deploy.sh check          (offline checks only, changes nothing)
 #   tools/deploy.sh preflight      (what this machine has and lacks, changes nothing)
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
@@ -14,18 +18,35 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
 HY="$HOME/.config/quickintosh/hypr"
-BK="$HOME/.local/state/better-quickintosh/backup/$(date +%Y%m%d-%H%M%S)"
+STATE="$HOME/.local/state/better-quickintosh"
+ACTION="${1:-all}"
+VERSION="$(cat "$REPO/VERSION" 2>/dev/null || echo unknown)"
+# A copy made by sync-to-laptop.sh has no .git.
+COMMIT="$(git -C "$REPO" describe --always --dirty --exclude '*' 2>/dev/null || echo no-git)"
+# One directory per deploy: two in the same second would overwrite each other's copies.
+BK="$STATE/backup/$(date +%Y%m%d-%H%M%S)"
+while [ -e "$BK" ]; do sleep 1; BK="$STATE/backup/$(date +%Y%m%d-%H%M%S)"; done
 TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/src/bq-target}"
 # rustup's cargo is not on the PATH of a command run over SSH.
 [ ! -d "$HOME/.cargo/bin" ] || PATH="$PATH:$HOME/.cargo/bin"
 
 RC=0   # exit status: a step that failed without making the later steps pointless sets it to 1
 
+# backup FILE NAME: keep FILE as $BK/NAME before it is replaced, and note it for `rollback`:
+# "kept" with a copy, or "new" for a file that was not there. Call it before every install.
 # Fails (and so stops the deploy) if the copy can't be made: never replace a file without one.
 backup() {
-    [ -e "$1" ] || return 0
-    mkdir -p "$BK/$(dirname "$2")"
-    cp -a "$1" "$BK/$2"
+    mkdir -p "$BK"
+    [ -e "$BK/info" ] || printf '%s\t%s\t%s\n' "$ACTION" "$VERSION" "$COMMIT" > "$BK/info"
+    # The first copy is the one from before this deploy.
+    if [ -e "$BK/manifest" ] && cut -f2 "$BK/manifest" | grep -Fxq -- "$2"; then return 0; fi
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        mkdir -p "$BK/$(dirname "$2")"
+        cp -a "$1" "$BK/$2"
+        printf 'kept\t%s\t%s\n' "$2" "$1" >> "$BK/manifest"
+    else
+        printf 'new\t%s\t%s\n' "$2" "$1" >> "$BK/manifest"
+    fi
 }
 
 # same SRC INSTALLED [MODE_OF]: identical content, and executable if MODE_OF is.
@@ -583,9 +604,118 @@ restore_hypr() {
     echo "hyprland: previous config restored" >&2
 }
 
+# --- versions and going back --------------------------------------------------------------
+
+# $STATE/installed has one line per target: target, release, commit. `all` replaces the file; a
+# single target only gets a line of its own when it differs from the rest.
+record_install() {
+    local target="$1" new="$STAGE/installed" note="" line
+    [ "$RC" = 0 ] || note=$'\t'"incomplete"
+    line="$target"$'\t'"$VERSION"$'\t'"$COMMIT$note"
+    if [ "$target" = all ]; then
+        echo "$line" > "$new"
+    else
+        awk -F '\t' -v t="$target" '$1 != t' "$STATE/installed" > "$new" 2>/dev/null || true
+        grep -Fxq -- "all"$'\t'"${line#*$'\t'}" "$new" || echo "$line" >> "$new"
+    fi
+    cmp -s "$new" "$STATE/installed" && return 0
+    backup "$STATE/installed" installed
+    mkdir -p "$STATE"
+    cp "$new" "$STATE/installed"
+}
+
+show_version() {
+    echo "this checkout: $VERSION ($COMMIT)"
+    if [ -s "$STATE/installed" ]; then
+        awk -F '\t' '{ printf "installed:     %s (%s), %s%s\n", $2, $3, $1, ($4 == "" ? "" : ", " $4) }' "$STATE/installed"
+    else
+        echo "installed:     unknown (deployed before 0.1.0, or never)"
+    fi
+}
+
+# Backups that `rollback` can use, oldest first. Those from before 0.1.0 have no manifest.
+stamps() {
+    local d
+    for d in "$STATE"/backup/*/; do
+        if [ -s "$d/manifest" ]; then basename "$d"; fi
+    done | sort
+}
+
+show_history() {
+    local s n=0
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        n=$((n + 1))
+        printf '%s  %s  %s files\n' "$s" \
+            "$(awk -F '\t' '{ printf "%-16s %s (%s)", $1, $2, $3 }' "$STATE/backup/$s/info")" \
+            "$(grep -vc $'\tinstalled\t' "$STATE/backup/$s/manifest" || true)"
+    done < <(stamps | sort -r)
+    if [ "$n" = 0 ]; then echo "history: nothing that can be rolled back"; fi
+}
+
+# rollback [STAMP]: put back what was there before STAMP's deploy (default: the last one). The
+# files it replaces are backed up like those of any deploy, so a second `rollback` undoes it.
+rollback() {
+    local from="${1:-}" plan="$STAGE/plan" kind rel dst src s missing=0 n=0 shell=0 login=0 units=0
+    [ -n "$from" ] || from="$(stamps | tail -n1)"
+    if [ -z "$from" ] || ! stamps | grep -Fxq -- "$from"; then
+        echo "rollback: no deploy ${from:+'$from' }to go back from (see: $0 history)" >&2
+        RC=1
+        return 0
+    fi
+    # The oldest backup of a file is the state to go back to.
+    while IFS= read -r s; do
+        [[ "$s" < "$from" ]] || awk -F '\t' -v OFS='\t' -v s="$s" '{ print $1, $2, $3, s }' "$STATE/backup/$s/manifest"
+    done < <(stamps) | awk -F '\t' '!seen[$3]++' > "$plan"
+    # Look at everything before changing anything.
+    while IFS=$'\t' read -r kind rel dst s; do
+        if [ "$kind" = kept ] && [ ! -e "$STATE/backup/$s/$rel" ]; then
+            echo "rollback: the copy of $dst is gone ($STATE/backup/$s/$rel)" >&2
+            missing=1
+        fi
+    done < "$plan"
+    if [ "$missing" = 1 ]; then
+        echo "rollback: NOTHING was changed" >&2
+        RC=1
+        return 0
+    fi
+    while IFS=$'\t' read -r kind rel dst s; do
+        src="$STATE/backup/$s/$rel"
+        if [ "$kind" = new ]; then
+            [ -e "$dst" ] || [ -L "$dst" ] || continue
+            backup "$dst" "$rel"
+            rm -f -- "$dst"
+            echo "removed: $dst"
+        else
+            same "$src" "$dst" "$src" && continue
+            backup "$dst" "$rel"
+            case "$rel" in overlay/*) unlink_overlay_parents "${rel#overlay/}" ;; esac
+            mkdir -p "$(dirname "$dst")"
+            cp -a "$src" "$dst.bq-new"
+            mv -f "$dst.bq-new" "$dst"
+            [ "$rel" = installed ] || echo "restored: $dst"
+        fi
+        [ "$rel" = installed ] || n=$((n + 1))
+        case "$rel" in
+            overlay/*|sounds/*|apple-icons/*|menubar.d/*) shell=1 ;;
+            hypr/*) HYPR_CHANGED+=("${rel#hypr/}"$'\t'"$dst") ;;
+            systemd-user/*) units=1 ;;
+            bin/quickintosh-helperd|bin/quickintosh-idled|bin/quickintosh-ambientd|bin/sequoia-snap-rs|bin/tinycast-rs)
+                if [ -e "$dst" ]; then CHANGED_DAEMONS+=("${rel#bin/}"); fi ;;
+            plugins/*|scripts/*|bin/macos-*) login=1 ;;
+        esac
+    done < "$plan"
+    echo "rollback: $n files are as they were before $from"
+    if [ "$units" = 1 ]; then systemctl --user daemon-reload || RC=1; fi
+    if [ "${#HYPR_CHANGED[@]}" -gt 0 ]; then reload_hypr; fi
+    restart_changed_daemons || RC=1
+    if [ "$shell" = 1 ]; then restart_shell; fi
+    if [ "$login" = 1 ]; then echo "rollback: the plugin, login wrapper and auth dialogs change at the next login"; fi
+}
+
 find_session
 
-case "${1:-all}" in
+case "$ACTION" in
     overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
@@ -600,10 +730,17 @@ case "${1:-all}" in
         build_rust; build_c
         deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; install_rust
         deploy_hypr; reload_hypr; deploy_scripts; install_c; deploy_config; restart_changed_daemons || RC=1 ;;
+    history) show_history ;;
+    rollback) shift; rollback "$@" ;;
+    version) show_version ;;
     restart-daemons) shift; restart_daemons "$@" || RC=1 ;;
     check) "$REPO/tools/verify-offline.sh" || RC=1 ;;
     preflight) "$REPO/tools/preflight.sh" || RC=1 ;;
-    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all|restart-daemons|check|preflight" >&2; exit 2 ;;
+    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all|history|rollback|version|restart-daemons|check|preflight" >&2; exit 2 ;;
 esac
-if [ -d "$BK" ]; then echo "backups: $BK"; fi
+case "$ACTION" in overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all) record_install "$ACTION" ;; esac
+if [ -d "$BK" ]; then
+    echo "backups: $BK"
+    [ "$ACTION" = rollback ] || echo "to undo this deploy: $0 rollback"
+fi
 exit "$RC"

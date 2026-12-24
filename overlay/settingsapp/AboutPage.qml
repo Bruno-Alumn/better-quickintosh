@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import qs.services
 import qs.settingsapp
 import qs.ui.settings.widgets
@@ -10,6 +11,11 @@ ContentPage {
  signal navigate(string page)
  property bool details:false
  readonly property var system:SettingsState.data.system || ({})
+ // Written by tools/deploy.sh: target, release and commit, separated by tabs; `all` comes first.
+ property string release:''
+ FileView{path:Quickshell.env('HOME')+'/.local/state/better-quickintosh/installed';printErrors:false
+  onLoaded:{const f=text().split('\n')[0].split('\t');root.release=f.length>2 ? f[1]+' ('+f[2]+')':''}
+ }
  Component.onCompleted:SettingsState.query('system')
  SettingsCard{
   Item{
@@ -23,6 +29,7 @@ ContentPage {
   }
  }
  SettingsCard{
+  SettingsRow{visible:root.release!=='';label:'Better Quickintosh';value:root.release}
   SettingsRow{label:I18n.tr('Configuração');value:'~/.config/quickintosh'}
   SettingsRow{label:I18n.tr('Abrir pasta de configuração');kind:'button';buttonText:I18n.tr('Abrir');onActivated:Qt.openUrlExternally('file://'+Quickshell.env('HOME')+'/.config/quickintosh')}
  }

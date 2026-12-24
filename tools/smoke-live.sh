@@ -24,6 +24,9 @@ ME="$(id -u)"
 OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
 . "$REPO/tools/check-lib.sh"
 
+# What `deploy.sh` last installed, so that a report says which release it is about.
+"$REPO/tools/deploy.sh" version 2>/dev/null | sed 's/^/      /'
+
 # --- the Hyprland session ---------------------------------------------------------------
 
 HYPR_PID=""
