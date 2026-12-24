@@ -82,7 +82,10 @@ tools/deploy.sh history           # earlier deploys; `rollback STAMP` goes back 
 tools/deploy.sh version           # which release is installed
 ```
 
-This covers everything `deploy.sh` replaces or adds, the plugin included, but not
+A shell, daemon or Hyprland config that does not start after a deploy goes back to
+its previous version by itself.
+
+`rollback` covers everything `deploy.sh` replaces or adds, the plugin included, but not
 `system/apply-root-fixes.sh`. Changes per release are in [CHANGELOG.md](CHANGELOG.md).
 
 ```sh

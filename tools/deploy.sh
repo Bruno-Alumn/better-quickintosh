@@ -6,6 +6,8 @@
 #   tools/deploy.sh history        (what was deployed when, newest first; changes nothing)
 #   tools/deploy.sh rollback [STAMP]   (undo the last deploy, or every deploy back to and
 #                                   including STAMP from `history`; can itself be rolled back)
+#                                   A shell, daemon or Hyprland config that does not start after
+#                                   a deploy is put back at once, without asking.
 #   tools/deploy.sh version        (which release is installed, and which one this checkout is)
 #   tools/deploy.sh check          (offline checks only, changes nothing)
 #   tools/deploy.sh preflight      (what this machine has and lacks, changes nothing)
@@ -47,6 +49,35 @@ backup() {
     else
         printf 'new\t%s\t%s\n' "$2" "$1" >> "$BK/manifest"
     fi
+}
+
+# take_back NAME...: put back what this deploy replaced under these backup names ("overlay/" is
+# everything below it) and remove what it added. They leave the manifest: nothing of them is left
+# to roll back. Fails if this deploy changed none of them.
+take_back() {
+    local want kind rel dst hit n=0
+    [ -s "$BK/manifest" ] || return 1
+    : > "$BK/manifest.new"
+    while IFS=$'\t' read -r kind rel dst; do
+        hit=0
+        for want in "$@"; do
+            case "$want" in
+                */) [ "${rel#"$want"}" = "$rel" ] || hit=1 ;;
+                *) [ "$rel" != "$want" ] || hit=1 ;;
+            esac
+        done
+        if [ "$hit" = 0 ]; then
+            printf '%s\t%s\t%s\n' "$kind" "$rel" "$dst" >> "$BK/manifest.new"
+        elif [ "$kind" = kept ]; then
+            cp -a "$BK/$rel" "$dst.bq-new" && mv -f "$dst.bq-new" "$dst" || return 1
+            n=$((n + 1))
+        else
+            rm -f -- "$dst"
+            n=$((n + 1))
+        fi
+    done < "$BK/manifest"
+    mv -f "$BK/manifest.new" "$BK/manifest"
+    [ "$n" -gt 0 ]
 }
 
 # same SRC INSTALLED [MODE_OF]: identical content, and executable if MODE_OF is.
@@ -166,10 +197,11 @@ stop_daemon() {
 }
 
 # start_daemon NAME COMMAND: start it in the session, then check that it stayed up and landed
-# in the same scope as the compositor.
+# in the same scope as the compositor. Returns 1 if the program itself did not stay up, and 2 for
+# a problem that another version of it would have too.
 start_daemon() {
     local name="$1" pid="" i hypr_pid
-    in_session "$2" || { echo "daemon: $name NOT started"; return 1; }
+    in_session "$2" || { echo "daemon: $name NOT started"; return 2; }
     for ((i = 0; i < 50; i++)); do
         pid="$(daemon_pids "$name" | head -n1)"
         [ -n "$pid" ] && break
@@ -183,7 +215,7 @@ start_daemon() {
     hypr_pid="$(head -n1 "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" 2>/dev/null || true)"
     if [ -n "$hypr_pid" ] && [ -r "/proc/$hypr_pid/cgroup" ] && ! cmp -s "/proc/$hypr_pid/cgroup" "/proc/$pid/cgroup"; then
         echo "daemon: $name runs OUTSIDE the graphical session: $(cat "/proc/$pid/cgroup")"
-        return 1
+        return 2
     fi
     echo "daemon: $name restarted (pid $pid, in session)"
 }
@@ -208,11 +240,20 @@ restart_daemon() {
             start_daemon tinycast-rs "$bin/tinycast-rs" ;;
         idled|quickintosh-idled)
             # A systemd user service with the session environment already imported.
-            if ! systemctl --user is-active --quiet quickintosh-idled.service; then
+            # "Enabled" counts too: right after a crash it is not active.
+            if ! systemctl --user is-active --quiet quickintosh-idled.service &&
+                ! systemctl --user is-enabled --quiet quickintosh-idled.service 2>/dev/null; then
                 echo "daemon: quickintosh-idled is not running (systemctl --user enable --now quickintosh-idled)"
                 return 0
             fi
-            systemctl --user restart quickintosh-idled.service && echo "daemon: quickintosh-idled restarted (systemd)" ;;
+            systemctl --user reset-failed quickintosh-idled.service 2>/dev/null || true
+            systemctl --user restart quickintosh-idled.service || return 1
+            sleep 1   # `restart` is content once the process exists
+            if ! systemctl --user is-active --quiet quickintosh-idled.service; then
+                echo "daemon: quickintosh-idled did NOT stay up"
+                return 1
+            fi
+            echo "daemon: quickintosh-idled restarted (systemd)" ;;
         *) echo "daemon: unknown name '$1' (helperd, ambientd, snap, tinycast, idled)" >&2; return 2 ;;
     esac
 }
@@ -312,7 +353,19 @@ restart_changed_daemons() {
         echo "daemons: not restarted: ${CHANGED_DAEMONS[*]} (run: $0 restart-daemons)"
         return 0
     fi
-    restart_daemons "${CHANGED_DAEMONS[@]}"
+    if [ "$LIVE" != 1 ]; then restart_daemons; return 0; fi
+    local d rc=0 one
+    for d in "${CHANGED_DAEMONS[@]}"; do
+        one=0
+        restart_daemon "$d" || one=$?
+        [ "$one" != 0 ] || continue
+        rc=1
+        # The new program does not run here: the old one did.
+        [ "$one" = 1 ] && [ "$ACTION" != rollback ] && [ -e "$BK/bin/$d" ] && take_back "bin/$d" || continue
+        if restart_daemon "$d"; then echo "daemon: $d is back on its previous version" >&2
+        else echo "daemon: $d does not run in its previous version either" >&2; fi
+    done
+    return "$rc"
 }
 
 deploy_sounds() {
@@ -482,45 +535,73 @@ deploy_scripts() {
 # IMPORTANT: When invoked over SSH (no active local seat0), dispatch through
 # Hyprland (`hl.exec_cmd`) so Quickshell runs inside the local graphical
 # `session-*.scope` (preserving seat0 Polkit/logind access for brightness, etc.).
-restart_shell() {
-    if [ "$LIVE" = 1 ]; then
-        if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
-            local old_pid cur_pid qs up=0
-            old_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
-            in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || { RC=1; return 0; }
-            qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
-            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
-                sleep 0.5
-                cur_pid="$(pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true)"
-                [ -n "$cur_pid" ] && [ "$cur_pid" != "$old_pid" ] || continue
-                if [ ! -x "$qs" ] || "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
-                    up=1
-                    break
-                fi
-            done
-            if [ "$up" = 1 ]; then
-                echo "shell: restarted (in-session via hyprctl)"
-            else
-                echo "shell: did NOT come back within 12 s (backups: $BK)" >&2
-                RC=1
-            fi
-        elif "$HOME/.local/share/quickintosh/bin/rice-shell" restart; then
-            echo "shell: restarted"
-        else
-            echo "shell: restart FAILED" >&2
-            RC=1
-        fi
-        # Dismiss any stale Quickshell crash-reporter dialog (.quickshell-wrapped with no -p arg)
-        # that can be spawned during teardown when restarting a running shell.
-        for pid in $(pgrep -f '/\.quickshell-wrapped$' 2>/dev/null || true); do
-            [ -r "/proc/$pid/cmdline" ] || continue
-            if ! tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q ' -p '; then
-                kill "$pid" 2>/dev/null || true
-            fi
-        done
+shell_pid() { pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true; }
+
+# start_shell: restart it and wait until it answers. A Quickshell that cannot load its config
+# exits within a second; one that stays alive has loaded it. Returns 0 = up, 1 = it does not
+# start, 2 = it runs but gives no answer, 3 = the restart itself did not happen.
+start_shell() {
+    local old cur="" qs i
+    old="$(shell_pid)"
+    if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
+        in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || return 3
     else
-        echo "shell: no running Hyprland session found; it starts at the next login"
+        "$HOME/.local/share/quickintosh/bin/rice-shell" restart || return 3
     fi
+    qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
+    for ((i = 0; i < ${DEPLOY_SHELL_WAIT:-40}; i++)); do
+        sleep 0.5
+        cur="$(shell_pid)"
+        [ -n "$cur" ] && [ "$cur" != "$old" ] || continue
+        if [ ! -x "$qs" ] || "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
+            # Without the program to ask, being alive for a moment longer is the answer.
+            sleep 1
+            [ "$(shell_pid)" != "$cur" ] || return 0
+        fi
+    done
+    [ -n "$cur" ] || return 1
+    [ "$cur" != "$old" ] || return 3
+    return 2
+}
+
+# The reason a config did not load, from the log Quickshell leaves.
+shell_errors() {
+    local qs log
+    qs="$(ls -1 /nix/store/*-quickshell-wrapped-*/bin/quickshell 2>/dev/null | head -n1 || true)"
+    log="$(ls -1t "$XDG_RUNTIME_DIR"/quickshell/by-id/*/log.qslog 2>/dev/null | head -n1 || true)"
+    if [ -x "$qs" ] && [ -n "$log" ]; then
+        "$qs" log "$log" 2>/dev/null | grep -A6 'Failed to load configuration' | head -n 8 || true
+    fi
+}
+
+restart_shell() {
+    local rc=0 pid
+    if [ "$LIVE" != 1 ]; then
+        echo "shell: no running Hyprland session found; it starts at the next login"
+        return 0
+    fi
+    start_shell || rc=$?
+    case "$rc" in
+        0) echo "shell: restarted" ;;
+        2) echo "shell: runs, but does not answer yet; if it stays that way: $0 rollback" >&2; RC=1 ;;
+        3) echo "shell: restart FAILED, the files are installed" >&2; RC=1 ;;
+        1)
+            RC=1
+            echo "shell: does NOT start" >&2
+            shell_errors >&2
+            if [ "$ACTION" != rollback ] && take_back overlay/; then
+                if start_shell; then echo "shell: the previous files are back, and it runs" >&2
+                else echo "shell: the previous files are back, but it does not run with them either" >&2; fi
+            fi ;;
+    esac
+    # Dismiss any stale Quickshell crash-reporter dialog (.quickshell-wrapped with no -p arg)
+    # that can be spawned during teardown when restarting a running shell.
+    for pid in $(pgrep -f '/\.quickshell-wrapped$' 2>/dev/null || true); do
+        [ -r "/proc/$pid/cmdline" ] || continue
+        if ! tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q ' -p '; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
 }
 
 # reload_errors FILE: reload the config and write the errors of exactly that load to FILE.
