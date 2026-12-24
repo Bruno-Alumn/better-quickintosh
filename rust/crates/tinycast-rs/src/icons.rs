@@ -5,6 +5,9 @@ use std::fs;
 use std::path::Path;
 use tiny_skia::{Pixmap, Transform};
 
+/// Pictures kept in memory: 2 to 20 KB each.
+const MAX_ICONS: usize = 512;
+
 pub struct IconCache {
     entries: HashMap<String, Option<Pixmap>>,
 }
@@ -16,12 +19,20 @@ impl IconCache {
         }
     }
 
+    /// Read every picture again when it is needed.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub fn get(&mut self, path: &str, size: u32) -> Option<&Pixmap> {
         if path.is_empty() {
             return None;
         }
         let key = format!("{}@{}", path, size);
         if !self.entries.contains_key(&key) {
+            if self.entries.len() >= MAX_ICONS {
+                self.entries.clear();
+            }
             let decoded = load_icon(path, size);
             self.entries.insert(key.clone(), decoded);
         }
@@ -30,25 +41,14 @@ impl IconCache {
 }
 
 fn load_icon(path: &str, size: u32) -> Option<Pixmap> {
-    let p = Path::new(path);
-    let ext = p
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    if ext == "svg" {
-        return load_svg(p, size);
-    }
-    if ext == "png" {
-        return load_png(p, size);
-    }
-    None
+    // By content: the name of an icon next to an application often has no or the wrong ending.
+    let data = fs::read(Path::new(path)).ok()?;
+    if data.starts_with(b"\x89PNG") { load_png(&data, size) } else { load_svg(&data, size) }
 }
 
-fn load_svg(path: &Path, size: u32) -> Option<Pixmap> {
-    let data = fs::read(path).ok()?;
+fn load_svg(data: &[u8], size: u32) -> Option<Pixmap> {
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
+    let tree = resvg::usvg::Tree::from_data(data, &opt).ok()?;
     let sz = tree.size();
     if sz.width() <= 0.0 || sz.height() <= 0.0 {
         return None;
@@ -62,9 +62,8 @@ fn load_svg(path: &Path, size: u32) -> Option<Pixmap> {
     Some(pixmap)
 }
 
-fn load_png(path: &Path, target: u32) -> Option<Pixmap> {
-    let file = fs::File::open(path).ok()?;
-    let mut decoder = png::Decoder::new(file);
+fn load_png(data: &[u8], target: u32) -> Option<Pixmap> {
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()];
@@ -138,6 +137,26 @@ fn resample(src: &[[f32; 4]], w: usize, h: usize, target: u32) -> Option<Pixmap>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_are_told_by_their_content() {
+        let d = std::env::temp_dir().join(format!("tinycast-icons-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
+        fs::write(d.join(".DirIcon"), Pixmap::new(4, 4).unwrap().encode_png().unwrap()).unwrap();
+        fs::write(d.join("wrong.png"), svg).unwrap();
+        fs::write(d.join("bad.svg"), "no picture").unwrap();
+        let path = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let mut c = IconCache::new();
+        assert!(c.get(&path(".DirIcon"), 24).is_some());
+        assert_eq!(c.get(&path("wrong.png"), 24).unwrap().pixel(12, 12).unwrap().red(), 255);
+        assert!(c.get(&path("bad.svg"), 24).is_none() && c.get(&path("none"), 24).is_none());
+        // An update of the application brings another picture.
+        fs::write(d.join("bad.svg"), svg).unwrap();
+        c.clear();
+        assert!(c.get(&path("bad.svg"), 24).is_some());
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn resampling_keeps_the_average() {

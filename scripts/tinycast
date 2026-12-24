@@ -7,10 +7,16 @@ CMD_FILE="$IPC_DIR/tinycast-cmd.json"
 SUB="${1:-toggle}"
 SEQ="$(date +%s%N)"
 
-# Ensure native Rust Tinycast daemon is running
-if ! pgrep -x tinycast-rs >/dev/null 2>&1; then
-    setsid -f "$HOME/.local/bin/tinycast-rs" </dev/null >"$IPC_DIR/tinycast-ui.log" 2>&1
-    sleep 0.15
+# Start the daemon if it is not running, and wait until it listens: a command written before
+# that would be taken for an old one. Up to 3 s, for a cold disk.
+if [ "$SUB" != status ] && ! pgrep -u "$(id -u)" -x tinycast-rs >/dev/null 2>&1; then
+    LOG="$IPC_DIR/tinycast-ui.log"
+    setsid -f "$HOME/.local/bin/tinycast-rs" </dev/null >"$LOG" 2>&1
+    i=0
+    while [ "$i" -lt 60 ] && ! grep -q Ready "$LOG" 2>/dev/null; do
+        sleep 0.05
+        i=$((i + 1))
+    done
 fi
 
 case "$SUB" in
