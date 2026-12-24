@@ -51,12 +51,32 @@ backup() {
     fi
 }
 
+# swap_tree NEW: the directory NEW becomes the live shell directory. The old one moves to the backup
+# as a whole, noted as "tree"; what the same deploy then does to files in it needs no undoing.
+swap_tree() {
+    mkdir -p "$BK"
+    [ -e "$BK/info" ] || printf '%s\t%s\t%s\n' "$ACTION" "$VERSION" "$COMMIT" > "$BK/info"
+    mv -- "$OV" "$BK/overlay-tree" || return 1
+    printf 'tree\toverlay-tree\t%s\n' "$OV" >> "$BK/manifest"
+    mv -- "$1" "$OV"
+}
+
 # take_back NAME...: put back what this deploy replaced under these backup names ("overlay/" is
 # everything below it) and remove what it added. They leave the manifest: nothing of them is left
 # to roll back. Fails if this deploy changed none of them.
 take_back() {
     local want kind rel dst hit n=0
     [ -s "$BK/manifest" ] || return 1
+    case " $* " in *" overlay/ "*)
+        if grep -q $'^tree\t' "$BK/manifest"; then
+            rm -rf -- "$OV.bq-old"
+            mv -- "$OV" "$OV.bq-old" && mv -- "$BK/overlay-tree" "$OV" || return 1
+            rm -rf -- "$OV.bq-old"
+            awk -F '\t' '$1 != "tree" && $2 !~ /^overlay\//' "$BK/manifest" > "$BK/manifest.new"
+            mv -f "$BK/manifest.new" "$BK/manifest"
+            return 0
+        fi ;;
+    esac
     : > "$BK/manifest.new"
     while IFS=$'\t' read -r kind rel dst; do
         hit=0
@@ -123,6 +143,26 @@ unlink_overlay_parents() {
     done
 }
 
+# new_tree: build the live shell directory again, from the installed Quickintosh. The live one keeps
+# the files of the Quickintosh it was made from, whatever is installed since. Like the old one it is
+# made of links into the /nix/store; what the bundle holds outside the store is copied, because the
+# next update of Quickintosh may remove it.
+new_tree() {
+    local new="$OV.bq-new" entry real
+    rm -rf -- "$new"
+    mkdir "$new" || return 1
+    while IFS= read -r -d '' entry; do
+        real="$(cd "$(dirname "$entry")" && pwd -P)/$(basename "$entry")"
+        if [ -L "$real" ]; then real="$(readlink -f "$real")" || return 1; fi
+        case "$real" in
+            /nix/store/*) ln -s "$real" "$new/$(basename "$entry")" || return 1 ;;
+            *) cp -a "$real" "$new/$(basename "$entry")" && chmod -R u+w "$new/$(basename "$entry")" || return 1 ;;
+        esac
+    done < <(find "$BUNDLE/shell/" -mindepth 1 -maxdepth 1 -print0)
+    swap_tree "$new" || return 1
+    echo "overlay: the shell directory is built anew from the installed Quickintosh; the old one is in $BK/overlay-tree"
+}
+
 # Each Quickintosh release moves files that ours build on, and one missing type keeps the whole
 # shell from starting. DEPLOY_ANY_BASE=1 installs anyway (a shell that does not start goes back).
 overlay_fits() {
@@ -130,9 +170,18 @@ overlay_fits() {
     [ -d "$OV" ] && [ "${DEPLOY_ANY_BASE:-0}" != 1 ] || return 0
     out="$(python3 "$REPO/tools/check-overlay-fit.py" "$OV" "$REPO/overlay" 2>&1)" && return 0
     RC=1
+    if [ -n "$BUNDLE" ] && [ -d "$BUNDLE/shell" ]; then
+        if python3 "$REPO/tools/check-overlay-fit.py" "$BUNDLE/shell" "$REPO/overlay" >/dev/null 2>&1; then
+            if new_tree; then RC=0; return 0; fi
+            echo "overlay: NOT installed, the new shell directory could not be built" >&2
+            return 1
+        fi
+    fi
     echo "overlay: NOT installed, it does not fit the Quickintosh on this machine:" >&2
     printf '%s\n' "$out" | head -n 5 | sed 's/^/    /' >&2
     echo "    ($(printf '%s\n' "$out" | grep -c .) problems, see tools/check-overlay-fit.py $OV)" >&2
+    echo "    Release 0.7.0 and later need the Quickintosh of 2026-12-23 or newer. Update Quickintosh and" >&2
+    echo "    deploy again, or stay on the last release for the older one: git checkout v0.6.2" >&2
     return 1
 }
 
@@ -761,10 +810,16 @@ rollback() {
     # The oldest backup of a file is the state to go back to.
     while IFS= read -r s; do
         [[ "$s" < "$from" ]] || awk -F '\t' -v OFS='\t' -v s="$s" '{ print $1, $2, $3, s }' "$STATE/backup/$s/manifest"
-    done < <(stamps) | awk -F '\t' '!seen[$3]++' > "$plan"
+    done < <(stamps) > "$plan.all"
+    # A shell directory that was replaced as a whole goes first, and makes everything done to the
+    # files of the newer one pointless.
+    awk -F '\t' -v ov="$OV/" '
+        NR == FNR { if ($1 == "tree" && at == "") { at = $4; print }; next }
+        $1 == "tree" || (at != "" && $4 >= at && index($3, ov) == 1) { next }
+        !seen[$3]++' "$plan.all" "$plan.all" > "$plan"
     # Look at everything before changing anything.
     while IFS=$'\t' read -r kind rel dst s; do
-        if [ "$kind" = kept ] && [ ! -e "$STATE/backup/$s/$rel" ]; then
+        if [ "$kind" != new ] && [ ! -e "$STATE/backup/$s/$rel" ]; then
             echo "rollback: the copy of $dst is gone ($STATE/backup/$s/$rel)" >&2
             missing=1
         fi
@@ -776,7 +831,14 @@ rollback() {
     fi
     while IFS=$'\t' read -r kind rel dst s; do
         src="$STATE/backup/$s/$rel"
-        if [ "$kind" = new ]; then
+        if [ "$kind" = tree ]; then
+            # The backup keeps its copy, like that of any file.
+            rm -rf -- "$OV.bq-new"
+            cp -a "$src" "$OV.bq-new"
+            swap_tree "$OV.bq-new"
+            echo "restored: $dst"
+            shell=1
+        elif [ "$kind" = new ]; then
             [ -e "$dst" ] || [ -L "$dst" ] || continue
             backup "$dst" "$rel"
             rm -f -- "$dst"

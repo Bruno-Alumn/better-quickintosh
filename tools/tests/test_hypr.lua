@@ -818,6 +818,20 @@ test("Settings lists the shortcuts that have no chord yet, and can reload them",
     hl._quickintoshReloadBindings()
 end)
 
+test("what the shell keeps on screen all the time is not an open panel", function()
+    -- As seen in a running shell with two displays (tools/shell-rig/layers.py).
+    for _, ns in ipairs({ "quickshell", "quickshell:dock", "quickshell:desktop", "quickshell:wallpaper", "quickintosh-dock-edge",
+        "quickintosh-screen-corners", "quickintosh:desktop-input", "quickintosh:dock-inset", "qs-island" }) do
+        mock.open_layer({ namespace = ns })
+    end
+    eq(MACOS_WINDOWS.has_popup(), false)
+    local w = mock.open({ class = "a" })
+    place(w, 200, 500, 300, 200)
+    click(800, 150); eq(wsOf(w), "1", "a click on the open island")
+    click(1200, 400); eq(wsOf(w), "special:desktop_reveal", "a click on the wallpaper")
+    mock.open_layer({ namespace = "quickintosh-island-dashboard" }); eq(MACOS_WINDOWS.has_popup(), true)
+end)
+
 local failed = 0
 for _, t in ipairs(tests) do
     local ok, err = xpcall(function() boot(); t.fn() end, debug.traceback)

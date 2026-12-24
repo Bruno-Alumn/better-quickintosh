@@ -9,7 +9,9 @@ For each path in SRC that is missing on this machine:
 
   1. if --ref is given (the bundle's own copy of the same file), map it to the path
      with the same package name there, matching the n-th distinct hash of that name
-     in SRC to the n-th one in REF (several python3 envs share one name);
+     in SRC to the n-th one in REF (several python3 envs share one name). A package that
+     only changed its version there counts as the same one if both files have equally
+     many of it;
   2. otherwise use the package with the same name in the bundle's closure, if there
      is exactly one.
 
@@ -23,6 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 STORE_RE = re.compile(r"/nix/store/([a-z0-9]{32})-([A-Za-z0-9._+=?-]+)")
 
 
@@ -67,6 +70,13 @@ def distinct_by_name(text: str) -> dict[str, list[str]]:
     return seen
 
 
+def newer_version(root: str, ours: dict[str, list[str]], theirs: dict[str, list[str]]) -> str | None:
+    """The counterpart in `theirs` of a package whose version number is another one there."""
+    plain = VERSION_RE.sub("*", STORE_RE.fullmatch(root).group(2))
+    a, b = ([r for n, roots in names.items() if VERSION_RE.sub("*", n) == plain for r in roots] for names in (ours, theirs))
+    return b[a.index(root)] if len(a) == len(b) else None
+
+
 def main(argv: list[str]) -> int:
     args = argv[1:]
     ref = None
@@ -89,7 +99,7 @@ def main(argv: list[str]) -> int:
     if missing:
         theirs = distinct_by_name(Path(ref).read_text(encoding="utf-8")) if ref and os.path.isfile(ref) else {}
         by_name: dict[str, list[str]] = {}
-        need_closure = any(n not in theirs for n, _ in missing)
+        need_closure = any(n not in theirs and not newer_version(r, ours, theirs) for n, r in missing)
         if need_closure:
             try:
                 paths = closure(bundle_path())
@@ -106,6 +116,8 @@ def main(argv: list[str]) -> int:
             if name in theirs:
                 idx = ours[name].index(root)
                 cand = theirs[name][min(idx, len(theirs[name]) - 1)]
+            elif newer_version(root, ours, theirs):
+                cand = newer_version(root, ours, theirs)
             elif len(by_name.get(name, [])) == 1:
                 cand = by_name[name][0]
             if cand and os.path.exists(cand):

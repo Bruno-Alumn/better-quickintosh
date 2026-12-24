@@ -344,9 +344,27 @@ local BASELINE_LAYERS = {
     ["quickintosh-drag-basket"] = true,
     ["quickintosh-sequoia-snap"] = true,
     ["quickintosh-screen-corners"] = true,
+    ["quickintosh:desktop-input"] = true,    -- the wallpaper's menu, on displays without icons
+    ["quickintosh:dock-inset"] = true,       -- keeps the Dock's strip free
+    ["qs-island"] = true,                    -- stays while music plays; its dashboard is a layer of its own
+    ["quickintosh:stage-manager"] = true,
+    ["quickintosh:recording-control"] = true,
+    ["quickintosh:scroll-tools"] = true,
+    ["quickintosh-fullscreen-privacy"] = true,
 }
 
 local popupLayerOpen = false
+
+-- The island opens downwards over the wallpaper, and only it knows how far: leave clicks around it alone.
+local function pointNearIsland(cx, cy, mon)
+    local mx, my, mw = monitorBox(mon)
+    if math.abs(cx - (mx + mw / 2)) > 280 or cy - my > 240 then return false end
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.namespace == "qs-island" and l.mapped ~= false then return true end
+    end
+    return false
+end
 
 local function refreshPopupLayerState()
     local ok, layers = pcall(hl.get_layers)
@@ -849,7 +867,8 @@ hl.bind("mouse:272", function()
         end
     else
         local ry = cy - my
-        if expose.active or (ry > topH and ry < (mh - DOCK_H) and not pointHitsDesktopItem(cx, cy, mx, my, topH)) then
+        if expose.active or (ry > topH and ry < (mh - DOCK_H) and not pointHitsDesktopItem(cx, cy, mx, my, topH)
+            and not pointNearIsland(cx, cy, mon)) then
             clickTrack.ignored = false
             clickTrack.downTime = nowMs()
         end

@@ -128,15 +128,20 @@ check_shell_base() {
     live="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
     have python3 || return 0
     if [ ! -d "$live" ]; then note "no live shell directory ($live): is Quickintosh installed?"; return; fi
-    if out="$(python3 "$REPO/tools/check-overlay-fit.py" "$live" "$REPO/overlay" 2>&1)"; then
-        ok "the overlay fits the installed Quickintosh"
-    else
-        bad "the overlay does not fit the installed Quickintosh" "$(printf '%s\n' "$out" | head -n 5)"
-    fi
     bundle="$(sed -n 's/.*"bundle": *"\([^"]*\)".*/\1/p' "$data" 2>/dev/null | head -n1)"
-    [ -d "$bundle/shell" ] || return 0
-    if ! python3 "$REPO/tools/check-overlay-fit.py" "$bundle/shell" "$REPO/overlay" >/dev/null 2>&1; then
-        note "Quickintosh itself was updated to a version the overlay was not made for: keep the live shell directory as it is"
+    if out="$(python3 "$REPO/tools/check-overlay-fit.py" "$live" "$REPO/overlay" 2>&1)"; then
+        ok "the overlay fits the live shell directory"
+        [ -n "$bundle" ] && [ -d "$bundle/shell" ] || return 0
+        python3 "$REPO/tools/check-overlay-fit.py" "$bundle/shell" "$REPO/overlay" >/dev/null 2>&1 ||
+            note "Quickintosh itself was updated to a version the overlay was not made for: keep the live shell directory as it is"
+        return 0
+    fi
+    if [ -n "$bundle" ] && [ -d "$bundle/shell" ] &&
+        python3 "$REPO/tools/check-overlay-fit.py" "$bundle/shell" "$REPO/overlay" >/dev/null 2>&1; then
+        ok "the overlay fits the installed Quickintosh (the live shell directory is an older one: deploy.sh builds it anew)"
+    else
+        bad "the overlay does not fit the installed Quickintosh: update Quickintosh first (0.7.0 needs the one of 2026-12-23), or stay on v0.6.2" \
+            "$(printf '%s\n' "$out" | head -n 5)"
     fi
 }
 

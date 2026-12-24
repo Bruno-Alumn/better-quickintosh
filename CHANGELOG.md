@@ -4,6 +4,49 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.0 - 2026-12-24
+
+For the Quickintosh of 2026-12-23. **Update Quickintosh first, then run
+`tools/update.sh`.** With an older Quickintosh nothing is installed; stay on 0.6.2.
+
+### Changed
+
+- **The shell files are ported to the Quickintosh of 2026-12-23**, with what is new
+  there: Stage Manager, the workspace overview, Gaming Mode, the new Control Center
+  tiles and player, the desktop grid, and the Dock's menus.
+- `deploy.sh` builds the live shell directory anew when it belongs to an older
+  Quickintosh than the installed one. The old directory is kept whole in the backup;
+  `rollback` brings it back, and so does a shell that does not start.
+- Cmd+Tab shows one entry per window, as upstream does now.
+- The Dock opens "Open at Login" apps itself. The list the older Dock left behind is
+  no longer read, so apps taken off it stay closed.
+- The app menus of the menu bar icons have glass.
+
+### Added
+
+- `hypr/macos-shell-bridge.lua`: minimize, restore, zoom and "go to this window" from
+  the Dock, the switcher, the green button and Finder use the same code as the
+  shortcuts and title bars. The green button zooms a window and gives it its old frame
+  back. A shortcut changed in Settings applies at once.
+- Stage Manager, Gaming Mode and Gaming Overlay are in the shortcut list in Settings,
+  without a shortcut until you choose one.
+
+### Fixed
+
+- **Edge snapping with a second display.** A layer that the shell keeps on displays
+  without desktop icons counted as an open panel, and an open panel turns off
+  snapping, title bar double-clicks and wallpaper clicks. The same happened while the
+  island showed music and during a screen recording.
+- Store paths of a package whose version changed in Quickintosh are found again
+  (before, the file that names it was left out of the deploy).
+
+### Not tested
+
+- Anything of this on the laptop. The shell was started on two displays in a
+  container, with every panel opened; the switch to the new directory and back was
+  run there with the real files. The glass, unlocking, the Dock's Genie, and the new
+  window requests inside a real Hyprland could not be checked there.
+
 ## 0.6.2 - 2026-12-24
 
 ### Fixed
