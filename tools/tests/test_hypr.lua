@@ -763,6 +763,61 @@ test("the menu bar can hide, minimize and quit the app of any window", function(
     MACOS_APP.quit("0xdead"); MACOS_APP.hide(nil); MACOS_APP.hide("x"); eq(#hl.get_windows(), 2)
 end)
 
+test("the shell's window requests go through our own minimize, hide and zoom", function()
+    local wm = hl._quickintoshWM
+    local f = assert(io.open(home .. "/run/quickintosh-window-mode"))
+    eq(f:read("a"), "macos\n"); f:close()
+    local a1, a2 = mock.open({ class = "a" }), mock.open({ class = "a" })
+    local b = openAt({ class = "b" }, 200, 200)
+    eq(wm.minimize(b.address), true); eq(wsOf(b), "special:minimized"); eq(active(), a2)
+    eq(wm.minimize(b.address), false, "already minimized")
+    hl.dispatch(hl.dsp.focus({ workspace = 2 }))
+    eq(wm.restore(b.address), true); eq(wsOf(b), "2", "to the Space in front"); eq(active(), b)
+    eq(wm.restore(b.address), false, "nothing to restore")
+    -- The user picked another window while the animation ran.
+    local c = mock.open({ class = "c" })
+    wm.request(b.address, false); eq(wsOf(b), "special:minimized")
+    eq(wm.restore(b.address, false), true); eq(wsOf(b), "2"); eq(active(), c)
+    -- A hidden app comes back whole, from the Dock and from the switcher.
+    for _, back in ipairs({ hl._quickintoshMacState.unhide, wm.activate }) do
+        MACOS_APP.hide(a1.address); eq(wsOf(a1), "special:minimized"); eq(wsOf(a2), "special:minimized")
+        back(a1.address)
+        eq(wsOf(a1), "2"); eq(wsOf(a2), "2"); eq(active(), a1); eq(#a1.tags + #a2.tags, 0)
+    end
+    wm.activate(c.address); eq(active(), c)
+    -- A window that upstream's policy had put away before the update.
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:hidden_qimin_5_1", follow = false, window = "address:" .. c.address }))
+    wm.activate(c.address); eq(wsOf(c), "2"); eq(active(), c)
+    -- A scratchpad window is not minimized.
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:music", follow = false, window = "address:" .. c.address }))
+    eq(wm.restore(c.address), false); eq(wsOf(c), "special:music")
+    for _, bad in ipairs({ "0xdead", "x", "" }) do
+        eq(wm.minimize(bad), false); eq(wm.restore(bad), false); eq(wm.activate(bad), false); wm.zoom(bad, false)
+    end
+    eq(wm.restore(nil), false)
+end)
+
+test("the green button zooms a floating window and gives its frame back", function()
+    local w = openAt({ class = "a" }, 200, 200)
+    local before = frame(w)
+    hl._quickintoshWM.zoom(w.address, false)
+    assert(w.size.x > 1500, "not zoomed: " .. frame(w)); eq(w.fullscreen, 0)
+    hl._quickintoshWM.zoom(w.address, false); eq(frame(w), before)
+    hl._quickintoshWM.zoom(w.address, true); eq(w.fullscreen, 2)
+    hl._quickintoshWM.zoom(w.address, true); eq(w.fullscreen, 0)
+end)
+
+test("Settings lists the shortcuts that have no chord yet, and can reload them", function()
+    local listed = {}
+    for line in io.lines(home .. "/.config/hypr/quickintosh-shortcut-defaults.tsv") do
+        local label, chord = line:match("^(.-)\t(.*)$")
+        listed[label] = chord
+    end
+    eq(listed["Stage Manager"], ""); eq(listed["Gaming Mode"], ""); assert(listed["Spotlight"] ~= "")
+    for _, b in ipairs(mock.binds) do assert(b.key ~= "", "bound to nothing: " .. tostring(b.opts.description)) end
+    hl._quickintoshReloadBindings()
+end)
+
 local failed = 0
 for _, t in ipairs(tests) do
     local ok, err = xpcall(function() boot(); t.fn() end, debug.traceback)

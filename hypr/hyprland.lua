@@ -147,6 +147,7 @@ hl.animation({ leaf = "windows",     enabled = true, speed = 2.2, bezier = "wind
 hl.animation({ leaf = "windowsOut",  enabled = true, speed = 2.0, bezier = "winOut", style = "popin 92%" })
 hl.animation({ leaf = "windowsMove", enabled = true, speed = 2.4, bezier = "wind" })
 hl.animation({ leaf = "fade",        enabled = true, speed = 2.0, bezier = "wind" })
+hl.animation({ leaf = "fadeDpms",    enabled = false })
 hl.animation({ leaf = "fadeDim",     enabled = true, speed = 2.2, bezier = "winIn" })
 hl.animation({ leaf = "workspaces",  enabled = true, speed = 2.8, bezier = "wind",   style = "slide" })
 hl.animation({ leaf = "border",      enabled = true, speed = 6,   bezier = "default" })
@@ -222,7 +223,9 @@ local function configurableBind(key, dispatcher, options)
     local editable = label and not options.mouse and not options.release and not key:find("mouse:",1,true)
         and label ~= "Action Ring" and label ~= "Action Ring release"
     if editable then shortcutDefaults[label] = key end
-    nativeBind(editable and (shortcutOverrides[label] or key) or key, dispatcher, options)
+    local chord = editable and shortcutOverrides[label] or key
+    if chord == "" then return end -- only listed in Settings, until the user gives it a chord
+    nativeBind(chord, dispatcher, options)
 end
 hl.bind = configurableBind
 -- Did the user give this shortcut another chord? (macos-keys.lua: no second binding then.)
@@ -317,6 +320,9 @@ hl.bind(m .. " + E", hl.dsp.exec_cmd("rice-file-manager"), { description = "Rice
 if shellActions["switcher-next"] then
     configurableBind(m .. " + P", hl.dsp.global("quickintosh:spotlight"), { description = "Spotlight" })
     configurableBind("ALT + P", hl.dsp.global("quickintosh:launchpad"), { description = "Launchpad" })
+    configurableBind("", hl.dsp.global("quickintosh:stage-manager"), { description = "Stage Manager" })
+    configurableBind("", hl.dsp.global("quickintosh:gaming"), { description = "Gaming Mode" })
+    configurableBind("", hl.dsp.global("quickintosh:gaming-overlay"), { description = "Gaming Overlay" })
 elseif shellActions["launchpad"] then
     shellBind(m .. " + P", "launchpad", { description = "Launchpad" })
     shellBind("ALT + SPACE", "spotlight", { description = "Spotlight" })
@@ -560,8 +566,8 @@ if shellActions["switcher-next"] then
     hl.window_rule({name="quickintosh-transform",match={title="^Quickintosh Transform$"},float=true,rounding=28,border_size=0,opacity="1.0 1.0",tag="+hyprglass_disabled"})
     hl.window_rule({name="quickintosh-floating-tray",match={title="^Quickintosh File Tray$"},float=true,center=true,opacity="1.0 1.0",tag="+hyprglass_enabled"})
     hl.window_rule({name="quickintosh-floating-player",match={title="^Quickintosh Floating Player$"},float=true,center=true,rounding=28,opacity="1.0 1.0",tag="+hyprglass_enabled"})
-    hl.window_rule({name="quickintosh-share-picker",match={title="^Quickintosh Screen Sharing$"},float=true,center=true,opacity="1.0 1.0",tag="+hyprglass_enabled"})
-    hl.window_rule({name="quickintosh-settings",match={class="^org[.]quickintosh[.]Settings$"},float=true,opacity="1.0 1.0",tag="+hyprglass_enabled"})
+    hl.window_rule({name="quickintosh-share-picker",match={title="^Quickintosh Screen Sharing$"},rounding=24,float=true,center=true,opacity="1.0 1.0",tag="+hyprglass_enabled"})
+    hl.window_rule({name="quickintosh-settings",match={class="^org[.]quickintosh[.]Settings$"},float=true,rounding=18,border_size=0,opacity="1.0 1.0",tag="+hyprglass_enabled"})
     hl.window_rule({name="quickintosh-quick-look",match={title="^(Quickintosh|Quickintosh) Quick Look.*"},float=true,center=true,stay_focused=true,focus_on_activate=true,no_anim=false,animation="popin 82%",opacity="1.0 1.0",tag="+hyprglass_enabled"})
 end
 
@@ -955,8 +961,21 @@ end
 -- compositor animation and a redundant full-screen exit snapshot.
 hl.layer_rule({
     name = "quickintosh-panel-owned-animation",
-    match = { namespace = "^(quickshell:(applemenu|globalmenu|traymenu|statusmenu|cc|notifcenter|spotlight)|quickintosh:notification-banners)$" },
+    match = { namespace = "^(quickshell:(applemenu|globalmenu|traymenu|statusmenu|dockmenu|cc|notifcenter|spotlight)|quickintosh:notification-banners)$" },
     no_anim = true,
+})
+
+-- The Genie animates itself, on the Dock's layer: a higher order is drawn first, so the window goes
+-- behind the Dock.
+hl.layer_rule({ name = "quickintosh-window-genie", match = { namespace = "^quickintosh:window-genie$" }, no_anim = true, blur = false, order = 1 })
+hl.layer_rule({ name = "quickintosh-workspace-overview", match = { namespace = "^quickintosh:workspace-overview$" }, no_anim = true, blur = false })
+
+-- Chromium's "is sharing your screen" bar has no class, and a frame and a shadow of its own.
+hl.window_rule({
+    name = "quickintosh-share-indicator",
+    match = { class = "^$", title = "^.*(está compartilhando sua tela|is sharing your screen|está compartiendo tu pantalla)[.]?$" },
+    rounding = 0, border_size = 0, no_blur = true, no_shadow = true,
+    opacity = "1.0 1.0", tag = "+hyprglass_disabled",
 })
 
 -- Capture/pinned-image overlays manage their own animation and image geometry.
@@ -987,10 +1006,12 @@ if shellActions["switcher-next"] then
         -- real background below those pixels. Opaque file content covers it.
         glass.preset("quickintosh-finder", {inherits="pomme",refraction_strength=2.0,blur_strength=1.8,bevel_strength=0.18,specular_strength=0.22,dark={brightness=1.0,contrast=1.0,tint_color=0x00000000},light={brightness=1.0,contrast=1.0,tint_color=0x00000000}})
         hl.window_rule({name="quickintosh-finder-material",match={class="^org[.]gnome[.]Nautilus$"},tag="+hyprglass_preset_quickintosh-finder"})
-        glass.layer("quickintosh-island-dashboard", {preset="quickintosh-island",mask_mode="contour",mask_threshold=0.004,mask_feather=0.16,live_resample=true})
+        glass.layer("quickintosh-island-dashboard", {preset="quickintosh-island",mask_mode="alpha",mask_threshold=0.004,mask_feather=0.12,live_resample=true})
         glass.layer("quickintosh-sharing-panel", { mask_mode="contour", mask_threshold=0.18 })
         glass.layer("quickintosh-status-popover", { mask_mode="contour", mask_threshold=0.18 })
-        glass.layer("quickshell:traymenu", { exclude=true })
+        glass.layer("quickshell:traymenu", {mask_mode="alpha",mask_threshold=0.004,mask_feather=0.004,live_resample=true})
+        -- The Genie is a picture of a window that already has its glass.
+        glass.layer("quickintosh:window-genie", { exclude=true })
         glass.layer("quickshell:statusmenu", {preset="quickintosh-dock",mask_mode="alpha",mask_threshold=0.004,mask_feather=0.16,live_resample=true})
         glass.preset("quickintosh-dock", {inherits="pomme",blur_strength=0.65,bevel_strength=0.18,specular_strength=0.22,dark={brightness=1.0,contrast=1.0,tint_color=0x00000000},light={brightness=1.0,contrast=1.0,tint_color=0x00000000}})
         glass.layer("quickshell:dock", { preset="quickintosh-dock", mask_mode="region", live_resample=true })
@@ -1030,7 +1051,7 @@ if shellActions["switcher-next"] then
 end
 
 -- A regular movable About window, never a full-screen input layer.
-hl.window_rule({name="quickintosh-about",match={title="^About Quickintosh$"},float=true,center=true,focus_on_activate=true,opacity="1.0 1.0"})
+hl.window_rule({name="quickintosh-about",match={title="^About Quickintosh$"},rounding=18,float=true,center=true,focus_on_activate=true,opacity="1.0 1.0"})
 
 -- Native Quickintosh process inspector.
 hl.bind("CTRL + SHIFT + Escape", hl.dsp.exec_cmd("quickintosh-activity-monitor"), {description="Activity Monitor"})
@@ -1039,7 +1060,9 @@ hl.window_rule({name="quickintosh-activity-monitor",match={class="org.quickintos
 -- Publish only default chords, never commands. Rebuilt atomically on config reload.
 if shellActions["switcher-next"] then
     local config = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
-    local path = config .. "/hypr/quickintosh-shortcut-defaults.tsv"
+    -- Where Settings looks for them (settingsapp/backend.py, shortcut_defaults).
+    local dir = os.getenv("QUICKINTOSH_ISOLATED") == "1" and "/quickintosh/hypr" or "/hypr"
+    local path = config .. dir .. "/quickintosh-shortcut-defaults.tsv"
     local file = io.open(path .. ".tmp", "w")
     if file then
         for label, key in pairs(shortcutDefaults) do file:write(label .. "\t" .. key .. "\n") end
@@ -1070,8 +1093,17 @@ dofile(HOME .. "/.config/quickintosh/hypr/macos-snap.lua")
 -- macOS-style default floating windows & per-app resolution/position memory.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-windows.lua")
 
+-- The shell's own window requests (Dock, switcher, green button, Settings).
+dofile(HOME .. "/.config/quickintosh/hypr/macos-shell-bridge.lua")
+
 -- Displays that come and go, and the lid.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-displays.lua")
 
--- Dock "Options -> Open at Login" auto-generated startup apps (runs only on hyprland.start).
-pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/quickintosh/dock-autostart/dock-autostart.lua")
+-- Dock "Options -> Open at Login". Since Quickintosh 2026-12-23 the Dock opens them itself and leaves
+-- this file as it was: loading it too would bring back apps that were taken off the list.
+local dockOpensThem = io.open(HOME .. "/.local/share/quickintosh/overlay-quickintosh-source-custom/tahoedock/DockMenuModel.js", "r")
+if dockOpensThem then
+    dockOpensThem:close()
+else
+    pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/quickintosh/dock-autostart/dock-autostart.lua")
+end

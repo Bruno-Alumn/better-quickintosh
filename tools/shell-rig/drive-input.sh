@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 i(){ local r; r=$(ipc call "$@"); [ -n "$r" ] && echo "  $* -> ${r:0:200}"; }
 export SWAYSOCK=$(ls $XDG_RUNTIME_DIR/sway-ipc.* | head -1); K(){ command -v wtype >/dev/null && wtype "$@" 2>/dev/null; }
 sleep .5; gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify "Mail" 0 "" "Hello there" "A test message" "[]" "{}" 8000; sleep 1; shot n1
