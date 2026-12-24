@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
+# The song line of the lock screen. hyprlock runs this every few seconds: one playerctl call,
+# and shell built-ins for the rest.
 # Bash counts characters, not bytes, only under a UTF-8 locale.
 export LC_ALL=C.UTF-8
 PLAYERCTL="$HOME/.local/share/quickintosh/bin/playerctl"
-st=$("$PLAYERCTL" status 2>/dev/null || true)
-if [ "$st" = "Playing" ]; then
-    artist=$("$PLAYERCTL" metadata artist 2>/dev/null || true)
-    title=$("$PLAYERCTL" metadata title 2>/dev/null || true)
+TAB=$'\t'
+# Every player, because the first one can be a paused browser tab while another one plays.
+while IFS= read -r line; do
+    case "$line" in "Playing$TAB"*) ;; *) continue ;; esac
+    line="${line#*"$TAB"}"
+    artist="${line%%"$TAB"*}"
+    title="${line#*"$TAB"}"
     line="${artist:+${artist} — }${title}"
-    line="${line//$'\n'/ }"
     # Shorten first, then escape: cutting afterwards could split an entity ("&am") and
     # hyprlock drops the whole label when the Pango markup is invalid.
     [ "${#line}" -gt 64 ] && line="${line:0:63}…"
-    line=$(printf '%s' "$line" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    if [ -n "$line" ]; then
-        printf '<span weight="medium">♫  %s</span>\n' "$line"
-    fi
-fi
+    # "\&", because bash 5.2 reads a bare & in a replacement as "the match".
+    line=${line//&/\&amp;}
+    line=${line//</\&lt;}
+    line=${line//>/\&gt;}
+    [ -z "$line" ] || printf '<span weight="medium">♫  %s</span>\n' "$line"
+    break
+done < <("$PLAYERCTL" -a metadata --format "{{status}}$TAB{{artist}}$TAB{{title}}" 2>/dev/null)

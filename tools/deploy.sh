@@ -4,6 +4,7 @@
 #   tools/deploy.sh plugin         (test, build and install the Hyprland plugin; never part of `all`)
 #   tools/deploy.sh restart-daemons [helperd|ambientd|snap|tinycast...]
 #   tools/deploy.sh check          (offline checks only, changes nothing)
+#   tools/deploy.sh preflight      (what this machine has and lacks, changes nothing)
 # Run on the laptop from the repo checkout. Backs up whatever it replaces.
 # Works the same from a terminal in the session and over SSH: it finds the running
 # Hyprland by itself and starts everything through it, so nothing ends up in the SSH
@@ -15,6 +16,8 @@ OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
 HY="$HOME/.config/quickintosh/hypr"
 BK="$HOME/.local/state/better-quickintosh/backup/$(date +%Y%m%d-%H%M%S)"
 TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/src/bq-target}"
+# rustup's cargo is not on the PATH of a command run over SSH.
+[ ! -d "$HOME/.cargo/bin" ] || PATH="$PATH:$HOME/.cargo/bin"
 
 RC=0   # exit status: a step that failed without making the later steps pointless sets it to 1
 
@@ -246,16 +249,35 @@ deploy_hypr() {
     done
 }
 
-CHANGED_DAEMONS=()
-deploy_rust() {
+# can_build WHAT PROGRAM...: without the tools to build it, that part keeps its installed version.
+can_build() {
+    local what="$1" p
+    shift
+    for p in "$@"; do
+        command -v "$p" >/dev/null 2>&1 && continue
+        echo "$what: SKIPPED, $p is not installed" >&2
+        RC=1
+        return 1
+    done
+}
+
+RUST_BUILT=0
+build_rust() {
+    can_build rust cargo || return 0
     ( cd "$REPO/rust" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
     ( cd "$REPO/rust-ambientd" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release )
+    RUST_BUILT=1
+}
+
+CHANGED_DAEMONS=()
+install_rust() {
+    [ "$RUST_BUILT" = 1 ] || return 0
     # tailclip-rs is built for testing but not installed: TailClip has its own installer
     # (`tailclip-rs --install`) and is developed separately.
     for b in quickintosh-helperd quickintosh-idled quickintosh-ambientd sequoia-snap-rs tinycast-rs; do
         if ! cmp -s "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b"; then
             backup "$HOME/.local/bin/$b" "bin/$b"
-            install -m755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
+            install -Dm755 "$TARGET_DIR/release/$b" "$HOME/.local/bin/$b.new"
             mv -f "$HOME/.local/bin/$b.new" "$HOME/.local/bin/$b"
             CHANGED_DAEMONS+=("$b")
             echo "bin: $b"
@@ -301,10 +323,17 @@ deploy_sounds() {
 }
 
 # The auth dialogs guard sudo and the keyring: install them only if their tests pass.
-deploy_c() {
-    local b changed=0
+C_BUILT=0
+build_c() {
+    can_build c make cc pkg-config || return 0
     make -C "$REPO/c" test
     make -C "$REPO/c" all
+    C_BUILT=1
+}
+
+install_c() {
+    local b changed=0
+    [ "$C_BUILT" = 1 ] || return 0
     for b in macos-polkit-agent macos-keyring-prompter brightness-send; do
         if cmp -s "$REPO/build/$b" "$HOME/.local/bin/$b"; then continue; fi
         backup "$HOME/.local/bin/$b" "bin/$b"
@@ -326,6 +355,8 @@ deploy_plugin() {
     make -C "$src" all
     # A hook on a function this Hyprland build inlined installs fine and never runs.
     make -C "$src" check-hooks || echo "plugin: WARNING: see above, a hook will not work with this Hyprland" >&2
+    # After a Hyprland upgrade an old build must refuse to load instead of crashing the compositor.
+    make -C "$src" check-load || echo "plugin: WARNING: see above, this build may not refuse another Hyprland version" >&2
     if cmp -s "$REPO/build/$so" "$dst"; then echo "plugin: unchanged"; return 0; fi
     backup "$dst" "plugins/$so"
     make -C "$src" install
@@ -558,18 +589,21 @@ case "${1:-all}" in
     overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
-    rust) deploy_rust; restart_changed_daemons || RC=1 ;;
+    rust) build_rust; install_rust; restart_changed_daemons || RC=1 ;;
     units) deploy_units ;;
     scripts) deploy_scripts ;;
-    c) deploy_c ;;
+    c) build_c; install_c ;;
     plugin) deploy_plugin ;;
     config) deploy_config ;;
     all)
-        deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; deploy_rust
-        deploy_hypr; reload_hypr; deploy_scripts; deploy_c; deploy_config; restart_changed_daemons || RC=1 ;;
+        # Build first: a build that fails stops here, before a new shell meets old daemons.
+        build_rust; build_c
+        deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; install_rust
+        deploy_hypr; reload_hypr; deploy_scripts; install_c; deploy_config; restart_changed_daemons || RC=1 ;;
     restart-daemons) shift; restart_daemons "$@" || RC=1 ;;
     check) "$REPO/tools/verify-offline.sh" || RC=1 ;;
-    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all|restart-daemons|check" >&2; exit 2 ;;
+    preflight) "$REPO/tools/preflight.sh" || RC=1 ;;
+    *) echo "usage: $0 overlay|hypr|sounds|rust|units|scripts|c|plugin|config|all|restart-daemons|check|preflight" >&2; exit 2 ;;
 esac
 if [ -d "$BK" ]; then echo "backups: $BK"; fi
 exit "$RC"

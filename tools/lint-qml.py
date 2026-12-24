@@ -7,6 +7,8 @@
     for a signal handler, and the property silently keeps its default. Use an alias.
   * `font.pixelSize: 12.5`: the property is an int. A literal is a load error for the whole
     file; inside an expression the fraction is dropped. Use a whole number or Math.round().
+  * `property var status` beside `function status(d)` in the same object: the property hides
+    the function, and every caller gets "Property 'status' ... is not a function" at run time.
   * a symbolic link: deploy.sh copies regular files only and would skip it without a word.
 
 Prints "file:line: message" and exits 1 if there are any.
@@ -19,6 +21,8 @@ HANDLER_NAME = re.compile(r"\bproperty\s+(?!alias\b)[\w.<>]+\s+on([A-Z]\w*)\s*:"
 PIXEL_SIZE = re.compile(r"\bfont\s*(?:\.\s*|\{[^{}]*?\b)pixelSize\s*:\s*([^;}\n]*)")
 FRACTION = re.compile(r"(?<![\w.])\d*\.\d*[1-9]")
 ROUNDED = re.compile(r"\bMath\.(?:round|floor|ceil|trunc)\b")
+PROPERTY_DECL = re.compile(r"\bproperty\s+[\w.<>]+\s+(\w+)")
+FUNCTION_DECL = re.compile(r"\bfunction\s+(\w+)\s*\(")
 TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
 
 
@@ -27,10 +31,28 @@ def blank(match):
     return re.sub(r"[^\n]", " ", match.group(0))
 
 
+def scopes(code):
+    """For every offset, a number for the pair of braces it is directly inside."""
+    out, stack, last = [], [0], 0
+    for ch in code:
+        if ch == "{":
+            last += 1
+            stack.append(last)
+        elif ch == "}" and len(stack) > 1:
+            stack.pop()
+        out.append(stack[-1])
+    return out
+
+
 def lint(text):
     """[(line, message)] for one QML file."""
     code = TOKEN.sub(blank, text)
     found = []
+    scope = scopes(code)
+    properties = {(scope[m.start()], m.group(1)) for m in PROPERTY_DECL.finditer(code)}
+    for m in FUNCTION_DECL.finditer(code):
+        if (scope[m.start()], m.group(1)) in properties:
+            found.append((m.start(), f"function '{m.group(1)}' is hidden by the property of the same name"))
     for m in HANDLER_NAME.finditer(code):
         name = m.group(1)[0].lower() + m.group(1)[1:]
         if re.search(rf"\bproperty\s+[\w.<>]+\s+{name}\b|\bsignal\s+{name}\b", code):

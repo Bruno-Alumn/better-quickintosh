@@ -10,6 +10,9 @@ PREV_BRIGHT="$RUNTIME/mac-idle-prev-brightness"
 BRIGHTCTL="$(command -v brightnessctl || echo /usr/bin/brightnessctl)"
 HELPERD="$HOME/.local/bin/quickintosh-helperd"
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
+BACKLIGHT=intel_backlight
+# This script locks the screen: a missing helper file must not stop it.
+if [ -r "${0%/*}/find-device.sh" ]; then . "${0%/*}/find-device.sh"; find_backlight; fi
 
 on_ac() {
     [ -f "$RUNTIME/quickintosh-caffeine" ] && return 0
@@ -31,6 +34,61 @@ session_locked() {
     fi
 }
 
+PLAYERCTL="$HOME/.local/share/quickintosh/bin/playerctl"
+limited() { if command -v timeout >/dev/null 2>&1; then timeout 3 "$@"; else "$@"; fi; }
+
+# live_streams sink-inputs|source-outputs: the programs that play or record right now, one per
+# line. The EQ and noise filters of PipeWire (node.link-group) are always there and do not count,
+# nor do meters and visualizers, which record an output (stream.capture.sink, stream.monitor).
+live_streams() {
+    # shellcheck disable=SC2016 # $p is a jq variable
+    LC_ALL=C.UTF-8 limited pactl -f json list "$1" 2>/dev/null | jq -r '
+        .[] | select((.corked or .mute) | not) | .properties as $p
+        | select($p["node.link-group"] == null and $p["node.passive"] != "true"
+                 and $p["stream.capture.sink"] != "true" and $p["stream.monitor"] != "true")
+        | $p["application.process.id"] // $p["application.name"] // empty' 2>/dev/null
+}
+
+# A call: one program both plays and records. An open microphone alone does not count, or a
+# program that forgot to close it would keep the laptop from ever locking.
+in_call() {
+    recording="$(live_streams source-outputs)" || return 1
+    [ -n "$recording" ] || return 1
+    heard="$(live_streams sink-inputs)" || return 1
+    [ -n "$heard" ] && printf '%s\n' "$recording" | grep -qxF -- "$heard"
+}
+
+# Music: a player says it is playing, and something is heard. Not every open stream, because many
+# programs keep a silent one.
+music_playing() {
+    limited "$PLAYERCTL" -a status 2>/dev/null | grep -qx Playing && [ -n "$(live_streams sink-inputs)" ]
+}
+
+battery_critical() {
+    command -v find_battery >/dev/null 2>&1 || return 1
+    find_battery
+    read_attr "$BATTERY/capacity"
+    case "$ATTR" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$ATTR" -le 10 ]
+}
+
+# may_wait: exit code 75 means "not now, ask again later". Only a quickintosh-idled that sets
+# QI_IDLE_RETRY does ask again; for an older one the stage would be lost. Never on a nearly empty battery.
+may_wait() {
+    [ "${QI_IDLE_RETRY:-0}" = 1 ] && command -v pactl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 &&
+        ! battery_critical
+}
+
+suspend_now() {
+    systemctl suspend-then-hibernate >/dev/null 2>&1 && return 0
+    # Without a swap to hibernate to, logind offers plain suspend only.
+    case "$(limited busctl --system call org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager CanSuspendThenHibernate 2>/dev/null)" in
+        *'"na"'*) systemctl suspend >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
 publish_automatic_brightness() {
     val="$1"
     dir="$RUNTIME/quickintosh-brightness"
@@ -48,7 +106,7 @@ restore_brightness() {
     case "$PREV" in
         ''|*[!0-9]*) ;;
         *)
-            if "$BRIGHTCTL" -c backlight set "${PREV}%" >/dev/null 2>&1; then
+            if "$BRIGHTCTL" -d "$BACKLIGHT" set "${PREV}%" >/dev/null 2>&1; then
                 publish_automatic_brightness "$PREV"
             fi
             ;;
@@ -58,11 +116,12 @@ restore_brightness() {
 case "$ACTION" in
     dim)
         on_ac && exit 0
-        CUR="$("$BRIGHTCTL" -c backlight -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%')"
+        if may_wait && in_call; then exit 75; fi
+        CUR="$("$BRIGHTCTL" -d "$BACKLIGHT" -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%')"
         case "$CUR" in ''|*[!0-9]*) exit 0 ;; esac
         if [ "$CUR" -gt 22 ]; then
             printf '%s\n' "$CUR" > "$PREV_BRIGHT"
-            if "$BRIGHTCTL" -c backlight set 20% >/dev/null 2>&1; then
+            if "$BRIGHTCTL" -d "$BACKLIGHT" set 20% >/dev/null 2>&1; then
                 publish_automatic_brightness 20
             fi
         fi
@@ -72,6 +131,7 @@ case "$ACTION" in
         ;;
     lock)
         on_ac && exit 0
+        if may_wait && in_call; then exit 75; fi
         if ! session_locked; then
             "$HOME/.config/quickintosh/hypr/lock-screen.sh" >/dev/null 2>&1 &
         fi
@@ -93,6 +153,8 @@ case "$ACTION" in
         ;;
     sleep)
         on_ac && exit 0
-        systemctl suspend-then-hibernate >/dev/null 2>&1 || true
+        if may_wait && { in_call || music_playing; }; then exit 75; fi
+        # Refused, e.g. by a program that blocks sleep during an update: try again later.
+        suspend_now || [ "${QI_IDLE_RETRY:-0}" != 1 ] || exit 75
         ;;
 esac

@@ -9,7 +9,7 @@
 #
 # Looking means: hyprctl queries, /proc, /sys, `systemctl --user is-active`, `loginctl
 # show-session` and one D-Bus question to fprintd (which wakes it, as every login does).
-# The offline tests point SMOKE_PROC and SMOKE_SYS at a made-up /proc and /sys.
+# Before a deploy, tools/preflight.sh says what the machine has and lacks.
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -20,45 +20,13 @@ case "$#:${1:-}" in
     *) echo "usage: $0 [--active]" >&2; exit 2 ;;
 esac
 
-PROC="${SMOKE_PROC:-/proc}"
-SYS="${SMOKE_SYS:-/sys}"
 ME="$(id -u)"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$ME}"
-RT="$XDG_RUNTIME_DIR"
 OV="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
-HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
-[ -x "$HYPRCTL" ] || HYPRCTL="$(command -v hyprctl || true)"
-
-PASS=0; FAIL=0; SKIP=0
-ok()   { PASS=$((PASS + 1)); printf 'ok    %s\n' "$1"; }
-bad()  { FAIL=$((FAIL + 1)); printf 'FAIL  %s\n' "$1"; if [ -n "${2:-}" ]; then printf '%s\n' "$2" | sed 's/^/        /'; fi; }
-skip() {
-    if [ "${SMOKE_STRICT:-0}" = 1 ]; then bad "$1 (cannot be checked)"; else SKIP=$((SKIP + 1)); printf 'SKIP  %s\n' "$1"; fi
-}
-have() { command -v "$1" >/dev/null 2>&1; }
-# Nothing may hang this script: a compositor or a bus that does not answer is a finding.
-limited() { if have timeout; then timeout 10 "$@"; else "$@"; fi; }
-hc() { [ -n "$HYPRCTL" ] && limited "$HYPRCTL" "$@" 2>/dev/null; }
+. "$REPO/tools/check-lib.sh"
 
 # --- the Hyprland session ---------------------------------------------------------------
 
-LIVE=0
 HYPR_PID=""
-find_session() {
-    local sock sig
-    [ -n "$HYPRCTL" ] || return 0
-    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && hc version >/dev/null; then LIVE=1; return 0; fi
-    # Dead instances leave their directory behind, so ask each one, newest first.
-    while IFS= read -r sock; do
-        [ -n "$sock" ] || continue
-        sig="$(basename "$(dirname "$sock")")"
-        if HYPRLAND_INSTANCE_SIGNATURE="$sig" hc version >/dev/null; then
-            export HYPRLAND_INSTANCE_SIGNATURE="$sig"
-            LIVE=1
-            return 0
-        fi
-    done < <(ls -1t "$RT"/hypr/*/.socket.sock 2>/dev/null || true)
-}
 
 check_hyprland() {
     local out want n errors
@@ -68,8 +36,8 @@ check_hyprland() {
     fi
     ok "Hyprland session answers ($HYPRLAND_INSTANCE_SIGNATURE)"
 
-    want="$(sed -n 's/.*"hyprland_version": *"\([^"]*\)".*/\1/p' "$REPO/tools/hypr-api.json" 2>/dev/null | head -n1)"
-    out="$(hc version | sed -n 's/^Hyprland \([0-9][0-9.]*\) .*/\1/p' | head -n1)"
+    want="$(pinned_hyprland)"
+    out="$(hc version | version_of)"
     if [ -z "$want" ]; then
         skip "Hyprland version (tools/hypr-api.json is not here)"
     elif [ "$out" = "$want" ]; then
@@ -306,20 +274,10 @@ check_hardware() {
     if [ "$v" = Y ]; then bad "EC write access" "ec_sys is loaded with write_support=1"; else ok "the embedded controller is not writable (ec_sys write_support)"; fi
 }
 
-check_fingerprint() {
-    local out
-    if ! have busctl; then skip "fprintd (no busctl)"; return; fi
-    out="$(limited busctl --system call net.reactivated.Fprint /net/reactivated/Fprint/Manager \
-        net.reactivated.Fprint.Manager GetDefaultDevice 2>&1)"
-    case "$out" in
-        'o "/net/reactivated/Fprint/Device/'*) ok "fprintd answers and has a reader" ;;
-        *) bad "fprintd" "${out:-no answer within 10 s}" ;;
-    esac
-}
-
 # --- checks that change something, and put it back ----------------------------------------
 
-backlight() { cat "$SYS/class/backlight/intel_backlight/brightness" 2>/dev/null; }
+find_backlight
+backlight() { cat "$SYS/class/backlight/$BACKLIGHT/brightness" 2>/dev/null; }
 
 # wait_backlight NOT_THIS: until the backlight is no longer NOT_THIS (helperd goes through logind).
 wait_backlight() {
@@ -334,8 +292,8 @@ check_brightness_round_trip() {
     local send="$HOME/.local/bin/brightness-send" before max mid after first second
     [ -x "$send" ] || { bad "brightness step" "$send is not installed"; return; }
     before="$(backlight)"
-    max="$(cat "$SYS/class/backlight/intel_backlight/max_brightness" 2>/dev/null)"
-    case "$before:$max" in *[!0-9:]* | :* | *:) bad "brightness step" "cannot read the backlight under $SYS/class/backlight/intel_backlight"; return ;; esac
+    max="$(cat "$SYS/class/backlight/$BACKLIGHT/max_brightness" 2>/dev/null)"
+    case "$before:$max" in *[!0-9:]* | :* | *:) bad "brightness step" "cannot read the backlight under $SYS/class/backlight/$BACKLIGHT"; return ;; esac
     # At full brightness there is no step up: go down and back instead.
     if [ "$before" -ge "$max" ]; then first=-1; second=+1; else first=+1; second=-1; fi
     "$send" "$first" || { bad "brightness step" "brightness-send $first failed (helperd's socket?)"; return; }
@@ -362,7 +320,7 @@ check_processes
 check_units
 check_state_files
 check_hardware
-check_fingerprint
+check_fingerprint_reader
 if [ "$ACTIVE" = 1 ]; then check_brightness_round_trip; fi
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ]

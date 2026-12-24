@@ -25,15 +25,20 @@ current_profile() {
 }
 
 # Change only the refresh rate of the built-in panel: keep its place in a multi-monitor
-# layout, its scale and its rotation.
+# layout, its scale and its rotation. $1 is the rate asked for: the panel's own mode nearest to
+# it is used (60.03 and 40.02 Hz on the HP ENVY 13), at the resolution it has now.
 set_refresh() {
     local rule
-    rule="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r --arg mode "$1" '
-        first(.[] | select(.name | startswith("eDP")))
+    rule="$("$HYPRCTL" monitors -j 2>/dev/null | jq -r --argjson hz "$1" '
+        first(.[] | select(.name | test("^(eDP|LVDS|DSI)")))
+        | "\(.width)x\(.height)@" as $size
+        | ([.availableModes[]? | select(startswith($size)) | rtrimstr("Hz")
+            | {mode: ., off: ((split("@")[1] | tonumber) - $hz | fabs)}]
+           | sort_by(.off) | first // empty | select(.off < 5) | .mode) as $mode
         | "output = \"\(.name)\", mode = \"\($mode)\", position = \"\(.x)x\(.y)\", scale = \(.scale), transform = \(.transform // 0)"
     ' 2>/dev/null || true)"
     if [ -z "$rule" ]; then
-        echo "power-profile: built-in display is not active" >&2
+        echo "power-profile: the built-in display is off or has no $1 Hz mode" >&2
         return 1
     fi
     "$HYPRCTL" eval "hl.monitor({ $rule })" >/dev/null 2>&1
@@ -64,8 +69,8 @@ apply_profile() {
                 notify-send -a "Battery" -t 2200 "High Power Mode" "Full CPU performance & active cooling enabled" >/dev/null 2>&1 || true
             fi
             ;;
-        40|40hz) set_refresh "1920x1080@40.022" ;;
-        60|60hz) set_refresh "1920x1080@60.033" ;;
+        40|40hz) set_refresh 40 ;;
+        60|60hz) set_refresh 60 ;;
     esac
 }
 
