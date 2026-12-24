@@ -1212,6 +1212,92 @@ esac
 
     # --- tools/preflight.sh ------------------------------------------------------------------
 
+    def git(self, where, *args):
+        out = self.run_it("git", "-C", where, *args)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.strip()
+
+    def test_update(self):
+        """The real update.sh and git, with stand-ins for the three scripts it runs."""
+        self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", UPDATE_SETTLE="0",
+                        **{f"GIT_{who}_{what}": "x@example.invalid" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
+        src, here = self.home / "src", self.home / "here"
+        (src / "tools").mkdir(parents=True)
+        (src / "plugin").mkdir()
+        (src / "system").mkdir()
+        shutil.copy(REPO / "tools/update.sh", src / "tools/update.sh")
+        state = self.home / ".local/state/better-quickintosh"
+        for name, body in {
+            "preflight.sh": f"[ ! -e {self.home}/lacks ] || {{ echo 'FAIL  no cargo'; exit 1; }}\n",
+            "smoke-live.sh": f"cat {self.home}/ill 2>/dev/null\n",
+            "deploy.sh": f"echo deploy >> {self.home}/log\n[ ! -e {self.home}/worse ] || echo 'FAIL  helperd pid 12' >> {self.home}/ill\n"
+                         f"mkdir -p {state}\n"
+                         f"printf 'all\\t%s\\t%s\\n' $(cat VERSION) $(git describe --always --exclude '*') > {state}/installed\n",
+        }.items():
+            (src / "tools" / name).write_text("#!/bin/bash\n" + body)
+            (src / "tools" / name).chmod(0o755)
+
+        def release(version, *files):
+            (src / "VERSION").write_text(version + "\n")
+            (src / "CHANGELOG.md").write_text(f"## {version} - today\n\nnews of {version}\n\n## 0.0.1 - then\n\nold\n")
+            for f in files:
+                (src / f).write_text(version)
+            self.git(src, "add", "-A")
+            self.git(src, "commit", "-qm", version)
+            self.git(src, "tag", "v" + version)
+
+        def update(*args):
+            return self.run_it("bash", here / "tools/update.sh", *args)
+
+        def deploys():
+            log = self.home / "log"
+            return len(log.read_text().splitlines()) if log.exists() else 0
+
+        self.git(self.home, "init", "-qb", "main", src)
+        release("0.9.0")
+        self.git(self.home, "clone", "-q", src, here)
+        (self.home / "ill").write_text("FAIL  fan at 40 %\n")
+        out = update()
+        self.assertEqual((out.returncode, deploys()), (0, 1), out.stdout + out.stderr)
+        self.assertIn("1 older problems remain", out.stdout)
+        self.assertIn("nothing to do", update().stdout)
+        # 0.10 is newer than 0.9. A look changes nothing.
+        release("0.10.0", "plugin/a", "system/b")
+        old = self.git(here, "rev-parse", "HEAD")
+        self.assertIn("v0.10.0 is available (installed: 0.9.0)", update("--check").stdout)
+        self.assertEqual((self.git(here, "rev-parse", "HEAD"), deploys()), (old, 1))
+        # Local changes and a machine that lacks something stop it before anything is installed.
+        (here / "CHANGELOG.md").write_text("mine")
+        out = update()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("local changes", out.stderr)
+        self.git(here, "checkout", "-q", "CHANGELOG.md")
+        (self.home / "lacks").touch()
+        out = update()
+        self.assertEqual((out.returncode, deploys()), (1, 1), out.stdout)
+        self.assertIn("no cargo", out.stdout)
+        # The next try still knows that 0.10.0 is not installed, and what changed since 0.9.0.
+        out = update("--anyway")
+        self.assertEqual((out.returncode, deploys()), (0, 2), out.stdout + out.stderr)
+        for wanted in ("news of 0.10.0", "deploy.sh plugin", "apply-root-fixes.sh"):
+            self.assertIn(wanted, out.stdout)
+        self.assertNotIn("old", out.stdout.split("news of")[1].split("update:")[0])
+        # Something is worse afterwards.
+        (self.home / "lacks").unlink()
+        (self.home / "worse").touch()
+        release("0.11.0")
+        out = update()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("    helperd pid N\n", out.stderr)
+        self.assertNotIn("fan at", out.stderr)
+        self.assertIn("deploy.sh rollback", out.stderr)
+        # A checkout with its own history is left alone.
+        self.git(here, "commit", "-q", "--allow-empty", "-m", "mine")
+        release("0.12.0")
+        out = update()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("commits of its own", out.stderr)
+
     def preflight(self):
         out = self.run_it("bash", REPO / "tools/preflight.sh")
         lines = out.stdout.splitlines()
