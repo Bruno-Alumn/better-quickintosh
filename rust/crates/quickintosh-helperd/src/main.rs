@@ -3116,7 +3116,13 @@ mod tests {
         let l = std::os::unix::net::UnixListener::bind(&p).unwrap();
         assert!(!socket_is_dead(&p));
         drop(l); // the file stays behind, as after a crash
-        assert!(p.exists() && socket_is_dead(&p));
+        assert!(p.exists());
+        // A program another test starts right now holds a copy of the listener until its exec.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !socket_is_dead(&p) {
+            assert!(Instant::now() < until, "the socket still answers");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 
