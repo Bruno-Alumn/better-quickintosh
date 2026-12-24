@@ -215,7 +215,8 @@ The code was reviewed, and these fixes were made and checked on the laptop:
   and updates itself from its releases (`tailclip update`). `deploy.sh` builds
   the old copy in `rust/crates/tailclip-rs` but never installs it, so the two
   don't fight over `~/.local/bin/tailclip-rs` or `tailclip-hub.service`.
-- The webcam light sensor blinks the camera LED every 3 minutes.
+- The webcam light sensor blinks the camera LED every few minutes, unless
+  Settings > Displays > Check the light is set to "Only After Unlocking".
 - Several helpers poll (Dock window state, hyprlock labels, `/proc` scans), so
   idle CPU is low but not zero.
 

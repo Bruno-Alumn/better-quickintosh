@@ -4,6 +4,23 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.5.0 - 2026-12-24
+
+You decide how often the camera looks at the light.
+
+### Added
+
+- Settings > Displays > Check the light: every minute, every few minutes (as
+  before), every 10 minutes, or only after unlocking. The camera is the light
+  sensor for True Tone and automatic brightness, and its light blinks at every
+  look. With the last choice it never does so by itself while you work; "Adapt
+  Now" still works.
+
+### Not tested
+
+- Not run on the laptop. The daemon's timing has unit tests, and the Settings page
+  was opened in Quickshell; no real camera was involved.
+
 ## 0.4.0 - 2026-12-24
 
 One command to update the laptop.

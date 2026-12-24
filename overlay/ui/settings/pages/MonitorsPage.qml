@@ -95,6 +95,9 @@ onEditingFinished:root.update({position:MonitorState.position(root.chosen).x+'x'
  ContentSection{title:I18n.tr('Brightness & True Tone')
   ConfigSwitch{text:I18n.tr('Automatically adjust brightness');checked:AmbientDisplay.autoBrightness;onToggled:v=>AmbientDisplay.setAutoBrightness(v)}
   ConfigSwitch{text:I18n.tr('True Tone');checked:AmbientDisplay.trueTone;onToggled:v=>AmbientDisplay.setTrueTone(v)}
+  SettingsRow{label:I18n.tr('Check the light');description:I18n.tr('The camera measures it, and its light blinks each time.');kind:'choice';available:AmbientDisplay.trueTone || AmbientDisplay.autoBrightness
+   choices:[I18n.tr('Every Minute'),I18n.tr('Every Few Minutes'),I18n.tr('Every 10 Minutes'),I18n.tr('Only After Unlocking')];selection:AmbientDisplay.intervalIndex
+   onPicked:index=>AmbientDisplay.setInterval(AmbientDisplay.intervals[index])}
   Line{
    Label{
     Layout.fillWidth:true
