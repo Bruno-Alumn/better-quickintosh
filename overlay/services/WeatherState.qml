@@ -3,8 +3,10 @@ pragma ComponentBehavior: Bound
 
 import qs.rosa.services as Rosa
 import "WeatherPlace.js" as WeatherPlace
+import "WeatherCache.js" as WeatherCache
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.services
 
 Singleton {
@@ -70,11 +72,41 @@ Singleton {
     readonly property string configuredPlace:Rosa.Prefs.weatherPlace.trim()
     property string resolvedPlace:''
     property int requestGeneration:0
-    onConfiguredPlaceChanged:{requestGeneration++;loc='';available=false;failures=0;attempt()}
+    onConfiguredPlaceChanged:{requestGeneration++;loc='';available=false;failures=0;if(!restore())attempt()}
     // Wall-clock schedule, so a forecast that aged during suspend refreshes on wake.
     property double nextAttempt:0
     property int failures:0
+    // The last answer, so the weather is there at login and stays there without a network.
+    FileView {
+        id: cacheFile
+        path: Quickshell.env("HOME") + "/.cache/quickintosh/weather.json"
+        blockLoading: true
+        printErrors: false
+    }
+    property var _answer: null
+    property double _answerAt: 0
+    function restore() {
+        let saved = null
+        try { saved = JSON.parse(cacheFile.text()) } catch (error) { return false }
+        if (!saved || saved.place !== root.configuredPlace || !root.configuredPlace || !root._show(saved.answer, saved.at)) return false
+        root.city = saved.city || ""
+        root.loc = saved.loc || ""
+        root.resolvedPlace = root.configuredPlace
+        root._answer = saved.answer
+        root._answerAt = saved.at
+        root.nextAttempt = saved.at + 3600000
+        return true
+    }
+    // Back on a network after failed attempts: do not wait out the pause.
+    Connections {
+        target: NetworkManager
+        function onPrimaryLinkKindChanged() {
+            if (NetworkManager.primaryLinkKind !== "offline" && root.failures > 0) { root.failures = 0; root.nextAttempt = 0 }
+        }
+    }
     function attempt() {
+        // An old answer still knows the forecast for this hour.
+        if (root._answer && root.resolvedPlace === root.configuredPlace && !root._show(root._answer, root._answerAt)) root.available = false
         nextAttempt=Date.now()+Math.min(300000,30000*Math.pow(2,failures))
         failures=Math.min(10,failures+1)
         reload()
@@ -112,50 +144,32 @@ Singleton {
             try { json = JSON.parse(text) } catch (e) { return }
             if (!json.current) return
 
-            root.tempC       = json.current.temperature_2m
-            root.feelsLikeC  = json.current.apparent_temperature
-            root.humidity    = json.current.relative_humidity_2m
-            root.windSpeed   = json.current.wind_speed_10m
-            root.weatherCode = json.current.weather_code
-            root.description = root._conditionFor(json.current.weather_code)
-            root.isDay       = json.current.is_day !== 0
-
-            if (json.hourly && json.hourly.time) {
-                var hrs = []
-                var cur = String(json.current.time || "").substring(0, 13)
-                var start = 0
-                for (var h = 0; h < json.hourly.time.length; h++) {
-                    if (json.hourly.time[h].substring(0, 13) === cur) { start = h; break }
-                }
-                for (var j = start; j < json.hourly.time.length && hrs.length < 6; j++) {
-                    hrs.push({
-                        time:  json.hourly.time[j],
-                        temp:  Math.round(json.hourly.temperature_2m[j]),
-                        code:  json.hourly.weather_code[j],
-                        isDay: json.hourly.is_day[j] !== 0
-                    })
-                }
-                root.hourly = hrs
-            }
-            root.available   = true
+            const now = Date.now()
+            if (!root._show(json, now)) return
             root.failures = 0
-            root.nextAttempt = Date.now() + 3600000
-
-            if (json.daily && json.daily.time) {
-                var days = []
-                for (var i = 0; i < json.daily.time.length; i++) {
-                    days.push({
-                        date:     json.daily.time[i],
-                        code:     json.daily.weather_code[i],
-                        tempMax:  Math.round(json.daily.temperature_2m_max[i]),
-                        tempMin:  Math.round(json.daily.temperature_2m_min[i])
-                    })
-                }
-                root.forecast = days
-                if (json.daily.sunrise && json.daily.sunrise[0]) root.sunrise = json.daily.sunrise[0].split("T")[1]
-                if (json.daily.sunset  && json.daily.sunset[0])  root.sunset  = json.daily.sunset[0].split("T")[1]
-            }
+            root.nextAttempt = now + 3600000
+            root._answer = json
+            root._answerAt = now
+            cacheFile.setText(JSON.stringify({ place: root.configuredPlace, loc: root.loc, city: root.city, at: now, answer: json }))
         })
+    }
+
+    function _show(json, at) {
+        const w = WeatherCache.view(json, at, Date.now())
+        if (!w) return false
+        root.tempC       = w.temp
+        root.feelsLikeC  = w.feelsLike
+        root.humidity    = w.humidity
+        root.windSpeed   = w.wind
+        root.weatherCode = w.code
+        root.description = root._conditionFor(w.code)
+        root.isDay       = w.isDay
+        root.hourly      = w.hourly
+        root.forecast    = w.forecast
+        root.sunrise     = w.sunrise
+        root.sunset      = w.sunset
+        root.available   = true
+        return true
     }
 
     function _conditionFor(code) {

@@ -9,7 +9,6 @@ home = os.path.expanduser("~")
 hyprctl = os.path.join(home, ".local/share/quickintosh/bin/hyprctl")
 power_sh = os.path.join(home, ".config/quickintosh/hypr/power-profile.sh")
 fan_sh = os.path.join(home, ".config/quickintosh/hypr/fan-control.sh")
-fan_boost_sh = os.path.join(home, ".config/quickintosh/hypr/fan-boost.sh")
 tinycast = os.path.join(home, ".local/bin/tinycast")
 runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 
@@ -23,6 +22,7 @@ def run(cmd):
 res_str = "1920×1080"
 hz = 60.0
 builtin = False
+others = []
 try:
     mons = json.loads(run([hyprctl, "monitors", "-j"]) or "[]")
     if mons:
@@ -31,6 +31,7 @@ try:
         res_str = f"{m.get('width', 1920)}×{m.get('height', 1080)}"
         hz = float(m.get("refreshRate", 60.0))
         builtin = str(m.get("name", "")).startswith("eDP")
+        others = [x for x in mons if x is not m]
 except Exception:
     pass
 
@@ -38,7 +39,12 @@ is_40 = hz < 50.0
 hz_label = f"{round(hz)} Hz"
 
 # Power profile
-profile = run([power_sh, "get"]) or "balanced"
+# power-profile.sh keeps it in this file; ask the script only when there is none yet.
+try:
+    with open(os.path.join(runtime, "quickintosh-power-mode"), encoding="utf-8") as fh:
+        profile = {"eco": "power-saver"}.get(mode := fh.read().strip(), mode)
+except OSError:
+    profile = run([power_sh, "get"]) or "balanced"
 
 # Fan / thermal status
 temp_detail = ""
@@ -56,20 +62,21 @@ try:
 except Exception:
     pass
 
-if not fan_max:
-    fb = run([fan_boost_sh, "status"])
-    if "Max" in fb:
-        fan_max = True
+# Just chosen, and not applied by the daemon yet.
+try:
+    with open(os.path.join(home, ".config/quickintosh/fan-curve.json"), encoding="utf-8") as fh:
+        fan_max = fan_max or json.load(fh).get("mode") == "max"
+except Exception:
+    pass
 
 caffeine_path = os.path.join(runtime, "quickintosh-caffeine")
-caffeine_on = os.path.exists(caffeine_path)
-if not caffeine_on:
-    try:
-        with open(os.path.join(home, ".config/quickintosh/shell-config.json"), encoding="utf-8") as fh:
-            scfg = json.load(fh)
-        caffeine_on = bool(scfg.get("session", {}).get("keepAwake", False))
-    except Exception:
-        pass
+session = {}
+try:
+    with open(os.path.join(home, ".config/quickintosh/shell-config.json"), encoding="utf-8") as fh:
+        session = json.load(fh).get("session") or {}
+except Exception:
+    pass
+caffeine_on = os.path.exists(caffeine_path) or bool(session.get("keepAwake"))
 qi_cli = os.path.join(home, ".local/share/quickintosh/bin/quickintosh")
 
 items = [{"type": "header", "label": "Display", "detail": f"{res_str} · {hz_label}"}]
@@ -86,7 +93,16 @@ if builtin:  # not with the lid closed on an external display
         "checked": is_40,
         "command": [power_sh, "40hz"]
     }]
+for other in others:
+    name = " ".join(str(other.get("model") or other.get("name") or "Display").split())
+    items.append({"type": "info", "label": f"{name}: {other.get('width', 0)}×{other.get('height', 0)} · {round(float(other.get('refreshRate') or 0))} Hz"})
 items += [
+    {
+        "type": "item",
+        "label": "Night Shift: Sunset to Sunrise",
+        "checked": session.get("nightShiftSchedule") == "sun",
+        "command": [qi_cli, "ipc", "call", "nightShift", "schedule", "toggle"]
+    },
     {"type": "separator"},
     {"type": "header", "label": "Energy & Cooling", "detail": temp_detail},
     {

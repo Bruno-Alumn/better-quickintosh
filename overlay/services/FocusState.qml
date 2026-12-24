@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import qs.services
 import "FocusPolicy.js" as Policy
 Singleton {
@@ -59,5 +60,23 @@ Singleton {
  Connections{target:root.prefs;function onAutoDndSharingChanged(){root.tick()}function onProfilesChanged(){root.tick()}}
  onSharingChanged:tick()
  onActiveAppChanged:tick()
- Timer{interval:15000;running:SettingsPreferences.ready;repeat:true;triggeredOnStart:true;onTriggered:root.tick()}
+ // Everything but the clock arrives as a signal, so tick only while a schedule exists.
+ readonly property bool scheduling:SettingsPreferences.ready && (profiles.some(p=>p.schedule) || (primary && !restored))
+ Connections{target:SettingsPreferences;function onReadyChanged(){root.tick()}function onLockedChanged(){root.tick()}}
+ Component.onCompleted:tick()
+ Timer{interval:15000;running:root.scheduling;repeat:true;triggeredOnStart:true;onTriggered:root.tick()}
+ // The shell loads the two services below only when a panel shows them. Their automatic rules
+ // must work without a panel, so load them from here when a rule is on.
+ readonly property bool nightRule:primary && ShellConfig.ready && ShellConfig.options.session.nightShiftSchedule==='sun'
+ readonly property bool powerRule:primary && ShellConfig.ready && ShellConfig.options.battery.lowPowerRule!=='never'
+ onNightRuleChanged:if(nightRule)Qt.callLater(()=>NightShift.scheduled)
+ onPowerRuleChanged:if(powerRule)Qt.callLater(()=>BatteryHealthState.lowPowerRule)
+ IpcHandler{
+  target:'nightShift'
+  function schedule(mode:string):string{
+   const session=ShellConfig.options.session
+   session.nightShiftSchedule=mode==='toggle' ? (session.nightShiftSchedule==='sun' ? 'off':'sun'):mode==='sun' ? 'sun':'off'
+   return session.nightShiftSchedule
+  }
+ }
 }

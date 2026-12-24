@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "ResourceParse.js" as Parse
 
 Singleton {
     id: root
@@ -65,6 +66,7 @@ Singleton {
         root.topMemory = list.slice(0, 6)
     }
 
+    property double _topAt: 0
     property var _prevCpu: null
     property var _prevNet: null
 
@@ -105,25 +107,24 @@ Singleton {
         }
     }
 
+    // Looking for the sensor starts a shell once; after that its file is read directly.
+    property string _cpuTempPath: ""
     Process {
         id: _cpuTempProc
-        command: ["sh", "-c",
-            "for z in /sys/class/thermal/thermal_zone*/; do " +
-            "  t=$(cat \"$z/type\" 2>/dev/null); " +
-            "  if echo \"$t\" | grep -qiE 'x86_pkg_temp|cpu|k10temp|coretemp'; then cat \"$z/temp\" 2>/dev/null; exit; fi; " +
-            "done; " +
-            "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || true"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var v = parseFloat(text.trim())
-                if (!isNaN(v) && v > 0) {
-                    root.cpuTempC = v > 1000 ? v / 1000 : v
-                    root.cpuTempAvailable = true
-                } else {
-                    root.cpuTempAvailable = false
-                }
-            }
+        command: ["sh", Quickshell.shellDir + "/tools/cpu-temp-path.sh"]
+        stdout: StdioCollector { onStreamFinished: root._cpuTempPath = text.trim() }
+    }
+    FileView {
+        id: _cpuTempFile
+        path: root._cpuTempPath
+        printErrors: false
+        onLoaded: {
+            var v = parseFloat(text().trim())
+            root.cpuTempAvailable = !isNaN(v) && v > 0
+            if (root.cpuTempAvailable) root.cpuTempC = v > 1000 ? v / 1000 : v
         }
+        // hwmon numbers can change when a driver is loaded again: search anew.
+        onLoadFailed: { root.cpuTempAvailable = false; root._cpuTempPath = "" }
     }
 
     FileView {
@@ -177,18 +178,8 @@ Singleton {
     }
 
     function _parseNet(raw) {
-        var lines = raw.trim().split("\n")
-        var rx = 0, tx = 0
-        for (var i = 2; i < lines.length; i++) {
-            var colon = lines[i].indexOf(":")
-            if (colon < 0) continue
-            var iface = lines[i].slice(0, colon).trim()
-            if (iface === "lo") continue
-            var cols = lines[i].slice(colon + 1).trim().split(/\s+/)
-            if (cols.length < 9) continue
-            rx += Number(cols[0]) || 0
-            tx += Number(cols[8]) || 0
-        }
+        var sum = Parse.traffic(raw)
+        var rx = sum.rx, tx = sum.tx
         var now = Date.now()
         if (root._prevNet) {
             var dt = (now - root._prevNet.t) / 1000
@@ -217,7 +208,12 @@ Singleton {
             _memFile.reload()
             _netFile.reload()
             root.batteryHistory = root._pushHistory(root.batteryHistory, NotchState.batteryPercent)
-            if (root.topMemoryWatchers > 0 && !_topProc.running) _topProc.running = true
+            if (root._cpuTempPath) _cpuTempFile.reload()
+            // ps walks through every process; the list of the largest hardly changes in 2 s.
+            if (root.topMemoryWatchers > 0 && !_topProc.running && Math.abs(Date.now() - root._topAt) >= 5500) {
+                root._topAt = Date.now()
+                _topProc.running = true
+            }
         }
     }
 
@@ -228,7 +224,7 @@ Singleton {
         triggeredOnStart: true
         onTriggered: {
             if (!_storageProc.running) _storageProc.running = true
-            if (root.watchers > 0 && !_cpuTempProc.running) _cpuTempProc.running = true
+            if (root.watchers > 0 && !root._cpuTempPath && !_cpuTempProc.running) _cpuTempProc.running = true
         }
     }
 }

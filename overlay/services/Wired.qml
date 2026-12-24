@@ -12,8 +12,15 @@ Singleton {
     property string _lastWifiJson: ""
     readonly property bool cableError: !!first?.carrier && (first.failed || first.limited)
     readonly property bool wifiError: !!wifi && (wifi.failed || wifi.limited)
-    // Connectivity may change without an association change.
-    Timer { interval: 30000; repeat: true; running: true; onTriggered: root.refresh() }
+    // The whole answer of network-status.py. NetworkManager.qml takes its part from here.
+    // Not called `status`: a property of that name would hide the function status(d) below.
+    property var answer: null
+    // NetworkManager.qml listens to `nmcli monitor` and refreshes this on every event. The
+    // monitor reports the best connectivity of all links only, so one of two links can lose the
+    // internet unnoticed: look now and then, more often while there are two.
+    readonly property int connectedLinks: links.filter(link => link.connected).length + (wifi?.connected ? 1 : 0)
+    Timer { interval: root.connectedLinks > 1 ? 60000 : 300000; repeat: true; running: root.connectedLinks > 0; onTriggered: root.refresh() }
+    Component.onCompleted: Qt.callLater(() => NetworkManager.refreshKnownNetworks())
     property bool pending: false
     onLinksChanged: if (!first || (first.connected && !first.failed)) failed = false
     property bool failed: false
@@ -41,11 +48,13 @@ Singleton {
     Process {
         id: query
         running: true
-        command: ["python3",Quickshell.shellDir+"/services/wired.py"]
+        command: ["python3",Quickshell.shellDir+"/services/network-status.py"]
         stdout: StdioCollector {
             onStreamFinished: {
+                if (!text.trim()) return
                 try {
                     const state = JSON.parse(text)
+                    root.answer = state
                     const linksJson = JSON.stringify(state.links || [])
                     const wifiJson = JSON.stringify(state.wifi || null)
                     if (linksJson !== root._lastLinksJson) {
@@ -58,6 +67,7 @@ Singleton {
                     }
                 }
                 catch(e) {
+                    root.answer = ({})
                     if (root._lastLinksJson !== "[]") { root._lastLinksJson = "[]"; root.links = [] }
                     if (root._lastWifiJson !== "null") { root._lastWifiJson = "null"; root.wifi = null }
                 }

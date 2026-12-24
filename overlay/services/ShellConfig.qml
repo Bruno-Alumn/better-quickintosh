@@ -67,6 +67,8 @@ Singleton {
 
             property JsonObject battery: JsonObject {
                 property string powerProfile: ""
+                // never | always | only-battery | only-ac: see BatteryHealthState.
+                property string lowPowerRule: "never"
             }
 
             property JsonObject capture: JsonObject {
@@ -344,6 +346,10 @@ Singleton {
                 property bool gameMode: false
                 property bool nightShift: false
                 property int nightTemperature: 4000
+                // off | sun: from sunset to sunrise, see NightShift.
+                property string nightShiftSchedule: "off"
+                // The half of the day the schedule applied last: day | night.
+                property string nightShiftPhase: ""
             }
 
             property JsonObject controlCenter: JsonObject {

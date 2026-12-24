@@ -12,8 +12,12 @@ Singleton {
 
     reloadableId: "batteryHealthState"
 
-    property real energyFull:       0
-    property real energyFullDesign: 0
+    // UPower reports these over D-Bus by itself. A laptop can have two batteries: their
+    // capacities add up. healthPercentage is a full charge now against a full charge when new.
+    readonly property var batteries: UPower.devices.values.filter(d => d.ready && d.isLaptopBattery && d.energyCapacity > 0)
+    readonly property var _measured: batteries.filter(d => d.healthSupported && d.healthPercentage > 0)
+    readonly property real energyFull: _measured.reduce((sum, d) => sum + d.energyCapacity, 0)
+    readonly property real energyFullDesign: _measured.reduce((sum, d) => sum + d.energyCapacity * 100 / d.healthPercentage, 0)
     readonly property real healthPercent: energyFullDesign > 0
                                            ? Math.round((energyFull / energyFullDesign) * 100)
                                            : 100
@@ -22,50 +26,6 @@ Singleton {
         if (healthPercent >= 80) return I18n.tr("Normal")
         if (healthPercent >= 60) return I18n.tr("Degraded")
         return I18n.tr("Service Recommended")
-    }
-
-    property string batteryDevicePath: ""
-
-    Process {
-        id: _findDevice
-        running: true
-        command: ["sh", "-c", "upower -e 2>/dev/null | grep -i BAT | head -1"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var path = text.trim()
-                if (path.length > 0) {
-                    root.batteryDevicePath = path
-                    _healthProc.running = true
-                }
-            }
-        }
-    }
-
-    Process {
-        id: _healthProc
-        command: ["sh", "-c", "LC_ALL=C upower -i '" + root.batteryDevicePath.replace(/'/g, "'\\''") + "' 2>/dev/null"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var lines = text.split("\n")
-                for (var i = 0; i < lines.length; i++) {
-                    var line = lines[i].trim()
-                    if (line.indexOf("energy-full:") === 0 && line.indexOf("energy-full-design") === -1) {
-                        root.energyFull = parseFloat(line.replace("energy-full:", "").trim().replace(",", "."))
-                    } else if (line.indexOf("energy-full-design:") === 0) {
-                        root.energyFullDesign = parseFloat(line.replace("energy-full-design:", "").trim().replace(",", "."))
-                    }
-                }
-            }
-        }
-    }
-
-    Timer {
-        interval: 3600000 // capacity drifts over weeks
-        running: true
-        repeat: true
-        onTriggered: {
-            if (root.batteryDevicePath !== "") _healthProc.running = true
-        }
     }
 
     property bool   chargeLimitSupported: false
@@ -114,26 +74,35 @@ Singleton {
         id: _writeChargeLimit
     }
 
-    property string lowPowerRule: "never"
+    // Kept in ShellConfig: Settings, where it is chosen, is a process of its own.
+    readonly property string lowPowerRule: ShellConfig.options.battery.lowPowerRule || "never"
     readonly property bool onBattery: UPower.onBattery
 
+    // Only the shell process follows the charger, or Settings would do it a second time.
     onOnBatteryChanged: {
-        if (root.lowPowerRule !== "never") root._applyLowPowerRule()
+        if (FocusState.primary && root.lowPowerRule !== "never") root._applyLowPowerRule()
+    }
+    // The profile is forgotten at every boot. Only ever switch saving on here: a shell restart
+    // must not undo a profile picked by hand.
+    Component.onCompleted: {
+        if (FocusState.primary && root._wantsPowerSaver()) root._applyLowPowerRule()
     }
 
     function setLowPowerRule(rule) {
-        root.lowPowerRule = rule
+        ShellConfig.options.battery.lowPowerRule = rule
         root._applyLowPowerRule()
     }
 
-    function _applyLowPowerRule() {
-        var wantPowerSaver = false
+    function _wantsPowerSaver() {
         switch (root.lowPowerRule) {
-            case "always":       wantPowerSaver = true; break
-            case "only-battery": wantPowerSaver = root.onBattery; break
-            case "only-ac":      wantPowerSaver = !root.onBattery; break
-            default:             wantPowerSaver = false
+            case "always":       return true
+            case "only-battery": return root.onBattery
+            case "only-ac":      return !root.onBattery
+            default:             return false
         }
-        ShellConfig.setPowerProfile(wantPowerSaver ? "power-saver" : "balanced")
+    }
+
+    function _applyLowPowerRule() {
+        ShellConfig.setPowerProfile(root._wantsPowerSaver() ? "power-saver" : "balanced")
     }
 }

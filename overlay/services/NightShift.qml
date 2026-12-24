@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "SunTimes.js" as SunTimes
 
 Singleton {
     id: root
@@ -60,7 +61,59 @@ Singleton {
         if (root.enabled) syncDebounce.restart()
     }
 
-    Component.onCompleted: root._restore()
+    // Sunset to sunrise. Like macOS this switches at the two moments only, so turning Night
+    // Shift on or off by hand holds until the next one. ShellConfig keeps the last applied half
+    // of the day: a restart neither repeats a switch nor misses one that fell into it. The
+    // temperature itself is still the daemon's (see _sync).
+    readonly property bool scheduled: ShellConfig.ready && ShellConfig.options.session.nightShiftSchedule === "sun"
+    property double nextSwitch: 0
+    property string _zone: ""
+
+    // The weather's place if there is one, else the main city of the time zone.
+    function _phase(now) {
+        const place = SunTimes.parsePlace(WeatherState.loc)
+            || SunTimes.zonePlace(zoneTable.text(), root._zone) || SunTimes.zonePlace(zoneTable1970.text(), root._zone)
+        return place ? SunTimes.phase(now, place.lat, place.lon) : SunTimes.clockPhase(now)
+    }
+    function followSun() {
+        if (!root.scheduled || !FocusState.primary) return
+        const now = Date.now(), sun = root._phase(now), name = sun.night ? "night" : "day"
+        root.nextSwitch = sun.next
+        if (ShellConfig.options.session.nightShiftPhase !== name) {
+            ShellConfig.options.session.nightShiftPhase = name
+            root.enabled = sun.night
+            // Twice a day is enough to notice a journey to another time zone.
+            zoneProc.running = true
+        }
+        // Not one long wait: the timer stands still while the laptop sleeps.
+        sunTimer.interval = Math.max(1000, Math.min(300000, sun.next - now + 500))
+        sunTimer.restart()
+    }
+    onScheduledChanged: {
+        if (!FocusState.primary) return
+        if (root.scheduled) zoneProc.running = true
+        else {
+            sunTimer.stop()
+            root.nextSwitch = 0
+            // Turned on again later, the schedule applies at once.
+            if (ShellConfig.ready) ShellConfig.options.session.nightShiftPhase = ""
+        }
+    }
+    FileView { id: zoneTable; path: root.scheduled ? "/usr/share/zoneinfo/zone.tab" : ""; printErrors: false }
+    FileView { id: zoneTable1970; path: root.scheduled ? "/usr/share/zoneinfo/zone1970.tab" : ""; printErrors: false }
+    Process {
+        id: zoneProc
+        command: ["readlink", "-f", "/etc/localtime"]
+        stdout: StdioCollector { onStreamFinished: root._zone = text.trim() }
+        // Leaves the daemon's own state time to arrive first; it would undo the switch.
+        onExited: { sunTimer.interval = 3000; sunTimer.restart() }
+    }
+    Timer { id: sunTimer; onTriggered: root.followSun() }
+
+    Component.onCompleted: {
+        root._restore()
+        if (root.scheduled && FocusState.primary && !zoneProc.running) zoneProc.running = true
+    }
 
     Connections {
         target: ShellConfig
