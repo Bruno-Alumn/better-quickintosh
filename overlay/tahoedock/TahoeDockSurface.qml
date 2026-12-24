@@ -15,7 +15,11 @@ Scope {
  property bool nativeDockGlassAvailable:false
  property int nativeProbeAttempts:0
  Timer{id:dockNativeRetry;interval:1500;onTriggered:if(!dockNativeProbe.running)dockNativeProbe.running=true}
- Connections{target:Hyprland;function onRawEvent(event){if(['workspace','workspacev2','activespecial','activespecialv2','configreloaded'].includes(event.name)){root.nativeProbeAttempts=0;dockNativeRetry.restart()}}}
+ Connections{target:Hyprland;function onRawEvent(event){
+  // The plugin only comes and goes with the config. A workspace change is one more chance to find it, not ten.
+  if(event.name==='configreloaded')root.nativeProbeAttempts=0
+  else if(root.nativeDockGlassAvailable || !['workspace','activespecial'].includes(event.name))return
+  dockNativeRetry.restart()}}
 
  readonly property bool nativeDockGlass:nativeDockGlassAvailable && !Theme.plainSurfaces
  Process{id:dockNativeProbe;running:true;onExited:{if(!root.nativeDockGlassAvailable && ++root.nativeProbeAttempts<10)dockNativeRetry.restart()}
@@ -25,7 +29,9 @@ Scope {
  function blocked(key){return options.recentAppBlacklist.some(item=>String(item.key || item).toLowerCase()===String(key).toLowerCase())}
  function removeRecent(key,name,permanent){if(permanent && !blocked(key))options.recentAppBlacklist=options.recentAppBlacklist.concat([{key:key,name:name || key}]);recentApps=recentApps.filter(app=>app.key!==key);send({action:'forget',key:key})}
  function focusWindow(address){send({action:'focusWindow',address:address})}
- function emptyTrash(){if(trashCount>0)Quickshell.execDetached(['pw-play','--volume','0.60',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/empty-trash.wav']);send({action:'empty'})}
+ function emptyTrash(){if(trashCount>0)Quickshell.execDetached(['pw-play','--volume','0.60',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/empty-trash.wav']);root.emptyAsked=Date.now();send({action:'empty'})}
+ // When the Trash was last asked to be emptied; 0 once the worker has said that it is done.
+ property double emptyAsked:0
  function requestEmptyTrash(){if(options.confirmEmptyTrash)trashConfirm=true;else emptyTrash()}
  Connections{target:DockDrag;function onStackDraggingChanged(){if(DockDrag.stackDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}function onDesktopDraggingChanged(){if(DockDrag.desktopDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}}
  required property var controller
@@ -208,18 +214,33 @@ Scope {
  property var identityClients:[]
  property string identitySignature:''
  function identifyClients(clients){
-  identityClients=clients.filter(c=>Number(c.pid)>0).map(c=>({pid:c.pid,class:c.class || c.cls,initialClass:c.initialClass}))
+  const seen={}
+  identityClients=clients.filter(c=>Number(c.pid)>0).map(c=>({id:controller.windowKey(c),pid:c.pid,class:c.class || c.cls,initialClass:c.initialClass})).filter(c=>!seen[c.id] && (seen[c.id]=true))
   const signature=JSON.stringify(identityClients);if(signature===identitySignature)return;identitySignature=signature
   send({action:'identities',clients:identityClients})
  }
- onProcessIdentitiesChanged:{controller._rebuildGroupedClients();const active=processIdentities[String(controller.activeClientPid)];if(active)controller.activeAppId=active.key}
+ onProcessIdentitiesChanged:{controller._rebuildGroupedClients();const active=processIdentities[controller.activeClientKey];if(active)controller.activeAppId=active.key.toLowerCase()}
  property bool workerReady:false
  property var stackPoint:Qt.point(0,0)
  readonly property var pinnedKeys:controller.pinnedApps.map(e=>controller.pinnedKey(e))
  function same(a,b){return AppIdentity.same(a,b)}
  function appIcon(name){return controller.resolveIcon(name)}
  function themeIcon(name){return 'file://'+Quickshell.shellDir+'/assets/icons_desktop/MacTahoe-light/places/scalable/'+name+'.svg'}
- function send(data){if(workerReady)worker.write(JSON.stringify(data)+'\n')}
+ // What the person asked for must survive a restart of the worker; what it only shows is asked for again.
+ readonly property var lasting:['trash','restore','recentDrop','removeRecentFiles','renameRecentFiles','recent','forget','focusWindow']
+ property var waiting:[]
+ function send(data){
+  if(workerReady)worker.write(JSON.stringify(data)+'\n')
+  else if(lasting.includes(data.action))waiting=waiting.concat([{data:data,until:Date.now()+(data.action==='focusWindow' ? 4000:120000)}]).slice(-64)
+ }
+ function sendWaiting(){
+  const queued=waiting,now=Date.now();waiting=[]
+  for(const item of queued)if(now<item.until)send(item.data)
+  // The worker went away before it had emptied the Trash. Not much later: new files may be in it by then.
+  if(emptyAsked>0){if(now-emptyAsked<120000)send({action:'empty'});else emptyAsked=0}
+ }
+ // The worker reads the window list without starting a process. False: ask for it another way.
+ function requestWindows(full){if(!workerReady || Quickshell.env('QUICKINTOSH_ISOLATED')==='1')return false;send({action:'windows',full:!!full});return true}
  function preference(path,key){const setting=options.stackPreferences.find(p=>p.path===path);return setting && setting[key]!==undefined ? setting[key] : options[key==='display' ? 'stackDisplay' : key==='view' ? 'stackView' : 'stackSort']}
  function setPreference(path,key,value){let prefs=options.stackPreferences.slice();let i=prefs.findIndex(p=>p.path===path);const entry=i>=0 ? Object.assign({},prefs[i]) : {path:path};entry[key]=value;if(i>=0)prefs[i]=entry;else prefs.push(entry);options.stackPreferences=prefs;refreshPreviews();if(stackOpen && !stackMenuOnly && path===folder)send({action:'list',folder:path,sort:preference(path,'sort')})}
  function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
@@ -343,10 +364,12 @@ Scope {
   stdout:SplitParser {onRead:line=>{
    try{
     const e=JSON.parse(line)
-    if(e.type==='ready'){root.workerReady=true;root.send({action:'identities',clients:root.identityClients});root.recentApps=e.apps;root.trashCount=e.trash;root.remember();root.refreshPreviews()
+    if(e.type==='ready'){root.workerReady=true;root.send({action:'identities',clients:root.identityClients});root.recentApps=e.apps;root.trashCount=e.trash;root.sendWaiting();root.requestWindows(true);root.remember();root.refreshPreviews()
      // A stack clicked while the worker was starting was never asked for: ask now, or the Dock waits for it for good.
      if(root.stackPending)root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
     else if(e.type==='identities'){if(JSON.stringify(e.clients)!==JSON.stringify(root.processIdentities))root.processIdentities=e.clients}
+    else if(e.type==='windows'){if(e.failed)controller.queryWindows();else controller.applyWindows(e.clients,e.active)}
+    else if(e.type==='emptied')root.emptyAsked=0
     else if(e.type==='apps')root.recentApps=e.apps
     else if(e.type==='files' && e.folder===root.folder && (root.stackPending || root.stackOpen)){root.files=e.items;root.stackOpen=true;root.stackPending=false}
     else if(e.type==='preview'){if(JSON.stringify(root.folderPreviews[e.folder] || [])!==JSON.stringify(e.items)){const next=Object.assign({},root.folderPreviews);next[e.folder]=e.items;root.folderPreviews=next}}
@@ -357,9 +380,19 @@ Scope {
     else if(e.type==='error'){root.stackPending=false;console.warn('Dock:',e.message);Quickshell.execDetached(['notify-send','-a','Dock','Operation failed',e.message])}
    }catch(err){console.warn(err)}
   }}
-  onExited:{root.workerReady=false;root.stackPending=false;workerRestart.restart()}
+  // Not onExited: a program that could not be started at all does not report an exit.
+  onRunningChanged:{
+   if(running){root.workerStarted=Date.now();return}
+   root.workerReady=false;root.stackPending=false
+   if(Date.now()-root.workerStarted>60000)root.workerFailures=0
+   workerRestart.interval=1000*Math.pow(2,Math.min(6,root.workerFailures++))
+   workerRestart.restart();controller.refreshWindows()
+  }
  }
- Timer{id:workerRestart;interval:1000;onTriggered:if(!worker.running)worker.running=true}
+ property double workerStarted:0
+ property int workerFailures:0
+ // One second after the first failure, a minute when it keeps failing.
+ Timer{id:workerRestart;interval:1000;onTriggered:if(!worker.running){root.workerStarted=Date.now();worker.running=true}}
  property string recentSignature:''
  function remember(){const apps=controller.groupedClients.filter(g=>!root.blocked(g.key)).map(g=>({key:g.key,name:g.displayName,icon:g.iconPath}));const signature=JSON.stringify(apps);if(signature===root.recentSignature)return;root.recentSignature=signature;send({action:'remember',apps:apps})}
  Connections {target:controller;function onGroupedClientsChanged(){root.remember()}function onPinnedFilesChanged(){root.refreshPreviews()}function onActiveAppIdChanged(){if(!root.blocked(root.controller.activeAppId))root.send({action:'focus',key:root.controller.activeAppId})}function onMenuVisibleChanged(){if(!root.controller.menuVisible && root.options.hoverToReveal)hideDelay.restart()}function onFullscreenActiveChanged(){if(root.controller.fullscreenActive)root.revealed=false}}
@@ -373,13 +406,52 @@ Scope {
  Timer{id:previewsDelay;interval:120;onTriggered:root.refreshPreviews()}
  Timer{id:springDismiss;interval:1000;running:root.stackOpen && root.stackDropMode && root.dragHoveredPath==='' && !sourceStack.dropInside;onTriggered:{root.stackOpen=false;root.stackPending=false;root.stackDropMode=false}}
  Timer{id:stackRefresh;interval:120;onTriggered:root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
- Timer {interval:30000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
+ // The worker watches the Trash; this finds what it cannot watch, such as a drive that came back.
+ Timer {interval:120000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
  Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && !plateHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
  onStackOpenChanged:if(stackOpen){hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
  Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
+ // The Dock stays on one display, as on macOS, and moves when the pointer rests at the Dock's edge
+ // of another one. Following the focus made every tiled window on both displays resize each time.
+ property string dockMonitor:''
+ property string spareMonitor:'' // where it is while its own display is unplugged
+ readonly property var dockScreen:Quickshell.screens.find(s=>s.name===dockMonitor) || Quickshell.screens.find(s=>s.name===spareMonitor) || Quickshell.screens[0] || null
+ function settleMonitor(){
+  const names=Quickshell.screens.map(s=>s.name),focused=Hyprland.focusedMonitor?.name || ''
+  if(!names.includes(focused))return
+  if(dockMonitor==='')dockMonitor=focused
+  else if(!names.includes(dockMonitor) && !names.includes(spareMonitor))spareMonitor=focused
+ }
+ function moveDock(name){
+  if(dockDragging || stackOpen || stackPending || controller.menuVisible)return
+  dockMonitor=name;spareMonitor='';revealed=true;if(options.hoverToReveal)hideDelay.restart()
+ }
+ Component.onCompleted:settleMonitor()
+ onDockScreenChanged:controller.refreshWindows()
+ Connections{target:Quickshell;function onScreensChanged(){root.settleMonitor()}}
+ Connections{target:Hyprland;function onFocusedMonitorChanged(){root.settleMonitor()}}
+ Variants{
+  model:Quickshell.screens.filter(s=>root.dockScreen && s.name!==root.dockScreen.name)
+  PanelWindow{
+   id:otherEdge
+   required property var modelData
+   screen:modelData
+   anchors{bottom:!root.vertical;top:root.vertical;left:root.options.position==='left' || !root.vertical;right:root.options.position==='right' || !root.vertical}
+   implicitHeight:1;implicitWidth:1
+   exclusionMode:ExclusionMode.Ignore
+   color:'transparent'
+   WlrLayershell.namespace:'quickintosh-dock-edge'
+   WlrLayershell.layer:WlrLayer.Top
+   WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
+   Item{anchors.fill:parent
+    HoverHandler{onHoveredChanged:if(hovered)otherEdgeDelay.restart();else otherEdgeDelay.stop()}
+    Timer{id:otherEdgeDelay;interval:400;onTriggered:root.moveDock(otherEdge.modelData.name)}
+   }
+  }
+ }
  PanelWindow {
   id:dock
-  screen:{const m=Hyprland.focusedMonitor;return Quickshell.screens.find(s=>m && s.name===m.name) || Quickshell.screens[0]}
+  screen:root.dockScreen
   anchors{bottom:!root.vertical;top:root.vertical;left:options.position==='left' || !root.vertical;right:options.position==='right' || !root.vertical}
   implicitHeight:root.vertical ? screen.height : root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 64:0)
   implicitWidth:root.vertical ? root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 252:0) : screen.width
@@ -540,7 +612,7 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
  TrashConfirm{opened:root.trashConfirm;count:root.trashCount;onCancelled:root.trashConfirm=false;onConfirmed:{root.trashConfirm=false;root.emptyTrash()}}
 
  // Keep one surface alive when a manually opened stack becomes a drop target.
- DockStack {id:sourceStack;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
+ DockStack {id:sourceStack;screen:root.dockScreen;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
   onCloseRequested:if(!DockDrag.stackDragging && !DockDrag.desktopDragging){root.stackOpen=false;root.stackPending=false;root.stackDropMode=false;root.dragHoveredPath=''}
   onRemoveRequested:{const path=root.folder;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===Quickshell.env('HOME')+'/Downloads')options.showDownloads=false;else controller.unpinFile(path)}
   onPreferenceRequested:(key,value)=>root.setPreference(root.folder,key,value)

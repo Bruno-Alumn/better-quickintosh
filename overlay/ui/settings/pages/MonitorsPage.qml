@@ -107,6 +107,7 @@ onEditingFinished:root.update({position:MonitorState.position(root.chosen).x+'x'
  }
  ContentSection{title:I18n.tr('Night Shift')
   ConfigSwitch{text:I18n.tr('Night Shift');enabled:NightShift.available;checked:NightShift.enabled;onToggled:v=>NightShift.enabled=v}
+  ConfigSwitch{text:I18n.tr('Sunset to Sunrise');enabled:NightShift.available;checked:ShellConfig.options.session.nightShiftSchedule==='sun';onToggled:v=>ShellConfig.options.session.nightShiftSchedule=v ? 'sun':'off'}
   ConfigSlider{visible:NightShift.enabled;text:I18n.tr('Color temperature');from:NightShift.minTemperature;to:NightShift.maxTemperature;value:NightShift.temperature;decimals:0;valueSuffix:' K';onMoved:v=>NightShift.setTemperature(v)}
  }
 }

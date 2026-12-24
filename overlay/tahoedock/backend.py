@@ -4,8 +4,8 @@ import threading,hashlib,struct,shutil,concurrent.futures,configparser,stat as s
 from datetime import datetime
 from PIL import Image,ImageOps
 from pathlib import Path
-from app_catalog import AppCatalog
-from app_identity import ProcessIdentities
+from window_identity import Catalog,WindowIdentities
+from window_query import WindowFeed
 HOME=Path.home();STATE=HOME/'.local/state/quickintosh/dock';STATE.mkdir(parents=True,exist_ok=True)
 
 _output_lock=threading.Lock()
@@ -49,7 +49,7 @@ def record_recent(path):
   data=journal();data[str(path)]=time.time();data=dict(sorted(data.items(),key=lambda x:x[1],reverse=True)[:400])
   tmp=_recent_file.with_suffix('.tmp');tmp.write_text(json.dumps(data));tmp.replace(_recent_file)
 def thumbnail_path(path,info=None):
- stat=info if info is not None else path.stat();key=hashlib.sha256((str(path)+str(stat.st_mtime_ns)+str(stat.st_size)).encode()).hexdigest()
+ stat=info if info is not None else path.stat();key=hashlib.sha256(os.fsencode(str(path)+str(stat.st_mtime_ns)+str(stat.st_size))).hexdigest()
  out=HOME/'.cache/quickintosh/dock-thumbnails';out.mkdir(parents=True,exist_ok=True)
  return out/(key+'.png')
 def make_thumbnail(path,name_hint=None):
@@ -137,9 +137,13 @@ class Watcher:
  def add(self,folder,recent_only=False):
   path=Path(folder).expanduser()
   if not recent_only:self.explicit.add(str(path))
-  if path.is_dir() and str(path) not in self.paths.values():
+  if str(path) not in list(self.paths.values()) and path.is_dir():
    wd=self.libc.inotify_add_watch(self.fd,os.fsencode(path),0x8|0x80|0x100|0x200|0x40)
-   if wd>=0:self.paths[wd]=str(path)
+   if wd>=0:self.paths[wd]=str(path);return True
+  return False
+ def again(self):
+  # Folders that were away (an unplugged drive, a folder made anew) are watched again.
+  return [folder for folder in list(self.explicit) if self.add(folder)]
  def watch(self):
   while not self.stop:
    try:data=os.read(self.fd,65536)
@@ -147,13 +151,22 @@ class Watcher:
    offset=0;changed=set()
    while offset+16<=len(data):
     wd,mask,cookie,length=struct.unpack_from('iIII',data,offset);name=os.fsdecode(data[offset+16:offset+16+length].split(bytes([0]),1)[0]);offset+=16+length
-    folder=self.paths.get(wd)
+    if mask & 0x4000:changed.update(list(self.paths.values()));continue # the queue overflowed
+    folder=self.paths.pop(wd,None) if mask & 0x8000 else self.paths.get(wd)
+    if folder and mask & 0x8000:changed.add(folder);continue # the folder or its drive is gone
     if not folder or name.startswith('.'):continue
     if Path(folder)==HOME/'.local/share' and folder not in self.explicit and name not in ('recently-used.xbel','Trash'):continue
     path=Path(folder)/name
     if mask & (0x8|0x80) and Path(folder)!=HOME/'.local/share' and trash_root() not in Path(folder).parents and path.is_file() and not name.endswith('.xbel'):record_recent(path)
     changed.add(folder)
-   for folder in changed:emit('changed',folder=folder)
+   for folder in changed:
+    emit('changed',folder=folder)
+    if folder==str(HOME/'.local/share') and self.watch_trash() or folder==str(trash_root()/'files'):emit('trash',count=trashcount())
+   # A download or an emptied Trash comes in many small events: take the rest together.
+   time.sleep(.05)
+ def watch_trash(self):
+  # The folder does not exist before the first file is thrown away.
+  return any([self.add(trash_root()/'files'),self.add(trash_root()/'info')])
 
 def listfiles(folder,sort,limit=100):
  if folder=='recent':return recent(limit)
@@ -249,7 +262,7 @@ def main():
  history=STATE/'recent-apps.json'
  try:apps=json.loads(history.read_text())
  except (OSError,ValueError):apps=[]
- catalog=AppCatalog();identities=ProcessIdentities();clean=catalog.sanitize(apps)
+ catalog=Catalog();identities=WindowIdentities();windows=WindowFeed(emit);clean=catalog.sanitize(apps)
  if clean!=apps:
   tmp=history.with_suffix('.tmp');tmp.write_text(json.dumps(clean));tmp.replace(history)
  apps=clean
@@ -257,7 +270,8 @@ def main():
  for line in sys.stdin:
   try:
    r=json.loads(line);action=r.get('action')
-   if action=='list':
+   if action=='windows':windows.refresh(r.get('full',False))
+   elif action=='list':
     if r['folder']!='recent':watcher.add(r['folder'])
     emit('files',folder=r['folder'],items=listfiles(r['folder'],r.get('sort','modified')))
    elif action=='previews':
@@ -310,7 +324,7 @@ def main():
      if parsed.scheme!='file' or parsed.netloc not in ('','localhost'):continue
      p=Path(urllib.parse.unquote(parsed.path))
      if (p.exists() or p.is_symlink()) and p not in [HOME,Path('/'),trash_root(),trash_root()/'files',trash_root()/'info']:paths.append(str(p))
-    if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20)
+    if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20);watcher.watch_trash()
     emit('trash',count=trashcount())
    elif action=='restore':
     uris=r.get('uris') or [r['uri']]
@@ -319,7 +333,9 @@ def main():
    elif action=='empty':
     threading.Thread(target=empty_trash,daemon=True).start()
    elif action=='refresh':
-    watcher.add(trash_root()/'files');watcher.add(trash_root()/'info');emit('trash',count=trashcount())
+    watcher.watch_trash()
+    for folder in watcher.again():emit('changed',folder=folder)
+    emit('trash',count=trashcount())
   except Exception as e:emit('error',message=str(e)[:200])
 _empty_lock=threading.Lock()
 def empty_trash():
@@ -327,5 +343,5 @@ def empty_trash():
  if not _empty_lock.acquire(blocking=False):return
  try:subprocess.run(['gio','trash','--empty'],check=True)
  except (OSError,subprocess.SubprocessError) as e:emit('error',message=str(e)[:200])
- finally:_empty_lock.release();emit('trash',count=trashcount())
+ finally:_empty_lock.release();emit('emptied');emit('trash',count=trashcount())
 if __name__=='__main__':main()

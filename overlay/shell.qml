@@ -47,7 +47,7 @@ ShellRoot {
     }
     readonly property bool dockReady: !ShellConfig.options.dockAppearance.enable ||
         (bootDock.active && !bootDock.loading && bootDock.item !== null)
-    readonly property bool desktopReady: (GameMode.enabled && !KeepAwake.enabled) ||
+    readonly property bool desktopReady: (GameMode.enabled && !KeepAwake.enabled && KeepAwake.active !== true) ||
         (bootDesktop.active && !bootDesktop.loading && bootDesktop.item !== null)
     readonly property int bootStage: {
         if (bootReady) return 5
@@ -633,7 +633,7 @@ ShellRoot {
         onClosing: appRoot.ccOpened = false
     }
     ControlGallery {}
-    LazyLoader { id: bootDesktop; activeAsync: appRoot.interfaceShown && (!GameMode.enabled || KeepAwake.enabled); DesktopLayer {} }
+    LazyLoader { id: bootDesktop; activeAsync: appRoot.interfaceShown && (!GameMode.enabled || KeepAwake.enabled || KeepAwake.active === true); DesktopLayer {} }
     WidgetGallery {}
     LazyLoader { id: bootDock; activeAsync: appRoot.interfaceShown && ShellConfig.options.dockAppearance.enable; Dock {} }
     WindowSwitcher {}

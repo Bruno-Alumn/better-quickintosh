@@ -4,6 +4,8 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs.services
+import qs.tahoedock
+import "../../tahoedock/AppIdentity.js" as AppIdentity
 
 Scope {
     id: root
@@ -40,17 +42,26 @@ Scope {
     function metaFor(cls) {
         var cached = root.appMetaCache[cls]
         if (cached) return cached
-        var entry = DesktopEntries.heuristicLookup(cls)
-        var icon = entry && entry.icon ? IconResolver.byName(entry.icon) : ""
+        // The Dock's catalog first: it knows web apps, Steam games and odd window classes.
+        var web = AppIdentity.webApp(cls)
+        var entry = web ? AppRegistry.entries[cls.toLowerCase()] : AppRegistry.lookup(cls)
+        var icon = DockIcons.forApp(entry)
+        if (icon === "" && web && web.browser) icon = DockIcons.forAppId(web.browser)
         if (icon === "") icon = IconResolver.byName(cls)
         if (icon === "") icon = IconResolver.byName(cls.toLowerCase())
         if (icon === "") icon = IconResolver.generic()
         var meta = {
-            name: entry && entry.name ? entry.name : cls,
+            name: entry && entry.name ? entry.name : web && web.name ? web.name : cls,
             icon: icon
         }
         root.appMetaCache[cls] = meta
         return meta
+    }
+
+    // Installed or removed applications: look the names and icons up again.
+    Connections {
+        target: AppRegistry
+        function onEntriesChanged() { root.appMetaCache = ({}) }
     }
 
     function track() {
@@ -75,9 +86,16 @@ Scope {
         for (var m = 0; m < root.mru.length; m++) {
             if (all.indexOf(root.mru[m]) >= 0 && order.indexOf(root.mru[m]) < 0) order.push(root.mru[m])
         }
+        // Windows not used since the shell started: Hyprland remembers their order.
+        var rest = []
         for (var j = 0; j < all.length; j++) {
-            if (order.indexOf(all[j]) < 0) order.push(all[j])
+            if (order.indexOf(all[j]) >= 0) continue
+            var known = root.hyprFor(all[j])
+            var place = known && known.lastIpcObject ? known.lastIpcObject.focusHistoryID : undefined
+            rest.push({ window: all[j], place: place === undefined ? 1e6 + j : Number(place) })
         }
+        rest.sort(function(a, b) { return a.place - b.place })
+        for (var r = 0; r < rest.length; r++) order.push(rest[r].window)
 
         var seen = {}
         var out = []
@@ -91,7 +109,6 @@ Scope {
             }
             var meta = root.metaFor(cls)
             var h = root.hyprFor(t)
-            var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
             seen[cls] = out.length
             out.push({
                 cls: cls,
@@ -99,15 +116,25 @@ Scope {
                 icon: meta.icon,
                 handle: t,
                 addr: h ? root.normalize(h.address) : "",
-                ws: ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0,
+                ws: root.workspaceOf(h),
                 count: 1
             })
         }
         return out
     }
 
+    // lastIpcObject is as old as the last full refresh; `workspace` follows Hyprland's events.
+    function workspaceOf(h) {
+        if (!h) return 0
+        if (h.workspace && h.workspace.id) return h.workspace.id
+        var ipc = h.lastIpcObject || {}
+        return ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0
+    }
+
     function step(direction) {
         if (!root.opened) {
+            // Fresh tags (which windows are hidden) by the time the choice is made.
+            try { Hyprland.refreshToplevels() } catch (e) {}
             var list = root.build()
             if (list.length === 0) return
             root.apps = list
@@ -157,6 +184,7 @@ Scope {
         root.opened = false
         if (!target) return
         if (target.addr !== "") {
+            target.ws = root.workspaceOf(Hyprland.toplevels.values.find(function(h) { return root.normalize(h.address) === target.addr })) || target.ws
             var curWs = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
             var list = Hyprland.toplevels.values
             var restoredAnyHidden = false
@@ -166,7 +194,7 @@ Scope {
                 var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
                 if (cls === target.cls && h.address && root._hasHiddenTag(ipc)) {
                     var a = root.normalize(h.address)
-                    var wsId = ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0
+                    var wsId = root.workspaceOf(h)
                     if (wsId < 0) {
                         Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", follow = false, window = "address:' + a + '" })')
                         restoredAnyHidden = true
@@ -234,7 +262,7 @@ Scope {
             var h = list[i]
             var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
             var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
-            var wsId = ipc.workspace && ipc.workspace.id !== undefined ? ipc.workspace.id : 0
+            var wsId = root.workspaceOf(h)
             if (cls === target.cls && h.address && wsId >= 0) {
                 var a = root.normalize(h.address)
                 Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + a + '" })')
