@@ -4,7 +4,8 @@
 //! - Pure Linux V4L2 ioctl ambient photometer & colorimeter (zero external capture deps).
 //! - Never interrupts active camera apps (/proc/*/fd check), gives the camera up at once when
 //!   an app opens it during a sample, skips when the session is locked or the screen is off.
-//! - Samples less often while the light does not change and on battery.
+//! - Samples less often while the light does not change and on battery, or only after an
+//!   unlock (intervalSecs 0): every sample turns the camera's light on.
 //! - Detects covered lens / physical HP camera privacy switch gracefully (solar CCT fallback).
 //! - Apple True Tone von Kries chromatic adaptation (4700K..6500K) smoothly blended with Night Shift.
 //! - Apple Auto-Brightness with calibrated black-pedestal photometry, hysteresis, and learned user bias.
@@ -85,6 +86,7 @@ struct Config {
     auto_brightness: bool,
     night_shift: bool,
     night_temperature: i32,
+    /// Seconds between samples; 0: none by itself, only when asked to (after an unlock).
     interval_secs: u64,
     user_bias: f64,
 }
@@ -193,6 +195,24 @@ fn sample_pause(interval: Duration, steady: u32, on_battery: bool) -> Duration {
 /// Pause after the `skips`-th skipped cycle in a row (counted from 1).
 fn skipped_pause(interval: Duration, skips: u32) -> Duration {
     (RETRY_SKIPPED * (1 << skips.saturating_sub(1).min(4))).min(RETRY_SKIPPED_MAX).min(interval)
+}
+
+/// "Not by itself": ten years, which every clock here can hold.
+const NEVER: Duration = Duration::from_secs(10 * 365 * 86_400);
+
+fn valid_interval(secs: f64) -> u64 {
+    if secs == 0.0 { 0 } else { (secs.round() as u64).clamp(30, 1800) }
+}
+
+/// Pause after a cycle that ran (`skips` is 0) or was skipped. A skipped one is still
+/// owed, so it is tried again even when nothing else is planned.
+fn next_pause(interval_secs: u64, skips: u32, steady: u32, on_battery: bool) -> Duration {
+    let interval = Duration::from_secs(if interval_secs == 0 { 180 } else { interval_secs.max(30) });
+    match (skips, interval_secs) {
+        (0, 0) => NEVER,
+        (0, _) => sample_pause(interval, steady, on_battery),
+        _ => skipped_pause(interval, skips),
+    }
 }
 
 /// Running from the battery: there is a mains adapter and none is online.
@@ -367,7 +387,7 @@ fn merge_config(mut cfg: Config, text: &str) -> Config {
         cfg.night_temperature = (v.round() as i32).clamp(2500, 6000);
     }
     if let Some(v) = parse_json_f64(text, "intervalSecs") {
-        cfg.interval_secs = (v.round() as u64).clamp(30, 1800);
+        cfg.interval_secs = valid_interval(v);
     }
     if let Some(v) = parse_json_f64(text, "userBias") {
         cfg.user_bias = v.clamp(-MAX_BIAS, MAX_BIAS);
@@ -1564,6 +1584,15 @@ fn handle_command(cmd: &str, cfg: &mut Config, st: &mut LiveState, sampled: &mut
             *cfg = load_config(before.clone());
         }
         "quit" => return false,
+        _ if cmd.starts_with("interval:") => {
+            if let Some(v) = cmd["interval:".len()..].parse::<f64>().ok().filter(|v| (0.0..=1e6).contains(v)) {
+                *cfg = load_config(before);
+                cfg.interval_secs = valid_interval(v);
+                save_config(cfg);
+                write_state(cfg, st);
+            }
+            return true;
+        }
         _ => {
             if let Some((on, temp)) = parse_nightshift(cmd) {
                 *cfg = load_config(before);
@@ -1686,14 +1715,9 @@ fn main() {
         if now >= next_sample {
             cfg = load_config(cfg);
             let done = run_sample_cycle(&mut cfg, &mut st, false);
-            let interval = Duration::from_secs(cfg.interval_secs.max(30));
             skips = if done { 0 } else { skips + 1 };
-            let pause = if done {
-                sample_pause(interval, st.steady, on_battery(Path::new("/sys/class/power_supply")))
-            } else {
-                skipped_pause(interval, skips)
-            };
-            next_sample = boot_secs() + pause.as_secs_f64();
+            let bat = on_battery(Path::new("/sys/class/power_supply"));
+            next_sample = boot_secs() + next_pause(cfg.interval_secs, skips, st.steady, bat).as_secs_f64();
             continue;
         }
         let mut end = libc::pollfd {
@@ -1726,10 +1750,13 @@ fn main() {
         let mut quit = false;
         for cmd in wait_commands(&sock, signal_fd, [alarm_fd, end_fd], wait) {
             let mut sampled = false;
+            let interval = cfg.interval_secs;
             quit |= !handle_command(&cmd, &mut cfg, &mut st, &mut sampled);
-            if sampled {
-                skips = 0;
-                next_sample = boot_secs() + cfg.interval_secs.max(30) as f64;
+            if sampled || cfg.interval_secs != interval {
+                if sampled {
+                    skips = 0;
+                }
+                next_sample = boot_secs() + next_pause(cfg.interval_secs, skips, 0, false).as_secs_f64();
             }
             if quit || stopping() {
                 break;
@@ -1745,6 +1772,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_can_be_left_alone() {
+        assert_eq!([0.0, 1.0, 180.4, 9e9, -5.0].map(valid_interval), [0, 30, 180, 1800, 30]);
+        let secs = |interval, skips| next_pause(interval, skips, 0, false).as_secs();
+        assert_eq!((secs(180, 0), secs(600, 0)), (180, 600));
+        // Never by itself, but a sample that was asked for on a locked screen is still owed.
+        assert_eq!((secs(0, 0), secs(0, 1), secs(0, 9)), (NEVER.as_secs(), 30, 120));
+        assert_eq!(merge_config(Config::default(), r#"{"intervalSecs": 0}"#).interval_secs, 0);
+        if let Some(a) = BootAlarm::new() {
+            assert!(a.arm(boot_secs() + NEVER.as_secs_f64()), "the clock refuses it");
+        }
+    }
 
     #[test]
     fn test_json_parsers() {

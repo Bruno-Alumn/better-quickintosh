@@ -49,6 +49,15 @@ Singleton {
         root.toggleAutoBrightness()
     }
 
+    // How often the camera looks at the light, in seconds. 0: only after unlocking.
+    readonly property var intervals: [60, 180, 600, 0]
+    readonly property int intervalIndex: root.intervalSecs === 0 ? 3 : root.intervalSecs < 120 ? 0 : root.intervalSecs < 400 ? 1 : 2
+
+    function setInterval(secs) {
+        root.intervalSecs = secs
+        root._send("interval:" + secs)
+    }
+
     function sampleNow() {
         root._send("sample")
     }
