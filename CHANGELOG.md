@@ -4,6 +4,33 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.3 - 2026-12-25
+
+**Rebuild the Hyprland plugin with this one: `tools/deploy.sh plugin`, then log out and
+in.** `tools/update.sh` does not do that for you.
+
+### Fixed
+
+- **The whole shell could disappear when a window closed.** Its glass takes pictures of the
+  windows behind an open panel. When one closed at that moment, Hyprland answered the
+  request for the next picture with nothing at all, and then disconnected the shell for
+  mentioning it. The plugin now gives the answer Hyprland leaves out. Plugin 1.3.5.
+- **Escape closes Control Center and Notification Center.** The menu for widgets, never
+  opened, took the key.
+- Escape closes Apps when it was opened from the Dock or with its shortcut, as on a Mac,
+  instead of going to the Spotlight field. With something typed, it clears that first.
+
+### Added
+
+- GitHub now runs the whole shell inside a real Hyprland for every push as well
+  (`tools/hypr-rig/`, `shell`): every panel opened and closed with Escape, all shortcuts
+  known, minimizing and the Dock, Cmd+Tab, snapping below the real menu bar, a second
+  display, windows closing behind glass, and that no shortcut gets past the lock screen.
+
+### Not tested
+
+- All of it on the laptop itself, and glass drawn by a real graphics card.
+
 ## 0.7.2 - 2026-12-24
 
 **Rebuild the Hyprland plugin with this one: `tools/deploy.sh plugin`, then log out and

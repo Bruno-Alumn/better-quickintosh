@@ -31,11 +31,12 @@ address() {
 floating=$(address "floating ceiling" 'CDefaultFloatingAlgorithm::setPositionGlobal(')
 drag=$(address "live-drag ceiling" 'Layout::ITarget::setPositionGlobal(' 'CBox const&')
 buttons=$(address "window buttons" 'CXdgToplevel::sendWmCapabilities(')
+capture=$(address "window capture" 'CToplevelExportClient::captureToplevel(')
 
-calls=$(objdump -d --no-show-raw-insn "$bin" | grep -E "(call|jmp)[a-z]*[[:space:]]+($floating|$drag|$buttons)[[:space:]]" || true)
+calls=$(objdump -d --no-show-raw-insn "$bin" | grep -E "(call|jmp)[a-z]*[[:space:]]+($floating|$drag|$buttons|$capture)[[:space:]]" || true)
 
 status=0
-for hook in "floating ceiling:$floating" "live-drag ceiling:$drag" "window buttons:$buttons"; do
+for hook in "floating ceiling:$floating" "live-drag ceiling:$drag" "window buttons:$buttons" "window capture:$capture"; do
     sites=$(printf '%s\n' "$calls" | grep -cE "[[:space:]]${hook##*:}[[:space:]]" || true)
     if [ "$sites" -gt 0 ]; then
         echo "ok    ${hook%%:*}: $sites call sites"

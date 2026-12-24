@@ -21,13 +21,9 @@ jobs:
     container: archlinux:latest
     timeout-minutes: 20
     steps:
-      - run: >
-          pacman -Syu --noconfirm --needed base-devel git cmake ninja python python-gobject jq libcap
-          quickshell qt6-declarative qt6-shadertools qt6-5compat qt6-multimedia qt6-svg qt6-imageformats
-          qt6-wayland qt6-quick3d qt6-quicktimeline qt6-graphs librsvg sway grim wtype dbus glib2 procps-ng
-          ttf-dejavu noto-fonts &&
-          { setcap -r /usr/bin/sway || true; }
+      - run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@v4
+      - run: pacman -S --noconfirm --needed $(cat tools/shell-rig/packages) sway wtype libcap && { setcap -r /usr/bin/sway || true; }
       - run: git config --global --add safe.directory '*'
       - name: Which Quickintosh
         id: up

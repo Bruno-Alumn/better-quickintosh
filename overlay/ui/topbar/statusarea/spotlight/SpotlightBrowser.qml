@@ -115,6 +115,9 @@ Item {
             filter = previous.filter
             pendingRestore = previous
             restore.restart()
+        } else if ((apps || files) && section === win.openedIn) {
+            if (field.text !== "") field.text = ""
+            else win.closeGracefully()
         } else if (browsing || section === "actions") {
             field.text = ""
             win.clickAction("spotlight")

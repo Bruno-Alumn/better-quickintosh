@@ -13,6 +13,8 @@
 //    Electron minimize & maximize buttons universally).
 // 3. Listens to every window's backend for minimize requests, which Hyprland drops, and
 //    forwards them to its own window.minimize event.
+// 4. Hooks CToplevelExportClient::captureToplevel, so that asking for a picture of a window that
+//    just closed fails instead of getting the asking program (our shell) disconnected.
 
 #define WLR_USE_UNSTABLE
 
@@ -42,6 +44,7 @@
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/protocols/ToplevelExport.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include "ceiling.hpp"
@@ -50,6 +53,7 @@ static HANDLE         PHANDLE       = nullptr;
 static CFunctionHook* g_pHook       = nullptr;
 static CFunctionHook* g_pDragHook   = nullptr;
 static CFunctionHook* g_pWmCapsHook = nullptr;
+static CFunctionHook* g_pCaptureHook = nullptr;
 
 static CHyprSignalListener                                       g_windowCreateListener;
 static CHyprSignalListener                                       g_windowDestroyListener;
@@ -76,6 +80,7 @@ static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
 using SetPositionGlobalFn  = CBox (*)(void* thisptr, const SP<Layout::ITarget>* t, const CBox& box);
 using TargetSetPositionFn  = void (*)(Layout::ITarget* thisptr, const CBox& box, uint8_t flags);
 using SendWmCapabilitiesFn = void (*)(void* thisptr, wl_array* capabilities);
+using CaptureToplevelFn    = void (*)(CToplevelExportClient* thisptr, uint32_t frame, int32_t overlayCursor, const PHLWINDOW* w);
 
 // The only reader of a minimize request is CWindow::onUpdateState, which ignores it. That
 // function cannot be hooked: release builds inline it into its one caller (it has no call
@@ -154,6 +159,41 @@ static void hkSendWmCapabilities(void* thisptr, wl_array* capabilities) {
 
     reinterpret_cast<SendWmCapabilitiesFn>(g_pWmCapsHook->m_original)(thisptr, &augmented);
     wl_array_release(&augmented);
+}
+
+// Reads the private CToplevelExportClient::m_resource: access is not checked in an explicit instantiation.
+SP<CHyprlandToplevelExportManagerV1>& managerOf(CToplevelExportClient& client);
+template <auto Member>
+struct SManagerOf {
+    friend SP<CHyprlandToplevelExportManagerV1>& managerOf(CToplevelExportClient& client) {
+        return client.*Member;
+    }
+};
+template struct SManagerOf<&CToplevelExportClient::m_resource>;
+
+// Frames of windows that were gone, until the client destroys them.
+static std::vector<SP<CHyprlandToplevelExportFrameV1>> g_failedFrames;
+
+// A client learns that a window closed only after the fact, so it may well ask for one more picture of it.
+// Hyprland then returns without creating the frame the client named, and the client's next request on that
+// frame is an "invalid object": a fatal error. Every live preview or glass panel of the shell takes that
+// risk whenever a window closes. Create the frame and let it fail, which is what the protocol has for this.
+static void hkCaptureToplevel(CToplevelExportClient* thisptr, uint32_t frame, int32_t overlayCursor, const PHLWINDOW* w) {
+    if (*w) {
+        reinterpret_cast<CaptureToplevelFn>(g_pCaptureHook->m_original)(thisptr, frame, overlayCursor, w);
+        return;
+    }
+    const auto& manager = managerOf(*thisptr);
+    const auto  failed  = makeShared<CHyprlandToplevelExportFrameV1>(manager->client(), manager->version(), frame);
+    if (!failed->resource()) {
+        manager->noMemory();
+        return;
+    }
+    const auto forget = [](CHyprlandToplevelExportFrameV1* gone) { std::erase_if(g_failedFrames, [gone](const auto& f) { return f.get() == gone; }); };
+    failed->setOnDestroy(forget);
+    failed->setDestroy(forget);
+    g_failedFrames.emplace_back(failed);
+    failed->sendFailed();
 }
 
 static Ceiling::Box toBox(const CBox& b) {
@@ -273,6 +313,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     // The rest is worth having but not worth losing the ceiling over.
     g_pDragHook   = installHook("setPositionGlobal", {"Layout::ITarget::setPositionGlobal(", "CBox const&"}, reinterpret_cast<void*>(&hkTargetSetPosition));
     g_pWmCapsHook = installHook("sendWmCapabilities", {"CXdgToplevel::sendWmCapabilities("}, reinterpret_cast<void*>(&hkSendWmCapabilities));
+    g_pCaptureHook = installHook("captureToplevel", {"CToplevelExportClient::captureToplevel("}, reinterpret_cast<void*>(&hkCaptureToplevel));
     watchWindows();
 
     std::string missing;
@@ -280,14 +321,18 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         missing += " live-drag";
     if (!g_pWmCapsHook)
         missing += " wm-capabilities";
+    if (!g_pCaptureHook)
+        missing += " window-capture";
     if (!missing.empty())
         HyprlandAPI::addNotification(PHANDLE, "macos-topbar-ceiling: could not hook:" + missing, CHyprColor{1.0, 0.6, 0.2, 1.0}, 8000);
 
-    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.4"};
+    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.5"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
     unwatchWindows();
+    removeHook(g_pCaptureHook);
+    g_failedFrames.clear();
     removeHook(g_pWmCapsHook);
     removeHook(g_pDragHook);
     removeHook(g_pHook);

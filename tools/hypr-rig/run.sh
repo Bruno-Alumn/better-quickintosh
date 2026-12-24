@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# run.sh: build the plugin, start Hyprland with hypr/ and the plugin on a virtual graphics card, and
-# drive it with a virtual keyboard and mouse (drive.py). See README.md for what it needs.
+# run.sh windows|shell: build the plugin, start Hyprland with hypr/ and the plugin on a virtual graphics card, and
+# drive it with a virtual keyboard and mouse (drive-$1.py). See README.md for what it needs.
+# `shell` runs our shell too, from $RIG (tools/shell-rig/build.sh).
 # Logs and pictures go to $OUT (default: a new directory).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
@@ -48,7 +49,12 @@ rc=0
 if [ -n "$sig" ] && kill -0 "$hypr" 2>/dev/null; then
     # shellcheck disable=SC2012
     WAYLAND_DISPLAY="$(cd "$XDG_RUNTIME_DIR" && ls -d wayland-? | head -n1)"; export WAYLAND_DISPLAY
-    python3 "$here/drive.py" "$out" || rc=1
+    if [ "$1" = shell ]; then
+        cp -R "$RIG/home-skel/." "$HOME/"
+        QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QT_NO_XDG_DESKTOP_PORTAL=1 QML_IMPORT_PATH="$RIG/prefix/lib/qt-6/qml" \
+            qs -p "$RIG/newours/shell.qml" > "$out/shell.log" 2>&1 & pids+=("$!")
+    fi
+    python3 "$here/drive-$1.py" "$out" || rc=1
     kill -0 "$hypr" 2>/dev/null || { echo "Hyprland DIED"; rc=1; }
 else
     echo "Hyprland does NOT start"; rc=1

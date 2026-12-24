@@ -14,12 +14,12 @@ upstream has or this repository calls, and when a layer that is always there is 
 `BASELINE_LAYERS`. Logs and pictures of every panel are in `$RIG/out/TREE-DRIVE`.
 
 Needs Arch Linux (arm64 or x86_64, not emulated: Qt's garbage collector crashes under QEMU) with the
-packages listed in `.github/workflows/shell.yml`. Sway's file capability has to go in a container
+packages listed in `packages`, plus sway, wtype and libcap. Sway's file capability has to go in a container
 (`setcap -r /usr/bin/sway`).
 
 Out of reach here: Hyprland and its glass, unlocking, sound, real icons, and all hardware.
 
-- `base.py` builds upstream's shell without Nix. `one.sh TREE DRIVE` runs one shell through one of the
+- `build.sh` makes both trees; `base.py` builds upstream's shell without Nix. `one.sh TREE DRIVE` runs one shell through one of the
   `drive-*.sh`; `compare.py` and `layers.py` judge the logs.
 - To port the overlay to a newer Quickintosh: put its commit into `upstream-commit`, and work until
   `run.sh` passes. The one of 0.6.2 and before was made for `08550599` (2026-12-15).
