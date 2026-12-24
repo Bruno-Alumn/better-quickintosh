@@ -279,6 +279,8 @@ struct Output {
     xdg: Option<zxdg_output_v1::ZxdgOutputV1>,
     pos: Option<(i32, i32)>,
     size: Option<(i32, i32)>,
+    /// Scale the compositor last asked for on this output.
+    scale: Option<f32>,
 }
 
 impl Output {
@@ -300,6 +302,8 @@ struct App {
     surface_scale: f32,
     desired: SnapState,
     applied: SnapState,
+    /// Monitors changed: the shown preview may belong to another place now.
+    layout_changed: bool,
     /// No animation step before this moment.
     next_frame: Instant,
 }
@@ -315,7 +319,7 @@ impl App {
 
     fn sync_overlay(&mut self, qh: &QueueHandle<Self>) {
         let target = self.desired.clone();
-        if target == self.applied {
+        if !needs_sync(&target, &self.applied, std::mem::take(&mut self.layout_changed)) {
             return;
         }
         self.applied = target.clone();
@@ -387,6 +391,10 @@ impl App {
             return;
         }
 
+        // Sharp from the first frame, also right after a drag on another monitor.
+        if let Some(scale) = picked.and_then(|i| self.outputs[i].scale) {
+            self.surface_scale = scale;
+        }
         let (Some(comp), Some(ls)) = (&self.compositor, &self.layer_shell) else {
             return;
         };
@@ -642,6 +650,12 @@ impl App {
     }
 }
 
+/// Does the overlay have to follow? A new monitor layout counts only while a preview
+/// is wanted: its margins count from the corner of a monitor that may have moved.
+fn needs_sync(desired: &SnapState, applied: &SnapState, layout_changed: bool) -> bool {
+    desired != applied || (layout_changed && desired.visible)
+}
+
 /// Rounded up, so that poll() does not return just before the moment.
 fn ms_until(t: Instant, now: Instant) -> i32 {
     t.saturating_duration_since(now).as_micros().div_ceil(1000).min(1000) as i32
@@ -714,6 +728,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
                         xdg: None,
                         pos: None,
                         size: None,
+                        scale: None,
                     });
                     state.track_outputs(qh);
                 }
@@ -735,9 +750,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for App {
             wl_registry::Event::GlobalRemove { name } => {
                 if state.overlay.as_ref().is_some_and(|ov| ov.output == Some(name)) {
                     state.overlay = None;
-                    // Still dragging: place the preview again on what is left.
-                    state.applied = SnapState::default();
                 }
+                // Still dragging: place the preview again on what is left.
+                state.layout_changed = true;
                 state.outputs.retain(|o| {
                     if o.name == name {
                         if let Some(x) = &o.xdg {
@@ -765,11 +780,14 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for App {
         _: &QueueHandle<Self>,
     ) {
         let Some(o) = state.outputs.iter_mut().find(|o| o.name == *name) else { return };
+        let before = o.rect();
         match event {
             zxdg_output_v1::Event::LogicalPosition { x, y } => o.pos = Some((x, y)),
             zxdg_output_v1::Event::LogicalSize { width, height } => o.size = Some((width, height)),
             _ => {}
         }
+        // The events of one change arrive together and are handled before the next sync.
+        state.layout_changed |= o.rect() != before;
     }
 }
 
@@ -825,6 +843,10 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             let new_scale = (scale as f32 / 120.0).clamp(1.0, 3.0);
+            let shown_on = state.overlay.as_ref().and_then(|ov| ov.output);
+            if let Some(o) = state.outputs.iter_mut().find(|o| Some(o.name) == shown_on) {
+                o.scale = Some(new_scale);
+            }
             if (new_scale - state.surface_scale).abs() > 0.001 {
                 state.surface_scale = new_scale;
                 if state.overlay.as_ref().map(|o| o.configured).unwrap_or(false) {
@@ -890,6 +912,7 @@ fn main() {
         surface_scale: 1.2,
         desired: SnapState::default(),
         applied: SnapState::default(),
+        layout_changed: false,
         next_frame: Instant::now(),
     };
 
@@ -1002,6 +1025,16 @@ mod tests {
         assert_eq!(pick_output(&outs, &r(5000, 5000, 100, 100)), None);
         assert_eq!(pick_output(&[None], &r(0, 0, 100, 100)), None);
         assert_eq!(pick_output(&[], &r(0, 0, 100, 100)), None);
+    }
+
+    #[test]
+    fn a_new_layout_moves_only_a_visible_preview() {
+        let shown = SnapState { visible: true, x: 10.0, y: 45.0, w: 700.0, h: 800.0 };
+        let hidden = SnapState::default();
+        assert!(!needs_sync(&shown, &shown, false));
+        assert!(needs_sync(&shown, &shown, true));
+        assert!(needs_sync(&hidden, &shown, false) && needs_sync(&shown, &hidden, false));
+        assert!(!needs_sync(&hidden, &hidden, true));
     }
 
     #[test]

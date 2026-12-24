@@ -14,6 +14,10 @@
 //!   8. Native Fan Curve & Set-Speed Controller (EC PWM + hp-wmi + RAPL + Debounced Failsafe)
 //!   9. Indestructible Touch ID Lock Watchdog
 //!  10. Clean shutdown: SIGTERM / SIGINT / SIGHUP (and panics) hand the fan back to the BIOS
+//!
+//! Hardware is found by looking in /sys, with the names of the HP ENVY 13 first. Threads
+//! wait in poll() for what they need (inotify, uevents, pidfds, timerfds) and use a period
+//! only for values that send no event: the CPU temperature and the battery level.
 
 use chrono::{Local, Timelike};
 use serde::Deserialize;
@@ -22,14 +26,13 @@ use std::collections::HashMap;
 use std::env;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd as StdFd, RawFd};
 use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Condvar, Mutex, MutexGuard, TryLockError};
+use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::blocking::Connection;
@@ -67,6 +70,115 @@ fn socket_is_dead(sock: &Path) -> bool {
     )
 }
 
+// ============================================================================
+// Waiting for events
+// ============================================================================
+/// Wait until one of `fds` has something to say; negative ones are ignored. No
+/// timeout: wait for as long as it takes. Bit i of the result stands for fds[i].
+fn wait_any(fds: &[RawFd], timeout: Option<Duration>) -> u32 {
+    let mut pfds: Vec<libc::pollfd> = fds
+        .iter()
+        .map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
+        .collect();
+    // Rounded up, so that the wait does not end just before the moment.
+    let ms = timeout.map_or(-1, |t| t.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
+    if unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, ms) } <= 0 {
+        return 0;
+    }
+    pfds.iter().enumerate().fold(0, |bits, (i, p)| bits | (u32::from(p.revents != 0) << i))
+}
+
+fn raw_fd(fd: &Option<StdFd>) -> RawFd {
+    fd.as_ref().map_or(-1, |f| f.as_raw_fd())
+}
+
+/// An eventfd with which other threads interrupt one thread's wait_any().
+struct Waker(AtomicI32);
+
+impl Waker {
+    const fn new() -> Self {
+        Self(AtomicI32::new(-1))
+    }
+
+    /// Created on first use, which must not happen in two threads at once.
+    fn fd(&self) -> RawFd {
+        if self.0.load(Ordering::SeqCst) < 0 {
+            let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+            self.0.store(fd, Ordering::SeqCst);
+        }
+        self.0.load(Ordering::SeqCst)
+    }
+
+    fn wake(&self) {
+        let one = 1u64;
+        unsafe { libc::write(self.0.load(Ordering::SeqCst), (&one as *const u64).cast(), 8) };
+    }
+
+    fn clear(&self) {
+        let mut n = 0u64;
+        unsafe { libc::read(self.0.load(Ordering::SeqCst), (&mut n as *mut u64).cast(), 8) };
+    }
+}
+
+static FAN_WAKE: Waker = Waker::new();
+static LOCK_WAKE: Waker = Waker::new();
+static POWER_WAKE: Waker = Waker::new();
+
+/// Alarm on the wall clock. It also fires when that clock jumps: at a resume from
+/// suspend, or when somebody sets it.
+struct WallAlarm(StdFd);
+
+impl WallAlarm {
+    fn new() -> Option<Self> {
+        let fd = unsafe { libc::timerfd_create(libc::CLOCK_REALTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK) };
+        (fd >= 0).then(|| Self(unsafe { StdFd::from_raw_fd(fd) }))
+    }
+
+    /// Fire at `epoch` seconds (at once if that is over), or only at a clock jump.
+    fn arm(&self, epoch: Option<i64>) -> bool {
+        const NEVER: i64 = 1 << 33; // the year 2242
+        unsafe {
+            let mut seen = 0u64;
+            libc::read(self.0.as_raw_fd(), (&mut seen as *mut u64).cast(), 8);
+            let mut spec: libc::itimerspec = std::mem::zeroed();
+            spec.it_value.tv_sec = epoch.unwrap_or(NEVER).clamp(1, NEVER) as libc::time_t;
+            let flags = libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET;
+            libc::timerfd_settime(self.0.as_raw_fd(), flags, &spec, std::ptr::null_mut()) == 0
+        }
+    }
+}
+
+/// inotify watch for files that appear in `dir` or are written there.
+fn watch_dir(dir: &Path, mask: u32) -> Option<StdFd> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    let fd = unsafe { StdFd::from_raw_fd(fd) };
+    (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), mask) } >= 0).then_some(fd)
+}
+
+/// Read every pending inotify event: was one of them about `name`?
+fn drain_watch(watch: RawFd, name: &str) -> bool {
+    let mut hit = false;
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = unsafe { libc::read(watch, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            return hit;
+        }
+        hit |= inotify_mentions(&buf[..n as usize], name);
+    }
+}
+
+/// A descriptor that becomes readable when process `pid` ends.
+fn pidfd(pid: i32) -> Option<StdFd> {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
+    (fd >= 0).then(|| unsafe { StdFd::from_raw_fd(fd) })
+}
+
 fn hyprctl_path() -> PathBuf {
     home_dir().join(".local/share/quickintosh/bin/hyprctl")
 }
@@ -75,29 +187,41 @@ fn lock_script_path() -> PathBuf {
     home_dir().join(".config/quickintosh/hypr/lock-screen.sh")
 }
 
-/// Ask Hyprland (over its IPC socket, no fork) whether an ext-session-lock is
-/// active. Once it is, the compositor shows nothing but the lock surface, so
-/// it is safe to let the system suspend. `j/monitors` lists "LOCK" in
-/// `solitaryBlockedBy` while the session is locked (verified on 0.57.2).
-fn hypr_session_locked() -> bool {
-    let (Ok(rt), Ok(sig)) = (env::var("XDG_RUNTIME_DIR"), env::var("HYPRLAND_INSTANCE_SIGNATURE")) else {
-        return false;
-    };
-    let path = PathBuf::from(rt).join("hypr").join(sig).join(".socket.sock");
-    let Ok(mut s) = std::os::unix::net::UnixStream::connect(path) else {
-        return false;
-    };
+/// One request over Hyprland's IPC socket, without starting hyprctl.
+fn hypr_request(req: &str) -> Option<String> {
+    let sig = env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let path = runtime_dir().join("hypr").join(sig).join(".socket.sock");
+    let mut s = std::os::unix::net::UnixStream::connect(path).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-    if s.write_all(b"j/monitors").is_err() {
-        return false;
-    }
+    s.write_all(req.as_bytes()).ok()?;
     let mut out = Vec::with_capacity(8192);
     let _ = s.read_to_end(&mut out);
-    let text = String::from_utf8_lossy(&out);
-    text.split("\"solitaryBlockedBy\"")
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Reply to `j/locked`. None: this Hyprland does not know the request.
+fn parse_locked(reply: &str) -> Option<bool> {
+    serde_json::from_str::<Value>(reply).ok()?.get("locked")?.as_bool()
+}
+
+/// `j/monitors` lists "LOCK" in `solitaryBlockedBy` while the session is locked.
+fn monitors_say_locked(reply: &str) -> bool {
+    reply
+        .split("\"solitaryBlockedBy\"")
         .skip(1)
         .any(|rest| rest.split(']').next().is_some_and(|list| list.contains("\"LOCK\"")))
+}
+
+/// Ask Hyprland whether an ext-session-lock is active. Once it is, the compositor
+/// shows nothing but the lock surface, so it is safe to let the system suspend.
+/// `locked` also answers when no monitor is left (lid closed, dock unplugged).
+fn hypr_session_locked() -> bool {
+    match hypr_request("j/locked") {
+        Some(reply) => parse_locked(&reply)
+            .unwrap_or_else(|| hypr_request("j/monitors").is_some_and(|m| monitors_say_locked(&m))),
+        None => false,
+    }
 }
 
 fn comm_matches_name(comm_raw: &[u8], name: &str) -> bool {
@@ -169,10 +293,22 @@ impl ProcTracker {
         self.pid.is_some()
     }
 
+    /// A descriptor that becomes readable when the process ends. None when it is
+    /// not running (or the kernel has no pidfds: then ask alive() now and then).
+    fn watch(&mut self) -> Option<StdFd> {
+        if !self.alive() {
+            return None;
+        }
+        let pid = self.pid?;
+        // The PID may have been given to another process before it was opened.
+        pidfd(pid).filter(|_| pid_is(pid, self.name))
+    }
+
     /// Sleep for `total`, returning early (false) once the process is gone.
     fn sleep_while_alive(&mut self, total: Duration) -> bool {
         let deadline = Instant::now() + total;
         loop {
+            let end = self.watch();
             if !self.alive() {
                 return false;
             }
@@ -180,13 +316,16 @@ impl ProcTracker {
             if left.is_zero() {
                 return true;
             }
-            thread::sleep(left.min(Duration::from_millis(100)));
+            let step = if end.is_some() { left } else { left.min(Duration::from_millis(100)) };
+            wait_any(&[raw_fd(&end)], Some(step));
         }
     }
 }
 
+const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
+
 fn read_on_ac() -> bool {
-    mains_online(Path::new("/sys/class/power_supply")).unwrap_or(true)
+    mains_online(Path::new(POWER_SUPPLY_DIR)).unwrap_or(true)
 }
 
 /// Is any mains adapter online, whatever the firmware calls it (ADP1, AC, ACAD...)?
@@ -205,10 +344,52 @@ fn mains_online(dir: &Path) -> Option<bool> {
     found
 }
 
+/// Charge state ("Discharging", ...) and level of the laptop's own batteries. None
+/// without one. Mice and headsets are power supplies too, with the scope "Device".
+fn read_battery(dir: &Path) -> Option<(String, i32)> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| read(p.join("type")) == "Battery" && read(p.join("scope")) != "Device")
+        .filter(|p| read(p.join("present")) != "0")
+        .collect();
+    found.sort();
+    let cap = |p: &PathBuf| read(p.join("capacity")).parse::<i32>().ok();
+    let states: Vec<String> = found.iter().map(|p| read(p.join("status"))).collect();
+    // With two batteries only one is in use at a time.
+    let state = states.iter().find(|s| *s == "Discharging").or(states.first())?.clone();
+    let caps: Vec<i32> = found.iter().filter_map(cap).collect();
+    let level = if caps.is_empty() { 100 } else { caps.iter().sum::<i32>() / caps.len() as i32 };
+    Some((state, level))
+}
+
+/// Path of the system bus socket, when its address is a plain one.
+fn system_bus_path(address: Option<&str>) -> Option<PathBuf> {
+    match address {
+        None | Some("") => Some("/run/dbus/system_bus_socket".into()),
+        Some(a) => {
+            let path = a.strip_prefix("unix:path=")?;
+            (!path.contains([',', ';', '%'])).then(|| path.into())
+        }
+    }
+}
+
 /// System bus connection whose method calls cannot hang a daemon thread forever.
 fn system_bus() -> Option<Connection> {
-    zbus::blocking::connection::Builder::system()
-        .ok()?
+    // Connected here and not by zbus: it would use the `blocking` crate for that,
+    // whose worker threads never end and wake up twice a second for ever.
+    let stream = system_bus_path(env::var("DBUS_SYSTEM_BUS_ADDRESS").ok().as_deref())
+        .and_then(|p| std::os::unix::net::UnixStream::connect(p).ok());
+    let builder = match stream {
+        Some(s) => {
+            s.set_nonblocking(true).ok()?;
+            zbus::blocking::connection::Builder::async_io_unix_stream(s)
+        }
+        None => zbus::blocking::connection::Builder::system().ok()?,
+    };
+    builder
         .method_timeout(Duration::from_secs(3))
         .build()
         .ok()
@@ -261,6 +442,18 @@ fn is_night_minute(mins: u32) -> bool {
     !(7 * 60..20 * 60 + 30).contains(&mins)
 }
 
+/// Time until the schedule may change next: the 20:30 / 07:00 transition itself, but
+/// at most half an hour, in case somebody sets the clock.
+fn until_night_check(sec_of_day: u32) -> Duration {
+    const DAY: u32 = 24 * 3600;
+    let left = [7 * 3600, 20 * 3600 + 1800]
+        .map(|t| (t + DAY - 1 - sec_of_day % DAY) % DAY + 1)
+        .into_iter()
+        .min()
+        .unwrap_or(1800);
+    Duration::from_secs(left.min(1800) as u64)
+}
+
 /// Tell ambientd about real sunset / sunrise transitions. No temperature: the
 /// user's own warmth setting stays.
 fn run_nightshift_loop() {
@@ -270,14 +463,18 @@ fn run_nightshift_loop() {
     loop {
         let now = Local::now();
         let is_night = is_night_minute(now.hour() * 60 + now.minute());
-        // Not delivered (ambientd restarting): try again on the next round.
+        let mut pause = until_night_check(now.num_seconds_from_midnight());
+        // Not delivered (ambientd restarting): try again soon.
         if last_night.is_none_or(|last| {
             last != is_night
                 && send_ambientd_cmd(if is_night { "nightshift:1" } else { "nightshift:0" })
         }) {
             last_night = Some(is_night);
         }
-        sleep_or_resume(Duration::from_secs(300), &mut seen_resume);
+        if last_night != Some(is_night) {
+            pause = pause.min(Duration::from_secs(300));
+        }
+        sleep_or_resume(pause, &mut seen_resume);
     }
 }
 
@@ -287,6 +484,9 @@ static RESUME_WAKE: Condvar = Condvar::new();
 
 fn announce_resume() {
     RESUME_GEN.fetch_add(1, Ordering::SeqCst);
+    for waker in [&FAN_WAKE, &LOCK_WAKE, &POWER_WAKE] {
+        waker.wake();
+    }
     let _guard = RESUME_LOCK.lock();
     RESUME_WAKE.notify_all();
 }
@@ -380,11 +580,15 @@ fn run_suspend_lock_loop() {
                     // Give hyprlock one frame to paint before the panel sleeps.
                     thread::sleep(Duration::from_millis(120));
                 }
+                // Last of all: the firmware keeps a fan that is at Max running through
+                // the whole sleep, in a closed bag, until the battery is empty.
+                pause_fan_for_sleep(Duration::from_millis(200));
                 drop(inhibitor_slot.take());
             } else {
                 // System just resumed (e.g. lid opened): bump resume generation so
                 // the Touch ID watchdog re-arms fprintd cleanly after USB resume,
                 // and ensure eDP-1 DPMS is enabled both immediately and after settle.
+                end_fan_pause(Duration::from_millis(200));
                 announce_resume();
                 inhibitor_slot = acquire_sleep_inhibitor(&conn);
                 let _ = Command::new(hyprctl_path())
@@ -417,10 +621,32 @@ fn run_suspend_lock_loop() {
 // ============================================================================
 // 3. Zero-Fork Unix Datagram Brightness Engine ($XDG_RUNTIME_DIR/quickintosh-brightness.sock)
 // ============================================================================
-const BACKLIGHT_CUR: &str = "/sys/class/backlight/intel_backlight/brightness";
-const BACKLIGHT_MAX: &str = "/sys/class/backlight/intel_backlight/max_brightness";
+const BACKLIGHT_DIR: &str = "/sys/class/backlight";
 
-fn read_sysfs_u32(path: &str) -> Option<u32> {
+/// The panel's backlight: Intel's own if there is one (a second, dead one may exist
+/// beside it), else the kind that controls the hardware most directly. Same rule as
+/// hypr/find-device.sh and quickintosh-ambientd.
+fn find_backlight(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<(usize, PathBuf)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("max_brightness").exists())
+        .map(|p| {
+            let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+            let rank = if p.ends_with("intel_backlight") {
+                0
+            } else {
+                1 + ["raw", "platform", "firmware"].iter().position(|k| *k == kind.trim()).unwrap_or(3)
+            };
+            (rank, p)
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next().map(|(_, p)| p)
+}
+
+fn read_sysfs_u32(path: impl AsRef<Path>) -> Option<u32> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
@@ -532,8 +758,10 @@ fn resolve_login1_session_path(conn: &Connection) -> OwnedObjectPath {
 fn apply_brightness_raw(
     conn_slot: &mut Option<Connection>,
     session_path_slot: &mut Option<OwnedObjectPath>,
+    device: &Path,
     raw: u32,
 ) -> bool {
+    let name = device.file_name().and_then(|n| n.to_str()).unwrap_or("intel_backlight");
     for attempt in 0..2 {
         if conn_slot.is_none() {
             *conn_slot = system_bus();
@@ -547,7 +775,7 @@ fn apply_brightness_raw(
                 path.as_str(),
                 Some("org.freedesktop.login1.Session"),
                 "SetBrightness",
-                &("backlight", "intel_backlight", raw),
+                &("backlight", name, raw),
             );
             if res.is_ok() {
                 return true;
@@ -559,12 +787,12 @@ fn apply_brightness_raw(
         }
     }
     // Fallback 1: direct sysfs write if writable
-    if std::fs::write(BACKLIGHT_CUR, format!("{}\n", raw)).is_ok() {
+    if std::fs::write(device.join("brightness"), format!("{}\n", raw)).is_ok() {
         return true;
     }
     // Fallback 2: brightnessctl CLI
     Command::new("/usr/bin/brightnessctl")
-        .args(["-q", "-d", "intel_backlight", "set", &raw.to_string()])
+        .args(["-q", "-d", name, "set", &raw.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -620,7 +848,10 @@ fn run_brightness_socket_loop(runtime: String) {
     // Pre-warm system D-Bus connection and logind session path so even the first press is <1ms
     let mut dbus_conn = system_bus();
     let mut session_path = dbus_conn.as_ref().map(resolve_login1_session_path);
-    let mut cached_max = read_sysfs_u32(BACKLIGHT_MAX).unwrap_or(0);
+    let mut device = find_backlight(Path::new(BACKLIGHT_DIR));
+    if device.is_none() {
+        eprintln!("quickintosh-helperd: no backlight found, brightness steps are ignored until one appears");
+    }
     let mut buf = [0u8; 64];
     let mut deltas: Vec<f64> = Vec::new();
 
@@ -646,19 +877,20 @@ fn run_brightness_socket_loop(runtime: String) {
             continue;
         }
 
-        if cached_max == 0 {
-            cached_max = read_sysfs_u32(BACKLIGHT_MAX).unwrap_or(0);
+        // Looked up again when it is gone: graphics drivers can load late.
+        let level = |d: &PathBuf| {
+            let max = read_sysfs_u32(d.join("max_brightness")).filter(|&m| m > 0)?;
+            Some((read_sysfs_u32(d.join("brightness"))?, max))
+        };
+        if device.as_ref().and_then(level).is_none() {
+            device = find_backlight(Path::new(BACKLIGHT_DIR));
         }
-        let max_raw = cached_max;
-        let Some(cur_raw) = read_sysfs_u32(BACKLIGHT_CUR) else {
+        let Some((dev, (cur_raw, max_raw))) = device.as_ref().and_then(|d| Some((d, level(d)?))) else {
             continue;
         };
-        if max_raw == 0 {
-            continue;
-        }
 
         let new_raw = fold_brightness_steps(cur_raw, max_raw, &deltas);
-        if apply_brightness_raw(&mut dbus_conn, &mut session_path, new_raw) {
+        if apply_brightness_raw(&mut dbus_conn, &mut session_path, dev, new_raw) {
             write_brightness_value_json(&val_path, new_raw, max_raw);
         }
     }
@@ -743,7 +975,7 @@ impl BatteryAlerts {
 
 /// Kernel uevent socket, so plugging in the charger is noticed at once instead
 /// of at the next 15 s poll. Unprivileged processes may listen to group 1.
-fn open_uevent_socket() -> Option<std::os::fd::OwnedFd> {
+fn open_uevent_socket() -> Option<StdFd> {
     unsafe {
         let fd = libc::socket(
             libc::AF_NETLINK,
@@ -753,7 +985,7 @@ fn open_uevent_socket() -> Option<std::os::fd::OwnedFd> {
         if fd < 0 {
             return None;
         }
-        let fd = std::os::fd::OwnedFd::from_raw_fd(fd);
+        let fd = StdFd::from_raw_fd(fd);
         let mut addr: libc::sockaddr_nl = std::mem::zeroed();
         addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
         addr.nl_groups = 1;
@@ -770,56 +1002,94 @@ fn uevent_is_power_supply(msg: &[u8]) -> bool {
     msg.split(|&b| b == 0).any(|kv| kv == b"SUBSYSTEM=power_supply")
 }
 
-/// Wait until a file descriptor is readable. False on timeout or error.
-fn poll_readable(fd: RawFd, timeout: Duration) -> bool {
-    let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-    let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
-    unsafe { libc::poll(&mut pfd, 1, ms) > 0 && pfd.revents & libc::POLLIN != 0 }
+/// Read every pending uevent: did a power supply change?
+fn drain_power_uevents(fd: RawFd) -> bool {
+    let mut buf = [0u8; 4096];
+    let mut relevant = false;
+    loop {
+        let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 {
+            // ENOBUFS: events were dropped, so look at the power state anyway.
+            return relevant || std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS);
+        }
+        relevant |= uevent_is_power_supply(&buf[..n as usize]);
+    }
 }
 
-/// Sleep for `timeout`, or less if a power_supply uevent arrives.
-fn wait_for_power_event(sock: Option<RawFd>, timeout: Duration) {
+/// Sleep for `timeout`, or less if a power_supply uevent arrives or one of `others`
+/// becomes readable.
+fn wait_for_power_event(sock: Option<RawFd>, others: &[RawFd], timeout: Duration) {
     let deadline = Instant::now() + timeout;
+    let fds: Vec<RawFd> = std::iter::once(sock.unwrap_or(-1)).chain(others.iter().copied()).collect();
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return;
         }
-        let Some(fd) = sock else {
-            thread::sleep(left);
-            return;
-        };
-        if !poll_readable(fd, left) {
-            thread::sleep(deadline.saturating_duration_since(Instant::now()));
-            return;
-        }
-        let mut buf = [0u8; 4096];
-        let mut relevant = false;
-        loop {
-            let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
-            if n < 0 {
-                // ENOBUFS: events were dropped, so look at the power state anyway.
-                relevant |= std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS);
-                break;
-            }
-            relevant |= uevent_is_power_supply(&buf[..n as usize]);
-        }
-        if relevant {
+        let ready = wait_any(&fds, Some(left));
+        if ready & 1 != 0 && drain_power_uevents(fds[0]) {
             // Let the driver finish updating every power_supply attribute.
             thread::sleep(Duration::from_millis(150));
+            return;
+        }
+        if ready & !1 != 0 {
             return;
         }
     }
 }
 
+/// How long the battery level may go unread. Plugging and unplugging send an event,
+/// the level does not; a full minute costs at most one or two percent.
+fn battery_poll_period(events: bool, on_ac: bool, cap: i32) -> Duration {
+    Duration::from_secs(match (events, on_ac, cap) {
+        (false, _, _) => 15,
+        (true, false, ..=20) => 30,
+        _ => 60,
+    })
+}
+
+/// PID of the compositor of this session, from the lock file it keeps.
+fn compositor_pid() -> Option<i32> {
+    let sig = env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let text = std::fs::read_to_string(runtime_dir().join("hypr").join(sig).join("hyprland.lock")).ok()?;
+    text.lines().next()?.trim().parse().ok()
+}
+
+/// When to start Tinycast (again). At once when helperd starts, else a while after it
+/// ended: deploy.sh stops it, and starts the new version itself.
+#[derive(Default)]
+struct Respawn {
+    due: Option<Instant>,
+    ran: bool,
+}
+
+impl Respawn {
+    const GRACE: Duration = Duration::from_secs(15);
+
+    /// Should it be started now?
+    fn step(&mut self, alive: bool, now: Instant) -> bool {
+        if alive {
+            *self = Self { due: None, ran: true };
+            return false;
+        }
+        let first = if self.ran { now + Self::GRACE } else { now };
+        if now < *self.due.get_or_insert(first) {
+            return false;
+        }
+        self.due = Some(now + Self::GRACE);
+        true
+    }
+}
+
 fn run_power_and_battery_loop() {
-    const PERIOD: Duration = Duration::from_secs(15);
     let mut alerts = BatteryAlerts::default();
     let mut last_ac: Option<bool> = None;
-    let mut last_tinycast_check: Option<Instant> = None;
     let tinycast_bin = home_dir().join(".local/bin/tinycast-rs");
     let mut gone_checks = 0u32;
     let mut tinycast = ProcTracker::new("tinycast-rs");
+    let mut respawn = Respawn::default();
+    let mut compositor_end = compositor_pid().and_then(pidfd);
+    let mut battery_seen = true;
     let uevents = open_uevent_socket();
 
     loop {
@@ -831,32 +1101,35 @@ fn run_power_and_battery_loop() {
         if last_ac == Some(false) && on_ac {
             play_ac_plug_chime();
         }
+        if last_ac.is_some_and(|last| last != on_ac) {
+            FAN_WAKE.wake(); // the power limits depend on it
+        }
         last_ac = Some(on_ac);
 
+        // After a logout: stop, or we would restart tinycast for ever and
+        // hold up every suspend to lock a session that is over.
+        gone_checks = if compositor_gone() { gone_checks + 1 } else { 0 };
+        if gone_checks >= 2 {
+            eprintln!("quickintosh-helperd: compositor gone, exiting");
+            unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+            return;
+        }
+
         // Lightweight tinycast-rs watchdog: keep zero-fork Tinycast triggers alive
-        if last_tinycast_check.is_none_or(|t| t.elapsed() >= PERIOD) {
-            last_tinycast_check = Some(Instant::now());
-            // After a logout: stop, or we would restart tinycast for ever and
-            // hold up every suspend to lock a session that is over.
-            gone_checks = if compositor_gone() { gone_checks + 1 } else { 0 };
-            if gone_checks >= 2 {
-                eprintln!("quickintosh-helperd: compositor gone, exiting");
-                unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
-                return;
-            }
-            if !tinycast.alive() && tinycast_bin.exists() {
-                if let Some(bin_str) = tinycast_bin.to_str() {
-                    spawn_detached(bin_str, &[]);
-                }
+        let tinycast_end = tinycast.watch();
+        let installed = tinycast_bin.exists();
+        if installed && gone_checks == 0 && respawn.step(tinycast.alive(), Instant::now()) {
+            if let Some(bin_str) = tinycast_bin.to_str() {
+                spawn_detached(bin_str, &[]);
             }
         }
 
-        let status = std::fs::read_to_string("/sys/class/power_supply/BAT0/status")
-            .unwrap_or_default();
-        let cap: i32 = std::fs::read_to_string("/sys/class/power_supply/BAT0/capacity")
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(100);
+        let battery = read_battery(Path::new(POWER_SUPPLY_DIR));
+        if battery.is_none() && battery_seen {
+            eprintln!("quickintosh-helperd: no battery found, no low-battery alerts");
+        }
+        battery_seen = battery.is_some();
+        let (status, cap) = battery.unwrap_or_else(|| (String::new(), 100));
         match alerts.step(on_ac, status.trim(), cap) {
             Some(BatteryAlert::Critical) => {
                 spawn_detached(
@@ -886,7 +1159,25 @@ fn run_power_and_battery_loop() {
             }
             None => {}
         }
-        wait_for_power_event(uevents.as_ref().map(|f| f.as_raw_fd()), PERIOD);
+        let mut period = battery_poll_period(uevents.is_some(), on_ac, cap);
+        if let Some(due) = respawn.due.filter(|_| installed) {
+            period = period.min(due.saturating_duration_since(Instant::now()).max(Duration::from_millis(50)));
+        } else if installed && tinycast_end.is_none() {
+            period = period.min(Respawn::GRACE);
+        }
+        if gone_checks > 0 {
+            period = Duration::from_secs(2);
+        }
+        wait_for_power_event(
+            uevents.as_ref().map(|f| f.as_raw_fd()),
+            &[POWER_WAKE.fd(), raw_fd(&tinycast_end), raw_fd(&compositor_end)],
+            period,
+        );
+        POWER_WAKE.clear();
+        // Reported once; compositor_gone() decides what it means.
+        if compositor_end.is_some() && wait_any(&[raw_fd(&compositor_end)], Some(Duration::ZERO)) != 0 {
+            compositor_end = None;
+        }
     }
 }
 
@@ -974,7 +1265,9 @@ fn run_headphone_autopause_loop() {
     };
 
     let mut state = AutoPause::new(get_default_sink());
+    let mut failures = 0u32;
     loop {
+        let started = Instant::now();
         let mut cmd = Command::new("pactl");
         cmd.arg("subscribe")
             .env("LC_ALL", "C")
@@ -1003,7 +1296,12 @@ fn run_headphone_autopause_loop() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        thread::sleep(Duration::from_secs(3));
+        failures = if started.elapsed() < Duration::from_secs(5) { failures.saturating_add(1) } else { 0 };
+        if failures == 10 {
+            eprintln!("quickintosh-helperd: `pactl subscribe` keeps failing, trying once a minute");
+        }
+        // An audio server that restarts is back within seconds.
+        thread::sleep(Duration::from_secs(if failures < 10 { 3 } else { 60 }));
     }
 }
 
@@ -1111,6 +1409,8 @@ fn run_timer_watcher_loop() {
     const IDLE_POLL: Duration = Duration::from_secs(2);
     let dir = runtime_dir();
     let path = dir.join("tinycast-timers.json");
+    let watch = open_runtime_watch();
+    let alarm = WallAlarm::new();
     let mut seen: Option<(u64, i64, i64)> = None;
     let mut next_end: Option<i64> = None;
     loop {
@@ -1139,6 +1439,15 @@ fn run_timer_watcher_loop() {
                     "notify-send",
                     &["-u", "critical", "-a", "Timer", "--", "Timer Done", lbl],
                 );
+            }
+        }
+        // Tinycast renames a new list into place. No timer: nothing wakes this thread.
+        if let (Some(w), Some(a)) = (&watch, &alarm) {
+            if a.arm(next_end) {
+                while wait_any(&[w.as_raw_fd(), a.0.as_raw_fd()], None) == 1
+                    && !drain_watch(w.as_raw_fd(), "tinycast-timers.json")
+                {}
+                continue;
             }
         }
         let until_next = next_end
@@ -1236,17 +1545,28 @@ fn target_rapl_uw(on_ac: bool, mode: &str, failsafe_active: bool) -> (u32, u32) 
     }
 }
 
-fn write_rapl_limits(pl1_uw: u32, pl2_uw: u32) -> bool {
-    let ok1 = std::fs::write(
-        "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw",
-        format!("{pl1_uw}\n"),
-    )
-    .is_ok();
-    let ok2 = std::fs::write(
-        "/sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw",
-        format!("{pl2_uw}\n"),
-    )
-    .is_ok();
+const POWERCAP_DIR: &str = "/sys/class/powercap";
+
+/// The RAPL zone of the CPU package (not the "psys" zone, nor the MMIO twin).
+fn find_rapl_zone(dir: &Path) -> PathBuf {
+    let mut zones: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    zones.retain(|z| {
+        z.file_name().is_some_and(|n| n.to_string_lossy().starts_with("intel-rapl:"))
+            && std::fs::read_to_string(z.join("name")).is_ok_and(|n| n.trim() == "package-0")
+    });
+    zones.sort();
+    zones.into_iter().next().unwrap_or_else(|| dir.join("intel-rapl:0"))
+}
+
+fn rapl_limit_file(zone: &Path, constraint: u8) -> PathBuf {
+    zone.join(format!("constraint_{constraint}_power_limit_uw"))
+}
+
+fn write_rapl_limits(zone: &Path, pl1_uw: u32, pl2_uw: u32) -> bool {
+    let ok1 = std::fs::write(rapl_limit_file(zone, 0), format!("{pl1_uw}\n")).is_ok();
+    let ok2 = std::fs::write(rapl_limit_file(zone, 1), format!("{pl2_uw}\n")).is_ok();
     ok1 && ok2
 }
 
@@ -1309,6 +1629,17 @@ const PWM_BIOS_AUTO: &str = "2\n";
 
 fn find_hp_fan_pwm() -> Option<PathBuf> {
     find_hp_fan_pwm_in(Path::new(HP_WMI_HWMON))
+        .or_else(|| find_hp_fan_by_name(Path::new("/sys/class/hwmon")))
+}
+
+/// The same driver by the name of its sensor, should the platform path ever move.
+/// Other drivers give other meanings to `pwm1_enable`, so they are left alone.
+fn find_hp_fan_by_name(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find_map(|p| {
+        let name = std::fs::read_to_string(p.join("name")).ok()?;
+        let pwm = p.join("pwm1_enable");
+        (name.trim() == "hp" && pwm.exists()).then_some(pwm)
+    })
 }
 
 fn find_hp_fan_pwm_in(dir: &Path) -> Option<PathBuf> {
@@ -1322,20 +1653,41 @@ fn find_hp_fan_pwm_in(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn write_hp_fan_pwm(cached_pwm: &mut Option<PathBuf>, value: &str) -> bool {
-    if let Some(ref p) = cached_pwm {
-        if std::fs::write(p, value).is_ok() {
+/// The hp-wmi fan switch. A machine without one is looked at again only now and
+/// then; one that refuses a write is asked again every time.
+#[derive(Default)]
+struct HpFan {
+    pwm: Option<PathBuf>,
+    next_look: Option<Instant>,
+    reported: bool,
+}
+
+impl HpFan {
+    const LOOK_AGAIN: Duration = Duration::from_secs(30);
+
+    fn write(&mut self, value: &str) -> bool {
+        self.write_with(value, find_hp_fan_pwm)
+    }
+
+    fn write_with(&mut self, value: &str, find: impl Fn() -> Option<PathBuf>) -> bool {
+        if self.pwm.as_ref().is_some_and(|p| std::fs::write(p, value).is_ok()) {
             return true;
         }
-        *cached_pwm = None;
-    }
-    if let Some(p) = find_hp_fan_pwm() {
-        if std::fs::write(&p, value).is_ok() {
-            *cached_pwm = Some(p);
-            return true;
+        self.pwm = None;
+        if self.next_look.is_some_and(|t| Instant::now() < t) {
+            return false;
         }
+        let Some(p) = find() else {
+            self.next_look = Some(Instant::now() + Self::LOOK_AGAIN);
+            if !std::mem::replace(&mut self.reported, true) {
+                eprintln!("quickintosh-helperd: no hp-wmi fan found, the firmware keeps control of the fan");
+            }
+            return false;
+        };
+        let ok = std::fs::write(&p, value).is_ok();
+        self.pwm = ok.then_some(p);
+        ok
     }
-    false
 }
 
 fn resolve_cpu_temp_path() -> Option<PathBuf> {
@@ -1353,12 +1705,12 @@ fn resolve_cpu_temp_path() -> Option<PathBuf> {
             }
         }
     }
-    // 2. Fallback to coretemp hwmon sensor
+    // 2. Fallback to the CPU driver's own sensor (Intel, AMD)
     if let Ok(rd) = std::fs::read_dir("/sys/class/hwmon") {
         for e in rd.flatten() {
             let p = e.path();
             if let Ok(name) = std::fs::read_to_string(p.join("name")) {
-                if name.trim() == "coretemp" {
+                if matches!(name.trim(), "coretemp" | "k10temp" | "zenpower") {
                     let temp_path = p.join("temp1_input");
                     if temp_path.exists() {
                         return Some(temp_path);
@@ -1436,9 +1788,20 @@ fn hp_wmi_curve_target(pct: u8, last: Option<PwmState>) -> PwmState {
 #[derive(Default)]
 struct FanGate {
     stopping: bool,
+    /// The system is about to sleep: the firmware has the fan. With an end, in case
+    /// logind never says that the sleep is over (this clock stands still in between).
+    paused_until: Option<Instant>,
 }
 
-static FAN_GATE: Mutex<FanGate> = Mutex::new(FanGate { stopping: false });
+impl FanGate {
+    const LONGEST_PAUSE: Duration = Duration::from_secs(20);
+
+    fn paused(&self, now: Instant) -> bool {
+        self.paused_until.is_some_and(|end| now < end)
+    }
+}
+
+static FAN_GATE: Mutex<FanGate> = Mutex::new(FanGate { stopping: false, paused_until: None });
 
 /// EC (mode register, automatic value) to write back while the EC is in manual
 /// mode. Not inside the gate: a panic or a hung firmware call in the fan loop
@@ -1490,6 +1853,10 @@ fn release_fan_to_bios(max_wait: Duration) {
         // Never unlock again: the fan loop must not start another cycle.
         std::mem::forget(g);
     }
+    fan_to_bios();
+}
+
+fn fan_to_bios() {
     if let Some((reg, val)) = EC_UNDO.get() {
         ec_write_byte(reg, val);
     }
@@ -1497,6 +1864,23 @@ fn release_fan_to_bios(max_wait: Duration) {
         if let Err(e) = std::fs::write(&p, PWM_BIOS_AUTO) {
             eprintln!("quickintosh-helperd: cannot restore BIOS fan control: {e}");
         }
+    }
+}
+
+/// The system goes to sleep: hand the fan to the firmware and keep the fan loop from
+/// taking it back in the moments before the CPU stops.
+fn pause_fan_for_sleep(max_wait: Duration) {
+    let gate = lock_fan_gate(max_wait).map(|mut g| {
+        g.paused_until = Some(Instant::now() + FanGate::LONGEST_PAUSE);
+        g
+    });
+    fan_to_bios();
+    drop(gate);
+}
+
+fn end_fan_pause(max_wait: Duration) {
+    if let Some(mut g) = lock_fan_gate(max_wait) {
+        g.paused_until = None;
     }
 }
 
@@ -1540,12 +1924,29 @@ fn normalize_curves(cfg: &mut FanCurveConfig) {
 }
 
 /// False only when the kernel reports limits that differ from ours by > 0.5 W.
-fn rapl_limits_match(want: (u32, u32)) -> bool {
+fn rapl_limits_match(zone: &Path, want: (u32, u32)) -> bool {
     let near = |n: u8, want: u32| {
-        read_sysfs_u32(&format!("/sys/class/powercap/intel-rapl:0/constraint_{n}_power_limit_uw"))
-            .is_none_or(|cur| cur.abs_diff(want) <= 500_000)
+        read_sysfs_u32(rapl_limit_file(zone, n)).is_none_or(|cur| cur.abs_diff(want) <= 500_000)
     };
     near(0, want.0) && near(1, want.1)
+}
+
+/// Pause between two looks at the CPU temperature. A cool CPU is looked at less often;
+/// `events` says that config, charger and resume interrupt the pause. The failsafe
+/// needs three hot readings in a row: 5 + 2 + 2 s at most, no more than the 3 x 3 s
+/// that "auto" always took.
+fn fan_poll_period(mode: &str, temp_c: f64, events: bool, alarmed: bool) -> Duration {
+    const COOL_C: f64 = 60.0;
+    const WARM_C: f64 = 75.0;
+    Duration::from_secs(if alarmed || temp_c >= WARM_C {
+        2
+    } else if events && temp_c < COOL_C {
+        5
+    } else if mode == "auto" {
+        3
+    } else {
+        2
+    })
 }
 
 fn run_fan_curve_loop() {
@@ -1554,7 +1955,12 @@ fn run_fan_curve_loop() {
     let mut cached_cfg: Option<FanCurveConfig> = None;
     let mut cached_cfg_mtime: Option<SystemTime> = None;
     let mut cached_temp_path: Option<PathBuf> = resolve_cpu_temp_path();
-    let mut cached_pwm_path: Option<PathBuf> = find_hp_fan_pwm();
+    let mut fan = HpFan::default();
+    let rapl_zone = find_rapl_zone(Path::new(POWERCAP_DIR));
+    let mut rapl_retry: Option<Instant> = None;
+    let mut rapl_reported = false;
+    let cfg_dir = cfg_path.parent().unwrap_or(Path::new("/")).to_path_buf();
+    let mut cfg_watch: Option<StdFd> = None;
     let mut last_state_json = String::new();
     let mut filtered_temp: f64 = 50.0;
     let mut last_pwm_state: Option<PwmState> = None;
@@ -1570,6 +1976,13 @@ fn run_fan_curve_loop() {
     let fallback_cfg = FanCurveConfig::default();
 
     loop {
+        // Before the file is read, so that no change falls between the two.
+        FAN_WAKE.clear();
+        if let Some(w) = &cfg_watch {
+            drain_watch(w.as_raw_fd(), "fan-curve.json");
+        } else {
+            cfg_watch = watch_dir(&cfg_dir, libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO);
+        }
         let cur_mtime = std::fs::metadata(&cfg_path)
             .and_then(|m| m.modified())
             .ok();
@@ -1600,6 +2013,7 @@ fn run_fan_curve_loop() {
         if cur_resume != seen_resume {
             seen_resume = cur_resume;
             last_rapl = None;
+            rapl_retry = None;
             last_pwm_state = None;
         }
 
@@ -1659,12 +2073,20 @@ fn run_fan_curve_loop() {
         // The firmware may rewrite the limits (charger events, thermal tables).
         if last_rapl_check.elapsed() >= Duration::from_secs(30) {
             last_rapl_check = Instant::now();
-            if last_rapl.is_some_and(|want| !rapl_limits_match(want)) {
+            if last_rapl.is_some_and(|want| !rapl_limits_match(&rapl_zone, want)) {
                 last_rapl = None;
             }
         }
-        if last_rapl != Some(desired_rapl) && write_rapl_limits(desired_rapl.0, desired_rapl.1) {
-            last_rapl = Some(desired_rapl);
+        if last_rapl != Some(desired_rapl) && rapl_retry.is_none_or(|t| Instant::now() >= t) {
+            if write_rapl_limits(&rapl_zone, desired_rapl.0, desired_rapl.1) {
+                last_rapl = Some(desired_rapl);
+                rapl_retry = None;
+            } else {
+                rapl_retry = Some(Instant::now() + Duration::from_secs(30));
+                if !std::mem::replace(&mut rapl_reported, true) {
+                    eprintln!("quickintosh-helperd: cannot set the power limits in {}", rapl_zone.display());
+                }
+            }
         }
 
         let Some(gate) = lock_fan_gate(Duration::from_secs(1)) else {
@@ -1673,6 +2095,12 @@ fn run_fan_curve_loop() {
         };
         if gate.stopping {
             return;
+        }
+        if gate.paused(Instant::now()) {
+            drop(gate);
+            last_pwm_state = None; // somebody else set it
+            wait_any(&[FAN_WAKE.fd()], Some(Duration::from_secs(2)));
+            continue;
         }
         // A helperd that was killed may have left the EC in manual mode.
         if !ec_checked && cfg.ec.enabled {
@@ -1688,7 +2116,7 @@ fn run_fan_curve_loop() {
         let ec_reg = cfg.ec.write_reg.filter(|_| cfg.ec.enabled);
         let (target_pct, backend): (Option<u8>, &'static str) = if failsafe_active || mode == "max" {
             // Maximum cooling via hp-wmi AND EC if enabled
-            if write_hp_fan_pwm(&mut cached_pwm_path, PWM_MAX) {
+            if fan.write(PWM_MAX) {
                 last_pwm_state = Some(PwmState::Max);
                 last_pwm_write = Instant::now();
             }
@@ -1696,7 +2124,7 @@ fn run_fan_curve_loop() {
             (Some(100), if ec_ok { "ec+hp-wmi" } else { "hp-wmi" })
         } else if mode == "auto" {
             if (mode_changed || last_pwm_state != Some(PwmState::Auto))
-                && write_hp_fan_pwm(&mut cached_pwm_path, PWM_BIOS_AUTO)
+                && fan.write(PWM_BIOS_AUTO)
             {
                 last_pwm_state = Some(PwmState::Auto);
             }
@@ -1718,7 +2146,7 @@ fn run_fan_curve_loop() {
             // hp-wmi has to follow the curve, or nothing would.
             if ec_reg.is_some_and(|wreg| ec_drive(&cfg.ec, wreg, pct as f64, &EC_UNDO)) {
                 if last_pwm_state != Some(PwmState::Auto)
-                    && write_hp_fan_pwm(&mut cached_pwm_path, PWM_BIOS_AUTO)
+                    && fan.write(PWM_BIOS_AUTO)
                 {
                     last_pwm_state = Some(PwmState::Auto);
                 }
@@ -1733,7 +2161,7 @@ fn run_fan_curve_loop() {
                 // Some HP firmware drops Max by itself after ~2 minutes: renew it.
                 let renew = target == PwmState::Max && last_pwm_write.elapsed() >= Duration::from_secs(60);
                 if (last_pwm_state != Some(target) || renew)
-                    && write_hp_fan_pwm(&mut cached_pwm_path, target.sysfs())
+                    && fan.write(target.sysfs())
                 {
                     last_pwm_state = Some(target);
                     last_pwm_write = Instant::now();
@@ -1762,8 +2190,17 @@ fn run_fan_curve_loop() {
             last_state_json = payload;
         }
 
-        // Sleep 2s when actively driving EC/curve, 3s in BIOS Auto (0.0% CPU!)
-        thread::sleep(Duration::from_secs(if mode == "auto" { 3 } else { 2 }));
+        let alarmed = failsafe_active || hot_streak > 0 || temp_read_failures > 0;
+        let events = cfg_watch.is_some() && FAN_WAKE.fd() >= 0;
+        let deadline = Instant::now() + fan_poll_period(&mode, raw_temp, events, alarmed);
+        // Other files in the config directory do not count.
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let ready = wait_any(&[FAN_WAKE.fd(), raw_fd(&cfg_watch)], Some(left));
+            if ready != 2 || drain_watch(raw_fd(&cfg_watch), "fan-curve.json") {
+                break;
+            }
+        }
     }
 }
 
@@ -1793,10 +2230,10 @@ fn spawn_fprintd_verify(user: &str) -> std::io::Result<std::process::Child> {
     // Prefer line-buffered stdout (stdbuf -oL) so partial scan hints & verify-match arrive in <5ms
     let mut cmd = if Path::new("/usr/bin/stdbuf").exists() {
         let mut c = Command::new("/usr/bin/stdbuf");
-        c.args(["-oL", "/usr/bin/fprintd-verify"]);
+        c.args(["-oL", FPRINTD_VERIFY]);
         c
     } else {
-        Command::new("/usr/bin/fprintd-verify")
+        Command::new(FPRINTD_VERIFY)
     };
     cmd.args(["-f", "any"]).env("LC_ALL", "C");
     if !user.is_empty() {
@@ -1849,20 +2286,9 @@ fn classify_fprint_line(line: &str) -> FpEvent {
 
 const LOCK_FLAG: &str = "quickintosh-lock-active";
 
-/// inotify watch for files appearing in the runtime dir (-1 if unavailable).
-fn open_runtime_watch() -> RawFd {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(dir) = std::ffi::CString::new(runtime_dir().as_os_str().as_bytes()) else {
-        return -1;
-    };
-    unsafe {
-        let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
-        if fd >= 0 && libc::inotify_add_watch(fd, dir.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO) < 0 {
-            libc::close(fd);
-            return -1;
-        }
-        fd
-    }
+/// inotify watch for files appearing in the runtime dir.
+fn open_runtime_watch() -> Option<StdFd> {
+    watch_dir(&runtime_dir(), libc::IN_CREATE | libc::IN_MOVED_TO)
 }
 
 /// Does a buffer of inotify events mention `name` (or report lost events)?
@@ -1897,12 +2323,7 @@ fn wait_for_lock_flag(watch: RawFd, timeout: Duration) {
             thread::sleep(left.min(Duration::from_millis(500)));
             return;
         }
-        if !poll_readable(watch, left) {
-            return;
-        }
-        let mut buf = [0u8; 4096];
-        let n = unsafe { libc::read(watch, buf.as_mut_ptr().cast(), buf.len()) };
-        if n > 0 && inotify_mentions(&buf[..n as usize], LOCK_FLAG) {
+        if wait_any(&[watch], Some(left)) == 0 || drain_watch(watch, LOCK_FLAG) {
             return;
         }
     }
@@ -1934,8 +2355,8 @@ fn wait_until_locked(watch: RawFd, hyprlock: &mut ProcTracker) {
             let _ = std::fs::remove_file(runtime_dir().join("quickintosh-touchid-status"));
         }
         // The flag wakes us at once; the timeout only covers a hyprlock that was
-        // started some other way.
-        wait_for_lock_flag(watch, Duration::from_secs(5));
+        // started some other way (nothing here does that).
+        wait_for_lock_flag(watch, Duration::from_secs(30));
     }
 }
 
@@ -1944,7 +2365,7 @@ fn run_touchid_lock_watchdog() {
     let watch = open_runtime_watch();
     let mut hyprlock = ProcTracker::new("hyprlock");
     loop {
-        wait_until_locked(watch, &mut hyprlock);
+        wait_until_locked(raw_fd(&watch), &mut hyprlock);
         guard_locked_session(&user, &mut hyprlock);
         let _ = std::fs::remove_file(runtime_dir().join("quickintosh-touchid-status"));
         thread::sleep(Duration::from_millis(250));
@@ -1952,13 +2373,97 @@ fn run_touchid_lock_watchdog() {
 }
 
 /// Pause before fprintd-verify is started again. One that keeps failing at once
-/// (no finger enrolled, no sensor) must not fork all night on battery.
+/// (no finger enrolled, no sensor) must not fork all night on battery. A resume
+/// from suspend, which brings USB devices back, starts the count again.
 fn rearm_pause(quick_exits: u32) -> Duration {
     Duration::from_millis(match quick_exits {
         0..=2 => 400,
         3..=19 => 1500,
-        _ => 10_000,
+        20..=39 => 10_000,
+        _ => 300_000,
     })
+}
+
+/// A verify that ends sooner than this never waited for a finger.
+const VERIFY_QUICK: Duration = Duration::from_millis(800);
+/// After so many of them in a row the lock screen stops offering Touch ID.
+const SENSOR_DEAD_AFTER: u32 = 6;
+
+const FPRINTD_VERIFY: &str = "/usr/bin/fprintd-verify";
+const FPRINTD_NAME: &str = "net.reactivated.Fprint";
+
+/// Counts the times fprintd went away (crash, restart, idle exit).
+static FPRINTD_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// NameOwnerChanged for fprintd: did a running one go away?
+fn fprintd_went_away(old_owner: &str, new_owner: &str) -> bool {
+    !old_owner.is_empty() && old_owner != new_owner
+}
+
+/// fprintd-verify waits for a signal from fprintd and does not notice when fprintd
+/// dies: it would sit there for ever, with Touch ID dead until the password is typed.
+fn run_fprintd_watch_loop() {
+    if !Path::new(FPRINTD_VERIFY).exists() {
+        return;
+    }
+    loop {
+        if let Some(conn) = system_bus() {
+            let rule = MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender("org.freedesktop.DBus")
+                .and_then(|b| b.interface("org.freedesktop.DBus"))
+                .and_then(|b| b.member("NameOwnerChanged"))
+                .and_then(|b| b.arg(0, FPRINTD_NAME))
+                .map(|b| b.build());
+            let signals = rule.and_then(|r| zbus::blocking::MessageIterator::for_match_rule(r, &conn, Some(8)));
+            for msg in signals.into_iter().flatten() {
+                let Ok(msg) = msg else { break };
+                let body = msg.body();
+                let Ok((_, old, new)) = body.deserialize::<(&str, &str, &str)>() else { continue };
+                if fprintd_went_away(old, new) {
+                    FPRINTD_GEN.fetch_add(1, Ordering::SeqCst);
+                    LOCK_WAKE.wake();
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(30));
+    }
+}
+
+/// Lines from a non-blocking pipe.
+struct LineReader<R> {
+    from: R,
+    pending: Vec<u8>,
+}
+
+impl<R: Read + AsRawFd> LineReader<R> {
+    fn new(from: R) -> Self {
+        unsafe {
+            let flags = libc::fcntl(from.as_raw_fd(), libc::F_GETFL);
+            libc::fcntl(from.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+        Self { from, pending: Vec::new() }
+    }
+
+    /// Everything that can be read now, and whether the pipe was closed.
+    fn read_lines(&mut self) -> (Vec<String>, bool) {
+        let mut buf = [0u8; 1024];
+        let closed = loop {
+            match self.from.read(&mut buf) {
+                Ok(0) => break true,
+                Ok(n) => self.pending.extend_from_slice(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break e.kind() != std::io::ErrorKind::WouldBlock,
+            }
+        };
+        let end = match self.pending.iter().rposition(|&b| b == b'\n') {
+            _ if closed => self.pending.len(),
+            Some(i) => i + 1,
+            None => 0,
+        };
+        let whole: Vec<u8> = self.pending.drain(..end).collect();
+        (String::from_utf8_lossy(&whole).lines().map(str::to_string).collect(), closed)
+    }
 }
 
 /// How long fprintd gets to wake its sensor before a verify is started after a resume.
@@ -1968,13 +2473,23 @@ const RESUME_SETTLE: Duration = Duration::from_millis(350);
 /// the lid closes always collects a few quick failures (fprintd refuses work
 /// while it suspends its devices); the pause they earn does not count the time
 /// asleep, so it would run on after the lid is opened again.
-fn pause_until_resume(hyprlock: &mut ProcTracker, total: Duration, resumes: &AtomicU64, seen_resume: u64) {
+fn pause_until_resume(
+    hyprlock: &mut ProcTracker,
+    total: Duration,
+    resumes: &AtomicU64,
+    seen_resume: u64,
+    waker: &Waker,
+) {
     let deadline = Instant::now() + total;
-    while resumes.load(Ordering::SeqCst) == seen_resume {
+    loop {
+        let end = hyprlock.watch();
+        waker.clear();
         let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || !hyprlock.sleep_while_alive(left.min(Duration::from_millis(100))) {
+        if resumes.load(Ordering::SeqCst) != seen_resume || left.is_zero() || !hyprlock.alive() {
             return;
         }
+        let step = if end.is_some() { left } else { left.min(Duration::from_millis(100)) };
+        wait_any(&[waker.fd(), raw_fd(&end)], Some(step));
     }
 }
 
@@ -1984,17 +2499,26 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
     // Without a cap this loop would allow unlimited guesses, and these
     // attempts bypass PAM (and so pam_faillock) entirely.
     const MAX_FP_FAILURES: u32 = 5;
+    const LONG: Duration = Duration::from_secs(3600);
     let mut fp_failures: u32 = 0;
     let mut quick_exits: u32 = 0;
     let mut seen_resume = RESUME_GEN.load(Ordering::SeqCst);
+
+    if !Path::new(FPRINTD_VERIFY).exists() {
+        static REPORT: Once = Once::new();
+        REPORT.call_once(|| eprintln!("quickintosh-helperd: no {FPRINTD_VERIFY}, the lock screen has no Touch ID"));
+        set_touchid_status(TOUCHID_PASSWORD_ONLY);
+        while hyprlock.sleep_while_alive(LONG) {}
+        return;
+    }
     set_touchid_status(TOUCHID_READY);
+    // The lock screen says "password only" because no verify stays alive.
+    let mut sensor_dead = false;
 
     while hyprlock.alive() {
         if fp_failures >= MAX_FP_FAILURES {
             set_touchid_status(TOUCHID_PASSWORD_ONLY);
-            while hyprlock.alive() {
-                thread::sleep(Duration::from_millis(500));
-            }
+            while hyprlock.sleep_while_alive(LONG) {}
             return;
         }
         // Resumed while no verify was running: there is no pre-suspend handle to
@@ -2009,66 +2533,85 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
             }
         }
         let spawned_at = Instant::now();
+        let seen_fprintd = FPRINTD_GEN.load(Ordering::SeqCst);
         let Ok(mut child) = spawn_fprintd_verify(user) else {
             hyprlock.sleep_while_alive(Duration::from_secs(1));
             continue;
         };
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        if let Some(stdout) = child.stdout.take() {
-            thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if tx.send(line).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+        let mut lines = child.stdout.take().map(LineReader::new);
+        let mut lock_end = hyprlock.watch();
 
         let mut saw_nomatch = false;
         let mut hinted = false;
-        loop {
-            match rx.recv_timeout(Duration::from_millis(250)) {
-                Ok(line) => match classify_fprint_line(&line) {
-                    FpEvent::Match => {
-                        set_touchid_status(TOUCHID_UNLOCKED);
-                        if hyprlock.alive() {
-                            if let Some(pid) = hyprlock.pid {
-                                unsafe { libc::kill(pid, libc::SIGUSR1) };
+        let mut fprintd_lost = false;
+        'verify: loop {
+            let out = lines.as_ref().map_or(-1, |l| l.from.as_raw_fd());
+            // Without a pidfd, look at hyprlock now and then.
+            let timeout = if lock_end.is_none() {
+                Some(Duration::from_millis(250))
+            } else if sensor_dead {
+                Some(VERIFY_QUICK)
+            } else {
+                None
+            };
+            let ready = wait_any(&[out, raw_fd(&lock_end), LOCK_WAKE.fd()], timeout);
+            LOCK_WAKE.clear();
+            if ready & 1 != 0 {
+                let (new, closed) = lines.as_mut().map(LineReader::read_lines).unwrap_or((Vec::new(), true));
+                for line in new {
+                    match classify_fprint_line(&line) {
+                        FpEvent::Match => {
+                            set_touchid_status(TOUCHID_UNLOCKED);
+                            if hyprlock.alive() {
+                                if let Some(pid) = hyprlock.pid {
+                                    unsafe { libc::kill(pid, libc::SIGUSR1) };
+                                }
                             }
+                            terminate_child_gracefully(&mut child);
+                            hyprlock.sleep_while_alive(Duration::from_millis(1600));
+                            return;
                         }
-                        terminate_child_gracefully(&mut child);
-                        hyprlock.sleep_while_alive(Duration::from_millis(1600));
-                        return;
-                    }
-                    FpEvent::NoMatch => {
-                        saw_nomatch = true;
-                        fp_failures += 1;
-                        if fp_failures >= MAX_FP_FAILURES {
-                            break;
+                        FpEvent::NoMatch => {
+                            saw_nomatch = true;
+                            fp_failures += 1;
+                            if fp_failures >= MAX_FP_FAILURES {
+                                break 'verify;
+                            }
+                            set_touchid_status(TOUCHID_RETRY);
                         }
-                        set_touchid_status(TOUCHID_RETRY);
-                    }
-                    FpEvent::Hint(markup) => {
-                        hinted = true;
-                        set_touchid_status(markup);
-                    }
-                    FpEvent::Other => {}
-                },
-                Err(RecvTimeoutError::Timeout) => {
-                    if !hyprlock.alive() {
-                        // User unlocked via password -> cleanly SIGTERM fprintd-verify so sensor releases cleanly!
-                        terminate_child_gracefully(&mut child);
-                        return;
-                    }
-                    // If system just resumed from suspend (lid opened), re-arm fprintd cleanly
-                    // so a pre-suspend verification handle can never stay wedged.
-                    if RESUME_GEN.load(Ordering::SeqCst) != seen_resume {
-                        break;
+                        FpEvent::Hint(markup) => {
+                            hinted = true;
+                            set_touchid_status(markup);
+                        }
+                        FpEvent::Other => {}
                     }
                 }
                 // stdout closed: fprintd-verify is done, and every line it printed
                 // (a last-moment match or no-match included) was handled above.
-                Err(RecvTimeoutError::Disconnected) => break,
+                if closed {
+                    break;
+                }
+            }
+            if !hyprlock.alive() {
+                // User unlocked via password -> cleanly SIGTERM fprintd-verify so sensor releases cleanly!
+                terminate_child_gracefully(&mut child);
+                return;
+            }
+            if ready & 2 != 0 {
+                lock_end = hyprlock.watch(); // a new hyprlock took over
+            }
+            // If system just resumed from suspend (lid opened), re-arm fprintd cleanly
+            // so a pre-suspend verification handle can never stay wedged.
+            if RESUME_GEN.load(Ordering::SeqCst) != seen_resume {
+                break;
+            }
+            if FPRINTD_GEN.load(Ordering::SeqCst) != seen_fprintd {
+                fprintd_lost = true;
+                break;
+            }
+            if sensor_dead && spawned_at.elapsed() >= VERIFY_QUICK {
+                sensor_dead = false;
+                set_touchid_status(TOUCHID_READY);
             }
         }
         terminate_child_gracefully(&mut child);
@@ -2077,6 +2620,7 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
         if cur_resume != seen_resume {
             seen_resume = cur_resume;
             quick_exits = 0;
+            sensor_dead = false;
             hyprlock.sleep_while_alive(RESUME_SETTLE);
             set_touchid_status(TOUCHID_READY);
         } else if saw_nomatch {
@@ -2085,15 +2629,22 @@ fn guard_locked_session(user: &str, hyprlock: &mut ProcTracker) {
             set_touchid_status(TOUCHID_READY);
         } else {
             // Silent auto-recovery from 60s Synaptics USB timeout / wake hiccup!
-            if spawned_at.elapsed() < Duration::from_millis(800) {
+            // An fprintd that dies soon after every start is no better than no sensor.
+            let quick = if fprintd_lost { Duration::from_secs(10) } else { VERIFY_QUICK };
+            if spawned_at.elapsed() < quick {
                 quick_exits = quick_exits.saturating_add(1);
             } else {
                 quick_exits = 0;
             }
-            if hinted {
+            if quick_exits >= SENSOR_DEAD_AFTER {
+                if !std::mem::replace(&mut sensor_dead, true) {
+                    eprintln!("quickintosh-helperd: Touch ID does not answer, the lock screen asks for the password");
+                    set_touchid_status(TOUCHID_PASSWORD_ONLY);
+                }
+            } else if hinted {
                 set_touchid_status(TOUCHID_READY);
             }
-            pause_until_resume(hyprlock, rearm_pause(quick_exits), &RESUME_GEN, seen_resume);
+            pause_until_resume(hyprlock, rearm_pause(quick_exits), &RESUME_GEN, seen_resume, &LOCK_WAKE);
         }
     }
 }
@@ -2225,6 +2776,10 @@ fn main() {
         return;
     };
     let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
+    // Created by one thread, before the ones that use them.
+    for waker in [&FAN_WAKE, &LOCK_WAKE, &POWER_WAKE] {
+        waker.fd();
+    }
     // Before any thread that touches the hardware exists.
     install_shutdown_handler(vec![
         pid_path,
@@ -2239,6 +2794,7 @@ fn main() {
     thread::spawn(run_timer_watcher_loop);
     thread::spawn(run_fan_curve_loop);
     thread::spawn(run_touchid_lock_watchdog);
+    thread::spawn(run_fprintd_watch_loop);
 
     // Legacy pixel-art SNI menubar icons were migrated to native modular Apple
     // menu bar plugins (~/.config/quickintosh/menubar.d/*.json + MenuBarExtras.qml).
@@ -2418,7 +2974,8 @@ mod tests {
     fn a_broken_sensor_is_retried_slowly() {
         assert_eq!(rearm_pause(0), Duration::from_millis(400));
         assert_eq!(rearm_pause(3), Duration::from_millis(1500));
-        assert_eq!(rearm_pause(u32::MAX), Duration::from_secs(10));
+        assert_eq!(rearm_pause(20), Duration::from_secs(10));
+        assert!(rearm_pause(u32::MAX) >= Duration::from_secs(60), "an absent sensor forks all night");
     }
 
     #[test]
@@ -2432,24 +2989,27 @@ mod tests {
         // Lid closed: quick failures earned the longest pause. Lid opened again.
         // (A counter of its own: the real one belongs to the tests next to this.)
         static RESUMES: AtomicU64 = AtomicU64::new(0);
+        static WAKE: Waker = Waker::new();
+        assert!(WAKE.fd() >= 0);
         let started = Instant::now();
         thread::spawn(|| {
             thread::sleep(Duration::from_millis(50));
             RESUMES.fetch_add(1, Ordering::SeqCst);
+            WAKE.wake();
         });
-        pause_until_resume(&mut lock, rearm_pause(u32::MAX), &RESUMES, 0);
+        pause_until_resume(&mut lock, rearm_pause(u32::MAX), &RESUMES, 0, &WAKE);
         assert!(started.elapsed() < Duration::from_secs(5), "Touch ID stayed off after the resume");
         assert_eq!(RESUMES.load(Ordering::SeqCst), 1);
 
         // Without a resume the pause lasts its full time.
         let started = Instant::now();
-        pause_until_resume(&mut lock, Duration::from_millis(150), &RESUMES, 1);
+        pause_until_resume(&mut lock, Duration::from_millis(150), &RESUMES, 1, &WAKE);
         assert!(started.elapsed() >= Duration::from_millis(150));
 
         // The lock screen is gone: no reason to wait at all.
         let mut gone = ProcTracker::new("nonexistent_proc_9f8e7d6c");
         let started = Instant::now();
-        pause_until_resume(&mut gone, Duration::from_secs(20), &RESUMES, 1);
+        pause_until_resume(&mut gone, Duration::from_secs(20), &RESUMES, 1, &WAKE);
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -2678,5 +3238,203 @@ mod tests {
         add("ADP1", "Mains\n", "1\n");
         assert_eq!(mains_online(&d), Some(true));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn put(dir: PathBuf, files: &[(&str, &str)]) {
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_battery_is_the_laptops_own() {
+        let d = temp_dir("battery");
+        assert_eq!(read_battery(&d.join("missing")), None);
+        put(d.join("ADP1"), &[("type", "Mains\n"), ("online", "1\n")]);
+        put(d.join("AAA_mouse"), &[("type", "Battery\n"), ("scope", "Device\n"), ("capacity", "3\n"), ("status", "Discharging\n")]);
+        assert_eq!(read_battery(&d), None);
+        // The HP ENVY: BAT0 without a scope.
+        put(d.join("BAT0"), &[("type", "Battery\n"), ("present", "1\n"), ("capacity", "80\n"), ("status", "Full\n")]);
+        assert_eq!(read_battery(&d), Some(("Full".into(), 80)));
+        // A second one that is in use.
+        put(d.join("BAT1"), &[("type", "Battery\n"), ("capacity", "20\n"), ("status", "Discharging\n")]);
+        assert_eq!(read_battery(&d), Some(("Discharging".into(), 50)));
+        put(d.join("BAT1"), &[("present", "0\n")]);
+        assert_eq!(read_battery(&d), Some(("Full".into(), 80)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_backlight_is_found_by_kind() {
+        let d = temp_dir("backlight");
+        assert_eq!(find_backlight(&d), None);
+        put(d.join("acpi_video0"), &[("type", "firmware\n"), ("max_brightness", "15\n")]);
+        assert_eq!(find_backlight(&d), Some(d.join("acpi_video0")));
+        put(d.join("amdgpu_bl1"), &[("type", "raw\n"), ("max_brightness", "255\n")]);
+        assert_eq!(find_backlight(&d), Some(d.join("amdgpu_bl1")));
+        // The HP ENVY keeps its own, whatever else appears.
+        put(d.join("intel_backlight"), &[("type", "raw\n"), ("max_brightness", "24000\n")]);
+        assert_eq!(find_backlight(&d), Some(d.join("intel_backlight")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_package_rapl_zone_is_found() {
+        let d = temp_dir("rapl");
+        assert_eq!(find_rapl_zone(&d), d.join("intel-rapl:0"));
+        put(d.join("intel-rapl-mmio:0"), &[("name", "package-0\n")]);
+        put(d.join("intel-rapl:0"), &[("name", "psys\n")]);
+        assert_eq!(find_rapl_zone(&d), d.join("intel-rapl:0"));
+        put(d.join("intel-rapl:1"), &[("name", "package-0\n")]);
+        assert_eq!(find_rapl_zone(&d), d.join("intel-rapl:1"));
+        // The HP ENVY.
+        put(d.join("intel-rapl:0"), &[("name", "package-0\n")]);
+        put(d.join("intel-rapl:1"), &[("name", "psys\n")]);
+        assert_eq!(find_rapl_zone(&d), d.join("intel-rapl:0"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_absent_fan_is_not_searched_every_cycle() {
+        let d = temp_dir("nofan");
+        let looks = std::cell::Cell::new(0);
+        let pwm = d.join("pwm1_enable");
+        let find = || {
+            looks.set(looks.get() + 1);
+            pwm.exists().then(|| pwm.clone())
+        };
+        let mut fan = HpFan::default();
+        assert!(!fan.write_with(PWM_MAX, find) && !fan.write_with(PWM_MAX, find));
+        assert_eq!(looks.get(), 1);
+        // The driver was loaded later.
+        std::fs::write(&pwm, PWM_BIOS_AUTO).unwrap();
+        fan.next_look = None;
+        assert!(fan.write_with(PWM_MAX, find) && fan.write_with(PWM_BIOS_AUTO, find));
+        assert_eq!(looks.get(), 2);
+        assert_eq!(std::fs::read_to_string(&pwm).unwrap(), PWM_BIOS_AUTO);
+
+        put(d.join("hwmon1"), &[("name", "nct6775\n"), ("pwm1_enable", "5\n")]);
+        assert_eq!(find_hp_fan_by_name(&d), None);
+        put(d.join("hwmon2"), &[("name", "hp\n"), ("pwm1_enable", "2\n")]);
+        assert_eq!(find_hp_fan_by_name(&d), Some(d.join("hwmon2/pwm1_enable")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_fan_pause_for_a_sleep_ends_by_itself() {
+        let now = Instant::now();
+        let mut g = FanGate::default();
+        assert!(!g.paused(now));
+        g.paused_until = Some(now + FanGate::LONGEST_PAUSE);
+        assert!(g.paused(now) && g.paused(now + Duration::from_secs(10)));
+        // logind never announced the end of the sleep: the curve and the failsafe
+        // must not stay off.
+        assert!(!g.paused(now + FanGate::LONGEST_PAUSE));
+    }
+
+    #[test]
+    fn a_cool_cpu_is_polled_slowly_and_the_failsafe_stays_fast() {
+        let p = |mode, t, events, alarmed| fan_poll_period(mode, t, events, alarmed).as_secs();
+        assert_eq!((p("performance", 45.0, true, false), p("auto", 45.0, true, false)), (5, 5));
+        assert_eq!((p("performance", 45.0, false, false), p("auto", 45.0, false, false)), (2, 3));
+        for mode in ["auto", "silent", "performance", "max", "manual"] {
+            // Three hot readings after the slowest cool one: 9 s, as "auto" always took.
+            let worst = p(mode, 20.0, true, false) + 2 * p(mode, 93.0, true, true);
+            assert!(worst <= 9, "{mode}: failsafe after {worst} s");
+            assert_eq!(p(mode, 45.0, true, true), 2, "an unreadable sensor is an alarm");
+        }
+    }
+
+    #[test]
+    fn a_verify_is_only_dropped_when_fprintd_goes_away() {
+        assert!(!fprintd_went_away("", ":1.7"), "started by our own verify");
+        assert!(fprintd_went_away(":1.7", ""));
+        assert!(fprintd_went_away(":1.7", ":1.9"));
+    }
+
+    #[test]
+    fn verify_output_is_read_line_by_line() {
+        let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut r = LineReader::new(ours);
+        assert_eq!(r.read_lines(), (vec![], false));
+        theirs.write_all(b"Verify started!\nVerify result: verify-").unwrap();
+        assert_eq!(r.read_lines(), (vec!["Verify started!".to_string()], false));
+        // The rest and the end arrive together: a last-moment match must count.
+        theirs.write_all(b"match (done)").unwrap();
+        drop(theirs);
+        assert_eq!(r.read_lines(), (vec!["Verify result: verify-match (done)".to_string()], true));
+    }
+
+    #[test]
+    fn a_process_end_is_an_event() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let fd = pidfd(child.id() as i32);
+        assert!(fd.is_some());
+        assert_eq!(wait_any(&[-1, raw_fd(&fd)], Some(Duration::from_millis(20))), 0);
+        let _ = child.kill();
+        assert_eq!(wait_any(&[-1, raw_fd(&fd)], Some(Duration::from_secs(5))), 2);
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn wall_alarm_rings_at_its_time() {
+        let a = WallAlarm::new().unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        let rings = |ms| wait_any(&[a.0.as_raw_fd()], Some(Duration::from_millis(ms))) == 1;
+        assert!(a.arm(None) && !rings(30));
+        assert!(a.arm(Some(now - 5)) && rings(1000));
+        assert!(a.arm(Some(now + 1)) && rings(3000));
+        assert!(a.arm(None) && !rings(30));
+    }
+
+    #[test]
+    fn tinycast_is_restarted_after_a_grace_period() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let mut r = Respawn::default();
+        assert!(r.step(false, t), "not running when helperd starts");
+        assert!(!r.step(false, at(5)) && r.step(false, at(15)));
+        assert!(!r.step(true, at(20)));
+        // deploy.sh stops it and starts the new version itself within seconds.
+        assert!(!r.step(false, at(100)) && !r.step(false, at(110)));
+        assert!(!r.step(true, at(111)));
+        assert!(!r.step(false, at(200)) && r.step(false, at(215)));
+    }
+
+    #[test]
+    fn night_checks_hit_the_transition() {
+        let at = |h: u32, m: u32, s: u32| until_night_check(h * 3600 + m * 60 + s).as_secs();
+        assert_eq!(at(20, 29, 50), 10);
+        assert_eq!(at(6, 59, 59), 1);
+        assert_eq!(at(20, 30, 0), 1800);
+        assert_eq!(at(12, 0, 0), 1800);
+        assert_eq!(at(23, 59, 60), 1800);
+    }
+
+    #[test]
+    fn battery_polls_are_rare_but_not_near_the_alerts() {
+        let p = |e, ac, cap| battery_poll_period(e, ac, cap).as_secs();
+        assert_eq!((p(true, false, 80), p(true, true, 5), p(true, false, 20)), (60, 60, 30));
+        assert_eq!(p(false, true, 80), 15);
+    }
+
+    #[test]
+    fn lock_state_is_read_from_both_replies() {
+        assert_eq!(parse_locked("\n{\n    \"locked\": true\n}\n"), Some(true));
+        assert_eq!(parse_locked("{\"locked\": false}"), Some(false));
+        assert_eq!(parse_locked("unknown request"), None);
+        assert!(monitors_say_locked(r#"[{"solitaryBlockedBy": ["WINDOWED","LOCK"],"x":1}]"#));
+        assert!(!monitors_say_locked(r#"[{"solitaryBlockedBy": ["WINDOWED"],"tearingBlockedBy":["LOCK"]}]"#));
+        assert!(!monitors_say_locked("[]"));
+    }
+
+    #[test]
+    fn the_bus_socket_comes_from_a_plain_address() {
+        assert_eq!(system_bus_path(None), Some("/run/dbus/system_bus_socket".into()));
+        assert_eq!(system_bus_path(Some("unix:path=/tmp/b.sock")), Some("/tmp/b.sock".into()));
+        for odd in ["unix:abstract=x", "unix:path=/a,guid=1", "unix:path=/a;tcp:host=x", "tcp:host=x"] {
+            assert_eq!(system_bus_path(Some(odd)), None, "{odd}");
+        }
     }
 }

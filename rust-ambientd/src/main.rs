@@ -2,7 +2,9 @@
 //!
 //! Features:
 //! - Pure Linux V4L2 ioctl ambient photometer & colorimeter (zero external capture deps).
-//! - Never interrupts active camera apps (/proc/*/fd check), skips when hyprlock is active.
+//! - Never interrupts active camera apps (/proc/*/fd check), gives the camera up at once when
+//!   an app opens it during a sample, skips when the session is locked or the screen is off.
+//! - Samples less often while the light does not change and on battery.
 //! - Detects covered lens / physical HP camera privacy switch gracefully (solar CCT fallback).
 //! - Apple True Tone von Kries chromatic adaptation (4700K..6500K) smoothly blended with Night Shift.
 //! - Apple Auto-Brightness with calibrated black-pedestal photometry, hysteresis, and learned user bias.
@@ -12,7 +14,7 @@ use std::env;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::{Path, PathBuf};
@@ -54,8 +56,12 @@ const MAX_BIAS: f64 = 100.0;
 const MIN_AUTO_PCT: i32 = 12;
 /// How long a real colour reading stays valid while another app uses the camera.
 const READING_VALID: Duration = Duration::from_secs(45 * 60);
-/// Retry delay after a cycle skipped for a locked, dimmed or switched-off screen.
+/// Retry delay after a cycle skipped for a locked, dimmed or switched-off screen. It
+/// doubles up to the second value; lock-screen.sh asks for a sample after an unlock.
 const RETRY_SKIPPED: Duration = Duration::from_secs(30);
+const RETRY_SKIPPED_MAX: Duration = Duration::from_secs(120);
+/// Steady light never stretches the interval beyond this (unless the user set more).
+const MAX_STRETCHED: Duration = Duration::from_secs(600);
 
 #[repr(C)]
 struct V4l2Control {
@@ -121,6 +127,25 @@ struct LiveState {
     true_tone_k: i32,
     /// When the camera last measured the room's colour.
     last_good: Option<Instant>,
+    /// Result of the last sample, and how many in a row were like it.
+    last_light: Option<Light>,
+    steady: u32,
+}
+
+/// What one sample said, for "did the light change?".
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Light {
+    base_pct: f64,
+    true_tone_k: i32,
+    sensor_state: &'static str,
+}
+
+impl Light {
+    fn like(&self, o: &Light) -> bool {
+        self.sensor_state == o.sensor_state
+            && (self.base_pct - o.base_pct).abs() <= 4.0
+            && (self.true_tone_k - o.true_tone_k).abs() <= 100
+    }
 }
 
 impl LiveState {
@@ -138,8 +163,48 @@ impl LiveState {
             floor_pct: MIN_AUTO_PCT,
             true_tone_k: 5800,
             last_good: None,
+            last_light: None,
+            steady: 0,
         }
     }
+
+    fn note_light(&mut self, now: Light) {
+        // Compared with the first of the row, so that a slow dusk is not "steady".
+        if self.last_light.is_some_and(|l| l.like(&now)) {
+            self.steady = self.steady.saturating_add(1);
+        } else {
+            self.steady = 0;
+            self.last_light = Some(now);
+        }
+    }
+}
+
+/// Pause after a sample. Each one powers up the camera and its light, so look less
+/// often when nothing changes, and on battery.
+fn sample_pause(interval: Duration, steady: u32, on_battery: bool) -> Duration {
+    let factor = match steady {
+        0 | 1 => 2,
+        2..=4 => 4,
+        _ => 6,
+    } + u32::from(on_battery);
+    (interval * factor / 2).min(MAX_STRETCHED.max(interval))
+}
+
+/// Pause after the `skips`-th skipped cycle in a row (counted from 1).
+fn skipped_pause(interval: Duration, skips: u32) -> Duration {
+    (RETRY_SKIPPED * (1 << skips.saturating_sub(1).min(4))).min(RETRY_SKIPPED_MAX).min(interval)
+}
+
+/// Running from the battery: there is a mains adapter and none is online.
+fn on_battery(dir: &Path) -> bool {
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default().trim().to_string();
+    let Ok(rd) = fs::read_dir(dir) else { return false };
+    let mains: Vec<bool> = rd
+        .flatten()
+        .filter(|e| read(e.path().join("type")) == "Mains")
+        .map(|e| read(e.path().join("online")) == "1")
+        .collect();
+    !mains.is_empty() && !mains.contains(&true)
 }
 
 // ---------- Shutdown ----------
@@ -394,8 +459,43 @@ fn process_running(exact_name: &str) -> bool {
     false
 }
 
-/// Returns true if any other process currently holds /dev/video0 open (e.g. Zoom, Discord, Meet).
-fn camera_in_use(dev_path: &str) -> bool {
+/// The camera to measure with: the laptop's own (HP Wide Vision, 05c8:03d3) if it is
+/// there, else the first. Only index 0 of a camera gives pictures, and a virtual one
+/// (OBS) has no device behind it. Same rule as hypr/find-device.sh.
+fn find_camera(sys: &Path, dev: &Path) -> Option<PathBuf> {
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default().trim().to_string();
+    let mut found: Vec<(bool, u32, PathBuf)> = fs::read_dir(sys)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let number = name.strip_prefix("video")?.parse().ok()?;
+            let (node, p) = (dev.join(&name), e.path());
+            if !p.join("device").exists() || read(p.join("index")) != "0" || !node.exists() {
+                return None;
+            }
+            let usb = |f: &str| read(p.join("device/..").join(f));
+            let other = (usb("idVendor"), usb("idProduct")) != ("05c8".into(), "03d3".into());
+            Some((other, number, node))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next().map(|(_, _, node)| node)
+}
+
+/// Watch for anybody opening `dev` from now on.
+fn watch_opens(dev: &Path) -> Option<OwnedFd> {
+    let c = CString::new(dev.as_os_str().as_encoded_bytes()).ok()?;
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    (unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), libc::IN_OPEN) } >= 0).then_some(fd)
+}
+
+/// Returns true if any other process currently holds the camera open (e.g. Zoom, Discord, Meet).
+fn camera_in_use(dev_path: &Path) -> bool {
     let my_pid = std::process::id().to_string();
     if let Ok(entries) = fs::read_dir("/proc") {
         for entry in entries.flatten() {
@@ -407,7 +507,7 @@ fn camera_in_use(dev_path: &str) -> bool {
             if let Ok(fds) = fs::read_dir(fd_dir) {
                 for fd in fds.flatten() {
                     if let Ok(target) = fs::read_link(fd.path()) {
-                        if target.to_string_lossy() == dev_path {
+                        if target == dev_path {
                             return true;
                         }
                     }
@@ -425,18 +525,30 @@ fn any_display_on(monitors_json: &str) -> bool {
     compact.contains("\"dpmsStatus\":true") || !compact.contains("\"dpmsStatus\":false")
 }
 
-fn display_dpms_on() -> bool {
-    if let Ok(out) = Command::new("hyprctl")
-        .args(["monitors", "-j"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    {
-        if out.status.success() {
-            return any_display_on(&String::from_utf8_lossy(&out.stdout));
-        }
-    }
-    true
+/// One request over Hyprland's IPC socket, or else through hyprctl.
+fn hypr_request(req: &str) -> Option<String> {
+    let direct = || -> std::io::Result<String> {
+        let sig = env::var_os("HYPRLAND_INSTANCE_SIGNATURE").ok_or(std::io::ErrorKind::NotFound)?;
+        let mut s = UnixStream::connect(runtime_dir().join("hypr").join(sig).join(".socket.sock"))?;
+        s.set_read_timeout(Some(Duration::from_millis(500)))?;
+        s.set_write_timeout(Some(Duration::from_millis(500)))?;
+        s.write_all(format!("j/{req}").as_bytes())?;
+        let mut out = Vec::new();
+        s.read_to_end(&mut out)?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    };
+    direct().ok().filter(|r| !r.is_empty()).or_else(|| {
+        let out = Command::new("hyprctl").args([req, "-j"]).stderr(Stdio::null()).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+}
+
+/// Is somebody looking at the desktop? Not while it is locked or every screen is off.
+fn desktop_visible() -> bool {
+    let locked = hypr_request("locked").and_then(|r| parse_json_bool(&r, "locked"));
+    // A Hyprland that does not say: look for the lock program.
+    !locked.unwrap_or_else(|| process_running("hyprlock"))
+        && hypr_request("monitors").is_none_or(|m| any_display_on(&m))
 }
 
 fn find_hyprsunset_bin() -> String {
@@ -575,18 +687,37 @@ fn animate_color_temp(current_k: &mut i32, target_k: i32) {
     }
 }
 
+/// The panel's backlight: Intel's own if there is one, else the kind that controls the
+/// hardware most directly. Same rule as hypr/find-device.sh and quickintosh-helperd.
+fn find_backlight(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<(usize, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("max_brightness").exists())
+        .map(|p| {
+            let kind = fs::read_to_string(p.join("type")).unwrap_or_default();
+            let rank = if p.ends_with("intel_backlight") {
+                0
+            } else {
+                1 + ["raw", "platform", "firmware"].iter().position(|k| *k == kind.trim()).unwrap_or(3)
+            };
+            (rank, p)
+        })
+        .collect();
+    found.sort();
+    found.into_iter().next().map(|(_, p)| p)
+}
+
+fn backlight() -> Option<PathBuf> {
+    find_backlight(Path::new("/sys/class/backlight"))
+}
+
 fn read_backlight_pct() -> Option<(i32, i32, i32)> {
-    let base = Path::new("/sys/class/backlight/intel_backlight");
-    let cur: i32 = fs::read_to_string(base.join("brightness"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    let max: i32 = fs::read_to_string(base.join("max_brightness"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
+    let base = backlight()?;
+    let read = |f: &str| fs::read_to_string(base.join(f)).ok()?.trim().parse::<i32>().ok();
+    let cur = read("brightness")?;
+    let max = read("max_brightness")?;
     if max <= 0 {
         return None;
     }
@@ -613,8 +744,14 @@ fn write_brightness_value_json(pct: i32) {
 }
 
 fn set_backlight_raw(raw: i32) -> bool {
+    let Some(dev) = backlight() else { return false };
+    // A fade is 14 steps: start no process for them where the file may be written.
+    if fs::write(dev.join("brightness"), format!("{raw}\n")).is_ok() {
+        return true;
+    }
+    let name = dev.file_name().and_then(|n| n.to_str()).unwrap_or("intel_backlight");
     Command::new("brightnessctl")
-        .args(["-q", "-d", "intel_backlight", "set", &raw.to_string()])
+        .args(["-q", "-d", name, "set", &raw.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -735,18 +872,22 @@ fn cam_backup_path() -> PathBuf {
 
 /// Pure-Linux V4L2 single-burst ambient capture (~0.6s, immediately restores all controls & closes device).
 fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
-    let dev = "/dev/video0";
-    if !Path::new(dev).exists() {
+    static REPORT: std::sync::Once = std::sync::Once::new();
+    let Some(dev) = find_camera(Path::new("/sys/class/video4linux"), Path::new("/dev")) else {
+        REPORT.call_once(|| eprintln!("quickintosh-ambientd: no camera found, following the time of day"));
         return Err("unavailable");
-    }
-    if camera_in_use(dev) {
+    };
+    if camera_in_use(&dev) {
         return Err("busy");
     }
-    let c_dev = CString::new(dev).unwrap();
+    let c_dev = CString::new(dev.as_os_str().as_encoded_bytes()).map_err(|_| "unavailable")?;
     let fd = unsafe { libc::open(c_dev.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     if fd < 0 {
         return Err("unavailable");
     }
+    // After our own open: from here on it reports only others.
+    let opens = watch_opens(&dev);
+    let opens_fd = opens.as_ref().map_or(-1, |f| f.as_raw_fd());
 
     let original = fs::read_to_string(cam_backup_path())
         .ok()
@@ -889,16 +1030,19 @@ fn sample_webcam_ambient() -> Result<AmbientReading, &'static str> {
         if stopping() {
             return Err("stopping");
         }
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let pr = unsafe { libc::poll(&mut pfd as *mut libc::pollfd, 1, 500) };
+        let mut pfds = [
+            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: opens_fd, events: libc::POLLIN, revents: 0 },
+        ];
+        let pr = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 500) };
         if pr <= 0 {
             continue;
         }
-        if pfd.revents & libc::POLLIN == 0 {
+        // An app wants the camera, and cannot start it while we stream: let go now.
+        if pfds[1].revents != 0 {
+            return Err("busy");
+        }
+        if pfds[0].revents & libc::POLLIN == 0 {
             return Err("unavailable"); // POLLERR / POLLHUP: unplugged or switched off
         }
         let mut buf = [0u8; 88];
@@ -1198,7 +1342,7 @@ fn idle_dimmed() -> bool {
 /// Returns false when the cycle was skipped and should be retried soon.
 fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> bool {
     // Skip webcam probe if screen is locked or monitor off (unless user explicitly clicked Adapt Now)
-    if !force_apply && (idle_dimmed() || process_running("hyprlock") || !display_dpms_on()) {
+    if !force_apply && (idle_dimmed() || !desktop_visible()) {
         return false;
     }
 
@@ -1256,6 +1400,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
                 st.last_good = Some(Instant::now());
             }
             let (base_pct, lux_est) = auto_brightness_base_pct(reading.mean_y, reading.p90_y);
+            st.note_light(Light { base_pct, true_tone_k: measured_k, sensor_state: reading.sensor_state });
             let brt_pct = biased_pct(base_pct, cfg.user_bias, st.floor_pct);
             st.ambient_lux = if reading.sensor_state == "ok" { lux_est } else { 0 };
             st.lighting_label = describe_lighting(reading.cct_k, eff_l, reading.sensor_state);
@@ -1363,13 +1508,45 @@ fn coalesce(cmds: Vec<String>) -> Vec<String> {
     out
 }
 
-/// Wait for commands, a signal or the timeout; returns everything queued.
-fn wait_commands(sock: &UnixDatagram, signal_fd: RawFd, timeout: Duration) -> Vec<String> {
-    let mut pfds = [
-        libc::pollfd { fd: sock.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        libc::pollfd { fd: signal_fd, events: libc::POLLIN, revents: 0 },
-    ];
-    unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout.as_millis() as i32) };
+/// Alarm on the clock that also counts the time asleep: it fires at once after a
+/// resume when its moment passed meanwhile, which poll() alone would not notice.
+struct BootAlarm(OwnedFd);
+
+impl BootAlarm {
+    fn new() -> Option<Self> {
+        let fd = unsafe { libc::timerfd_create(libc::CLOCK_BOOTTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK) };
+        (fd >= 0).then(|| Self(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    /// Fire when boot_secs() reaches `at`.
+    fn arm(&self, at: f64) -> bool {
+        unsafe {
+            let mut n = 0u64;
+            libc::read(self.0.as_raw_fd(), (&mut n as *mut u64).cast(), 8);
+            let mut spec: libc::itimerspec = std::mem::zeroed();
+            spec.it_value.tv_sec = at.max(0.0) as libc::time_t;
+            spec.it_value.tv_nsec = ((at.max(0.0).fract() * 1e9) as libc::c_long).max(1);
+            libc::timerfd_settime(self.0.as_raw_fd(), libc::TFD_TIMER_ABSTIME, &spec, ptr::null_mut()) == 0
+        }
+    }
+}
+
+/// A descriptor that becomes readable when the compositor of this session ends.
+fn compositor_end() -> Option<OwnedFd> {
+    let sig = env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let text = fs::read_to_string(runtime_dir().join("hypr").join(sig).join("hyprland.lock")).ok()?;
+    let pid: i32 = text.lines().next()?.trim().parse().ok()?;
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as RawFd;
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Wait for commands, a signal, one of `others` or the timeout (seconds, None: no
+/// limit); returns everything queued.
+fn wait_commands(sock: &UnixDatagram, signal_fd: RawFd, others: [RawFd; 2], timeout: Option<f64>) -> Vec<String> {
+    let mut pfds = [sock.as_raw_fd(), signal_fd, others[0], others[1]]
+        .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+    let ms = timeout.map_or(-1, |t| (t * 1000.0).ceil() as i32);
+    unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, ms) };
     let mut cmds = Vec::new();
     let mut buf = [0u8; 256];
     while cmds.len() < 64 {
@@ -1501,31 +1678,57 @@ fn main() {
 
     let mut next_sample = boot_secs();
     let mut next_probe = next_sample + 60.0;
+    let mut skips = 0;
+    let alarm = BootAlarm::new();
+    let mut session_end = compositor_end();
     while !stopping() {
         let now = boot_secs();
         if now >= next_sample {
             cfg = load_config(cfg);
             let done = run_sample_cycle(&mut cfg, &mut st, false);
             let interval = Duration::from_secs(cfg.interval_secs.max(30));
-            let pause = if done { interval } else { interval.min(RETRY_SKIPPED) };
+            skips = if done { 0 } else { skips + 1 };
+            let pause = if done {
+                sample_pause(interval, st.steady, on_battery(Path::new("/sys/class/power_supply")))
+            } else {
+                skipped_pause(interval, skips)
+            };
             next_sample = boot_secs() + pause.as_secs_f64();
             continue;
         }
-        if now >= next_probe {
+        let mut end = libc::pollfd {
+            fd: session_end.as_ref().map_or(-1, |f| f.as_raw_fd()),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        if unsafe { libc::poll(&mut end, 1, 0) } > 0 {
+            session_end = None; // said once; compositor_gone() decides what it means
+            next_probe = now;
+        }
+        if session_end.is_none() && now >= next_probe {
             next_probe = now + 60.0;
             if compositor_gone() {
                 eprintln!("quickintosh-ambientd: compositor gone, exiting");
                 break;
             }
         }
-        // poll() does not count time asleep: wake up now and then so that a resume
-        // is noticed quickly.
-        let wait = (next_sample - now).clamp(0.05, 15.0);
+        // With both descriptors nothing has to be looked at between two samples. Without
+        // the alarm, wake up now and then so that a resume is noticed quickly.
+        let end_fd = session_end.as_ref().map_or(-1, |f| f.as_raw_fd());
+        let alarm_fd = alarm.as_ref().filter(|a| a.arm(next_sample)).map_or(-1, |a| a.0.as_raw_fd());
+        let mut wait = None;
+        if alarm_fd < 0 {
+            wait = Some((next_sample - now).clamp(0.05, 15.0));
+        }
+        if end_fd < 0 {
+            wait = Some(wait.unwrap_or(60.0).min((next_probe - now).max(0.05)));
+        }
         let mut quit = false;
-        for cmd in wait_commands(&sock, signal_fd, Duration::from_secs_f64(wait)) {
+        for cmd in wait_commands(&sock, signal_fd, [alarm_fd, end_fd], wait) {
             let mut sampled = false;
             quit |= !handle_command(&cmd, &mut cfg, &mut st, &mut sampled);
             if sampled {
+                skips = 0;
                 next_sample = boot_secs() + cfg.interval_secs.max(30) as f64;
             }
             if quit || stopping() {
@@ -1766,5 +1969,120 @@ mod tests {
         let warm = rgb_to_cct(230.0, 160.0, 90.0);
         let cool = rgb_to_cct(150.0, 180.0, 230.0);
         assert!(warm < 4000.0 && cool > 6500.0, "{warm} {cool}");
+    }
+
+    fn put(dir: PathBuf, files: &[(&str, &str)]) {
+        fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            fs::write(dir.join(name), text).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_laptops_own_camera_is_found() {
+        let d = temp_dir("camera");
+        let (sys, dev) = (d.join("sys"), d.join("dev"));
+        assert_eq!(find_camera(&sys, &dev), None);
+        // `device` links to the USB interface; the ids are one level above it.
+        let add = |n: u32, index: &str, id: Option<(&str, &str)>| {
+            let node = sys.join(format!("video{n}"));
+            put(node.clone(), &[("index", index)]);
+            put(dev.clone(), &[(&format!("video{n}"), "")]);
+            if let Some((v, p)) = id {
+                let usb = d.join(format!("usb{n}"));
+                put(usb.clone(), &[("idVendor", v), ("idProduct", p)]);
+                fs::create_dir_all(usb.join("if0")).unwrap();
+                std::os::unix::fs::symlink(usb.join("if0"), node.join("device")).unwrap();
+            }
+        };
+        add(0, "0\n", None); // v4l2loopback
+        assert_eq!(find_camera(&sys, &dev), None);
+        add(3, "1\n", Some(("046d\n", "0825\n"))); // metadata node
+        add(10, "0\n", Some(("046d\n", "0825\n")));
+        add(4, "0\n", Some(("046d\n", "0826\n")));
+        assert_eq!(find_camera(&sys, &dev), Some(dev.join("video4")));
+        // The HP camera wins, also when it came last.
+        add(12, "0\n", Some(("05c8\n", "03d3\n")));
+        assert_eq!(find_camera(&sys, &dev), Some(dev.join("video12")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn somebody_opening_the_camera_is_noticed() {
+        let d = temp_dir("opens");
+        let cam = d.join("video0");
+        fs::write(&cam, "").unwrap();
+        let _ours = File::open(&cam).unwrap();
+        let w = watch_opens(&cam).unwrap();
+        let mut p = libc::pollfd { fd: w.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 20) }, 0, "our own open counts");
+        let _app = File::open(&cam).unwrap();
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 1000) }, 1);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_backlight_is_found_by_kind() {
+        let d = temp_dir("backlight");
+        assert_eq!(find_backlight(&d), None);
+        put(d.join("acpi_video0"), &[("type", "firmware\n"), ("max_brightness", "15\n")]);
+        put(d.join("amdgpu_bl1"), &[("type", "raw\n"), ("max_brightness", "255\n")]);
+        assert_eq!(find_backlight(&d), Some(d.join("amdgpu_bl1")));
+        put(d.join("intel_backlight"), &[("type", "raw\n"), ("max_brightness", "24000\n")]);
+        assert_eq!(find_backlight(&d), Some(d.join("intel_backlight")));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn steady_light_is_measured_less_often() {
+        let secs = |interval, steady, bat| sample_pause(Duration::from_secs(interval), steady, bat).as_secs();
+        // Changing light keeps the interval the user set.
+        assert_eq!((secs(180, 0, false), secs(180, 1, false)), (180, 180));
+        assert_eq!((secs(180, 2, false), secs(180, 5, false)), (360, 540));
+        assert_eq!((secs(180, 0, true), secs(180, 2, true), secs(180, 9, true)), (270, 450, 600));
+        // Never shorter than the setting.
+        assert_eq!(secs(1800, 9, true), 1800);
+
+        let mut st = LiveState::new("t");
+        let mut see = |base_pct, true_tone_k| {
+            st.note_light(Light { base_pct, true_tone_k, sensor_state: "ok" });
+            st.steady
+        };
+        assert_eq!((see(50.0, 5500), see(52.0, 5550), see(49.0, 5500)), (0, 1, 2));
+        assert_eq!(see(70.0, 5500), 0, "a lamp was switched on");
+        // Dusk: each step is small, the sum is not.
+        assert_eq!((see(67.0, 5500), see(64.0, 5500)), (1, 0));
+    }
+
+    #[test]
+    fn a_dark_screen_is_asked_less_and_less() {
+        let i = Duration::from_secs(180);
+        let p: Vec<u64> = (1..=5).map(|n| skipped_pause(i, n).as_secs()).collect();
+        assert_eq!(p, [30, 60, 120, 120, 120]);
+        assert_eq!(skipped_pause(Duration::from_secs(45), u32::MAX).as_secs(), 45);
+    }
+
+    #[test]
+    fn battery_power_is_recognised() {
+        let d = temp_dir("power");
+        put(d.join("BAT0"), &[("type", "Battery\n")]);
+        assert!(!on_battery(&d), "a machine without a mains adapter");
+        put(d.join("ACAD"), &[("type", "Mains\n"), ("online", "0\n")]);
+        assert!(on_battery(&d));
+        put(d.join("ACAD"), &[("online", "1\n")]);
+        assert!(!on_battery(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn boot_alarm_rings_at_its_time() {
+        let a = BootAlarm::new().unwrap();
+        let mut p = libc::pollfd { fd: a.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        assert!(a.arm(boot_secs() + 60.0));
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 30) }, 0);
+        assert!(a.arm(boot_secs() - 5.0)); // passed while asleep
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 1000) }, 1);
+        assert!(a.arm(boot_secs() + 60.0));
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 30) }, 0);
     }
 }
