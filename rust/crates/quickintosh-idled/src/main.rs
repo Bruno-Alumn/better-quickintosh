@@ -990,10 +990,15 @@ mod tests {
     }
 
     fn script(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let p = dir.join("action.sh");
-        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        // Not written from here: a child that another test forks meanwhile holds the open file for a
+        // moment, and running the script then fails with "Text file busy".
+        let made = Command::new("sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&p)
+            .arg(body)
+            .status();
+        assert!(made.unwrap().success());
         p
     }
 

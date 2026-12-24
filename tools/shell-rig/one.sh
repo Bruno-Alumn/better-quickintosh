@@ -12,7 +12,8 @@ sway -c "$R/sway.conf" > "$R/sway.log" 2>&1 & SW=$!
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork > "$R/dbus.log" 2>&1 & DB=$!
 for ((k = 0; k < 100; k++)); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep .1; done
-export WAYLAND_DISPLAY=wayland-1 QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QT_NO_XDG_DESKTOP_PORTAL=1
+export WAYLAND_DISPLAY=wayland-1 QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QT_NO_XDG_DESKTOP_PORTAL=1 \
+    QML_IMPORT_PATH="$RIG/prefix/lib/qt-6/qml"
 [ -z "${RIG_LAYERS:-}" ] || export WAYLAND_DEBUG=1
 qs -p "$RIG/$T/shell.qml" > "$R/log" 2>&1 & P=$!
 ipc() { WAYLAND_DEBUG=0 timeout 5 qs -p "$RIG/$T/shell.qml" ipc "$@" 2>&1; }

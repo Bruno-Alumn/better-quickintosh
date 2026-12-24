@@ -6,11 +6,11 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
 export RIG="${RIG:-/work}" PATH="$PATH:/usr/lib/qt6/bin"; mkdir -p "$RIG"
 up="$(cd "$1" && pwd)"
-if [ ! -d /usr/lib/qt6/qml/Quickintosh/Render ]; then
-    cmake -S "$up/modules/quickintosh/rendering/native" -B "$RIG/render" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/usr > "$RIG/render.log"
-    cmake --build "$RIG/render" >> "$RIG/render.log"
-    cmake --install "$RIG/render" >> "$RIG/render.log"
-fi
+# Upstream's own QML module. Not from the system: an older one there would hide what is missing.
+{
+    cmake -S "$up/modules/quickintosh/rendering/native" -B "$RIG/render" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX="$RIG/prefix" && cmake --build "$RIG/render" && cmake --install "$RIG/render"
+} > "$RIG/render.log" 2>&1 || { tail -n 30 "$RIG/render.log"; exit 1; }
 python3 "$here/base.py" "$up" "$RIG/new"
 python3 "$repo/tools/check-overlay-fit.py" "$RIG/new" "$repo/overlay"
 rm -rf "$RIG/newours" "$RIG/out" "$RIG/home-skel"

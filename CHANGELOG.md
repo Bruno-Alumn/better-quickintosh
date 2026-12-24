@@ -22,6 +22,7 @@ under **Not tested**.
   display and locks (`tools/shell-rig/`). It fails when the shell does not start or our
   files bring errors that upstream alone does not have. Once a week it does the same
   with the newest Quickintosh, to say early that the overlay needs a port.
+- `tools/release.sh` waits for that check as well before it publishes.
 
 ### Not tested
 
