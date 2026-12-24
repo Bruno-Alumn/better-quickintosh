@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 40
+    env:
+      # Instead of the target-cpu=native of .cargo/config.toml: runners have different processors,
+      # and a cached build from one dies with SIGILL on another.
+      RUSTFLAGS: -C target-cpu=x86-64-v2
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf gtk4 libadwaita polkit gcr-4 wayland wayland-protocols libxkbcommon fontconfig freetype2 dbus
       - uses: actions/checkout@v4
@@ -31,7 +35,7 @@ jobs:
             ~/.cargo/registry
             rust/target
             rust-ambientd/target
-          key: arch-${{ hashFiles('rust/Cargo.lock', 'rust-ambientd/Cargo.lock') }}
+          key: arch-v2-${{ hashFiles('rust/Cargo.lock', 'rust-ambientd/Cargo.lock') }}
       - name: Rust workspace
         run: cd rust && cargo test --locked --workspace && cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: ambientd
