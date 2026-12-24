@@ -355,5 +355,19 @@ class DisplayMenu(unittest.TestCase):
         self.assertNotIn("60 Hz (Smooth)", self.menu([dock])[0])
 
 
+class WifiPassword(unittest.TestCase):
+    """The password field empties itself when the prompt is hidden, which happens at once."""
+
+    def test_the_password_is_read_before_the_prompt_is_hidden(self):
+        panel = os.path.join(REPO, "overlay/ui/topbar/statusarea/controlcenter/panels/CCWifiPanel.qml")
+        with open(panel, encoding="utf-8") as source:
+            text = source.read()
+        self.assertEqual(text.count("connectToNetwork(_nr.net.ssid, password)"), 2)
+        for part in text.split("connectToNetwork(_nr.net.ssid, password)")[:2]:
+            self.assertLess(part.rindex("const password = "), part.rindex('_passwordForSSID = ""'))
+        for late in ("connectToNetwork(_nr.net.ssid, text)", "connectToNetwork(_nr.net.ssid, _pwField.text)"):
+            self.assertNotIn(late, text)
+
+
 if __name__ == "__main__":
     unittest.main()
