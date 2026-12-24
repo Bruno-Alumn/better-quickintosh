@@ -7,9 +7,11 @@ assert(repo and home and os.getenv("HOME") == home, "run this through tools/veri
 local mock = dofile(repo .. "/tools/tests/hl_mock.lua")
 
 -- hyprland.lua asks the shell what it supports; answer for it instead of running anything.
+local CAPABILITIES = 'return { ["switcher-next"] = true, ["screenshot-fullscreen"] = true, reload = true }'
+local capabilities = CAPABILITIES
 io.popen = function()
     return {
-        read = function() return 'return { ["switcher-next"] = true, ["screenshot-fullscreen"] = true, reload = true }' end,
+        read = function() return capabilities end,
         close = function() end,
     }
 end
@@ -76,6 +78,24 @@ test("no chord is bound twice", function()
             seen[id] = b.opts.description or "?"
         end
     end
+end)
+
+test("a launcher that does not answer costs no shortcut", function()
+    local function count()
+        local n = 0
+        for _ in pairs(mock.binds) do n = n + 1 end
+        return n
+    end
+    local usual = count()
+    for _, answer in ipairs({ "", "return {}", "return nil", "rice-shell: not found" }) do
+        capabilities = answer
+        local ok, err = pcall(boot)
+        capabilities = CAPABILITIES
+        assert(ok, err)
+        assert(count() >= usual, ("%q: %d bindings of %d"):format(answer, count(), usual))
+        assert(MACOS_EXPOSE and hl._quickintoshWM, "the Mac parts are loaded")
+    end
+    boot()
 end)
 
 -- What each one does is checked below; this is about what they hand to Hyprland. A dispatcher,

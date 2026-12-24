@@ -69,7 +69,11 @@ static std::string builtForHash() {
 // Start of each hooked function; CFunctionHook keeps its own copy private.
 static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
 
-using SetPositionGlobalFn  = CBox (*)(void* thisptr, SP<Layout::ITarget> t, const CBox& box);
+// Hyprland takes the target as SP<Layout::ITarget> by value, which the ABI passes as the address of the
+// caller's copy. It must come back untouched: the original never changes it, GCC knows that (it compiles
+// the callers together with it) and lets them release the reference they remember. Moving out of it
+// released it twice, which freed the target of a window that was still open and crashed the compositor.
+using SetPositionGlobalFn  = CBox (*)(void* thisptr, const SP<Layout::ITarget>* t, const CBox& box);
 using TargetSetPositionFn  = void (*)(Layout::ITarget* thisptr, const CBox& box, uint8_t flags);
 using SendWmCapabilitiesFn = void (*)(void* thisptr, wl_array* capabilities);
 
@@ -191,9 +195,9 @@ static CBox applyCeiling(Layout::ITarget& t, const CBox& box, const Vector2D& po
     return clamped;
 }
 
-static CBox hkSetPositionGlobal(void* thisptr, SP<Layout::ITarget> t, const CBox& box) {
-    const CBox clamped = t && t->floating() ? applyCeiling(*t, box, box.middle(), true) : box;
-    return reinterpret_cast<SetPositionGlobalFn>(g_pHook->m_original)(thisptr, std::move(t), clamped);
+static CBox hkSetPositionGlobal(void* thisptr, const SP<Layout::ITarget>* t, const CBox& box) {
+    const CBox clamped = *t && (*t)->floating() ? applyCeiling(**t, box, box.middle(), true) : box;
+    return reinterpret_cast<SetPositionGlobalFn>(g_pHook->m_original)(thisptr, t, clamped);
 }
 
 static void hkTargetSetPosition(Layout::ITarget* thisptr, const CBox& box, uint8_t flags) {
@@ -279,7 +283,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!missing.empty())
         HyprlandAPI::addNotification(PHANDLE, "macos-topbar-ceiling: could not hook:" + missing, CHyprColor{1.0, 0.6, 0.2, 1.0}, 8000);
 
-    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.3"};
+    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.4"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

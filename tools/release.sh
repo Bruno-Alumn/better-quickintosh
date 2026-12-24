@@ -27,7 +27,7 @@ if [ "$CHECK" = 1 ]; then echo "release: $V is ready"; exit 0; fi
 git push -q origin HEAD:main
 SHA="$(git rev-parse HEAD)"
 echo "release: waiting for the checks of ${SHA:0:7} on GitHub"
-for WORKFLOW in check.yml shell.yml; do
+for WORKFLOW in check.yml shell.yml hyprland.yml; do
     RUN=""
     for _ in $(seq 30); do
         RUN="$(gh run list --workflow "$WORKFLOW" --commit "$SHA" --event push --json databaseId --jq '.[0].databaseId // empty')"

@@ -4,6 +4,34 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.2 - 2026-12-24
+
+**Rebuild the Hyprland plugin with this one: `tools/deploy.sh plugin`, then log out and
+in.** `tools/update.sh` does not do that for you.
+
+### Fixed
+
+- **The plugin could crash Hyprland, and the session with it, when a window opened.** It
+  gave back one reference too many to the window it placed. All earlier versions of the
+  plugin have this; whether it shows depends on how Hyprland was compiled. With today's
+  Arch package it crashed on the first window. Plugin 1.3.4.
+- When the shell's launcher did not answer while the config was loading (missing, broken,
+  being updated), the config stopped there: 3 shortcuts were left, and no window handling.
+  Now everything loads.
+
+### Added
+
+- GitHub runs the Hyprland config and the plugin in a real Hyprland for every push, with a
+  virtual display, keyboard and mouse (`tools/hypr-rig/`): minimizing, hiding, Cmd+Tab,
+  snapping, dragging against the menu bar, Expose, Show Desktop, zooming, Cmd+Q,
+  unplugging a display and plugging it in again, reloading. Once a week it does so with
+  the newest Arch packages, to say when Hyprland has moved on from the plugin.
+- `tools/release.sh` waits for that check as well.
+
+### Not tested
+
+- The plugin on the laptop itself.
+
 ## 0.7.1 - 2026-12-24
 
 ### Fixed
