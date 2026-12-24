@@ -66,6 +66,8 @@ Scope {
                 visible: presence.present
 
                 screen:root.displayScreen
+                // Its monitor was unplugged: without this the panel still counts as open.
+                onClosed: if (root.opened) root.closing()
 
                 WlrLayershell.namespace:     "quickshell:notifcenter"
                 WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None

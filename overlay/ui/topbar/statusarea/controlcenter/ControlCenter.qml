@@ -306,6 +306,8 @@ Scope {
                 visible: root._ccLoaderActive
 
                 screen: panelScreen.screen
+                // Its monitor was unplugged: without this the panel still counts as open.
+                onClosed: if (root.opened) root.closing()
 
                 WlrLayershell.namespace:     "quickshell:cc"
                 WlrLayershell.keyboardFocus: root.opened && (root.subOpened || root.playerExpanded) ? WlrKeyboardFocus.Exclusive : root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None

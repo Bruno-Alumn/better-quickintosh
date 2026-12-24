@@ -887,6 +887,8 @@ Scope {
                 mask: Region {x:0;y:32;width:win.width;height:root.opened && !win.closing ? Math.max(0,win.height-32):0}
 
                 screen: panelScreen.screen
+                // Its monitor was unplugged: without this the panel still counts as open.
+                onClosed: if (root.opened) root.closeRequested()
 
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace:     "quickshell:spotlight"
