@@ -68,6 +68,14 @@ class Rebase(unittest.TestCase):
                               ref=f"{store('c', 'py')} {store('d', 'py')}")
         self.assertEqual((rc, out), (0, f"{store('c', 'py')} {store('d', 'py')}"))
 
+    def test_ref_with_a_newer_version(self):
+        text = f"{store('a', 'python3-3.14.7-env')} {store('b', 'python3-3.14.7-env')}"
+        c, d = store("c", "python3-3.14.10-env"), store("d", "python3-3.15.0-env")
+        self.assertEqual(self.run_it(text, {c, d}, ref=f"{c} {d}"), (0, f"{c} {d}"))
+        (self.dir / "dst").unlink()
+        self.assertEqual(self.run_it(text, {c, d}, ref=c), (1, None))  # which one is it?
+        self.assertEqual(self.run_it(text, {c}, ref=store("c", "python3-3.14.10")), (1, None))
+
     def test_rewrites_do_not_chain(self):
         # a -> b while b -> c: a must end as b, not as c.
         rc, out = self.run_it(f"{store('a', 'py')} {store('b', 'py')}", {store("c", "py")},
@@ -612,6 +620,85 @@ class Cli(unittest.TestCase):
 
     def rerun(self, *args):
         return self.run_it("bash", self.home / "repo/tools/deploy.sh", *args)
+
+    def updated_quickintosh(self):
+        """A live tree made from an older Quickintosh than the installed one, and an overlay for the new one."""
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        bundle = self.home / "generation/2"
+        for root, files in ((live, {"ui/Bar.qml": "old bar", "ui/Gone.qml": "old", "services/A.qml": "ours, before"}),
+                            (bundle / "shell", {"ui/Bar.qml": "new bar", "services/A.qml": "upstream", "next/B.qml": "new"})):
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+        (bundle / "shell/Link.qml").symlink_to("ui/Bar.qml")
+        (bundle / "shell/ui").chmod(0o555)
+        self.addCleanup((bundle / "shell/ui").chmod, 0o755)
+        state = self.home / ".local/state/quickintosh-arch/installation.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"bundle": str(bundle)}))
+        if not shutil.which("jq", path=self.env["PATH"]):
+            self.stub("jq", f"echo {bundle}\n")
+        return live, {"VERSION": "0.7.0\n", "overlay/services/A.qml": "import qs.next\nItem {}", "overlay/ui/New.qml": "Item {}"}
+
+    @staticmethod
+    def files_in(root):
+        return {str(p.relative_to(root)): p.read_text() for p in root.rglob("*") if p.is_file()}
+
+    def test_a_newer_quickintosh_gets_a_new_live_tree_and_rollback_the_old_one(self):
+        live, ours = self.updated_quickintosh()
+        self.assertEqual(self.deploy("overlay", {"VERSION": "0.6.2\n", "overlay/ui/Bar.qml": "our bar"}).returncode, 0)
+        first = self.rerun("history").stdout.split()[0]
+        (self.home / "repo/overlay/ui/Bar.qml").unlink()
+        before = self.files_in(live)
+        self.assertEqual(before["ui/Bar.qml"], "our bar")
+        out = self.deploy("overlay", ours)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("built anew", out.stdout)
+        after = {"ui/Bar.qml": "new bar", "Link.qml": "new bar", "next/B.qml": "new",
+                 "services/A.qml": "import qs.next\nItem {}", "ui/New.qml": "Item {}"}
+        self.assertEqual(self.files_in(live), after)
+        self.assertEqual((self.home / "generation/2/shell/services/A.qml").read_text(), "upstream")
+        # The next deploy finds a tree that fits, and leaves it.
+        out = self.deploy("overlay", {**ours, "overlay/ui/New.qml": "Item { x: 1 }"})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotIn("built anew", out.stdout)
+        self.assertEqual(self.rerun("rollback").returncode, 0)
+        self.assertEqual(self.files_in(live), after)
+        # Back over the switch, forward again, and all the way to before the first deploy.
+        stamps = [line.split()[0] for line in self.rerun("history").stdout.splitlines()]
+        out = self.rerun("rollback", stamps[2])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.files_in(live), before)
+        self.assertEqual(self.rerun("rollback").returncode, 0)
+        self.assertEqual(self.files_in(live), after)
+        self.assertEqual(self.rerun("rollback", first).returncode, 0)
+        self.assertEqual(self.files_in(live), {**before, "ui/Bar.qml": "old bar"})
+        self.assertEqual([p.name for p in live.parent.iterdir() if ".bq-" in p.name], [])
+
+    def test_a_shell_that_does_not_start_in_a_new_tree_gets_the_old_tree_back(self):
+        self.session()
+        live, ours = self.updated_quickintosh()
+        before = self.files_in(live)
+        rice = self.home / ".local/share/quickintosh/bin/rice-shell"
+        rice.write_text(f"#!/bin/sh\nn=$(cat {self.home}/n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {self.home}/n\n"
+                        f"if [ -e {live}/next ]; then rm -f {self.home}/pid; else echo $n > {self.home}/pid; fi\n")
+        rice.chmod(0o755)
+        self.stub("pgrep", f'case "$*" in *--no-duplicate*) cat {self.home}/pid 2>/dev/null ;; *) exit 1 ;; esac\n')
+        self.env.update(XDG_SEAT="seat0", DEPLOY_SHELL_WAIT="3")
+        self.env.pop("SSH_CONNECTION", None)
+        out = self.deploy("overlay", ours)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("the previous files are back, and it runs", out.stderr)
+        self.assertEqual(self.files_in(live), before)
+
+    def test_an_older_quickintosh_is_told_to_update_or_to_stay(self):
+        live, ours = self.updated_quickintosh()
+        shutil.rmtree(self.home / "generation/2/shell/next")
+        before = self.files_in(live)
+        out = self.deploy("overlay", ours)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("git checkout v0.6.2", out.stderr)
+        self.assertEqual(self.files_in(live), before)
 
     def test_rollback_goes_back_and_forward(self):
         live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
@@ -1394,7 +1481,7 @@ esac
         (root / "etc/localtime").symlink_to("../usr/share/zoneinfo/Europe/Madrid")
         failed, notes, out = self.preflight()
         self.assertEqual((failed, [n for n in notes if "hyprlock" not in n]), ([], []), out)
-        for text in ("the overlay fits the installed Quickintosh", "Hyprland 0.57.2: the release", "battery BAT0 (80%)", "AC adapter ADP1", "backlight intel_backlight",
+        for text in ("the overlay fits the live shell directory", "Hyprland 0.57.2: the release", "battery BAT0 (80%)", "AC adapter ADP1", "backlight intel_backlight",
                      "(HP Wide Vision)", 'enrolled: "right-index-finger"', "TLP 1.9.1: needs the *_ON_BAT",
                      "polkit helper: setuid", "time zone Europe/Madrid", "x86_pkg_temp (thermal_zone5)"):
             self.assertIn(text, out)
@@ -1412,11 +1499,19 @@ esac
         (state / "installation.json").write_text(json.dumps({"bundle": str(newer.parent)}, indent=1))
         failed, notes, out = self.preflight()
         self.assertEqual((failed, len([n for n in notes if "itself was updated" in n])), ([], 1), out)
+        fits = self.home / "fits"
+        shutil.copytree(live, fits)
         shutil.rmtree(live)
         shutil.copytree(newer, live)
         failed, notes, out = self.preflight()
-        self.assertEqual(failed, ["the overlay does not fit the installed Quickintosh"], out)
+        self.assertEqual([f.split(":")[0] for f in failed], ["the overlay does not fit the installed Quickintosh"], out)
         self.assertIn("Pads is missing, used by Game.qml", out)
+        # Only the live directory is from another Quickintosh: a deploy builds it anew.
+        shutil.rmtree(newer)
+        shutil.copytree(fits, newer)
+        failed, notes, out = self.preflight()
+        self.assertEqual(failed, [], out)
+        self.assertIn("deploy.sh builds it anew", out)
         shutil.rmtree(live)
 
         # The same machine with everything missing.

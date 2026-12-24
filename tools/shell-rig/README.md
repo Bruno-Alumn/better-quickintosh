@@ -17,7 +17,8 @@ upstream's own shell. Used for the port to a new Quickintosh.
 - `cmplog.py DIR` lists the warnings our shell has and upstream's does not (`new.log`,
   `newours.log`); `ipccheck.py DIR` the IPC calls of this repository that the shell lacks.
 
-The port: base of the old overlay is upstream `08550599` (2026-12-15), the new one is
-`9c4cdfa` (2026-12-23). Still to do: the Hyprland side (`modules/hyprland-lua`: `occupied.lua`,
-`macos-shortcuts.lua`, upstream's own `macos-windows.lua` with `hl._quickintoshWM`), and a
-deploy that builds the live shell directory from the installed bundle.
+- `layers.py LOG` lists the layer surfaces the shell holds, from a log written with
+  `WAYLAND_DEBUG=1`.
+
+The overlay is based on upstream `9c4cdfa` (2026-12-23); the one of 0.6.2 and before on
+`08550599` (2026-12-15).
