@@ -7,8 +7,10 @@
 //!   - Full xkbcommon keyboard support (Spanish es layout, Cmd+K, Tab, Up/Down, Paste, Notes)
 //!   - Native Hyprland frosted glass backdrop blur via `quickintosh-tinycast` layer rule
 
+mod apps;
 mod engine;
 mod icons;
+mod rank;
 mod render;
 
 use engine::{
@@ -235,6 +237,61 @@ fn push_capped(s: &mut String, add: &str, max: usize) {
     s.push_str(&add[..n]);
 }
 
+/// Put as much of `add` as fits into `max` bytes at byte `at`, or at the end if the text
+/// has become shorter.
+fn insert_capped(s: &mut String, at: usize, add: &str, max: usize) {
+    let mut at = at.min(s.len());
+    while !s.is_char_boundary(at) {
+        at -= 1;
+    }
+    let mut part = String::new();
+    push_capped(&mut part, add, max.saturating_sub(s.len()));
+    s.insert_str(at, &part);
+}
+
+/// The key as a Latin keyboard names it, for shortcuts. Under a Russian or Greek layout the
+/// C key gives "с" or "ψ", and Cmd+C must still copy: another layout of the user decides,
+/// or else where the key is.
+fn shortcut_sym(st: &xkb::State, keycode: u32, sym: xkb::Keysym) -> xkb::Keysym {
+    // ASCII, the Latin letters of Western Europe, and Return, arrows, modifiers, media keys.
+    if matches!(sym.raw(), 0x20..=0xff | 0xfe00..=0xffff | 0x1000_0000..) {
+        return sym;
+    }
+    let map = st.get_keymap();
+    let latin = (0..map.num_layouts_for_key(keycode.into()))
+        .filter_map(|l| map.key_get_syms_by_level(keycode.into(), l, 0).first().copied())
+        .find(|s| (0x21..=0x7e).contains(&s.raw()));
+    let by_place = || {
+        let rows = [(24, "qwertyuiop"), (38, "asdfghjkl"), (52, "zxcvbnm")];
+        rows.iter().find_map(|(first, keys)| {
+            let i = keycode.checked_sub(*first)? as usize;
+            keys.as_bytes().get(i).map(|b| xkb::Keysym::new(*b as u32))
+        })
+    };
+    latin.or_else(by_place).unwrap_or(sym)
+}
+
+/// Which row Cmd and this key run. The digits of a French or Czech keyboard need Shift, so
+/// without it the place of the key counts.
+fn quick_row(sym: xkb::Keysym, keycode: u32, other_mods: bool) -> Option<usize> {
+    match sym.raw() {
+        s @ 0x31..=0x39 => Some((s - 0x31) as usize),
+        0x30 => None,
+        _ if !other_mods => keycode.checked_sub(10).filter(|i| *i < 9).map(|i| i as usize),
+        _ => None,
+    }
+}
+
+/// A Cmd+V that waits for the clipboard.
+struct PendingPaste {
+    seq: u64,
+    /// Where the text goes: what is typed meanwhile comes after it.
+    at: usize,
+    times: usize,
+    /// Enter was pressed after it.
+    enter: bool,
+}
+
 /// Dead keys and Compose sequences (´ + a = á) for the user's language.
 fn new_compose_state(ctx: &xkb::Context) -> Option<compose::State> {
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
@@ -277,6 +334,10 @@ fn is_hangup(e: &wayland_client::backend::WaylandError) -> bool {
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Enter does nothing for this long after the selected process went away.
 const SELECTION_LOST: Duration = Duration::from_millis(1500);
+
+/// Shortest time between two pictures of an animation. The answers of the compositor to
+/// one picture wake the event loop, which must not draw the next one right away.
+const FRAME: Duration = Duration::from_millis(15);
 
 const ROW_H: f32 = 44.0;
 const SECTION_H: f32 = 26.0;
@@ -332,6 +393,7 @@ struct App {
     last_scroll_at: Option<Instant>,
     last_frame_at: Instant,
     open_anim_started: Option<Instant>,
+    last_draw: Instant,
 
     engine: Engine,
     fonts: FontPack,
@@ -362,6 +424,9 @@ struct App {
     tailclip_result: Arc<Mutex<Option<Vec<serde_json::Value>>>>,
     job_result: Slot<ExecOutcome>,
     job_seq: u64,
+    paste: Option<PendingPaste>,
+    paste_result: Slot<String>,
+    paste_seq: u64,
     file_search_result: Slot<Vec<RowItem>>,
     file_search_pending: Option<(Instant, String)>,
     file_search_seq: u64,
@@ -465,7 +530,9 @@ impl App {
     fn open_with_mode(&mut self, mode: &str, qh: &QueueHandle<Self>) {
         self.flush_notes();
         if self.win.is_none() {
-            self.engine.refresh_apps_if_changed();
+            if self.engine.refresh_apps_if_changed() {
+                self.icons.clear(); // an update may have changed the pictures
+            }
             engine::maybe_refresh_fx_rates_bg();
         }
         // Live Light/Dark mode & highlightColor sync from shell-config.json (0 idle cost)
@@ -486,6 +553,7 @@ impl App {
         self.ui.menu_selected = 0;
         self.ui.shell_output.clear();
         self.job_seq += 1; // a still-running job must not write into the reopened palette
+        self.paste = None;
         self.file_search_seq += 1;
         self.file_search_pending = None;
         self.ui.qr_title.clear();
@@ -536,7 +604,13 @@ impl App {
             layer_surface.set_keyboard_interactivity(
                 zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
             );
-            self.logical_h = engine::focused_monitor_height();
+            // The compositor tells the scale only once something is on screen: without this
+            // the first picture on another monitor has the size of the last one.
+            let monitor = engine::focused_monitor();
+            self.logical_h = monitor.map(|m| m.0);
+            if let Some((_, scale)) = monitor {
+                self.surface_scale = scale.clamp(1.0, 3.0);
+            }
             layer_surface.set_margin(self.top_margin(), 0, 0, 0);
             layer_surface.set_size(CARD_W, CARD_H);
 
@@ -575,6 +649,7 @@ impl App {
         self.last_run_click = None;
         self.pointer_inside = false;
         self.job_seq += 1; // its output is not wanted any more, nor on the clipboard
+        self.paste = None;
         self.ui.hovered_row = None;
         if let Some(c) = &mut self.compose {
             c.reset();
@@ -712,6 +787,67 @@ impl App {
         }
     }
 
+    /// Cmd+V. The application that owns the clipboard may take its time to answer, or never
+    /// do it, so the text is fetched on another thread.
+    fn start_paste(&mut self) {
+        if let Some(p) = &mut self.paste {
+            p.times = (p.times + 1).min(20);
+            return;
+        }
+        self.paste_seq += 1;
+        let at = if self.ui.mode == "notes" { self.ui.notes_text.len() } else { self.ui.query.len() };
+        let seq = self.paste_seq;
+        self.paste = Some(PendingPaste { seq, at, times: 1, enter: false });
+        let slot = Arc::clone(&self.paste_result);
+        let wake = self.wake_write;
+        thread::spawn(move || {
+            store_newest(&slot, seq, read_clipboard());
+            wake_ui(wake);
+        });
+    }
+
+    fn finish_paste(&mut self, seq: u64, clip: &str, qh: &QueueHandle<Self>) {
+        // Closed or another view meanwhile: nobody waits for it.
+        let Some(p) = self.paste.take_if(|p| p.seq == seq) else { return };
+        if !clip.is_empty() {
+            if self.ui.mode == "notes" {
+                let mut text = String::new();
+                for _ in 0..p.times {
+                    push_capped(&mut text, clip, MAX_NOTES);
+                }
+                insert_capped(&mut self.ui.notes_text, p.at, &text, MAX_NOTES);
+                self.ui.text_follow = true;
+                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.dirty = true;
+            } else {
+                // Limit first: the clipboard may hold megabytes.
+                let mut single = String::new();
+                push_capped(&mut single, clip.trim_end_matches(['\r', '\n']), MAX_QUERY);
+                let mut text = String::new();
+                for _ in 0..p.times {
+                    push_capped(&mut text, &single.replace(['\r', '\n', '\t'], " "), MAX_QUERY);
+                }
+                insert_capped(&mut self.ui.query, p.at, &text, MAX_QUERY);
+                self.query_changed();
+            }
+        }
+        if p.enter {
+            self.run_selected("", qh);
+        }
+    }
+
+    /// Draw the palette once, unseen, so that fonts and icons are ready for the first time
+    /// it opens.
+    fn warm_up(&mut self) {
+        if let Some((_, scale)) = engine::focused_monitor() {
+            self.surface_scale = scale.clamp(1.0, 3.0);
+        }
+        self.ui.rows = self.engine.search("", "root").1;
+        render_palette(&mut self.ui, &mut self.fonts, &mut self.icons, self.surface_scale);
+        self.ui.rows.clear();
+        self.ui.hit_zones.clear();
+    }
+
     fn trigger_ai(&mut self, prompt: String, include_clip: bool) {
         if prompt.trim().is_empty() {
             return;
@@ -783,6 +919,10 @@ impl App {
                 self.confirm = Some((item.id, until));
                 return;
             }
+        }
+        if matches!(extra, "" | "mx250") {
+            let typed = if self.ui.mode == "root" { self.ui.query.as_str() } else { "" };
+            self.engine.remember(typed, &item.id);
         }
         let mut out = self.engine.execute(&item.id, extra);
         if let Some(job) = out.background.take() {
@@ -858,7 +998,7 @@ impl App {
             "tailclip" => self.run_selected("tailclip", qh),
             "favorite" => {
                 if let Some(row) = self.ui.rows.get(self.ui.selected).cloned() {
-                    let pinned = self.engine.toggle_favorite(&row.title);
+                    let pinned = self.engine.toggle_favorite(&row.id);
                     self.show_toast(if pinned {
                         format!("Pinned {}", row.title)
                     } else {
@@ -869,6 +1009,7 @@ impl App {
             }
             "refresh" => {
                 self.engine.refresh_apps();
+                self.icons.clear();
                 self.show_toast(format!("Indexed {} apps", self.engine.apps.len()));
                 self.refresh_search();
             }
@@ -1002,7 +1143,7 @@ impl App {
                 }
             }
         }
-        if !self.spring_active {
+        if !self.spring_active || self.last_frame_at.elapsed() < FRAME {
             return;
         }
 
@@ -1074,11 +1215,22 @@ impl App {
                     self.ui.shell_output = sh;
                     self.ui.text_scroll = 0.0;
                 }
+                if let Some((title, payload)) = out.qr_display {
+                    self.ui.qr_title = title;
+                    self.ui.qr_payload = payload;
+                }
                 if let Some(t) = out.toast {
                     self.show_toast(t);
                 }
                 self.dirty = true;
+                if out.close {
+                    self.close_palette();
+                }
             }
+        }
+        let pasted = self.paste_result.lock().unwrap().take();
+        if let Some((seq, clip)) = pasted {
+            self.finish_paste(seq, &clip, qh);
         }
         let maybe_clip = self.tailclip_result.lock().unwrap().take();
         if let Some(items) = maybe_clip {
@@ -1167,6 +1319,7 @@ impl App {
             self.refresh_search();
         }
         if self.open_anim_started.is_some()
+            && self.last_draw.elapsed() >= FRAME
             && self.win.as_ref().map(|w| w.configured).unwrap_or(false)
         {
             self.dirty = true;
@@ -1271,6 +1424,7 @@ impl App {
             return;
         }
 
+        self.last_draw = Instant::now();
         // Fast 100ms cubic-out opacity fade-in on palette open (0 idle cost once complete)
         let fade_alpha = if let Some(started) = self.open_anim_started {
             let t = (started.elapsed().as_secs_f32() * 1000.0 / 100.0).clamp(0.0, 1.0);
@@ -1367,6 +1521,7 @@ impl App {
         let shift_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_EFFECTIVE);
         let alt_down = xkb_st.mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE);
         let mut utf8 = xkb_st.key_get_utf8(keycode.into());
+        let sym = if super_down || ctrl_down { shortcut_sym(xkb_st, keycode, sym) } else { sym };
 
         // Dead keys: ´ then a gives á. Shortcuts are not text.
         if !super_down && !ctrl_down {
@@ -1453,18 +1608,7 @@ impl App {
 
         // Cmd+1..9 -> instant quick-launch of top 9 visible results
         if super_down && self.ui.mode != "ai" && self.ui.mode != "notes" {
-            let digit_idx = match sym {
-                xkb::Keysym::_1 => Some(0),
-                xkb::Keysym::_2 => Some(1),
-                xkb::Keysym::_3 => Some(2),
-                xkb::Keysym::_4 => Some(3),
-                xkb::Keysym::_5 => Some(4),
-                xkb::Keysym::_6 => Some(5),
-                xkb::Keysym::_7 => Some(6),
-                xkb::Keysym::_8 => Some(7),
-                xkb::Keysym::_9 => Some(8),
-                _ => None,
-            };
+            let digit_idx = quick_row(sym, keycode, shift_down || ctrl_down || alt_down);
             if let Some(i) = digit_idx {
                 if i < self.ui.rows.len() {
                     self.ui.selected = i;
@@ -1522,21 +1666,7 @@ impl App {
 
         // Cmd+V or Ctrl+V -> paste clipboard into search or notes
         if (super_down || ctrl_down) && matches!(sym, xkb::Keysym::v | xkb::Keysym::V) {
-            let clip = read_clipboard();
-            if !clip.is_empty() {
-                if self.ui.mode == "notes" {
-                    push_capped(&mut self.ui.notes_text, &clip, MAX_NOTES);
-                    self.ui.text_follow = true;
-                    self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
-                    self.dirty = true;
-                } else {
-                    // Limit first: the clipboard may hold megabytes.
-                    let mut single = String::new();
-                    push_capped(&mut single, clip.trim_end_matches(['\r', '\n']), MAX_QUERY);
-                    push_capped(&mut self.ui.query, &single.replace(['\r', '\n', '\t'], " "), MAX_QUERY);
-                    self.query_changed();
-                }
-            }
+            self.start_paste();
             return;
         }
 
@@ -1648,6 +1778,10 @@ impl App {
             } else {
                 ""
             };
+            if let Some(p) = &mut self.paste {
+                p.enter = true; // about the text that is still to come
+                return;
+            }
             self.run_selected(extra, qh);
             return;
         }
@@ -2163,6 +2297,7 @@ fn main() {
         last_scroll_at: None,
         last_frame_at: Instant::now(),
         open_anim_started: None,
+        last_draw: Instant::now(),
         engine: Engine::new(),
         fonts: FontPack::load(),
         icons: IconCache::new(),
@@ -2186,6 +2321,9 @@ fn main() {
         tailclip_result: Arc::clone(&tailclip_result),
         job_result: Arc::new(Mutex::new(None)),
         job_seq: 0,
+        paste: None,
+        paste_result: Arc::new(Mutex::new(None)),
+        paste_seq: 0,
         file_search_result: Arc::new(Mutex::new(None)),
         file_search_pending: None,
         file_search_seq: 0,
@@ -2218,6 +2356,7 @@ fn main() {
         eprintln!("tinycast-rs: cannot watch {}: {}", ipc_watch_dir.display(), std::io::Error::last_os_error());
         std::process::exit(1);
     }
+    app.warm_up();
     // A command written while we were starting is not lost.
     *pending_cmd.lock().unwrap() = read_cmd_file(&cmd_path);
 
@@ -2562,6 +2701,54 @@ mod tests {
         assert_eq!(s, "abñ");
         push_capped(&mut s, "yz", 100);
         assert_eq!(s, "abñyz");
+    }
+
+    #[test]
+    fn text_typed_while_a_paste_is_on_its_way_comes_after_it() {
+        let mut s = String::from("añb");
+        insert_capped(&mut s, 3, "ñX", 100);
+        assert_eq!(s, "aññXb");
+        insert_capped(&mut s, 2, "-", 100); // never inside a character
+        assert_eq!(s, "a-ññXb");
+        insert_capped(&mut s, 99, "12345", 10); // erased meanwhile; and no more than fits
+        assert_eq!(s, "a-ññXb12");
+    }
+
+    #[test]
+    fn shortcuts_work_under_any_layout() {
+        let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+        // Needs the keyboard layouts of xkeyboard-config; not every build machine has them.
+        let sym = |layout: &str, kc: u32| {
+            let map = xkb::Keymap::new_from_names(&ctx, "evdev", "pc105", layout, "", None, xkb::KEYMAP_COMPILE_NO_FLAGS)?;
+            let st = xkb::State::new(&map);
+            Some(shortcut_sym(&st, kc, st.key_get_one_sym(kc.into())))
+        };
+        const KEY_1: u32 = 10;
+        const KEY_C: u32 = 54;
+        const KEY_K: u32 = 45;
+        const KEY_V: u32 = 55;
+        if sym("us", KEY_C).is_none() {
+            eprintln!("skipped: no keyboard layouts installed");
+            return;
+        }
+        for layout in ["us", "es", "ru", "gr", "ua", "il", "ru,us", "fr"] {
+            assert_eq!(sym(layout, KEY_C), Some(K::c), "{layout}");
+            assert_eq!(sym(layout, KEY_V), Some(K::v), "{layout}");
+        }
+        // The user's own Latin layout comes before the place of the key: Dvorak has T there.
+        assert_eq!(sym("ru,us(dvorak)", KEY_K), Some(K::t));
+        // Keys that are no letters stay what they are.
+        assert_eq!(sym("ru", 36), Some(K::Return));
+        assert_eq!(sym("ru", 22), Some(K::BackSpace));
+        assert_eq!(sym("es", 47), Some(K::ntilde));
+        for layout in ["us", "es", "ru", "fr", "cz"] {
+            assert_eq!(quick_row(sym(layout, KEY_1).unwrap(), KEY_1, false), Some(0), "{layout}");
+            assert_eq!(quick_row(sym(layout, 18).unwrap(), 18, false), Some(8), "{layout}");
+        }
+        assert_eq!(quick_row(K::exclam, KEY_1, true), None); // Cmd+Shift+1
+        assert_eq!(quick_row(K::_0, 19, false), None);
+        assert_eq!(quick_row(K::k, KEY_K, false), None);
+        assert_eq!(quick_row(K::_3, 99, true), Some(2)); // as Hyprland forwards it
     }
 
     #[test]

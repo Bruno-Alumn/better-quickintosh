@@ -1,6 +1,10 @@
 //! Native Rust search, calculator, snippets, clipboard, file search, WM, system actions & BYOK AI engine.
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Utc, Weekday};
+use crate::apps::{
+    app_dirs, desktop_files, launch_command, parse_desktop_file, stamp_dirs, AppDirStamp, AppEntry, Context, IconFinder,
+};
+use crate::rank::{fold, fuzzy_score, hint_score, typo_score, History, DIRECT};
+use chrono::{DateTime, Datelike, Local, Months, NaiveDate, NaiveDateTime, TimeDelta, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
@@ -15,7 +19,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 // "~/" paths are expanded by spawn_detached_cmd (and by /bin/sh for app exec lines).
 const QUICKINTOSH: &str = "~/.local/share/quickintosh/bin/quickintosh";
@@ -78,16 +82,26 @@ pub fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// Waits for the application that owns the clipboard: not for the UI thread.
 pub fn read_clipboard() -> String {
+    // Some programs offer their text under the plain name only. One that does not answer
+    // at all is not asked twice.
+    read_clipboard_as("text/plain;charset=utf-8")
+        .and_then(|t| if t.is_empty() { read_clipboard_as("text/plain") } else { Some(t) })
+        .unwrap_or_default()
+}
+
+/// Empty: no such text. None: no answer in time.
+fn read_clipboard_as(mime: &str) -> Option<String> {
     let wl_paste = which_or("wl-paste", WL_PASTE_FALLBACK);
     let Ok(mut child) = Command::new(wl_paste)
-        .args(["--no-newline", "--type", "text/plain;charset=utf-8"])
+        .args(["--no-newline", "--type", mime])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
     else {
-        return String::new();
+        return Some(String::new());
     };
     let mut stdout_pipe = child.stdout.take();
     let reader = std::thread::spawn(move || {
@@ -105,7 +119,7 @@ pub fn read_clipboard() -> String {
                 if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    break false;
+                    return None;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
@@ -117,13 +131,9 @@ pub fn read_clipboard() -> String {
         }
     };
     if !ok {
-        return String::new();
+        return Some(String::new());
     }
-    reader
-        .join()
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default()
+    Some(reader.join().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default())
 }
 
 fn curl_with_stdin_config(args: &[&str], config: &str) -> std::io::Result<std::process::Output> {
@@ -166,17 +176,6 @@ fn spawn_detached_cmd(prog: &str, args: &[&str]) {
 
 fn spawn_detached_shell(shell_cmd: &str) {
     spawn_detached_cmd("/bin/sh", &["-c", shell_cmd]);
-}
-
-#[derive(Debug, Clone)]
-pub struct AppEntry {
-    pub id: String,
-    pub name: String,
-    pub exec: String,
-    pub icon_path: String,
-    pub wm_class: String,
-    pub keywords: String,
-    pub terminal: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -238,6 +237,10 @@ pub enum BackgroundJob {
     Shell(String),
     Define(String),
     EmptyTrash,
+    // Asking for the clipboard waits for the application that owns it.
+    Snippet { name: String, text: String },
+    QrClipboard,
+    PlainClipboard,
 }
 
 const SHELL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -441,6 +444,34 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
                 ..Default::default()
             }
         }
+        BackgroundJob::Snippet { name, text } => ExecOutcome {
+            close: true,
+            copy: Some(expand_snippet(&text, Local::now(), read_clipboard)),
+            toast: Some(format!("Copied snippet: {name}")),
+            ..Default::default()
+        },
+        BackgroundJob::QrClipboard => {
+            let clip = read_clipboard();
+            if clip.trim().is_empty() {
+                return ExecOutcome { toast: Some("Clipboard is empty".into()), ..Default::default() };
+            }
+            ExecOutcome {
+                qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(600).collect())),
+                ..Default::default()
+            }
+        }
+        BackgroundJob::PlainClipboard => {
+            let clip = read_clipboard();
+            if clip.is_empty() {
+                return ExecOutcome { toast: Some("There is no text on the clipboard".into()), ..Default::default() };
+            }
+            ExecOutcome {
+                close: true,
+                copy: Some(clip),
+                toast: Some("Clipboard converted to plain text".into()),
+                ..Default::default()
+            }
+        }
         BackgroundJob::EmptyTrash => {
             let failed = empty_trash(&home_dir().join(".local/share/Trash"));
             ExecOutcome {
@@ -451,6 +482,70 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
                 ..Default::default()
             }
         }
+    }
+}
+
+/// {date}, {time} and {clipboard}, which is read only when it is needed.
+fn expand_snippet(text: &str, now: DateTime<Local>, clipboard: impl FnOnce() -> String) -> String {
+    let out = text
+        .replace("{date}", &now.format("%Y-%m-%d").to_string())
+        .replace("{time}", &now.format("%H:%M").to_string());
+    if out.contains("{clipboard}") { out.replace("{clipboard}", &clipboard()) } else { out }
+}
+
+fn history_path() -> PathBuf {
+    env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home_dir().join(".local/state"))
+        .join("tinycast/history.json")
+}
+
+/// How often applications were started, as counted before there was a history.
+fn old_use_counts() -> Vec<(String, i32)> {
+    let counts: HashMap<String, i32> = read_json(&config_dir().join("usage.json")).unwrap_or_default();
+    counts.into_iter().collect()
+}
+
+/// The part of a row id that means the same thing tomorrow. None for windows, processes and
+/// clips, which come and go, for what is typed or private (files, addresses, commands), and
+/// for what should never move up to where Enter hits it by habit.
+fn remembered_id(row_id: &str) -> Option<&str> {
+    if confirm_prompt(row_id).is_some() || row_id.starts_with("ql:ql-google:") {
+        return None;
+    }
+    if let Some(rest) = row_id.strip_prefix("ql:") {
+        return rest.find(':').map(|i| &row_id[..3 + i]);
+    }
+    let kinds = ["app:", "act:", "sys:", "mode:", "wm:", "layout:", "snip:"];
+    kinds.iter().any(|k| row_id.starts_with(k)).then_some(row_id)
+}
+
+fn app_row(app: &AppEntry, section: &str, running: &HashSet<String>) -> RowItem {
+    RowItem {
+        id: app.id.clone(),
+        section: section.into(),
+        title: app.name.clone(),
+        subtitle: String::new(),
+        badge: "Application".into(),
+        icon_path: app.icon_path.clone(),
+        glyph: "APP".into(),
+        running: running.contains(&app.wm_class),
+        action_label: "Open Application".into(),
+    }
+}
+
+fn command_row(&(id, title, sub, badge, glyph): &(&str, &str, &str, &str, &str), section: &str) -> RowItem {
+    RowItem {
+        id: id.into(),
+        section: section.into(),
+        title: title.into(),
+        subtitle: sub.into(),
+        badge: badge.into(),
+        icon_path: String::new(),
+        glyph: glyph.into(),
+        running: false,
+        action_label: "Run Command".into(),
     }
 }
 
@@ -465,13 +560,13 @@ pub struct ProcInfo {
     pub icon_path: String,
 }
 
-/// Directories with .desktop files and when each last changed.
-type AppDirStamp = Vec<(PathBuf, Option<SystemTime>)>;
-
 pub struct Engine {
     pub apps: Vec<AppEntry>,
     app_dirs: AppDirStamp,
-    icon_cache: HashMap<String, String>,
+    /// Folders below the application directories ("wine/Programs").
+    app_subdirs: Vec<PathBuf>,
+    icons: IconFinder,
+    history: History,
     pub tailclip_port: u16,
     pub clients: Vec<Value>,
     pub tailclip_cache: Vec<Value>,
@@ -491,7 +586,9 @@ impl Engine {
         let mut eng = Self {
             apps: Vec::new(),
             app_dirs: Vec::new(),
-            icon_cache: HashMap::new(),
+            app_subdirs: Vec::new(),
+            icons: IconFinder::default(),
+            history: History::load(&history_path(), old_use_counts, Utc::now().timestamp()),
             tailclip_port,
             clients: Vec::new(),
             tailclip_cache: Vec::new(),
@@ -533,7 +630,7 @@ impl Engine {
                     continue;
                 }
                 let stem = app.id.strip_prefix("app:").unwrap_or(&app.id).to_lowercase();
-                if app.wm_class == cls || app.name.to_lowercase() == cls || stem == cls {
+                if app.wm_class == cls || app.raw_name.to_lowercase() == cls || stem == cls {
                     return app.icon_path.clone();
                 }
             }
@@ -542,7 +639,7 @@ impl Engine {
                     if app.icon_path.is_empty() {
                         continue;
                     }
-                    let nm = app.name.to_lowercase();
+                    let nm = app.raw_name.to_lowercase();
                     if (!app.wm_class.is_empty()
                         && (app.wm_class.contains(&cls) || cls.contains(&app.wm_class)))
                         || nm.contains(&cls)
@@ -563,7 +660,7 @@ impl Engine {
                     if app.icon_path.is_empty() {
                         continue;
                     }
-                    let nm = app.name.to_lowercase();
+                    let nm = app.raw_name.to_lowercase();
                     if app.wm_class == base
                         || nm == base
                         || (!app.wm_class.is_empty() && app.wm_class.contains(base))
@@ -577,90 +674,60 @@ impl Engine {
         String::new()
     }
 
-    fn resolve_icon(&mut self, icon_name: &str) -> String {
-        if icon_name.is_empty() {
-            return String::new();
-        }
-        if let Some(hit) = self.icon_cache.get(icon_name) {
-            return hit.clone();
-        }
-        let p = Path::new(icon_name);
-        if p.is_absolute() && p.is_file() {
-            let s = p.to_string_lossy().into_owned();
-            self.icon_cache.insert(icon_name.into(), s.clone());
-            return s;
-        }
-        let home = home_dir();
-        let search_dirs = [
-            home.join(".local/share/icons/hicolor/256x256/apps"),
-            home.join(".local/share/icons/hicolor/128x128/apps"),
-            home.join(".local/share/icons/hicolor/scalable/apps"),
-            PathBuf::from("/usr/share/icons/Papirus-Dark/48x48/apps"),
-            PathBuf::from("/usr/share/icons/Papirus-Dark/64x64/apps"),
-            PathBuf::from("/usr/share/icons/hicolor/256x256/apps"),
-            PathBuf::from("/usr/share/icons/hicolor/128x128/apps"),
-            PathBuf::from("/usr/share/icons/hicolor/scalable/apps"),
-            PathBuf::from("/usr/share/icons/hicolor/48x48/apps"),
-            PathBuf::from("/usr/share/pixmaps"),
-        ];
-        for d in &search_dirs {
-            if !d.is_dir() {
-                continue;
-            }
-            for ext in ["", ".png", ".svg"] {
-                let cand = d.join(format!("{}{}", icon_name, ext));
-                if cand.is_file() {
-                    let s = cand.to_string_lossy().into_owned();
-                    self.icon_cache.insert(icon_name.into(), s.clone());
-                    return s;
-                }
-            }
-        }
-        self.icon_cache.insert(icon_name.into(), String::new());
-        String::new()
-    }
-
-    /// Notice installed and removed applications: compares a dozen directory
+    /// Notice installed and removed applications: compares a few dozen directory
     /// times and only re-reads the .desktop files when one of them changed.
-    pub fn refresh_apps_if_changed(&mut self) {
-        if stamp_dirs(app_dirs()) != self.app_dirs {
+    /// True when they were read again.
+    pub fn refresh_apps_if_changed(&mut self) -> bool {
+        let changed = stamp_dirs(self.watched_app_dirs()) != self.app_dirs;
+        if changed {
             self.refresh_apps();
         }
+        changed
+    }
+
+    fn watched_app_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = app_dirs();
+        dirs.extend(self.app_subdirs.iter().cloned());
+        dirs
     }
 
     pub fn refresh_apps(&mut self) {
-        self.app_dirs = stamp_dirs(app_dirs());
-        // An icon that was missing before may have been installed since.
-        self.icon_cache.retain(|_, path| !path.is_empty());
+        let tops = app_dirs();
+        // Taken before reading: a change meanwhile is noticed the next time.
+        let mut stamps = stamp_dirs(tops.clone());
+        self.icons.refresh();
+        let ctx = Context::from_env(&keyboard_layouts());
 
         let mut seen: HashMap<String, AppEntry> = HashMap::new();
-        // The same file name in a directory with higher precedence replaces the
-        // whole entry, also when it only says "NoDisplay=true".
-        let mut seen_files: HashSet<std::ffi::OsString> = HashSet::new();
-        let dirs = self.app_dirs.clone();
-        for (d, _) in &dirs {
-            let Ok(rd) = fs::read_dir(d) else { continue };
-            let mut files: Vec<PathBuf> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("desktop"))
-                .collect();
-            files.sort();
-            for f in files {
-                if !f.file_name().is_some_and(|n| seen_files.insert(n.to_owned())) {
+        // The same id in a directory with higher precedence replaces the whole entry,
+        // also when it only says "NoDisplay=true".
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        self.app_subdirs.clear();
+        for d in &tops {
+            let mut below = Vec::new();
+            let files = desktop_files(d, &mut below);
+            stamps.extend(stamp_dirs(below.clone()));
+            self.app_subdirs.append(&mut below);
+            for (id, f) in files {
+                if !seen_ids.insert(id.clone()) {
                     continue;
                 }
                 let Ok(content) = fs::read(&f).map(|b| String::from_utf8_lossy(&b).into_owned()) else {
                     continue;
                 };
-                if let Some(mut entry) = parse_desktop_file(&f, &content) {
-                    if let Entry::Vacant(slot) = seen.entry(entry.name.to_lowercase()) {
-                        entry.icon_path = self.resolve_icon(&entry.icon_path);
+                if let Some(mut entry) = parse_desktop_file(&f, &id, &content, &ctx) {
+                    if let Entry::Vacant(slot) = seen.entry(entry.raw_name.to_lowercase()) {
+                        entry.icon_path = match self.icons.find(&entry.icon_path, &tops) {
+                            // Many icons are called like the application when the entry is wrong.
+                            none if none.is_empty() => self.icons.find(&id, &tops),
+                            path => path,
+                        };
                         slot.insert(entry);
                     }
                 }
             }
         }
+        self.app_dirs = stamps;
 
         let extras = [
             (
@@ -684,21 +751,32 @@ impl Engine {
         ];
         for (nm, cmd, ic, wmc) in extras {
             if let Entry::Vacant(slot) = seen.entry(nm.to_lowercase()) {
-                let icon_path = self.resolve_icon(ic);
                 slot.insert(AppEntry {
                     id: format!("app:{}", nm.to_lowercase().replace(' ', "-")),
                     name: nm.into(),
+                    raw_name: nm.into(),
                     exec: cmd,
-                    icon_path,
+                    icon_path: self.icons.find(ic, &tops),
                     wm_class: wmc.into(),
-                    keywords: String::new(),
-                    terminal: false,
+                    ..Default::default()
                 });
             }
         }
         let mut list: Vec<AppEntry> = seen.into_values().collect();
-        list.sort_by_cached_key(|a| a.name.to_lowercase());
+        // The id decides between two of the same name: the order must not change by itself.
+        list.sort_by_cached_key(|a| (fold(&a.name), a.id.clone()));
         self.apps = list;
+    }
+
+    /// The user ran this row after typing `query`.
+    pub fn remember(&mut self, query: &str, item_id: &str) {
+        let Some(id) = remembered_id(item_id) else { return };
+        // The rest of "yt some video" is not a way to say "YouTube".
+        let query = if item_id.starts_with("ql:") && query.trim().contains(' ') { "" } else { query };
+        self.history.pick(query, id, Utc::now().timestamp());
+        if let Err(e) = self.history.save() {
+            eprintln!("tinycast-rs: cannot save the history: {e}");
+        }
     }
 
     pub fn load_notes(&self) -> String {
@@ -711,16 +789,17 @@ impl Engine {
         write_atomic(&config_dir().join("notes.md"), text.as_bytes())
     }
 
-    pub fn toggle_favorite(&self, app_name: &str) -> bool {
+    pub fn toggle_favorite(&self, app_id: &str) -> bool {
+        let Some(app) = self.apps.iter().find(|a| a.id == app_id) else { return false };
         let p = config_dir().join("favorites.json");
         let mut favs: Vec<String> = read_json_for_update(&p);
-        let pinned = if let Some(pos) = favs.iter().position(|x| x == app_name) {
-            favs.remove(pos);
-            false
-        } else {
-            favs.insert(0, app_name.to_string());
-            true
-        };
+        let before = favs.len();
+        favs.retain(|x| *x != app.name && *x != app.raw_name);
+        let pinned = favs.len() == before;
+        if pinned {
+            // The name that stays the same when the language changes.
+            favs.insert(0, app.raw_name.clone());
+        }
         write_json(&p, &favs);
         pinned
     }
@@ -1075,7 +1154,8 @@ impl Engine {
         let calc = try_calculate(qs);
         let fav_vec: Vec<String> = read_json(&config_dir().join("favorites.json")).unwrap_or_default();
         let favs: HashSet<String> = fav_vec.into_iter().collect();
-        let usage: HashMap<String, i32> = read_json(&config_dir().join("usage.json")).unwrap_or_default();
+        let pinned = |app: &AppEntry| favs.contains(&app.name) || favs.contains(&app.raw_name);
+        let now = Utc::now().timestamp();
         let running_classes: HashSet<String> = self
             .clients
             .iter()
@@ -1098,32 +1178,27 @@ impl Engine {
                 });
             }
             for app in &self.apps {
-                if favs.contains(&app.name) {
-                    rows.push(RowItem {
-                        id: app.id.clone(),
-                        section: "Favorites".into(),
-                        title: app.name.clone(),
-                        subtitle: String::new(),
-                        badge: "Application".into(),
-                        icon_path: app.icon_path.clone(),
-                        glyph: "APP".into(),
-                        running: running_classes.contains(&app.wm_class),
-                        action_label: "Open Application".into(),
-                    });
+                if pinned(app) {
+                    rows.push(app_row(app, "Favorites", &running_classes));
                 }
             }
-            for &(cid, title, sub, badge, glyph) in SYSTEM_COMMANDS.iter().take(8) {
-                rows.push(RowItem {
-                    id: cid.into(),
-                    section: "Suggestions".into(),
-                    title: title.into(),
-                    subtitle: sub.into(),
-                    badge: badge.into(),
-                    icon_path: String::new(),
-                    glyph: glyph.into(),
-                    running: false,
-                    action_label: "Run Command".into(),
-                });
+            let mut often = 0;
+            for id in self.history.favourites_of_late(now) {
+                let row = if let Some(app) = self.apps.iter().find(|a| a.id == id) {
+                    (!pinned(app)).then(|| app_row(app, "Frequently Used", &running_classes))
+                } else {
+                    SYSTEM_COMMANDS.iter().skip(8).find(|c| c.0 == id).map(|c| command_row(c, "Frequently Used"))
+                };
+                if let Some(row) = row {
+                    rows.push(row);
+                    often += 1;
+                    if often == 4 {
+                        break;
+                    }
+                }
+            }
+            for c in SYSTEM_COMMANDS.iter().take(8) {
+                rows.push(command_row(c, "Suggestions"));
             }
             for &(wid, title, sub, glyph) in WM_COMMANDS.iter().take(4) {
                 rows.push(RowItem {
@@ -1138,7 +1213,7 @@ impl Engine {
                     action_label: "Snap Window".into(),
                 });
             }
-            rows.truncate(18);
+            rows.truncate(18 + often);
             return (None, rows);
         }
 
@@ -1178,47 +1253,62 @@ impl Engine {
         }
 
         // 2. Applications
+        // Names with a typing mistake in them, used only if nothing matches as typed.
+        let mut mistyped: Vec<(i32, RowItem)> = Vec::new();
+        let learned = |id: &str| self.history.learned(qs, id, now);
+        let folded = fold(qs);
         for app in &self.apps {
-            let sc = fuzzy_score(qs, &app.name).max(fuzzy_score(qs, &app.keywords) / 2);
+            let raw = Some(&app.raw_name).filter(|r| **r != app.name && !app.aliases.contains(r));
+            let names = std::iter::once(&app.name).chain(raw).chain(&app.aliases);
+            let name_sc = names.clone().map(|n| fuzzy_score(qs, n)).max().unwrap_or(0);
+            let hint_sc = app.hints.iter().map(|h| hint_score(&folded, h)).max().unwrap_or(0);
+            let sc = name_sc.max(hint_sc / 2);
+            let boost = if pinned(app) { 120 } else { 0 } + self.history.habit(&app.id, now) + learned(&app.id);
             if sc > 0 {
-                let boost = if favs.contains(&app.name) { 120 } else { 0 }
-                    + (usage.get(&app.id).copied().unwrap_or(0) * 15).min(150);
-                scored.push((
-                    sc + boost,
-                    RowItem {
-                        id: app.id.clone(),
-                        section: "Applications".into(),
-                        title: app.name.clone(),
-                        subtitle: String::new(),
-                        badge: "Application".into(),
-                        icon_path: app.icon_path.clone(),
-                        glyph: "APP".into(),
-                        running: running_classes.contains(&app.wm_class),
-                        action_label: "Open Application".into(),
-                    },
-                ));
+                scored.push((sc + boost, app_row(app, "Applications", &running_classes)));
+            } else {
+                let sc = names.map(|n| typo_score(qs, n)).max().unwrap_or(0);
+                if sc > 0 {
+                    mistyped.push((sc + boost, app_row(app, "Applications", &running_classes)));
+                }
+            }
+            // "private" or "firefox private": New Private Window
+            if qs.chars().count() < 3 {
+                continue;
+            }
+            for a in &app.actions {
+                let sc = (fuzzy_score(qs, &a.name) - 200).max(fuzzy_score(qs, &format!("{} {}", app.name, a.name)) - 100);
+                if sc < DIRECT - 100 || fuzzy_score(qs, &app.name) >= DIRECT {
+                    continue; // the text names the application, not one of its actions
+                }
+                let id = format!("act:{}:{}", app.id.trim_start_matches("app:"), a.id);
+                let mut row = app_row(app, "Applications", &running_classes);
+                scored.push((sc + self.history.habit(&id, now) + learned(&id), {
+                    row.id = id;
+                    row.title = a.name.clone();
+                    row.subtitle = app.name.clone();
+                    row.badge = "Action".into();
+                    row.action_label = "Run Action".into();
+                    row.running = false;
+                    row
+                }));
             }
         }
 
         // 3. System commands
-        for &(cid, title, sub, badge, glyph) in SYSTEM_COMMANDS {
-            let sc = fuzzy_score(qs, title).max(fuzzy_score(qs, sub) / 2);
+        for c in SYSTEM_COMMANDS {
+            let sc = fuzzy_score(qs, c.1).max(fuzzy_score(qs, c.2) / 2);
+            let boost = 20 + self.history.habit(c.0, now) + learned(c.0);
             if sc > 0 {
-                scored.push((
-                    sc + 20,
-                    RowItem {
-                        id: cid.into(),
-                        section: "Commands".into(),
-                        title: title.into(),
-                        subtitle: sub.into(),
-                        badge: badge.into(),
-                        icon_path: String::new(),
-                        glyph: glyph.into(),
-                        running: false,
-                        action_label: "Run Command".into(),
-                    },
-                ));
+                scored.push((sc + boost, command_row(c, "Commands")));
+            } else if typo_score(qs, c.1) > 0 {
+                mistyped.push((typo_score(qs, c.1) + boost, command_row(c, "Commands")));
             }
+        }
+        if !scored.iter().any(|(sc, _)| *sc >= 400) {
+            scored.append(&mut mistyped);
+        } else {
+            scored.extend(mistyped.into_iter().filter(|(_, r)| learned(&r.id) > 0));
         }
 
         // 4. Window management
@@ -1226,7 +1316,7 @@ impl Engine {
             let sc = fuzzy_score(qs, title).max(fuzzy_score(qs, &format!("window {}", sub)) / 2);
             if sc > 0 {
                 scored.push((
-                    sc,
+                    sc + self.history.habit(wid, now) + learned(wid),
                     RowItem {
                         id: wid.into(),
                         section: "Window Management".into(),
@@ -1252,10 +1342,11 @@ impl Engine {
             };
             let sc = fuzzy_score(qs, &s.name).max(kw_sc);
             if sc > 0 {
+                let id = format!("snip:{}", s.id);
                 scored.push((
-                    sc,
+                    sc + self.history.habit(&id, now) + learned(&id),
                     RowItem {
-                        id: format!("snip:{}", s.id),
+                        id,
                         section: "Snippets".into(),
                         title: s.name,
                         subtitle: s.keyword,
@@ -1295,8 +1386,9 @@ impl Engine {
             }
             let sc = fuzzy_score(qs, &ql.name);
             if sc > 0 {
+                let id = format!("ql:{}", ql.id);
                 scored.push((
-                    sc,
+                    sc + self.history.habit(&id, now) + learned(&id),
                     RowItem {
                         id: format!("ql:{}:{}", ql.id, qs),
                         section: "Quicklinks".into(),
@@ -1352,13 +1444,6 @@ impl Engine {
     }
 
     pub fn execute(&mut self, item_id: &str, extra: &str) -> ExecOutcome {
-        if item_id.starts_with("app:") {
-            let p = config_dir().join("usage.json");
-            let mut usage: HashMap<String, i32> = read_json_for_update(&p);
-            *usage.entry(item_id.to_string()).or_insert(0) += 1;
-            write_json(&p, &usage);
-        }
-
         if item_id == "calc:copy" {
             copy_to_clipboard(extra);
             return ExecOutcome {
@@ -1377,17 +1462,8 @@ impl Engine {
 
         if item_id.starts_with("app:") {
             if let Some(app) = self.apps.iter().find(|a| a.id == item_id) {
-                let base_cmd = if app.terminal {
-                    format!("env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty -e {}", app.exec)
-                } else {
-                    app.exec.clone()
-                };
-                let cmd = if extra == "mx250" {
-                    format!("DRI_PRIME=1 {}", base_cmd)
-                } else {
-                    base_cmd
-                };
-                spawn_detached_shell(&cmd);
+                let gpu = if extra == "mx250" { "DRI_PRIME=1 " } else { "" };
+                spawn_detached_shell(&launch_command(app, &app.exec, gpu));
                 return ExecOutcome {
                     close: true,
                     toast: if extra == "mx250" {
@@ -1397,6 +1473,16 @@ impl Engine {
                     },
                     ..Default::default()
                 };
+            }
+            return ExecOutcome::default();
+        }
+
+        if let Some((stem, action)) = item_id.strip_prefix("act:").and_then(|r| r.rsplit_once(':')) {
+            let app = self.apps.iter().find(|a| a.id.strip_prefix("app:") == Some(stem));
+            let hit = app.and_then(|app| Some((app, app.actions.iter().find(|a| a.id == action)?)));
+            if let Some((app, a)) = hit {
+                spawn_detached_shell(&launch_command(app, &a.exec, ""));
+                return ExecOutcome { close: true, ..Default::default() };
             }
             return ExecOutcome::default();
         }
@@ -1497,20 +1583,8 @@ impl Engine {
         if let Some(sid) = item_id.strip_prefix("snip:") {
             let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
             if let Some(s) = snips.into_iter().find(|x| x.id == sid) {
-                let now = Local::now();
-                let expanded = s
-                    .content
-                    .replace("{date}", &now.format("%Y-%m-%d").to_string())
-                    .replace("{time}", &now.format("%H:%M").to_string());
-                let expanded = if expanded.contains("{clipboard}") {
-                    expanded.replace("{clipboard}", &read_clipboard())
-                } else {
-                    expanded
-                };
-                copy_to_clipboard(&expanded);
                 return ExecOutcome {
-                    close: true,
-                    toast: Some(format!("Copied snippet: {}", s.name)),
+                    background: Some(BackgroundJob::Snippet { name: s.name, text: s.content }),
                     ..Default::default()
                 };
             }
@@ -1767,19 +1841,7 @@ impl Engine {
 
         if let Some(act) = item_id.strip_prefix("sys:") {
             if act == "qr_clip" {
-                let clip = read_clipboard();
-                if clip.trim().is_empty() {
-                    return ExecOutcome {
-                        close: false,
-                        toast: Some("Clipboard is empty".into()),
-                        ..Default::default()
-                    };
-                }
-                return ExecOutcome {
-                    close: false,
-                    qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(600).collect())),
-                    ..Default::default()
-                };
+                return ExecOutcome { background: Some(BackgroundJob::QrClipboard), ..Default::default() };
             }
             if act == "qr_tailclip" {
                 let tok = fs::read_to_string(home_dir().join(".config/tailclip/token"))
@@ -1820,15 +1882,7 @@ impl Engine {
                 return ExecOutcome { close: true, ..Default::default() };
             }
             if act == "paste_plain" {
-                let txt = read_clipboard();
-                if !txt.is_empty() {
-                    copy_to_clipboard(&txt);
-                }
-                return ExecOutcome {
-                    close: true,
-                    toast: Some("Clipboard converted to plain text".into()),
-                    ..Default::default()
-                };
+                return ExecOutcome { background: Some(BackgroundJob::PlainClipboard), ..Default::default() };
             }
             if act == "empty_trash" {
                 return ExecOutcome {
@@ -2089,15 +2143,6 @@ pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
     }
 }
 
-fn stamp_dirs(dirs: Vec<PathBuf>) -> AppDirStamp {
-    dirs.into_iter()
-        .map(|d| {
-            let t = fs::metadata(&d).and_then(|m| m.modified()).ok();
-            (d, t)
-        })
-        .collect()
-}
-
 /// A name that does not overwrite another file ("image.png" is a common one).
 /// The same clip downloaded again gets the same name.
 fn free_download_name(dir: &Path, name: &str, clip_id: &str) -> String {
@@ -2109,35 +2154,6 @@ fn free_download_name(dir: &Path, name: &str, clip_id: &str) -> String {
         Some((stem, ext)) => format!("{stem}-{id}.{ext}"),
         None => format!("{name}-{id}"),
     }
-}
-
-fn app_dirs() -> Vec<PathBuf> {
-    let home = home_dir();
-    let dirs = [
-        home.join(".local/share/applications"),
-        PathBuf::from("/usr/share/applications"),
-    ];
-    // Plus <prefix>/share/applications for every <prefix>/bin on PATH (this picks up the
-    // Quickintosh bundle and its optimized builds without hard-coding store hashes) and
-    // every XDG_DATA_DIRS entry.
-    let mut dirs: Vec<PathBuf> = dirs.into();
-    let path_prefixes = env::var("PATH")
-        .unwrap_or_default()
-        .split(':')
-        .filter_map(|d| Path::new(d).parent().map(|p| p.join("share/applications")))
-        .collect::<Vec<_>>();
-    let xdg = env::var("XDG_DATA_DIRS")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join("applications"))
-        .collect::<Vec<_>>();
-    for d in path_prefixes.into_iter().chain(xdg) {
-        if !dirs.contains(&d) && d.is_dir() {
-            dirs.push(d);
-        }
-    }
-    dirs
 }
 
 fn ensure_defaults() {
@@ -2268,82 +2284,6 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-fn parse_desktop_file(path: &Path, content: &str) -> Option<AppEntry> {
-    let mut in_entry = false;
-    let mut name = String::new();
-    let mut exec = String::new();
-    let mut icon = String::new();
-    let mut wm_class = String::new();
-    let mut keywords = String::new();
-    let mut terminal = false;
-    let mut entry_type = String::from("Application");
-
-    for line in content.lines() {
-        let l = line.trim();
-        if l.starts_with('[') && l.ends_with(']') {
-            in_entry = l == "[Desktop Entry]";
-            continue;
-        }
-        if !in_entry || l.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else { continue };
-        let k = k.trim();
-        let v = v.trim();
-        match k {
-            "NoDisplay" | "Hidden" if v.eq_ignore_ascii_case("true") => return None,
-            "Type" => entry_type = v.to_string(),
-            "Name" if name.is_empty() => name = v.to_string(),
-            "Exec" if exec.is_empty() => exec = strip_field_codes(v),
-            "Icon" if icon.is_empty() => icon = v.to_string(),
-            "StartupWMClass" => wm_class = v.to_lowercase(),
-            "Keywords" => keywords = v.to_string(),
-            "Terminal" => terminal = v.eq_ignore_ascii_case("true"),
-            _ => {}
-        }
-    }
-    if entry_type != "Application" || name.is_empty() || exec.is_empty() {
-        return None;
-    }
-    let stem = path.file_stem()?.to_str()?.to_string();
-    Some(AppEntry {
-        id: format!("app:{}", stem),
-        name,
-        exec,
-        icon_path: icon,
-        wm_class: if wm_class.is_empty() { stem.to_lowercase() } else { wm_class },
-        keywords,
-        terminal,
-    })
-}
-
-/// Remove %f, %U etc. from an Exec line, also inside a word ("--url=%u").
-/// "%%" is a literal percent sign.
-fn strip_field_codes(cmd: &str) -> String {
-    let mut words = Vec::new();
-    for word in cmd.split_whitespace() {
-        let mut out = String::with_capacity(word.len());
-        let mut it = word.chars();
-        while let Some(c) = it.next() {
-            if c != '%' {
-                out.push(c);
-                continue;
-            }
-            match it.next() {
-                Some('%') => out.push('%'),
-                Some(c) if c.is_ascii_alphabetic() => {}
-                Some(c) => out.extend(['%', c]),
-                None => out.push('%'),
-            }
-        }
-        // Drop words that were nothing but a field code, quoted or not.
-        if out == word || !out.trim_matches(['"', '\'']).is_empty() {
-            words.push(out);
-        }
-    }
-    words.join(" ")
-}
-
 pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     let sig = env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
     if sig.is_empty() {
@@ -2363,19 +2303,39 @@ pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// Logical height of the focused monitor, where the palette will open.
-pub fn focused_monitor_height() -> Option<i32> {
-    logical_height_of_focused(&hypr_ipc_cmd("j/monitors")?)
+/// Logical height and scale of the focused monitor, where the palette will open.
+pub fn focused_monitor() -> Option<(i32, f32)> {
+    height_and_scale_of_focused(&hypr_ipc_cmd("j/monitors")?)
 }
 
-fn logical_height_of_focused(monitors_json: &str) -> Option<i32> {
+fn height_and_scale_of_focused(monitors_json: &str) -> Option<(i32, f32)> {
     let list: Vec<Value> = serde_json::from_str(monitors_json).ok()?;
     let m = list.iter().find(|m| m["focused"].as_bool() == Some(true)).or(list.first())?;
     // Odd transforms are rotated by 90 or 270 degrees.
     let rotated = m["transform"].as_i64().unwrap_or(0) % 2 == 1;
     let px = m[if rotated { "width" } else { "height" }].as_f64()?;
     let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
-    Some((px / scale).round() as i32)
+    // Hyprland prints two digits (1.33); Wayland scales are steps of 1/120 (1.3333).
+    let scale = (scale * 120.0).round() / 120.0;
+    Some(((px / scale).round() as i32, scale as f32))
+}
+
+/// Keyboard layouts in use, such as "es".
+fn keyboard_layouts() -> Vec<String> {
+    hypr_ipc_cmd("j/devices").map(|j| layouts_of(&j)).unwrap_or_default()
+}
+
+fn layouts_of(devices_json: &str) -> Vec<String> {
+    let v: Value = serde_json::from_str(devices_json).unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for k in v["keyboards"].as_array().into_iter().flatten() {
+        for l in k["layout"].as_str().unwrap_or_default().split(',').map(str::trim) {
+            if !l.is_empty() && !out.iter().any(|x| x == l) {
+                out.push(l.into());
+            }
+        }
+    }
+    out
 }
 
 /// Hyprland answers exactly "ok" when the whole request worked. Anything else is a reason
@@ -2563,7 +2523,7 @@ pub fn scan_processes(
         };
         for app in apps {
             let wm = app.wm_class.as_str();
-            let nm_low = app.name.to_lowercase();
+            let nm_low = app.raw_name.to_lowercase();
             let stem = app.id.strip_prefix("app:").unwrap_or(&app.id).to_lowercase();
             if wm == comm_low || wm == base_low || stem == comm_low || stem == base_low || nm_low == comm_low || nm_low == base_low {
                 display_name = app.name.clone();
@@ -2848,30 +2808,6 @@ hl.dispatch(hl.dsp.window.move({{ x = tx, y = ty, exact = true, window = sel }})
     )
 }
 
-// ============================================================================
-// Fuzzy Matcher
-// ============================================================================
-/// Lowercase without accents, so "camara" finds "Cámara".
-fn fold(s: &str) -> String {
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c)) // combining accents
-        .map(|c| match c {
-            'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
-            'ç' | 'ć' | 'č' => 'c',
-            'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
-            'ì'..='ï' | 'ī' | 'į' | 'ı' => 'i',
-            'ñ' | 'ń' | 'ň' => 'n',
-            'ò'..='ö' | 'ø' | 'ō' | 'ő' => 'o',
-            'ś' | 'š' | 'ş' => 's',
-            'ù'..='ü' | 'ū' | 'ů' | 'ű' => 'u',
-            'ý' | 'ÿ' => 'y',
-            'ź' | 'ż' | 'ž' => 'z',
-            c => c,
-        })
-        .collect()
-}
-
 /// Programs without which the session ends or breaks.
 fn is_session_process(comm: &str) -> bool {
     matches!(
@@ -2940,42 +2876,6 @@ fn as_web_address(q: &str) -> Option<(String, bool)> {
             !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !l.starts_with('-')
         });
     ok.then(|| (format!("https://{q}"), labels[0] == "www"))
-}
-
-pub fn fuzzy_score(query: &str, target: &str) -> i32 {
-    let q = fold(query.trim());
-    let t = fold(target);
-    if q.is_empty() {
-        return 1;
-    }
-    if q == t {
-        return 1000;
-    }
-    if t.starts_with(&q) {
-        return 820 - (t.len().saturating_sub(q.len())).min(100) as i32;
-    }
-    if let Some(idx) = t.find(&q) {
-        let prev_sep = idx == 0 || matches!(t.as_bytes()[idx - 1], b' ' | b'-' | b'_' | b'.' | b'/' | b':');
-        let bonus = if prev_sep { 80 } else { 0 };
-        return (620 + bonus - idx.min(600) as i32).max(1);
-    }
-    let q_chars: Vec<char> = q.chars().collect();
-    let mut qi = 0usize;
-    let mut score = 0i32;
-    let mut streak = 0i32;
-    let mut prev_c = ' ';
-    for (i, ch) in t.chars().enumerate() {
-        if qi < q_chars.len() && ch == q_chars[qi] {
-            qi += 1;
-            streak += 1;
-            let word_start = i == 0 || matches!(prev_c, ' ' | '-' | '_' | '.' | '/' | ':');
-            score += 18 + streak * 6 + if word_start { 20 } else { 0 };
-        } else {
-            streak = 0;
-        }
-        prev_c = ch;
-    }
-    if qi == q_chars.len() { score } else { 0 }
 }
 
 // ============================================================================
@@ -3099,7 +2999,24 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
 
     let low = s.to_lowercase();
 
-    // 1. Percentage: "25% of 480"
+    // 0d. Dates: "2026-12-24", "today + 30 days", "days until 2027-01-06"
+    if let Some(d) = try_date(s, Local::now().date_naive()) {
+        return Some(d);
+    }
+
+    // 1. Percentage: "25% of 480", "15% off 80"
+    if let Some((pct, base)) = low.split_once("% off ") {
+        if let (Some(pct), Some(base)) = (parse_number(pct), parse_number(base)) {
+            let res = base * (1.0 - pct / 100.0);
+            return Some(CalcResult {
+                expr: s.into(),
+                result: format_num(res),
+                raw: raw_num(res, 6),
+                subtitle: "Calculator · Enter to copy".into(),
+                swatch: None,
+            });
+        }
+    }
     if let Some((left, right)) = low.split_once("% of ") {
         if let (Some(pct), Some(base)) = (
             parse_number(left),
@@ -3118,7 +3035,13 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
     }
 
     // 2. Conversions via " to " or " in " (use rsplit_once for " in " so "10 in in cm" works!)
-    if let Some((lhs, rhs)) = low.split_once(" to ").or_else(|| low.rsplit_once(" in ")) {
+    // ("10 km a mi", "10 km en mi" in Spanish; both sides have to be units anyway).
+    let split = low
+        .split_once(" to ")
+        .or_else(|| low.rsplit_once(" in "))
+        .or_else(|| low.rsplit_once(" a "))
+        .or_else(|| low.rsplit_once(" en "));
+    if let Some((lhs, rhs)) = split {
         let lhs = lhs.trim();
         let rhs = rhs.trim().trim_start_matches('°');
         // "$100 to eur" means "100$ to eur"
@@ -3879,6 +3802,23 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
         "sqft" | "ft2" => ("area", 0.09290304),
         "acre" | "acres" => ("area", 4046.8564224),
         "ha" | "hectare" | "hectares" => ("area", 10_000.0),
+        "nm" => ("len", 1e-9),
+        "um" | "µm" | "micron" | "microns" => ("len", 1e-6),
+        "nmi" => ("len", 1852.0),
+        // Energy (base: joule)
+        "j" | "joule" | "joules" => ("energy", 1.0),
+        "kj" => ("energy", 1000.0),
+        "cal" => ("energy", 4.184),
+        "kcal" => ("energy", 4184.0),
+        "wh" => ("energy", 3600.0),
+        "kwh" => ("energy", 3_600_000.0),
+        // Pressure (base: pascal)
+        "pa" => ("pressure", 1.0),
+        "hpa" | "mbar" => ("pressure", 100.0),
+        "kpa" => ("pressure", 1000.0),
+        "bar" => ("pressure", 100_000.0),
+        "atm" => ("pressure", 101_325.0),
+        "psi" => ("pressure", 6894.757293168),
         // Time (base: second)
         "ms" => ("time", 0.001),
         "s" | "sec" | "secs" | "second" | "seconds" => ("time", 1.0),
@@ -3890,6 +3830,101 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
         "yr" | "year" | "years" => ("time", 365.0 * 86400.0),
         _ => return None,
     })
+}
+
+/// "10%", "2.5 %": a number and the sign, nothing else.
+fn is_plain_percentage(term: &[u8]) -> bool {
+    let term = term.trim_ascii();
+    term.strip_suffix(b"%").is_some_and(|n| {
+        let n = n.trim_ascii_end();
+        !n.is_empty() && n.iter().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b','))
+    })
+}
+
+/// Only dates that can be read in one way: year first, or a word.
+fn parse_date(s: &str, today: NaiveDate) -> Option<NaiveDate> {
+    match s.trim() {
+        "today" | "hoy" | "now" => Some(today),
+        "tomorrow" | "manana" => today.succ_opt(),
+        "yesterday" | "ayer" => today.pred_opt(),
+        d => {
+            let ok = d.len() == 10 && d.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+            ok.then(|| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).flatten()
+        }
+    }
+}
+
+/// "3 weeks" from `date`, forwards or backwards.
+fn move_date(date: NaiveDate, span: &str, back: bool) -> Option<NaiveDate> {
+    let span = span.trim();
+    let (n, unit) = span.split_at(span.find(|c: char| !c.is_ascii_digit())?);
+    let n: u32 = n.parse().ok().filter(|n| *n <= 200_000)?;
+    let months = |n: u32| {
+        let m = Months::new(n);
+        if back { date.checked_sub_months(m) } else { date.checked_add_months(m) }
+    };
+    let days = |n: u32| date.checked_add_signed(TimeDelta::days(if back { -(n as i64) } else { n as i64 }));
+    match unit.trim() {
+        "d" | "day" | "days" | "dia" | "dias" => days(n),
+        "wk" | "week" | "weeks" | "semana" | "semanas" => days(n * 7),
+        "month" | "months" | "mes" | "meses" => months(n),
+        "year" | "years" | "ano" | "anos" => months(n * 12),
+        _ => None,
+    }
+}
+
+fn try_date(s: &str, today: NaiveDate) -> Option<CalcResult> {
+    let low = fold(s.trim());
+    let count = |n: i64| if n.abs() == 1 { format!("{n} day") } else { format!("{} days", format_with_commas(n)) };
+    let card = |result: String, raw: String, subtitle: String| {
+        Some(CalcResult { expr: s.into(), result, raw, subtitle, swatch: None })
+    };
+    let show = |d: NaiveDate| {
+        let away = match (d - today).num_days() {
+            0 => "Today".to_string(),
+            n if n > 0 => format!("In {}", count(n)),
+            n => format!("{} ago", count(-n)),
+        };
+        card(d.format("%a, %-d %b %Y").to_string(), d.to_string(), format!("{away} · Enter to copy"))
+    };
+    let between = |n: i64| card(count(n), n.to_string(), "Days between dates · Enter to copy".into());
+
+    for (words, sign) in [
+        (["days until ", "days till ", "days to ", "dias hasta ", "dias para "].as_slice(), 1),
+        (["days since ", "dias desde "].as_slice(), -1),
+    ] {
+        if let Some(rest) = words.iter().find_map(|w| low.strip_prefix(w)) {
+            return between(sign * (parse_date(rest, today)? - today).num_days());
+        }
+    }
+    if let Some((a, b)) = low.split_once(" - ").or_else(|| low.split_once(" to ")) {
+        if let (Some(x), Some(y)) = (parse_date(a, today), parse_date(b, today)) {
+            return between(if low.contains(" - ") { (x - y).num_days() } else { (y - x).num_days() });
+        }
+    }
+    for (words, back) in [(["in ", "dentro de "], false), (["hace ", "ago "], true)] {
+        if let Some(d) = words.iter().find_map(|w| low.strip_prefix(w)).and_then(|r| move_date(today, r, back)) {
+            return show(d);
+        }
+    }
+    for (word, back) in [(" from now", false), (" from today", false), (" ago", true)] {
+        if let Some(d) = low.strip_suffix(word).and_then(|r| move_date(today, r, back)) {
+            return show(d);
+        }
+    }
+    // The sign after the date: a date itself has two.
+    let date_end = low.find([' ', '+']).unwrap_or(low.len());
+    let date = parse_date(&low[..date_end], today)?;
+    let rest = low[date_end..].trim();
+    if rest.is_empty() {
+        // "today" alone may well be the name of something.
+        return low.starts_with(|c: char| c.is_ascii_digit()).then(|| show(date)).flatten();
+    }
+    match rest.split_at_checked(1)? {
+        ("+", span) => show(move_date(date, span, false)?),
+        ("-", span) => show(move_date(date, span, true)?),
+        _ => None,
+    }
 }
 
 struct ExprParser<'a> {
@@ -3920,11 +3955,19 @@ impl<'a> ExprParser<'a> {
         self.bytes.get(i).copied()
     }
     fn parse_expr(&mut self) -> Option<f64> {
+        let start = self.pos;
         let mut lhs = self.parse_term()?;
+        // "10% + 5%" adds two percentages.
+        let share = is_plain_percentage(&self.bytes[start..self.pos]);
         while let Some(c) = self.peek() {
             if c == b'+' || c == b'-' {
                 self.pos += 1;
-                let rhs = self.parse_term()?;
+                let from = self.pos;
+                let mut rhs = self.parse_term()?;
+                // "200 + 10%" is 220 on every pocket calculator, not 200.1.
+                if !share && is_plain_percentage(&self.bytes[from..self.pos]) {
+                    rhs *= lhs;
+                }
                 lhs = if c == b'+' { lhs + rhs } else { lhs - rhs };
             } else {
                 break;
@@ -4997,15 +5040,6 @@ mod tests {
     }
 
     #[test]
-    fn exec_field_codes() {
-        assert_eq!(strip_field_codes("firefox %u"), "firefox");
-        assert_eq!(strip_field_codes("app --url=%u --x"), "app --url= --x");
-        assert_eq!(strip_field_codes("app \"%F\""), "app");
-        assert_eq!(strip_field_codes("sh -c \"echo 100%%\""), "sh -c \"echo 100%\"");
-        assert_eq!(strip_field_codes("app \"\" %U"), "app \"\"");
-    }
-
-    #[test]
     fn file_patterns_are_literal_and_ranked() {
         assert_eq!(file_pattern("tax 24"), "tax.*24");
         assert_eq!(file_pattern("a+b (1).txt"), "a\\+b.*\\(1\\)\\.txt");
@@ -5278,18 +5312,145 @@ mod tests {
     fn palette_height_follows_the_focused_monitor() {
         let j = r#"[{"focused":false,"width":1920,"height":1080,"scale":1.2,"transform":0},
                     {"focused":true,"width":2560,"height":1440,"scale":2.0,"transform":1}]"#;
-        assert_eq!(logical_height_of_focused(j), Some(1280));
-        assert_eq!(logical_height_of_focused("[]"), None);
-        assert_eq!(logical_height_of_focused("x"), None);
+        assert_eq!(height_and_scale_of_focused(j), Some((1280, 2.0)));
+        assert_eq!(height_and_scale_of_focused("[]"), None);
+        assert_eq!(height_and_scale_of_focused("x"), None);
+        let j = r#"[{"focused":true,"width":2560,"height":1440,"scale":1.33,"transform":0}]"#;
+        assert_eq!(height_and_scale_of_focused(j), Some((1080, 160.0 / 120.0)));
+        let j = r#"{"mice":[],"keyboards":[{"layout":"es"},{"layout":"es, us"},{"layout":""},{}]}"#;
+        assert_eq!(layouts_of(j), ["es", "us"]);
+        assert!(layouts_of("unknown request").is_empty());
     }
 
     #[test]
-    fn hidden_user_entry_replaces_the_system_one() {
-        let hidden = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n";
-        assert!(parse_desktop_file(Path::new("/a/x.desktop"), hidden).is_none());
-        let shown = "[Desktop Entry]\nType=Application\nName=X\nExec=x %U\n[Desktop Action new]\nName=New\nExec=y\n";
-        let e = parse_desktop_file(Path::new("/a/x.desktop"), shown).unwrap();
-        assert_eq!((e.name.as_str(), e.exec.as_str(), e.id.as_str()), ("X", "x", "app:x"));
+    fn percentages_added_and_taken_off() {
+        for (q, want) in [
+            ("200 + 10%", "220"), ("80 - 15%", "68"), ("100 + 10% + 10%", "121"), ("15% off 80", "68"),
+            ("200 * 15%", "30"), ("50%", "0.5"), ("10% + 5%", "0.15"), ("100 + 2*10%", "100.2"), ("7 + 10 % 3", "8"),
+            ("1,000 - 2.5 %", "975"), ("100 + (10%)", "100.1"),
+        ] {
+            assert_eq!(calc(q), want, "{q}");
+        }
+        assert_eq!(calc("1 kwh to kj"), "3600");
+        assert_eq!(calc("2 bar to kpa"), "200");
+        assert_eq!(calc("10 km a m"), "10000");
+        assert!(try_calculate("vitamin a zinc").is_none() && try_calculate("off").is_none());
+    }
+
+    #[test]
+    fn dates_only_where_there_is_one_reading() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+        let raw = |q: &str| try_date(q, today).map(|c| c.raw);
+        for (q, want) in [
+            ("2026-12-24", "2026-12-24"), ("today + 30 days", "2027-01-22"), ("hoy + 2 semanas", "2027-01-06"),
+            ("tomorrow - 1 week", "2026-12-17"), ("2027-01-31 + 1 month", "2027-02-28"), ("2024-02-29+1 year", "2025-02-28"),
+            ("in 3 weeks", "2027-01-13"), ("10 days ago", "2026-12-13"), ("hace 3 días", "2026-12-20"),
+            ("2 months from now", "2027-02-23"), ("days until 2027-01-01", "9"), ("días hasta mañana", "1"),
+            ("days since 2026-12-01", "22"), ("2026-12-24 - 2026-12-01", "23"), ("2026-12-01 to 2026-12-24", "23"),
+        ] {
+            assert_eq!(raw(q).as_deref(), Some(want), "{q}");
+        }
+        assert_eq!(try_date("2026-12-24", today).unwrap().subtitle, "In 1 day · Enter to copy");
+        for q in [
+            "today", "tomorrow", "2026-13-01", "01-02-2026", "10-5", "in 3 km", "5 days", "today +", "today + days",
+            "today + 999999999999 days", "2026-12-24 + 5", "days until", "days until christmas", "año", "ñ", "2026-12-24ñ",
+        ] {
+            assert_eq!(raw(q), None, "{q}");
+        }
+        assert_eq!(calc("2026-12-24 + 5"), "1995"); // arithmetic, as before
+        assert_eq!(calc("10 in in cm"), "25.4");
+    }
+
+    #[test]
+    fn snippets_read_the_clipboard_only_when_they_use_it() {
+        let now = Local::now();
+        assert_eq!(expand_snippet("a {x}", now, || panic!("not needed")), "a {x}");
+        assert_eq!(expand_snippet("<{clipboard}> {clipboard}", now, || "ñ".into()), "<ñ> ñ");
+        assert_eq!(expand_snippet("{date}", now, String::new).len(), 10);
+    }
+
+    #[test]
+    fn only_lasting_and_harmless_rows_are_remembered() {
+        for id in ["app:firefox", "act:firefox:new-private-window", "sys:lock", "mode:notes", "wm:left", "snip:a"] {
+            assert_eq!(remembered_id(id), Some(id));
+        }
+        assert_eq!(remembered_id("ql:ql-yt:some video"), Some("ql:ql-yt"));
+        for id in [
+            "win:0x12", "kill:3", "clip:x", "file:/home/me/secret", "url:https://a.b", "shell:rm x", "sys:poweroff",
+            "sys:empty_trash", "ql:ql-google:private matters", "define:x", "noop:searching",
+        ] {
+            assert_eq!(remembered_id(id), None, "{id}");
+        }
+    }
+
+    fn engine_with(apps: Vec<AppEntry>, dir: &Path) -> Engine {
+        Engine {
+            apps,
+            app_dirs: Vec::new(),
+            app_subdirs: Vec::new(),
+            icons: IconFinder::default(),
+            history: History::load(&dir.join("history.json"), Vec::new, 0),
+            tailclip_port: 0,
+            clients: Vec::new(),
+            tailclip_cache: Vec::new(),
+            processes: Vec::new(),
+            prev_cpu_total: 0,
+            prev_proc_ticks: HashMap::new(),
+            last_proc_scan: None,
+        }
+    }
+
+    #[test]
+    fn root_search_learns_forgives_and_offers_actions() {
+        let d = temp_dir("search");
+        let app = |id: &str, name: &str, hint: &str| AppEntry {
+            id: format!("app:{id}"),
+            name: name.into(),
+            raw_name: name.into(),
+            hints: vec![hint.to_lowercase()],
+            exec: id.into(),
+            ..Default::default()
+        };
+        let mut firefox = app("firefox", "Firefox", "Web Browser");
+        firefox.actions = vec![crate::apps::AppAction {
+            id: "private".into(),
+            name: "New Private Window".into(),
+            exec: "firefox --private-window".into(),
+        }];
+        let apps = vec![
+            app("calc", "Calculadora", "math"), app("code", "Visual Studio Code", "vscode"), app("files", "Files", "folder"),
+            firefox, app("office", "Office", "write"), app("telegram", "Telegram", "chat"), app("term", "Terminal", "shell"),
+        ];
+        let mut e = engine_with(apps, &d);
+        let top = |e: &mut Engine, q: &str| e.search(q, "root").1.first().map(|r| r.id.clone()).unwrap_or_default();
+        for (q, want) in [
+            ("ff", "app:firefox"), ("vsc", "app:code"), ("firfeox", "app:firefox"), ("browser", "app:firefox"),
+            ("private", "act:firefox:private"), ("firefox priv", "act:firefox:private"), ("fi", "app:files"),
+            ("tel", "app:telegram"), ("lock", "sys:lock"), ("nihgt shift", "sys:nightshift"),
+        ] {
+            assert_eq!(top(&mut e, q), want, "{q}");
+        }
+        // The name alone is about the application, and a good match needs no guesses.
+        let rows = e.search("firefox", "root").1;
+        assert!(rows.iter().all(|r| !r.id.starts_with("act:")));
+
+        // Picked once although something else came first: next time it is on top.
+        assert_eq!(top(&mut e, "te"), "app:telegram");
+        e.remember("te", "app:term");
+        assert_eq!(top(&mut e, "te"), "app:term");
+        assert_eq!(top(&mut e, "tel"), "app:telegram");
+        // Kept across a restart.
+        let mut again = engine_with(e.apps.clone(), &d);
+        assert_eq!(top(&mut again, "te"), "app:term");
+        // Same input, same list.
+        let ids = |e: &mut Engine| e.search("e", "root").1.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(&mut again), ids(&mut again));
+
+        e.remember("", "app:term");
+        let often: Vec<_> = e.search("", "root").1.into_iter().filter(|r| r.section == "Frequently Used").collect();
+        assert_eq!(often.len(), 1);
+        assert_eq!(often[0].id, "app:term");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
