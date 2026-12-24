@@ -1,0 +1,57 @@
+# Start the real shell with our overlay, next to upstream's own (tools/shell-rig/README.md).
+name: shell
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # against the newest Quickintosh: does the overlay still fit?
+  workflow_dispatch:
+    inputs:
+      upstream:
+        description: Commit or branch of Quickintosh (empty for the one the overlay is made for)
+permissions:
+  contents: read
+concurrency:
+  group: shell-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - run: >
+          pacman -Syu --noconfirm --needed base-devel git cmake ninja python python-gobject jq libcap
+          quickshell qt6-declarative qt6-shadertools qt6-5compat qt6-multimedia qt6-svg qt6-imageformats
+          qt6-wayland qt6-quick3d qt6-quicktimeline qt6-graphs librsvg sway grim wtype dbus glib2 procps-ng
+          ttf-dejavu noto-fonts &&
+          { setcap -r /usr/bin/sway || true; }
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory '*'
+      - name: Which Quickintosh
+        id: up
+        env:
+          WANTED: ${{ github.event_name == 'schedule' && 'main' || inputs.upstream }}
+        run: |
+          commit="${WANTED:-$(cat tools/shell-rig/upstream-commit)}"
+          case "$commit" in *[!0-9a-f]*) commit="$(git ls-remote https://github.com/Quickintosh/quickintosh "$commit" | cut -f1 | head -n1)" ;; esac
+          [ -n "$commit" ]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: upstream-src
+          key: upstream-1-${{ steps.up.outputs.commit }}
+      - run: tools/shell-rig/fetch-upstream.sh upstream-src "$COMMIT"
+        env:
+          COMMIT: ${{ steps.up.outputs.commit }}
+      - run: RIG=/work tools/shell-rig/run.sh upstream-src
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shell
+          path: |
+            /work/out/*/*.png
+            /work/out/*/log
+          retention-days: 7
+          if-no-files-found: ignore
