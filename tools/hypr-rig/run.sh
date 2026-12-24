@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # run.sh: build the plugin, start Hyprland with hypr/ and the plugin on a virtual graphics card, and
 # drive it with a virtual keyboard and mouse (drive.py). See README.md for what it needs.
-# Logs and pictures go to $OUT (default /tmp/hypr-rig).
+# Logs and pictures go to $OUT (default: a new directory).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
-out="${OUT:-/tmp/hypr-rig}"; rm -rf "$out"; mkdir -p "$out/x" "$out/home/.config/hypr" "$out/home/.local/lib/quickintosh-plugins" \
+out="${OUT:-$(mktemp -d)}"; echo "output: $out"
+mkdir -p "$out/x" "$out/home/.config/hypr" "$out/home/.local/lib/quickintosh-plugins" \
     "$out/home/.config/quickintosh" "$out/home/.local/state/quickintosh-arch/rice"
 make -C "$repo/plugin/macos-topbar-ceiling" test all check-hooks check-load
 [ -n "${RIG_NO_PLUGIN:-}" ] || cp "$repo/build/macos-topbar-ceiling-v3.so" "$out/home/.local/lib/quickintosh-plugins/"
