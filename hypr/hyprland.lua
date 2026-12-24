@@ -31,11 +31,17 @@ hl.env("QT_CURSOR_SIZE", "26")
 local json_ok, json_mod = pcall(require, "json")
 json = json_ok and json_mod or nil
 
+-- The built-in panel. By name, so that it keeps its place and scale whatever is plugged in.
+for _, output in ipairs({ "eDP-1", "eDP-2", "LVDS-1", "DSI-1" }) do
+    hl.monitor({ output = output, mode = "preferred", position = "0x0", scale = 1.2 })
+end
+-- Every other display. "auto" is 1, 1.5 above 140 PPI and 2 above 200 PPI: 1.2 made a 4K
+-- display tiny and is refused by a 2560x1440 one, which cannot be divided by it.
 hl.monitor({
     output   = "",
     mode     = "preferred",
     position = "auto",
-    scale    = 1.2,
+    scale    = "auto",
 })
 
 hl.config({
@@ -219,6 +225,8 @@ local function configurableBind(key, dispatcher, options)
     nativeBind(editable and (shortcutOverrides[label] or key) or key, dispatcher, options)
 end
 hl.bind = configurableBind
+-- Did the user give this shortcut another chord? (macos-keys.lua: no second binding then.)
+hl._quickintoshIsMoved = function(label) return shortcutOverrides[label] ~= nil end
 local nativeGlobalActions = {
     ["control-center"]   = "quickintosh:control-center",
     ["notifications"]    = "quickintosh:notifications",
@@ -490,12 +498,6 @@ hl.window_rule({
     float = true,
 })
 
-hl.window_rule({
-    name = "float-pip",
-    match = { title = "Picture-in-Picture" },
-    float = true,
-})
-
 -- Catch-all: every window is transparent and blurred unless a later rule says
 -- otherwise. Rule order matters -- the engine walks its rule list front to back
 -- and a later match overwrites an earlier one -- so this must stay ABOVE the
@@ -760,11 +762,17 @@ local function workspaceSelector(ws)
     return tostring(ws.id)
 end
 
+local appliedLayout = {} -- workspace selector -> layout this config set a rule for
 local function setWorkspaceModeRule(ws)
     if not ws or (not ws.id and not ws.special) then return false end
     local mode = readWorkspaceMode(ws)
     local layout = mode == "scrolling" and "scrolling" or "dwindle"
-    local rule = { workspace = workspaceSelector(ws), layout = layout }
+    local selector = workspaceSelector(ws)
+    -- Every rule makes Hyprland recompute all displays and windows. This runs on every Space
+    -- change, so leave it at that when the Space already has its layout.
+    if appliedLayout[selector] == layout and ws.tiled_layout == layout then return false end
+    appliedLayout[selector] = layout
+    local rule = { workspace = selector, layout = layout }
     if layout == "scrolling" then rule.layout_opts = { direction = "right" } end
     hl.workspace_rule(rule)
     return ws.tiled_layout ~= layout
@@ -1047,6 +1055,9 @@ if hl.plugin.hyprglass then
     glass.layer("quickintosh-inteligence",{preset="quickintosh-inteligence",mask_mode="contour",mask_threshold=0.004,mask_feather=0.16,live_resample=true})
 end
 
+-- Which windows are terminals, games, popups or floating videos.
+dofile(HOME .. "/.config/quickintosh/hypr/macos-apps.lua")
+
 -- macOS-style Command (Super / Left Alt) app shortcuts.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-keys.lua")
 
@@ -1058,6 +1069,9 @@ dofile(HOME .. "/.config/quickintosh/hypr/macos-snap.lua")
 
 -- macOS-style default floating windows & per-app resolution/position memory.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-windows.lua")
+
+-- Displays that come and go, and the lid.
+dofile(HOME .. "/.config/quickintosh/hypr/macos-displays.lua")
 
 -- Dock "Options -> Open at Login" auto-generated startup apps (runs only on hyprland.start).
 pcall(dofile, (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/quickintosh/dock-autostart/dock-autostart.lua")

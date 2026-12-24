@@ -26,6 +26,7 @@ no test walks. It checks
 Nothing here is a guess about Hyprland: a name it does not know is not in the JSON, which
 tools/hypr-api-extract.py writes from the Hyprland sources.
 """
+import ast
 import json
 import pathlib
 import re
@@ -220,6 +221,22 @@ def in_comment(text, pos, lua):
         cut = before.find("--")
         return cut >= 0 and before.count('"', 0, cut) % 2 == 0 and before.count("'", 0, cut) % 2 == 0
     return re.match(r"\s*(//|#(?!!)|\*|/\*|<!--)", before) is not None
+
+
+def without_docstrings(text):
+    """Python source with its docstrings blanked out (same length): prose, like a comment."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return text
+    lines = text.split("\n")
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) or ast.get_docstring(node, False) is None:
+            continue
+        doc = node.body[0]
+        for n in range(doc.lineno - 1, doc.end_lineno):
+            lines[n] = " " * len(lines[n])
+    return "\n".join(lines)
 
 
 class Checker:
@@ -457,6 +474,8 @@ class Checker:
 
     def hyprctl(self, path, text):
         markdown = path.suffix in (".md", ".txt")
+        if path.suffix == ".py":
+            text = without_docstrings(text)
         for m in re.finditer(r"""(?<![\w/.-])(?:hyprctl|\$\{?HYPRCTL\}?)(?![\w.-])""", text):
             line_start = text.rfind("\n", 0, m.start()) + 1
             before = text[line_start:m.start()]

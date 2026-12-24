@@ -31,7 +31,8 @@ end
 local laptop, rotated
 local function boot()
     os.remove(home .. "/.local/state/quickintosh/window-geometry.tsv")
-    for _, name in ipairs({ "MACOS_SNAP", "MACOS_WINDOWS", "MACOS_EXPOSE", "MACOS_REVEAL", "MACOS_MINIMIZE", "MACOS_SWITCHER" }) do
+    for _, name in ipairs({ "MACOS_SNAP", "MACOS_WINDOWS", "MACOS_EXPOSE", "MACOS_REVEAL", "MACOS_MINIMIZE", "MACOS_SWITCHER",
+        "MACOS_APPS", "MACOS_APP" }) do
         _G[name] = nil
     end
     mock.reset()
@@ -362,6 +363,24 @@ test("a click focuses the front window under it; the wallpaper reveals the deskt
     assert(MACOS_REVEAL.is_active())
 end)
 
+test("desktop icons are only in the way on the display that shows them", function()
+    local path = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-desktop-hitboxes.tsv"
+    local function boxes(text) local f = assert(io.open(path, "w")); f:write(text); f:close() end
+    local ok, err = pcall(function()
+        mock.open_layer({ namespace = "quickintosh-dock-edge" }) -- always there, not a popup
+        openAt({ class = "a", workspace = "5" }, 1700, 1500)
+        boxes("monitor\teDP-1\n400\t400\t100\t100\n")
+        click(2050, 450) -- the same relative place on DP-1
+        assert(MACOS_REVEAL.is_active()); click(2050, 450); assert(not MACOS_REVEAL.is_active())
+        boxes("monitor\tDP-1\n400\t400\t100\t100\n")
+        click(2050, 450); assert(not MACOS_REVEAL.is_active(), "on the icon")
+        boxes("400\t400\t100\t100\n")
+        click(2050, 450); assert(not MACOS_REVEAL.is_active(), "a file without the line")
+    end)
+    os.remove(path)
+    if not ok then error(err, 0) end
+end)
+
 test("titlebar double-click zooms, and zooms again after a manual move", function()
     local w = mock.open({ class = "a" })
     place(w, 100, 100, 800, 600)
@@ -509,6 +528,239 @@ test("Paste as Plain Text is told what has the keyboard", function()
     mock.open({ class = "kitty" }); eq(target(), "terminal")
     panel("quickshell:spotlight"); eq(target(), "panel", "Spotlight over a terminal")
     panel("quickshell:dock", 2); eq(target(), "terminal")
+end)
+
+-- Key codes are places on the keyboard; the names are what they type without Shift (libxkbcommon).
+test("punctuation and number shortcuts work by place on every layout, and once per key press", function()
+    local app = mock.open({ class = "firefox" })
+    local to = " -> address:" .. app.address
+    local function types(mods, code, sym)
+        mock.state.shortcuts = {}
+        mock.type(mods, code, sym)
+        return sent()
+    end
+    eq(types("SUPER", 34, "bracketleft"), "ALT+left" .. to, "US [")
+    eq(types("SUPER", 35, "bracketright"), "ALT+right" .. to, "US ]")
+    eq(types("SUPER", 34, "dead_grave"), "ALT+left" .. to, "Spanish, the key right of P")
+    eq(types("SUPER", 35, "plus"), "CTRL+code:35" .. to, "Spanish + still zooms, and only zooms")
+    eq(types("SUPER + MOD5", 34, "dead_grave"), "ALT+left" .. to, "Spanish Cmd+AltGr+[")
+    eq(types("SUPER + MOD5", 35, "plus"), "ALT+right" .. to, "Spanish Cmd+AltGr+]")
+    eq(types("SUPER", 19, "0"), "CTRL+code:19" .. to, "Cmd+0")
+    eq(types("SUPER", 19, "agrave"), "CTRL+code:19" .. to, "French Cmd+0")
+    mock.type("SUPER", 12, "quotedbl"); eq(hl.get_active_workspace().name, "3", "French Cmd+3")
+    mock.type("SUPER", 11, "2"); eq(hl.get_active_workspace().name, "2", "Spanish Cmd+2")
+    mock.state.globals = {}
+    mock.type("SUPER + SHIFT", 12, "quotedbl"); mock.type("SUPER + SHIFT", 12, "3")
+    eq(table.concat(mock.state.globals, " "), "quickintosh:screenshot-fullscreen quickintosh:screenshot-fullscreen")
+end)
+
+test("the key above Tab cycles windows on a Spanish and on a US keyboard", function()
+    for sym, code in pairs({ masculine = 49, grave = 49 }) do
+        local a, b = mock.open({ class = "kitty" }), mock.open({ class = "kitty" })
+        cmdDown(); mock.type("SUPER", code, sym); cmdUp()
+        eq(active(), a, sym)
+        mock.close(a); mock.close(b)
+    end
+end)
+
+test("the pressed key is sent on by its place, so a layout without that letter works too", function()
+    local app = mock.open({ class = "firefox" })
+    local to = " -> address:" .. app.address
+    mock.type("SUPER", 54, "c")
+    mock.type("SUPER", 35, "plus")
+    eq(sent(), "CTRL+code:54" .. to .. "; CTRL+code:35" .. to)
+    -- A shortcut that sends another key still names it.
+    mock.state.shortcuts = {}
+    mock.type("SUPER", 113, "left")
+    eq(sent(), "+Home" .. to)
+    -- Tinycast on a French keyboard: the row key as pressed.
+    mock.state.shortcuts = {}
+    panel("quickintosh-tinycast")
+    mock.type("SUPER", 11, "eacute")
+    eq(sent(), "SUPER+code:11 -> keyboard")
+end)
+
+test("a shortcut the user moved is not left behind on the old key", function()
+    local dir = home .. "/.config/quickintosh/core"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local f = assert(io.open(dir .. "/shortcuts.tsv", "w"))
+    f:write("Mac: Back\tSUPER + Y\nMac: Copy\tSUPER + J\n"); f:close()
+    local ok, err = pcall(function()
+        boot()
+        local app = mock.open({ class = "firefox" })
+        mock.type("SUPER", 34, "dead_grave"); mock.type("SUPER + MOD5", 34, "dead_grave")
+        eq(sent(), "")
+        mock.type("SUPER", 44, "j")
+        eq(sent(), "CTRL+c -> address:" .. app.address, "Copy moved to J must not send Ctrl+J")
+    end)
+    os.remove(dir .. "/shortcuts.tsv")
+    if not ok then error(err, 0) end
+end)
+
+test("terminals are recognised whatever the case and packaging of their class", function()
+    for _, class in ipairs({ "kitty", "Alacritty", "alacritty", "org.kde.konsole", "org.gnome.Ptyxis", "footclient", "XTerm" }) do
+        local w = mock.open({ class = class })
+        mock.state.shortcuts = {}
+        mock.press("SUPER + C"); mock.press("SUPER + Z")
+        eq(sent(), "CTRL + SHIFT+c -> address:" .. w.address, class)
+    end
+    local tabs = openAt({ class = "org.mozilla.firefox" }, 100, 100)
+    click(400, 110); click(400, 110)
+    eq(frame(tabs), "100,100 800x600", "a double click on Flatpak Firefox's tab bar is Firefox's")
+end)
+
+test("a game keeps its keys, its place and its drags", function()
+    local w = mock.open({ class = "steam_app_620", at = { x = 0, y = 0 }, size = { x = 1600, y = 900 } })
+    eq(frame(w), "0,0 1600x900", "not moved on open")
+    mock.press("SUPER + W"); mock.press("ALT + left")
+    eq(sent(), "SUPER+W -> address:" .. w.address .. "; ALT+left -> address:" .. w.address)
+    mock.state.cursor = { x = 700, y = 200 }
+    mock.press("mouse:272")
+    mock.state.cursor = { x = 700, y = 36 }
+    mock.advance(800)
+    mock.press("mouse:272", true)
+    eq(frame(w), "0,0 1600x900", "no snap")
+    mock.state.shortcuts = {}
+    local native = mock.open({ class = "sdl-game", content_type = "game" })
+    mock.press("SUPER + W"); eq(sent(), "SUPER+W -> address:" .. native.address)
+end)
+
+test("dragging in a fullscreen window does not end fullscreen", function()
+    local w = openAt({ class = "mpv" }, 0, 0, 1600, 900)
+    w._.fullscreen = 2
+    mock.state.cursor = { x = 800, y = 400 }
+    mock.press("mouse:272")
+    mock.state.cursor = { x = 800, y = 36 }
+    mock.advance(800)
+    mock.press("mouse:272", true)
+    eq(w.fullscreen, 2); eq(frame(w), "0,0 1600x900")
+end)
+
+test("selecting text upwards under the menu bar does not fill the screen, pushing the titlebar does", function()
+    local w = openAt({ class = "a" }, 200, 36)
+    local function pull(y)
+        mock.state.cursor = { x = 600, y = y }
+        mock.press("mouse:272")
+        mock.state.cursor = { x = 600, y = 37 }
+        mock.advance(800)
+        mock.press("mouse:272", true)
+    end
+    pull(400); eq(frame(w), "200,36 800x600")
+    pull(50); eq(frame(w), "10,45 1580x845")
+end)
+
+test("menus of XWayland apps and windows that open fullscreen are left alone", function()
+    local main = mock.open({ class = "jetbrains-idea", xwayland = true, title = "Project" })
+    place(main, 100, 100, 1200, 700)
+    local menu = mock.open({ class = "jetbrains-idea", xwayland = true, title = "win0", at = { x = 130, y = 140 }, size = { x = 200, y = 300 } })
+    eq(frame(menu), "130,140 200x300")
+    local toast = mock.open({ class = "steam", xwayland = true, title = "notificationtoasts_1_desktop", at = { x = 1300, y = 800 }, size = { x = 300, y = 100 } })
+    eq(frame(toast), "1300,800 300x100")
+    -- The mock reports a problem for a move or resize that Hyprland refuses.
+    local full = mock.open({ class = "mpv", fullscreen = 2, at = { x = 0, y = 0 }, size = { x = 1600, y = 900 } })
+    eq(frame(full), "0,0 1600x900"); eq(full.fullscreen, 2)
+end)
+
+test("a browser's floating video goes to the corner in any language", function()
+    for _, title in ipairs({ "Picture-in-Picture", "Picture in picture", "Pantalla en pantalla" }) do
+        local w = mock.open({ class = "firefox", title = title, size = { x = 480, y = 270 } })
+        eq(frame(w), "1102,606 480x270", title)
+        mock.press("SUPER + ALT + H"); eq(wsOf(w), "1")
+        mock.close(w)
+    end
+end)
+
+test("a dialog with a Spanish title keeps its size", function()
+    mock.close(openAt({ class = "gimp" }, 100, 100, 1200, 700))
+    local d = mock.open({ class = "gimp", title = "Guardar imagen", size = { x = 700, y = 400 } })
+    eq(d.size.x, 700); eq(d.size.y, 400)
+end)
+
+test("unplugging a display fits its windows, plugging it back restores them", function()
+    local tall = openAt({ class = "tall", workspace = "5" }, 1700, 1500, 1300, 1000)
+    local snapped = openAt({ class = "snapped", workspace = "5" }, 1700, 300)
+    mock.press("CTRL + ALT + left"); eq(frame(snapped), "1610,45 705x2505")
+    local moved = openAt({ class = "moved", workspace = "5" }, 1700, 300)
+    local here = openAt({ class = "here", workspace = "1" }, 1200, 700) -- hangs over the edge on purpose
+    mock.unplug(rotated); mock.advance(1000)
+    eq(frame(tall), "100,55 1300x845", "all of it on the panel")
+    eq(frame(snapped), "10,45 785x845", "left half of the panel")
+    eq(frame(here), "1200,700 800x600", "a window that was here already")
+    place(moved, 50, 60, 700, 500)
+    mock.plug(rotated); mock.advance(1000)
+    eq(frame(tall), "1700,1500 1300x1000"); eq(frame(snapped), "1610,45 705x2505")
+    eq(frame(moved), "1650,60 700x500", "moved in between: carried over, not reset")
+    eq(frame(here), "1200,700 800x600")
+end)
+
+test("Exposé survives an unplug", function()
+    local a = openAt({ class = "a", workspace = "5" }, 1700, 300)
+    mock.focus(a)
+    MACOS_EXPOSE.enter()
+    mock.unplug(rotated); mock.advance(1000)
+    assert(not MACOS_EXPOSE.is_active())
+    assert(a.at.x >= 0 and a.at.x + a.size.x <= 1600 and a.at.y >= 35 and a.at.y + a.size.y <= 900, frame(a))
+    eq(a.size.x, 800)
+end)
+
+local function names()
+    local out = {}
+    for _, m in ipairs(hl.get_monitors()) do out[#out + 1] = m.name end
+    table.sort(out)
+    return table.concat(out, " ")
+end
+
+test("closing the lid with a display connected switches the panel off, opening it back on", function()
+    local w = openAt({ class = "a" }, 100, 100)
+    mock.press("switch:on:Lid Switch"); mock.advance(1000)
+    eq(names(), "DP-1"); eq(w.monitor.name, "DP-1")
+    mock.press("switch:off:Lid Switch"); mock.advance(1000)
+    eq(names(), "DP-1 eDP-1"); eq(w.monitor.name, "eDP-1"); eq(frame(w), "100,100 800x600")
+    eq(mock.state.reloads, 0)
+end)
+
+test("the panel comes back when the last display is unplugged with the lid closed", function()
+    mock.press("switch:on:Lid Switch"); mock.advance(1000)
+    mock.unplug(rotated); mock.advance(1000)
+    eq(names(), "eDP-1"); eq(mock.state.reloads, 1, "no display, no frame: only a reload applies the rule")
+end)
+
+test("the lid alone switches nothing off", function()
+    mock.unplug(rotated); mock.advance(1000)
+    mock.press("switch:on:Lid Switch"); mock.advance(1000)
+    eq(names(), "eDP-1")
+end)
+
+test("a window remembered on a display that is gone opens in the middle", function()
+    local w = openAt({ class = "a", workspace = "5" }, 1700, 1500, 900, 640)
+    mock.unplug(rotated) -- closed before the windows are fitted
+    place(w, 1700, 1500, 900, 640)
+    mock.close(w)
+    eq(frame(mock.open({ class = "a" })), "350,147 900x640")
+end)
+
+test("a Space change does not make Hyprland recompute every display again", function()
+    for i = 1, 4 do hl.dispatch(hl.dsp.focus({ workspace = i })) end
+    local before = #mock.state.workspace_rules
+    for i = 1, 4 do hl.dispatch(hl.dsp.focus({ workspace = i })) end
+    eq(#mock.state.workspace_rules, before)
+    mock.workspace("2")._.tiled_layout = "scrolling" -- changed from outside: set it right
+    hl.dispatch(hl.dsp.focus({ workspace = 2 }))
+    eq(#mock.state.workspace_rules, before + 1)
+end)
+
+test("the menu bar can hide, minimize and quit the app of any window", function()
+    local a1, a2 = mock.open({ class = "a" }), mock.open({ class = "a" })
+    local b, c = mock.open({ class = "b" }), mock.open({ class = "c" })
+    panel("quickshell:globalmenu")
+    MACOS_APP.hide(a1.address)
+    eq(wsOf(a1), "special:minimized"); eq(wsOf(a2), "special:minimized"); eq(a2.tags[1], "quickintosh-hidden")
+    eq(active(), c, "another app had the focus and keeps it")
+    MACOS_APP.minimize(c.address); eq(wsOf(c), "special:minimized"); eq(active(), b); eq(#c.tags, 0)
+    mock.press("SUPER + ALT + M"); eq(active(), c)
+    MACOS_APP.hide_others(b.address); eq(wsOf(c), "special:minimized"); eq(wsOf(b), "1")
+    MACOS_APP.quit(a1.address); eq(#hl.get_windows(), 2)
+    MACOS_APP.quit("0xdead"); MACOS_APP.hide(nil); MACOS_APP.hide("x"); eq(#hl.get_windows(), 2)
 end)
 
 local failed = 0
