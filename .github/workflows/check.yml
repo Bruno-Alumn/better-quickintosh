@@ -1,0 +1,41 @@
+# The checks of AGENTS.md, plus a build of everything against today's Arch packages.
+# Not here: the Hyprland plugin (it needs the headers of one exact release) and real hardware.
+name: check
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4 shellcheck dash jq
+      - run: VERIFY_STRICT=1 tools/verify-offline.sh
+  arch-build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 40
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf gtk4 libadwaita polkit gcr-4 wayland wayland-protocols libxkbcommon fontconfig freetype2 dbus
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+            rust-ambientd/target
+          key: arch-${{ hashFiles('rust/Cargo.lock', 'rust-ambientd/Cargo.lock') }}
+      - name: Rust workspace
+        run: cd rust && cargo test --locked --workspace && cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: ambientd
+        run: cd rust-ambientd && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
+      - name: Auth dialogs
+        run: make -C c test all

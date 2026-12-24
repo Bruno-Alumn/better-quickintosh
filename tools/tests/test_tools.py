@@ -559,6 +559,65 @@ class Cli(unittest.TestCase):
         saved = list(self.home.glob(".local/state/better-quickintosh/backup/*/overlay/services/Theme.qml"))
         self.assertEqual([p.read_text() for p in saved], ["upstream"])
 
+    def rerun(self, *args):
+        return self.run_it("bash", self.home / "repo/tools/deploy.sh", *args)
+
+    def test_rollback_goes_back_and_forward(self):
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        live.mkdir(parents=True)
+        (live / "A.qml").write_text("upstream")
+
+        def now():
+            return {p.name: p.read_text() for p in live.iterdir()}
+        one = self.deploy("overlay", {"VERSION": "0.1.0\n", "overlay/A.qml": "one"})
+        self.assertEqual(one.returncode, 0, one.stderr)
+        self.assertIn("rollback", one.stdout)
+        first = self.rerun("history").stdout.split()[0]
+        two = self.deploy("overlay", {"VERSION": "0.2.0\n", "overlay/A.qml": "two", "overlay/B.qml": "new"})
+        self.assertEqual(two.returncode, 0, two.stderr)
+        self.assertIn("0.2.0 (no-git), overlay", self.rerun("version").stdout)
+        self.assertEqual(now(), {"A.qml": "two", "B.qml": "new"})
+        # The last deploy: the old file comes back, the added one goes, and so does the version.
+        out = self.rerun("rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("rollback: 2 files", out.stdout)
+        self.assertEqual(now(), {"A.qml": "one"})
+        self.assertIn("installed:     0.1.0 (no-git), overlay", self.rerun("version").stdout)
+        # Again: undoes the rollback.
+        self.assertEqual(self.rerun("rollback").returncode, 0)
+        self.assertEqual(now(), {"A.qml": "two", "B.qml": "new"})
+        # All the way, through everything in between.
+        out = self.rerun("rollback", first)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(now(), {"A.qml": "upstream"})
+        self.assertIn("installed:     unknown", self.rerun("version").stdout)
+        self.assertEqual(len(self.rerun("history").stdout.splitlines()), 5)
+
+    def test_rollback_changes_nothing_when_a_copy_is_missing(self):
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        live.mkdir(parents=True)
+        for name in ("A.qml", "B.qml"):
+            (live / name).write_text("old")
+        self.deploy("overlay", {"overlay/A.qml": "new", "overlay/B.qml": "new"})
+        next(self.home.glob(".local/state/better-quickintosh/backup/*/overlay/B.qml")).unlink()
+        out = self.rerun("rollback")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("NOTHING was changed", out.stderr)
+        self.assertEqual((live / "A.qml").read_text(), "new")
+        out = self.rerun("rollback", "../../etc")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("no deploy '../../etc'", out.stderr)
+
+    def test_rollback_reloads_hyprland(self):
+        live = self.session()
+        (live / "a.lua").write_text("-- old\n")
+        self.assertEqual(self.deploy("hypr", {"hypr/a.lua": "-- new\n", "hypr/b.lua": "-- added\n"}).returncode, 0)
+        out = self.rerun("rollback")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("hyprland: reloaded", out.stdout)
+        self.assertEqual((live / "a.lua").read_text(), "-- old\n")
+        self.assertFalse((live / "b.lua").exists())
+
     def test_deploy_hypr_checks_scripts_and_fixes_modes(self):
         live = self.home / ".config/quickintosh/hypr"
         live.unlink()

@@ -55,6 +55,8 @@ ssh hplaptop 'XDG_RUNTIME_DIR="/run/user/$(id -u)" ~/src/better-quickintosh/tool
 - `deploy.sh hypr` restores the previous config if the new one brings errors. It asks for the reload and its errors in one request (`hyprctl --batch 'reload ; configerrors'`) and, when there are errors, loads the previous files again to see which ones they had too: only an error the old config did not have refuses the new one.
 - `deploy.sh all` builds Rust and C before it installs anything: a failed build installs nothing. A missing build tool skips that part and the exit status is 1.
 - `deploy.sh c` runs `make -C c test` first. A running polkit agent keeps its old version until the next login.
+- `deploy.sh rollback [STAMP]` undoes deploys from the `manifest` in each backup directory. It only knows files that went through `backup FILE NAME`, so every new install step must call that first, also for a file that does not exist yet.
+- Releases: raise `VERSION`, add a `## X.Y.Z - DATE` entry to `CHANGELOG.md` (with **Not tested**), commit, run `tools/release.sh`. It checks here, waits for GitHub's checks (`.github/workflows/check.yml`), tags and publishes. Never move or reuse a published tag.
 - `deploy.sh plugin` tests, builds and installs the Hyprland plugin for the next login, and runs `check-hooks` and `check-load` on the build. It is not part of `all`.
 
 ### Live Inspection & UI Automation over SSH
