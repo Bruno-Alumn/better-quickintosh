@@ -123,8 +123,26 @@ check_system() {
     esac
 }
 
+check_shell_base() {
+    local data="${XDG_STATE_HOME:-$HOME/.local/state}/quickintosh-arch/installation.json" live bundle out
+    live="$HOME/.local/share/quickintosh/overlay-quickintosh-source-custom"
+    have python3 || return 0
+    if [ ! -d "$live" ]; then note "no live shell directory ($live): is Quickintosh installed?"; return; fi
+    if out="$(python3 "$REPO/tools/check-overlay-fit.py" "$live" "$REPO/overlay" 2>&1)"; then
+        ok "the overlay fits the installed Quickintosh"
+    else
+        bad "the overlay does not fit the installed Quickintosh" "$(printf '%s\n' "$out" | head -n 5)"
+    fi
+    bundle="$(sed -n 's/.*"bundle": *"\([^"]*\)".*/\1/p' "$data" 2>/dev/null | head -n1)"
+    [ -d "$bundle/shell" ] || return 0
+    if ! python3 "$REPO/tools/check-overlay-fit.py" "$bundle/shell" "$REPO/overlay" >/dev/null 2>&1; then
+        note "Quickintosh itself was updated to a version the overlay was not made for: keep the live shell directory as it is"
+    fi
+}
+
 find_session
 check_versions
+check_shell_base
 check_programs
 check_devices
 check_touch_id
