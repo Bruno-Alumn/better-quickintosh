@@ -4,6 +4,35 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.6.0 - 2026-12-24
+
+No deploy onto a Quickintosh it does not fit.
+
+### Added
+
+- `tools/check-overlay-fit.py` compares our shell files with the Quickintosh they
+  are laid over and lists what would keep the shell from starting: types and
+  modules that are gone or renamed. `deploy.sh` runs it first and leaves the shell
+  as it is when something does not fit; `preflight.sh` reports it.
+- `preflight.sh` also says when Quickintosh was updated to a version the overlay
+  was not made for.
+
+### Known problem
+
+- **The overlay does not work on the Quickintosh of 2026-12-23** (`9c4cdfa`): the
+  shell does not start with it, checked by running it. Upstream reorganised its
+  sources that day. It works on the version it was made for (before 2026-12-17).
+  Do not update Quickintosh on the laptop until a release says it is supported.
+
+### Fixed
+
+- `deploy.sh overlay` no longer copies Python cache files.
+
+### Not tested
+
+- Not run on the laptop. The check gave the right answer for both versions of
+  Quickintosh named above.
+
 ## 0.5.0 - 2026-12-24
 
 You decide how often the camera looks at the light.

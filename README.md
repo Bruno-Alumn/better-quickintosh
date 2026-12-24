@@ -206,6 +206,8 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 
 ### Known issues / not done yet
 
+- **Do not update Quickintosh itself yet.** The shell files here do not work on
+  its version of 2026-12-23. `deploy.sh` notices and leaves the shell alone.
 - Lock-screen Touch ID is a helperd watchdog around `fprintd-verify`
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs

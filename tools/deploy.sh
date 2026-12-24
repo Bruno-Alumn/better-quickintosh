@@ -123,8 +123,22 @@ unlink_overlay_parents() {
     done
 }
 
+# Each Quickintosh release moves files that ours build on, and one missing type keeps the whole
+# shell from starting. DEPLOY_ANY_BASE=1 installs anyway (a shell that does not start goes back).
+overlay_fits() {
+    local out
+    [ -d "$OV" ] && [ "${DEPLOY_ANY_BASE:-0}" != 1 ] || return 0
+    out="$(python3 "$REPO/tools/check-overlay-fit.py" "$OV" "$REPO/overlay" 2>&1)" && return 0
+    RC=1
+    echo "overlay: NOT installed, it does not fit the Quickintosh on this machine:" >&2
+    printf '%s\n' "$out" | head -n 5 | sed 's/^/    /' >&2
+    echo "    ($(printf '%s\n' "$out" | grep -c .) problems, see tools/check-overlay-fit.py $OV)" >&2
+    return 1
+}
+
 deploy_overlay() {
-    ( cd "$REPO/overlay" && find . -type f ) | while read -r f; do
+    overlay_fits || return 0
+    ( cd "$REPO/overlay" && find . -type f ! -path '*/__pycache__/*' ) | while read -r f; do
         f="${f#./}"
         s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; continue; }
         if ! cmp -s "$s" "$OV/$f"; then

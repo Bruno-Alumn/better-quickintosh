@@ -530,6 +530,7 @@ class Cli(unittest.TestCase):
         shutil.rmtree(repo, ignore_errors=True)
         (repo / "tools").mkdir(parents=True)
         shutil.copy(REPO / "tools/deploy.sh", repo / "tools/deploy.sh")
+        shutil.copy(REPO / "tools/check-overlay-fit.py", repo / "tools/check-overlay-fit.py")
         for name, text in files.items():
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -558,6 +559,48 @@ class Cli(unittest.TestCase):
         self.assertEqual((store / "Theme.qml").read_text(), "upstream")
         saved = list(self.home.glob(".local/state/better-quickintosh/backup/*/overlay/services/Theme.qml"))
         self.assertEqual([p.read_text() for p in saved], ["upstream"])
+
+    def test_overlay_that_does_not_fit_is_not_installed(self):
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        base = {
+            "services/qmldir": "singleton Theme 1.0 Theme.qml\nsingleton Pads Pads.qml\n",
+            "services/Theme.qml": "QtObject {}", "services/Pads.qml": "QtObject {}",
+            "ui/Broken.qml": "import qs.gone.before\nItem {}",  # their own trouble
+            "ui/Bar.qml": "import qs.services\n// Pads\nItem { color: Theme.x }",
+        }
+        for name, text in base.items():
+            (live / name).parent.mkdir(parents=True, exist_ok=True)
+            (live / name).write_text(text)
+
+        def deploy(files):
+            return self.deploy("overlay", files)
+        # Pads is only a word in a comment: dropping it from the qmldir is fine.
+        ours = {"overlay/services/qmldir": "singleton Theme 1.0 Theme.qml\n", "overlay/ui/New.qml": "import qs.services\nItem {}"}
+        out = deploy(ours)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue((live / "ui/New.qml").exists())
+        for name, text, wanted in (
+            ("ui/Pad.qml", "import qs.services\nItem { x: Pads.n }", "Pads is missing, used by ui/Pad.qml"),
+            ("services/Theme.qml", None, "Theme is Theme.qml, which is not there"),
+        ):
+            (live / "services/qmldir").write_text(base["services/qmldir"])
+            if text is None:
+                (live / name).unlink()
+                (live / "services/qmldir").write_text("singleton Pads Pads.qml\n")
+                (live / "ui/Pad.qml").unlink()
+            else:
+                (live / name).write_text(text)
+            out = deploy({**ours, "overlay/ui/New.qml": "newer"})
+            self.assertEqual(out.returncode, 1, out.stdout)
+            self.assertIn(wanted, out.stderr)
+            self.assertNotEqual((live / "ui/New.qml").read_text(), "newer")
+        self.env["DEPLOY_ANY_BASE"] = "1"
+        self.assertEqual(deploy({**ours, "overlay/ui/New.qml": "newer"}).returncode, 0)
+        self.assertEqual((live / "ui/New.qml").read_text(), "newer")
+        fit = load(REPO / "tools/check-overlay-fit.py")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "A.qml").write_text("import qs.nowhere.at.all\nItem {}")
+            self.assertEqual(fit.check(self.home / "stubs", d), ["A.qml: imports qs.nowhere.at.all, which is not there"])
 
     def rerun(self, *args):
         return self.run_it("bash", self.home / "repo/tools/deploy.sh", *args)
@@ -1320,6 +1363,18 @@ esac
         for name in ("jq", "python3", "cmp", "install", "md5sum", "cargo", "make", "cc", "pkg-config", "notify-send", "pactl",
                      "wl-copy", "wl-paste", "brightnessctl", "playerctl", "wtype", "v4l2-ctl", "wf-recorder", "slurp"):
             self.stub(name, "exit 0\n")
+        self.stub("python3", f'exec {sys.executable} "$@"\n')
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        # A Quickintosh that has everything the overlay counts on, then one that wants more than it has.
+        shutil.copytree(REPO / "overlay", live)
+        # Files of Quickintosh itself that ours name.
+        fit = load(REPO / "tools/check-overlay-fit.py")
+        for problem in fit.problems(fit.files(live)):
+            where, what = problem.split(": ", 1)
+            new = (live / where).parent / what.split(" is ")[1].split(",")[0] if " is " in what.split(",")[0] else \
+                live / what.split("qs.")[1].split(",")[0].replace(".", "/") / "Any.qml"
+            new.parent.mkdir(parents=True, exist_ok=True)
+            new.touch()
         self.stub("tlp", 'echo "TLP 1.9.1"\n')
         self.stub("busctl", 'case "$*" in *GetDefaultDevice) echo \'o "/net/reactivated/Fprint/Device/0"\' ;;\n'
                             '*"/Device/0 net.reactivated.Fprint.Device ListEnrolledFingers s "*) echo \'as 1 "right-index-finger"\' ;; esac\n')
@@ -1331,11 +1386,30 @@ esac
         (root / "etc/localtime").symlink_to("../usr/share/zoneinfo/Europe/Madrid")
         failed, notes, out = self.preflight()
         self.assertEqual((failed, [n for n in notes if "hyprlock" not in n]), ([], []), out)
-        for text in ("Hyprland 0.57.2: the release", "battery BAT0 (80%)", "AC adapter ADP1", "backlight intel_backlight",
+        for text in ("the overlay fits the installed Quickintosh", "Hyprland 0.57.2: the release", "battery BAT0 (80%)", "AC adapter ADP1", "backlight intel_backlight",
                      "(HP Wide Vision)", 'enrolled: "right-index-finger"', "TLP 1.9.1: needs the *_ON_BAT",
                      "polkit helper: setuid", "time zone Europe/Madrid", "x86_pkg_temp (thermal_zone5)"):
             self.assertIn(text, out)
         self.assertEqual(set((self.home / "hyprctl.log").read_text().splitlines()), {"version"})
+
+        # Quickintosh was updated, the live directory not yet: a note. Then that one too: a FAIL.
+        newer = self.home / "bundle/shell"
+        shutil.copytree(live, newer)
+        with open(newer / "services/qmldir", "a") as f:
+            f.write("\nsingleton Pads Pads.qml\n")
+        (newer / "services/Pads.qml").touch()
+        (newer / "Game.qml").write_text("import qs.services\nItem { x: Pads.n }")
+        state = self.home / ".local/state/quickintosh-arch"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "installation.json").write_text(json.dumps({"bundle": str(newer.parent)}, indent=1))
+        failed, notes, out = self.preflight()
+        self.assertEqual((failed, len([n for n in notes if "itself was updated" in n])), ([], 1), out)
+        shutil.rmtree(live)
+        shutil.copytree(newer, live)
+        failed, notes, out = self.preflight()
+        self.assertEqual(failed, ["the overlay does not fit the installed Quickintosh"], out)
+        self.assertIn("Pads is missing, used by Game.qml", out)
+        shutil.rmtree(live)
 
         # The same machine with everything missing.
         self.stub("tlp", 'echo "TLP 1.11.0"\n')
