@@ -505,9 +505,10 @@ Item {
                 }
                 onAccepted: {
                     if (_nr.net) {
+                        const password = text  // Hiding the prompt clears the field.
                         root._connectingSSID  = _nr.net.ssid
                         root._passwordForSSID = ""
-                        NetworkManager.connectToNetwork(_nr.net.ssid, text)
+                        NetworkManager.connectToNetwork(_nr.net.ssid, password)
                         text = ""
                     }
                 }
@@ -546,9 +547,10 @@ Item {
                     cursorShape:  Qt.PointingHandCursor
                     onClicked: {
                         if (_nr.net) {
+                            const password = _pwField.text  // Hiding the prompt clears the field.
                             root._connectingSSID  = _nr.net.ssid
                             root._passwordForSSID = ""
-                            NetworkManager.connectToNetwork(_nr.net.ssid, _pwField.text)
+                            NetworkManager.connectToNetwork(_nr.net.ssid, password)
                             _pwField.text = ""
                         }
                     }

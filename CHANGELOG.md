@@ -4,6 +4,21 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.6.1 - 2026-12-24
+
+### Fixed
+
+- **Joining a Wi-Fi network with a password.** The Wi-Fi panel hid the password
+  field before it read it, and the field empties itself when hidden, so an empty
+  password was sent and the network could not be joined. In every version since
+  the panel started clearing the field (before 0.1.0). Networks that were already
+  saved were not affected.
+
+### Not tested
+
+- Joining a real network on the laptop. The order of the two steps was checked
+  in a running Quickshell.
+
 ## 0.6.0 - 2026-12-24
 
 No deploy onto a Quickintosh it does not fit.
