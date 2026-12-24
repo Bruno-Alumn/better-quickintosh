@@ -1,24 +1,25 @@
 # Running the shell without the laptop
 
-Notes and scripts for starting the whole shell in a container and comparing it with
-upstream's own shell. Used for the port to a new Quickintosh.
+Starts the whole shell in a headless compositor, with `overlay/` over the Quickintosh it is made
+for, next to upstream's own shell, and compares the two. The `shell` job on GitHub does this for every
+push; the same job runs once a week against the newest Quickintosh, to say early when the overlay
+needs a port.
 
-- Container: Arch Linux (arm64 or x86_64, native, not emulated: Qt's garbage collector
-  crashes under QEMU) with `quickshell sway grim wtype dbus qt6-5compat qt6-multimedia
-  qt6-quick3d qt6-quicktimeline qt6-graphs`, and upstream's
-  `modules/quickintosh/rendering/native` built and copied to
-  `/usr/lib/qt6/qml/Quickintosh/Render`. Sway's file capability has to go
-  (`setcap -r /usr/bin/sway`).
-- `/work/new` is upstream's built shell, `/work/newours` the same with `overlay/` over it,
-  `/work/home-skel` a home directory to start with.
-- `one.sh TREE [DRIVE]` starts `/work/TREE` in its own compositor and runs a drive script:
-  `drive-panels.sh` opens every panel, `drive-input.sh` types, notifies, unplugs a monitor
-  (`TWO=1`) and locks. Screenshots are in `/work/out/run-TREE`, the log in `/work/out/TREE.log`.
-- `cmplog.py DIR` lists the warnings our shell has and upstream's does not (`new.log`,
-  `newours.log`); `ipccheck.py DIR` the IPC calls of this repository that the shell lacks.
+    tools/shell-rig/fetch-upstream.sh ~/upstream        # sources of the commit in upstream-commit
+    RIG=/work tools/shell-rig/run.sh ~/upstream         # about a minute
 
-- `layers.py LOG` lists the layer surfaces the shell holds, from a log written with
-  `WAYLAND_DEBUG=1`.
+It fails when the shell does not start, dies or crashes, when a panel or an IPC call does not answer as
+it should, when our files bring errors that upstream alone does not have, when IPC is missing that
+upstream has or this repository calls, and when a layer that is always there is not in
+`BASELINE_LAYERS`. Logs and pictures of every panel are in `$RIG/out/TREE-DRIVE`.
 
-The overlay is based on upstream `9c4cdfa` (2026-12-23); the one of 0.6.2 and before on
-`08550599` (2026-12-15).
+Needs Arch Linux (arm64 or x86_64, not emulated: Qt's garbage collector crashes under QEMU) with the
+packages listed in `.github/workflows/shell.yml`. Sway's file capability has to go in a container
+(`setcap -r /usr/bin/sway`).
+
+Out of reach here: Hyprland and its glass, unlocking, sound, real icons, and all hardware.
+
+- `base.py` builds upstream's shell without Nix. `one.sh TREE DRIVE` runs one shell through one of the
+  `drive-*.sh`; `compare.py` and `layers.py` judge the logs.
+- To port the overlay to a newer Quickintosh: put its commit into `upstream-commit`, and work until
+  `run.sh` passes. The one of 0.6.2 and before was made for `08550599` (2026-12-15).

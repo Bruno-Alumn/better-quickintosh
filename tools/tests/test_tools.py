@@ -37,6 +37,15 @@ def store(c, name):
     return f"/nix/store/{H[c]}-{name}"
 
 
+class Sounds(unittest.TestCase):
+    def test_every_sound_is_plain_pcm(self):
+        # Qt's QSoundEffect refuses WAVE_FORMAT_EXTENSIBLE, which macOS tools like to write.
+        for path in (REPO / "sounds").glob("*.wav"):
+            data = path.read_bytes()
+            at = data.index(b"fmt ") + 8
+            self.assertEqual(data[at:at + 2], b"\1\0", path.name)
+
+
 class Rebase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

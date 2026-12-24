@@ -4,6 +4,30 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.1 - 2026-12-24
+
+### Fixed
+
+- **The sound of a notification.** The default one, "Rebound", was stored in a form of
+  WAV that the shell's player cannot read, so notifications were silent unless another
+  sound was chosen. The alarm had the same form and was converted too; the sound data
+  itself is unchanged.
+- The Action Ring shortcut uses the form of the command that does not depend on
+  upstream's wrapper translating it.
+
+### Added
+
+- GitHub starts the real shell for every push, with two displays and next to upstream's
+  own: it opens the panels, types into Spotlight, sends a notification, unplugs a
+  display and locks (`tools/shell-rig/`). It fails when the shell does not start or our
+  files bring errors that upstream alone does not have. Once a week it does the same
+  with the newest Quickintosh, to say early that the overlay needs a port.
+
+### Not tested
+
+- How the sound plays on the laptop. That the old file was refused and the new one is
+  read was checked in the running shell.
+
 ## 0.7.0 - 2026-12-24
 
 For the Quickintosh of 2026-12-23. **Update Quickintosh first, then run

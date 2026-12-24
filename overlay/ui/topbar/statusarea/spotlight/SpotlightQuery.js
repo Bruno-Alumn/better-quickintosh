@@ -91,18 +91,6 @@ function isClutter(entry) {
         /^(about xfce|application finder|bulk rename|color profiles|default applications|endeavouros |hardware locality|advanced network con|bluetooth adapters)/i.test(entry.name || "")
 }
 
-// `text` starts with ">". The first command whose alias from Settings, or whose own word, comes next answers it.
-function commandRows(text, source) {
-    const typed = text.slice(1), lower = typed.toLowerCase()
-    const aliases = Services.ShellConfig.options.spotlight.aliases
-    for (const name of Object.keys(commands)) {
-        const prefix = [aliases[name], commands[name].word].find(start => lower.startsWith(start))
-        if (prefix !== undefined) return commands[name].rows(typed.slice(prefix.length).trim(), source)
-    }
-    const needle = lower.trim()
-    return (needle ? [] : help()).concat(matchingActions(source.actions, needle))
-}
-
 const commands = {
     calc: {word: "calc ", rows: expression => expression ? calculation(expression, I18n.tr("Calculatrice (Entrée pour copier)")) : []},
     search: {word: "search ", rows: query => query ? webSearch(query) : []},
@@ -115,6 +103,18 @@ const commands = {
         description: I18n.tr("Commande shell · Entrée pour exécuter dans un terminal"), icon: "utilities-terminal", isShellCmd: true, value: command}] : []},
     todo: {word: "todo ", rows: (task, source) => task ? [{title: I18n.tr("Ajouter : '") + task + "'",
         description: I18n.tr("Entrée pour enregistrer"), icon: "notch/plus-circle.svg", isTodoAdd: true, value: task}] : tasks(source.tasks)}
+}
+
+// `text` starts with ">". The first command whose alias from Settings, or whose own word, comes next answers it.
+function commandRows(text, source) {
+    const typed = text.slice(1), lower = typed.toLowerCase()
+    const aliases = Services.ShellConfig.options.spotlight.aliases
+    for (const name of Object.keys(commands)) {
+        const prefix = [aliases[name], commands[name].word].find(start => lower.startsWith(start))
+        if (prefix !== undefined) return commands[name].rows(typed.slice(prefix.length).trim(), source)
+    }
+    const needle = lower.trim()
+    return (needle ? [] : help()).concat(matchingActions(source.actions, needle))
 }
 
 function help() {
