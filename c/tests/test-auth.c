@@ -158,8 +158,56 @@ static void test_can_seal(void) {
     CHECK(bq_can_seal(big));
 }
 
+static void test_why(void) {
+#define E "GDBus.Error:net.reactivated.Fprint.Error."
+    CHECK(bq_fp_why_from_text("failed to claim device: " E "AlreadyInUse: Device was already claimed") == BQ_FP_WHY_BUSY);
+    CHECK(bq_fp_why_from_text("Impossible to verify: " E "NoSuchDevice: No devices available") == BQ_FP_WHY_NO_READER);
+    CHECK(bq_fp_why_from_text("ListEnrolledFingers failed: " E "NoEnrolledPrints: x") == BQ_FP_WHY_NO_FINGER);
+    CHECK(bq_fp_why_from_text("No fingers enrolled for this device.") == BQ_FP_WHY_NO_FINGER);
+    CHECK(bq_fp_why_from_text("Verify result: verify-disconnected (done)") == BQ_FP_WHY_STOPPED);
+    CHECK(bq_fp_why_from_text("Using device /net/reactivated/Fprint/Device/0") == BQ_FP_WHY_UNKNOWN);
+    CHECK(bq_fp_why_from_text(NULL) == BQ_FP_WHY_UNKNOWN);
+#undef E
+    for (int i = BQ_FP_WHY_UNKNOWN; i <= BQ_FP_WHY_STOPPED; i++)
+        CHECK(strstr(bq_fp_why_hint((enum bq_fp_why)i), "Enter your password."));
+}
+
+static bool named(const char *exe, const char *comm, const char *want) {
+    char n[24];
+    return bq_program_name(exe, comm, n, sizeof n) ? want && !strcmp(n, want) : !want;
+}
+
+static void test_program(void) {
+    CHECK(named("/usr/bin/gnome-disks", "gnome-disks", "gnome-disks"));
+    CHECK(named("/usr/bin/gparted (deleted)", "x", "gparted"));
+    CHECK(named("/nix/store/abc/bin/.quickshell-wrapped", "x", "quickshell"));
+    CHECK(named("/usr/bin/python3.14", "blueman-manager", "blueman-manager"));
+    CHECK(named("/usr/bin/python3.14", NULL, "python3.14"));
+    CHECK(named(NULL, "udisksd", "udisksd"));
+    CHECK(named("/", "init", "init"));
+    CHECK(named(NULL, NULL, NULL) && named(NULL, "", NULL));
+    CHECK(named("/x/a-very-long-program-name-indeed", NULL, "a-very-long-program-nam"));
+    CHECK(bq_is_go_between("zsh") && !bq_is_go_between("ghostty") && !bq_is_go_between(""));
+    CHECK(bq_stat_parent("12 (a b) S 7 12 12") == 7);
+    CHECK(bq_stat_parent("12 (a) R 9 (x) S 8 1") == 8);
+    CHECK(bq_stat_parent("12 (a) S") == 0 && bq_stat_parent("") == 0 && bq_stat_parent(NULL) == 0);
+}
+
+static void test_match_format(void) {
+    char n[16], tiny[4];
+    CHECK(bq_match_format("el depósito «%s», pero", "el depósito «Trabajo», pero", n, sizeof n) && !strcmp(n, "Trabajo"));
+    CHECK(bq_match_format("«%s», pero", "«a», pero», pero", n, sizeof n) && !strcmp(n, "a», pero"));
+    CHECK(!bq_match_format("«%s», pero", "«», pero", n, sizeof n));
+    CHECK(!bq_match_format("«%s», pero", "«a» y", n, sizeof n));
+    CHECK(!bq_match_format("no hole", "no hole", n, sizeof n));
+    CHECK(!bq_match_format("aa%saa", "aaa", n, sizeof n));
+    CHECK(!bq_match_format(NULL, "a", n, sizeof n) && !bq_match_format("%s", NULL, n, sizeof n));
+    CHECK(bq_match_format("«%s»", "«aaéé»", tiny, sizeof tiny) && !strcmp(tiny, "aa"));
+}
+
 int main(void) {
     test_conf(); test_eval(); test_read(); test_policy(); test_names(); test_can_seal();
+    test_why(); test_program(); test_match_format();
     if (!failures) puts("bq-auth: all passed");
     return failures != 0;
 }

@@ -1,6 +1,11 @@
 #!/bin/sh
-# Test stand-in: reports $FAKE_FP, or holds the sensor when that is empty.
+# Test stand-in: reports $FAKE_FP, or holds the sensor when that is empty. With $FAKE_FP_SAYS
+# it fails with those words instead. $FAKE_FP_RUNS gets a line for every start.
 [ -z "$FAKE_FP_PID" ] || { echo $$ > "$FAKE_FP_PID.new"; mv "$FAKE_FP_PID.new" "$FAKE_FP_PID"; }
+[ -z "$FAKE_FP_RUNS" ] || echo run >> "$FAKE_FP_RUNS"
+[ -z "$FAKE_FP_SAYS" ] || { echo "$FAKE_FP_SAYS"; exit 1; }
+echo "Using device /net/reactivated/Fprint/Device/0"
+echo "Verify started!"
 [ -n "$FAKE_FP" ] || exec sleep 60
 # The real one tries only the first enrolled finger unless told "-f any"; the finger on this
 # sensor is another one.

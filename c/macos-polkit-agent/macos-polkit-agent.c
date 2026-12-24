@@ -131,6 +131,52 @@ clean_prompt_placeholder(const char *req)
     return copy;
 }
 
+/* The program that wants the authorization, for the title: the first one from `pid` upwards
+ * that is not a shell or another go-between, so a command typed in a terminal is asked for by
+ * the terminal, as on macOS. NULL if unknown. Any program can choose its own name, so this
+ * says who seems to ask and must never decide anything. */
+static char *
+asking_program(int pid)
+{
+    char first[48] = "", name[48];
+    for (int depth = 0; pid > 1 && depth < 8; depth++) {
+        g_autofree char *exe_path = g_strdup_printf("/proc/%d/exe", pid);
+        g_autofree char *comm_path = g_strdup_printf("/proc/%d/comm", pid);
+        g_autofree char *stat_path = g_strdup_printf("/proc/%d/stat", pid);
+        g_autofree char *comm = NULL, *stat = NULL;
+        g_autofree char *exe = g_file_read_link(exe_path, NULL); /* only for our own programs */
+        g_file_get_contents(comm_path, &comm, NULL, NULL);
+        g_file_get_contents(stat_path, &stat, NULL, NULL);
+        if (comm)
+            g_strchomp(comm);
+        if (!bq_program_name(exe, comm, name, sizeof name))
+            break;
+        if (!first[0])
+            g_strlcpy(first, name, sizeof first);
+        if (!bq_is_go_between(name))
+            break;
+        name[0] = '\0';
+        pid = bq_stat_parent(stat);
+    }
+    const char *found = first[0] && name[0] ? name : first;
+    if (!*found)
+        return NULL;
+
+    /* Nothing that could break the line, turn it around or pass for our own quotes. */
+    g_autofree char *valid = g_utf8_make_valid(found, -1);
+    GString *clean = g_string_new(NULL);
+    for (const char *p = valid; *p; p = g_utf8_next_char(p)) {
+        gunichar ch = g_utf8_get_char(p);
+        if (g_unichar_isprint(ch) && ch != 0x201C && ch != 0x201D && ch != 0xFFFD)
+            g_string_append_unichar(clean, ch);
+    }
+    g_strstrip(clean->str);
+    if (*clean->str)
+        return g_string_free(clean, FALSE);
+    g_string_free(clean, TRUE);
+    return NULL;
+}
+
 /* ---------- PolkitAgentListener Subclass Declaration ---------- */
 
 #define MACOS_TYPE_POLKIT_LISTENER (macos_polkit_listener_get_type())
@@ -149,6 +195,10 @@ G_DEFINE_TYPE(MacosPolkitListener, macos_polkit_listener, POLKIT_AGENT_TYPE_LIST
 
 /* ---------- Authentication Request / Dialog Context ---------- */
 
+/* How pam_fprintd's turn is going. It says nothing when it gives up for another reason than a
+ * timeout or too many wrong fingers. */
+enum fp_state { FP_NOT_SEEN, FP_WAITING, FP_MISMATCH, FP_TIMED_OUT };
+
 /* One polkit-agent-helper conversation. */
 typedef struct {
     AuthRequest         *req;
@@ -157,6 +207,7 @@ typedef struct {
     bool                 received_any_request;
     bool                 echo_on;          /* that answer is not a password */
     bool                 touchid_active;   /* pam_fprintd holds the sensor */
+    enum fp_state        fp;
     gint64               start_us;
     char                *sent_password;    /* last password sent, for drain_session() */
 } AuthSession;
@@ -169,6 +220,7 @@ struct _AuthRequest {
 
     char                *action_id;
     char                *message;
+    char                *program;           /* who asks, or NULL */
     char                *cookie;
     GList               *identities;        /* element-type PolkitIdentity* */
     PolkitIdentity      *selected_identity; /* borrowed from identities */
@@ -183,6 +235,9 @@ struct _AuthRequest {
     int                  rapid_fail_count;
     int                  failed_attempts;   /* wrong-password count for this dialog */
     char                *pending_password;
+    GCancellable        *why_cancel;        /* asking fprintd why there was no Touch ID */
+    bool                 lost_focus;        /* the lock screen came up, for example */
+    bool                 touchid_used_up;   /* too many wrong fingers */
 
     guint                success_delay_id;
 
@@ -338,6 +393,107 @@ warn_password_budget(AuthRequest *req)
     return true;
 }
 
+/* ---------- Why there is no Touch ID ---------- */
+
+/* pam_fprintd stays silent when it cannot use the sensor, so ask fprintd itself. That happens
+ * once, after PAM has gone on to the password; the password field does not wait for it. */
+
+typedef struct {
+    AuthRequest  *req;    /* only valid while `cancel` has not been cancelled */
+    GCancellable *cancel;
+} WhyQuery;
+
+static void
+why_query_free(WhyQuery *q)
+{
+    g_object_unref(q->cancel);
+    g_free(q);
+}
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(WhyQuery, why_query_free)
+
+static void
+forget_why(AuthRequest *req)
+{
+    g_cancellable_cancel(req->why_cancel);
+    g_clear_object(&req->why_cancel);
+}
+
+static void
+show_why(AuthRequest *req, const char *error)
+{
+    forget_why(req);
+    /* Never over something newer: a password being checked, a warning, Touch ID again. */
+    if (req->main.awaiting_request && !req->typed.session && !req->has_error_hint)
+        set_hint(req, bq_fp_why_hint(bq_fp_why_from_text(error)), NULL);
+}
+
+static void
+on_fingers_listed(GObject *conn, GAsyncResult *res, gpointer user_data)
+{
+    g_autoptr(WhyQuery) q = user_data;
+    g_autoptr(GError) err = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(conn), res, &err);
+    if (!g_cancellable_is_cancelled(q->cancel))
+        show_why(q->req, err ? err->message : NULL);
+}
+
+static void
+on_default_device(GObject *conn, GAsyncResult *res, gpointer user_data)
+{
+    g_autoptr(WhyQuery) q = user_data;
+    g_autoptr(GError) err = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(conn), res, &err);
+    if (g_cancellable_is_cancelled(q->cancel))
+        return;
+    if (!reply) {
+        show_why(q->req, err->message);
+        return;
+    }
+    const char *path = NULL;
+    GCancellable *cancel = q->cancel;
+    g_variant_get(reply, "(&o)", &path);
+    g_dbus_connection_call(G_DBUS_CONNECTION(conn), "net.reactivated.Fprint", path,
+                           "net.reactivated.Fprint.Device", "ListEnrolledFingers",
+                           g_variant_new("(s)", ""), NULL, G_DBUS_CALL_FLAGS_NONE, 5000,
+                           cancel, on_fingers_listed, g_steal_pointer(&q));
+}
+
+static void
+on_system_bus(GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    (void)source;
+    g_autoptr(WhyQuery) q = user_data;
+    g_autoptr(GError) err = NULL;
+    /* Succeeds even when cancelled. */
+    g_autoptr(GDBusConnection) conn = g_bus_get_finish(res, &err);
+    if (g_cancellable_is_cancelled(q->cancel))
+        return;
+    if (!conn) {
+        show_why(q->req, NULL);
+        return;
+    }
+    GCancellable *cancel = q->cancel;
+    g_dbus_connection_call(conn, "net.reactivated.Fprint", "/net/reactivated/Fprint/Manager",
+                           "net.reactivated.Fprint.Manager", "GetDefaultDevice", NULL,
+                           G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000,
+                           cancel, on_default_device, g_steal_pointer(&q));
+}
+
+static void
+ask_why(AuthRequest *req)
+{
+    /* Another user's fingers are not ours to ask about. */
+    if (!POLKIT_IS_UNIX_USER(req->selected_identity) ||
+        (uid_t)polkit_unix_user_get_uid(POLKIT_UNIX_USER(req->selected_identity)) != getuid())
+        return;
+    forget_why(req);
+    req->why_cancel = g_cancellable_new();
+    WhyQuery *q = g_new0(WhyQuery, 1);
+    q->req = req;
+    q->cancel = g_object_ref(req->why_cancel);
+    g_bus_get(G_BUS_TYPE_SYSTEM, q->cancel, on_system_bus, q);
+}
+
 /* ---------- PolkitAgentSession Lifecycle ---------- */
 
 static void on_session_request(PolkitAgentSession *, const gchar *, gboolean, gpointer);
@@ -475,6 +631,7 @@ start_polkit_session(AuthRequest *req)
     teardown_session(&req->typed, true);
     teardown_session(&req->main, true);
     secure_free_string(&req->pending_password);
+    forget_why(req);
 
     if (g_demo_mode)
         return;
@@ -573,6 +730,7 @@ on_session_show_info(PolkitAgentSession *session,
         str_contains_ci(text, "touch") ||
         str_contains_ci(text, "swipe")) {
         as->touchid_active = true;
+        as->fp = FP_WAITING;
         set_icon_file(req, "touchid-scan.svg");
         if (!req->has_error_hint && !req->pending_password)
             set_hint(req, "Touch ID or enter your password to allow this.", NULL);
@@ -583,6 +741,8 @@ on_session_show_info(PolkitAgentSession *session,
             req->has_error_hint = true;
             set_hint(req, text, "mac-hint-warn");
         }
+    } else if (as->touchid_active && str_contains_ci(text, "timed out")) {
+        as->fp = FP_TIMED_OUT;
     } else if (as == &req->main && text && *text &&
                !req->has_error_hint && !req->pending_password && !req->typed.session) {
         set_hint(req, text, NULL);
@@ -595,7 +755,8 @@ on_session_show_error(PolkitAgentSession *session,
                       gpointer            user_data)
 {
     (void)session;
-    AuthRequest *req = ((AuthSession *)user_data)->req;
+    AuthSession *as = user_data;
+    AuthRequest *req = as->req;
     if (req->finished || req->gained_auth)
         return;
 
@@ -605,11 +766,13 @@ on_session_show_error(PolkitAgentSession *session,
     if (str_contains_ci(text, "match") ||
         str_contains_ci(text, "verification failed") ||
         str_contains_ci(text, "authentication failure")) {
+        as->fp = FP_MISMATCH;
         set_hint(req, "Try Again", "mac-hint-warn");
     } else if (str_contains_ci(text, "retry") ||
                str_contains_ci(text, "short") ||
                str_contains_ci(text, "center") ||
                str_contains_ci(text, "remove")) {
+        as->fp = FP_WAITING; /* a bad scan is not a wrong finger */
         set_hint(req, "Place finger firmly on Touch ID.", "mac-hint-warn");
     } else if (text && *text) {
         set_hint(req, text, "mac-hint-warn");
@@ -629,6 +792,10 @@ on_session_request(PolkitAgentSession *session,
     if (req->finished || req->gained_auth || session != as->session)
         return;
 
+    bool first = !as->received_any_request && as == &req->main;
+    bool stopped = first && as->touchid_active && as->fp == FP_WAITING;
+    bool used_up = first && as->touchid_active && as->fp == FP_MISMATCH;
+    req->touchid_used_up |= used_up;
     as->awaiting_request = true;
     as->received_any_request = true;
     as->echo_on = echo_on;
@@ -651,8 +818,16 @@ on_session_request(PolkitAgentSession *session,
         g_object_set(req->pw_entry, "placeholder-text", ph, NULL);
 
     expand_password_entry(req, echo_on ? true : false);
-    if (!warn_password_budget(req) && !req->has_error_hint)
+    if (warn_password_budget(req))
+        return;
+    if (used_up || stopped) {
+        set_hint(req, used_up ? "Touch ID requires your password."
+                              : bq_fp_why_hint(BQ_FP_WHY_STOPPED), "mac-hint-warn");
+    } else if (!req->has_error_hint) {
         set_hint(req, "Enter your password to allow this.", NULL);
+        if (first && as->fp == FP_NOT_SEEN && !echo_on)
+            ask_why(req);
+    }
 }
 
 static void
@@ -890,6 +1065,36 @@ on_identity_selected(GObject *dropdown, GParamSpec *pspec, gpointer user_data)
     start_polkit_session(req);
 }
 
+/* Back from the lock screen, which takes the focus away. pam_fprintd's turn ended meanwhile,
+ * so PAM waits for a password and Touch ID would be dead for the rest of this dialog: start
+ * over. Not when that costs an attempt (see helper_survives_cancel()) or typed text. */
+static void
+set_active(AuthRequest *req, bool active)
+{
+    if (!active) {
+        req->lost_focus = true;
+        return;
+    }
+    /* A dialog that opened under the lock screen gets the focus for the first time now. */
+    if (!req->lost_focus && g_get_monotonic_time() - req->main.start_us < 2 * G_USEC_PER_SEC)
+        return;
+    req->lost_focus = false;
+    if (g_demo_mode || req->finished || req->gained_auth || req->touchid_used_up ||
+        !req->main.awaiting_request || req->main.echo_on ||
+        req->typed.session || req->pending_password || helper_survives_cancel() ||
+        *gtk_editable_get_text(GTK_EDITABLE(req->pw_entry)))
+        return;
+    req->has_error_hint = false;
+    start_polkit_session(req);
+}
+
+static void
+on_window_active(GObject *win, GParamSpec *pspec, gpointer user_data)
+{
+    (void)pspec;
+    set_active(user_data, gtk_window_is_active(GTK_WINDOW(win)));
+}
+
 /* ---------- Dialog Construction ---------- */
 
 static void
@@ -905,6 +1110,7 @@ build_dialog(AuthRequest *req)
     gtk_window_set_default_size(req->window, 260, -1);
     gtk_widget_add_css_class(win, "touchid-sheet");
     g_signal_connect(win, "close-request", G_CALLBACK(on_window_close_request), req);
+    g_signal_connect(win, "notify::is-active", G_CALLBACK(on_window_active), req);
 
     GtkEventController *keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key_pressed), req);
@@ -928,7 +1134,10 @@ build_dialog(AuthRequest *req)
     set_icon_file(req, "touchid-scan.svg");
 
     /* Bold centered title */
-    GtkWidget *title = gtk_label_new("Authentication Required");
+    g_autofree char *title_text =
+        req->program ? g_strdup_printf("“%s” wants to make changes.", req->program)
+                     : g_strdup("Authentication Required");
+    GtkWidget *title = gtk_label_new(title_text);
     req->title_lbl = GTK_LABEL(title);
     gtk_widget_add_css_class(title, "mac-title");
     setup_sheet_label(req->title_lbl, 28, 3);
@@ -942,7 +1151,10 @@ build_dialog(AuthRequest *req)
     req->desc_lbl = GTK_LABEL(desc);
     gtk_widget_add_css_class(desc, "mac-subtitle");
     setup_sheet_label(req->desc_lbl, 31, 12);
-    gtk_widget_set_tooltip_text(desc, msg); /* full command line if ellipsized */
+    /* The whole command line if it was cut off, and polkit's name for the action. */
+    g_autofree char *tip = req->action_id ? g_strdup_printf("%s\n\n%s", msg, req->action_id)
+                                          : g_strdup(msg);
+    gtk_widget_set_tooltip_text(desc, tip);
     gtk_box_append(GTK_BOX(card), desc);
 
     /* Multi-identity selector (only shown if more than 1 admin identity is offered) */
@@ -1033,6 +1245,7 @@ auth_request_free(AuthRequest *req)
         return;
     g_free(req->action_id);
     g_free(req->message);
+    g_free(req->program);
     g_free(req->cookie);
     g_list_free_full(req->identities, g_object_unref);
     secure_free_string(&req->pending_password);
@@ -1064,6 +1277,7 @@ auth_request_finish(AuthRequest *req,
         req->success_delay_id = 0;
     }
 
+    forget_why(req);
     teardown_session(&req->typed, true);
     teardown_session(&req->main, true);
     secure_free_string(&req->pending_password);
@@ -1158,7 +1372,6 @@ macos_polkit_listener_initiate_authentication(PolkitAgentListener *listener,
                                               gpointer             user_data)
 {
     (void)icon_name;
-    (void)details;
 
     MacosPolkitListener *self = MACOS_POLKIT_LISTENER(listener);
     GTask *task = g_task_new(self, cancellable, callback, user_data);
@@ -1183,6 +1396,9 @@ macos_polkit_listener_initiate_authentication(PolkitAgentListener *listener,
     req->action_id = g_strdup(action_id);
     req->message   = g_strdup(message);
     req->cookie    = g_strdup(cookie);
+    /* Now, not when a queued dialog opens: the process may be gone by then. */
+    const char *pid = details ? polkit_details_lookup(details, "polkit.subject-pid") : NULL;
+    req->program   = pid ? asking_program(atoi(pid)) : NULL;
 
     for (GList *l = identities; l != NULL; l = l->next)
         req->identities = g_list_append(req->identities, g_object_ref(l->data));

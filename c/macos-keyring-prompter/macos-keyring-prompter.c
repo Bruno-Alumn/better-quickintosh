@@ -17,6 +17,7 @@
 #include <gcr/gcr.h>
 #include <gio/gio.h>
 #include <gtk/gtk.h>
+#include <libintl.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -37,6 +38,9 @@
 #define MATCH_SHOW_US     (160 * 1000) /* how long "Touch ID Verified" stays visible */
 #ifndef HELPER_DIR /* overridden by tests */
 #define HELPER_DIR        "/usr/bin"
+#endif
+#ifndef KEYRING_TR /* overridden by tests */
+#define KEYRING_TR(text)  dgettext("gnome-keyring", text)
 #endif
 
 /* ---------- Credential Sealing ---------- */
@@ -381,6 +385,13 @@ struct _MacosPrompt {
     enum bq_fp_end    fprint_last;     /* why the running fprintd-verify will have ended */
     int               fprint_mismatches;
     int               fprint_busy;
+    enum bq_fp_why    fprint_why;      /* what fprintd-verify said about it */
+    guint             fprint_watch_id; /* is fprintd on the bus? Only during a scan */
+    bool              fprint_owned;    /* it is */
+    bool              fprint_lost;     /* it was, and has gone away since */
+    bool              fprint_started;  /* waiting for a finger now */
+    bool              fprint_wanted;   /* this prompt can still be answered by Touch ID */
+    bool              fprint_paused;   /* wanted, but not while another window has the focus */
     GCancellable     *unseal_cancel;   /* identifies the current unseal, if any */
     char             *unsealed_pw;
     gint64            match_us;
@@ -474,6 +485,8 @@ trigger_shake(MacosPrompt *self)
 static void
 reap_fprint(MacosPrompt *self)
 {
+    g_clear_handle_id(&self->fprint_watch_id, g_bus_unwatch_name);
+    self->fprint_owned = self->fprint_lost = self->fprint_started = false;
     if (self->fprint_cancel) {
         g_cancellable_cancel(self->fprint_cancel);
         g_clear_object(&self->fprint_cancel);
@@ -496,6 +509,7 @@ stop_fprint(MacosPrompt *self)
         g_clear_object(&self->unseal_cancel);
     }
     secure_free_string(&self->unsealed_pw);
+    self->fprint_wanted = self->fprint_paused = false;
     reap_fprint(self);
 }
 
@@ -590,10 +604,48 @@ on_fprint_ended(MacosPrompt *self)
         self->fprint_retry_id = g_timeout_add((guint)delay, on_fprint_retry, self);
         return;
     }
+    if (self->fprint_last == BQ_FP_END_MISMATCH)
+        self->fprint_wanted = false; /* too many: not even after a while */
     expand_password_entry(self);
-    set_hint(self, self->fprint_mismatches > 0 ? "Touch ID requires your password."
-                                               : "Touch ID unavailable. Enter your password.",
+    set_hint(self, self->fprint_last == BQ_FP_END_MISMATCH ? "Touch ID requires your password."
+                                                           : bq_fp_why_hint(self->fprint_why),
              "mac-hint-warn");
+}
+
+/* fprintd died or was restarted. fprintd-verify does not notice: it would wait for a result
+ * for ever. Before the scan has started it does, because its next call fails. */
+static void
+check_fprint_lost(MacosPrompt *self)
+{
+    if (!self->fprint_lost || !self->fprint_started)
+        return;
+    self->fprint_last = BQ_FP_END_OTHER;
+    self->fprint_why = BQ_FP_WHY_STOPPED;
+    on_fprint_ended(self);
+}
+
+static void
+on_fprintd_appeared(GDBusConnection *conn, const char *name, const char *owner, gpointer user_data)
+{
+    (void)conn; (void)name; (void)owner;
+    MacosPrompt *self = user_data;
+    self->fprint_owned = true;
+    /* An idle fprintd quits by itself; the scan that is about to start woke a new one. Once
+     * the scan runs, a new fprintd knows nothing of it. */
+    if (!self->fprint_started)
+        self->fprint_lost = false;
+}
+
+static void
+on_fprintd_vanished(GDBusConnection *conn, const char *name, gpointer user_data)
+{
+    (void)conn; (void)name;
+    MacosPrompt *self = user_data;
+    if (!self->fprint_owned)
+        return; /* not started yet */
+    self->fprint_owned = false;
+    self->fprint_lost = true;
+    check_fprint_lost(self);
 }
 
 static void read_next_fprint_line(MacosPrompt *self);
@@ -629,7 +681,10 @@ on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res)
         return;
     }
 
-    if (strstr(line, "verify-match")) {
+    if (strstr(line, "Verify started!")) {
+        self->fprint_started = true;
+        check_fprint_lost(self); /* may drop this scan; read_next_fprint_line() copes */
+    } else if (strstr(line, "verify-match")) {
         on_fingerprint_match(self);
         return;
     } else if (strstr(line, "AlreadyInUse")) {
@@ -647,6 +702,9 @@ on_fprint_line_impl(MacosPrompt *self, GObject *source, GAsyncResult *res)
                strstr(line, "verify-remove-and-retry")) {
         set_hint(self, "Place finger firmly on Touch ID.", "mac-hint-warn");
     }
+    enum bq_fp_why why = bq_fp_why_from_text(line);
+    if (why != BQ_FP_WHY_UNKNOWN)
+        self->fprint_why = why;
 
     read_next_fprint_line(self);
 }
@@ -678,6 +736,7 @@ spawn_fprint(MacosPrompt *self)
 {
     reap_fprint(self);
     self->fprint_last = BQ_FP_END_OTHER;
+    self->fprint_why = BQ_FP_WHY_UNKNOWN;
     g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
     g_subprocess_launcher_set_child_setup(launcher, die_with_parent,
@@ -697,6 +756,37 @@ spawn_fprint(MacosPrompt *self)
     self->fprint_stream = g_data_input_stream_new(stdout_pipe);
     self->fprint_cancel = g_cancellable_new();
     read_next_fprint_line(self);
+    /* Cleared by reap_fprint(), before `self` can go away. */
+    self->fprint_watch_id = g_bus_watch_name(G_BUS_TYPE_SYSTEM, "net.reactivated.Fprint",
+                                             G_BUS_NAME_WATCHER_FLAGS_NONE,
+                                             on_fprintd_appeared, on_fprintd_vanished, self, NULL);
+}
+
+/* The sensor serves one client at a time, and fprintd-verify holds it until a finger comes.
+ * So scan only while this sheet has the focus: the lock screen takes it away, needs the
+ * sensor itself, and gives the focus back when the session is unlocked. That is also a new
+ * chance for a scan that ended because the sensor was asleep or in use. */
+static void
+set_active(MacosPrompt *self, bool active)
+{
+    if (!self->active_task || !self->fprint_wanted || active == !self->fprint_paused)
+        return;
+    self->fprint_paused = !active;
+    g_clear_handle_id(&self->fprint_retry_id, g_source_remove);
+    if (!active) {
+        reap_fprint(self);
+        return;
+    }
+    self->fprint_busy = 0;
+    set_hint(self, "Touch ID or enter your password to allow this.", NULL);
+    spawn_fprint(self);
+}
+
+static void
+on_window_active(GObject *win, GParamSpec *pspec, gpointer user_data)
+{
+    (void)pspec;
+    set_active(MACOS_PROMPT(user_data), gtk_window_is_active(GTK_WINDOW(win)));
 }
 
 static void
@@ -707,7 +797,11 @@ start_fprint(MacosPrompt *self)
     self->fprint_busy = 0;
     set_icon_file(self, "touchid-scan.svg");
     set_hint(self, "Touch ID or enter your password to allow this.", NULL);
-    spawn_fprint(self);
+    self->fprint_wanted = true;
+    /* A new sheet gets the focus as soon as it is on the screen, unless that is locked. */
+    self->fprint_paused = !gtk_window_is_active(self->window);
+    if (!self->fprint_paused)
+        spawn_fprint(self);
 }
 
 /* ---------- UI Transitions & Task Completion ---------- */
@@ -900,6 +994,7 @@ ensure_window(MacosPrompt *self)
     gtk_window_set_default_size(self->window, 260, -1);
     gtk_widget_add_css_class(win, "touchid-sheet");
     g_signal_connect(win, "close-request", G_CALLBACK(on_window_close_request), self);
+    g_signal_connect(win, "notify::is-active", G_CALLBACK(on_window_active), self);
 
     GtkEventController *keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(on_key_pressed), self);
@@ -1014,6 +1109,7 @@ destroy_window(MacosPrompt *self)
     self->pw_entry = self->pw_confirm = NULL;
     self->choice_check = self->enroll_check = NULL;
     self->primary_btn = self->cancel_btn = NULL;
+    g_signal_handlers_disconnect_by_data(win, self);
     gtk_window_destroy(win);
 }
 
@@ -1029,6 +1125,38 @@ unescape_text(const char *text)
     return g_strdup(text);
 }
 
+/* Is `text` one of gnome-keyring's own sentences about unlocking a keyring, in the language
+ * of this session? If it names a keyring other than the login one, copy that to `other`.
+ * Untranslated text is left to is_keyring_unlock_prompt() and bq_other_keyring_name(). */
+static bool
+match_translated(const char *text, char *other, size_t cap, bool *is_other)
+{
+    static const char *const about_login[] = {
+        "The login keyring did not get unlocked when you logged into your computer.",
+        "The password you use to log in to your computer no longer matches that of your login keyring.",
+    };
+    static const char *const about_named[] = {
+        "An application wants access to the keyring “%s”, but it is locked",
+        "Enter the old password for the “%s” keyring",
+        "Choose a new password for the “%s” keyring",
+        "An application wants to change the password for the “%s” keyring. Enter the old password for it.",
+        "An application wants to change the password for the “%s” keyring. Choose the new password you want to use for it.",
+    };
+    for (gsize i = 0; text && i < G_N_ELEMENTS(about_login); i++) {
+        const char *tr = KEYRING_TR(about_login[i]);
+        if (strcmp(tr, about_login[i]) != 0 && strcmp(tr, text) == 0)
+            return true;
+    }
+    for (gsize i = 0; text && i < G_N_ELEMENTS(about_named); i++) {
+        const char *tr = KEYRING_TR(about_named[i]);
+        if (strcmp(tr, about_named[i]) == 0 || !bq_match_format(tr, text, other, cap))
+            continue;
+        *is_other = strcasecmp(other, "login") != 0 && strcmp(other, KEYRING_TR("Login")) != 0;
+        return true;
+    }
+    return false;
+}
+
 static void
 populate_and_show(MacosPrompt *self, bool password_mode)
 {
@@ -1038,7 +1166,10 @@ populate_and_show(MacosPrompt *self, bool password_mode)
     char other[256];
     bool is_other = bq_other_keyring_name(description, other, sizeof other) ||
                     bq_other_keyring_name(self->message, other, sizeof other);
-    self->touchid_eligible = password_mode && is_keyring_unlock_prompt(self);
+    bool translated = match_translated(description, other, sizeof other, &is_other) ||
+                      match_translated(self->message, other, sizeof other, &is_other);
+    self->touchid_eligible = password_mode && (is_keyring_unlock_prompt(self) ||
+                                               (translated && !self->password_new));
     g_free(self->cred_path);
     self->cred_path = get_cred_path(is_other ? other : NULL);
 
@@ -1431,6 +1562,7 @@ on_startup(GApplication *app, gpointer user_data)
 {
     (void)user_data;
     g_gtk_app = GTK_APPLICATION(app);
+    bind_textdomain_codeset("gnome-keyring", "UTF-8");
     load_css();
 
     if (g_demo_mode) {

@@ -220,7 +220,128 @@ static void test_cancel_in_flight(void) {
     CHECK(results == 1);
 }
 
-int main(void) {
+/* PAM asks for the password: the dialog says why Touch ID is over. */
+static void test_why_no_touchid(void) {
+    /* fprintd died: pam_fprintd gives up without a word. */
+    AuthRequest *r = begin(NULL);
+    touchid_ready(0);
+    ask(0, FALSE);
+    CHECK(r->password_expanded && enabled(r) && !strcmp(hint(r), bq_fp_why_hint(BQ_FP_WHY_STOPPED)));
+    CHECK(!r->why_cancel);
+    on_cancel_clicked(NULL, r);
+
+    r = begin(NULL);
+    touchid_ready(0);
+    g_signal_emit_by_name(fakes[0], "show-info", "Verification timed out");
+    ask(0, FALSE);
+    CHECK(!strcmp(hint(r), "Enter your password to allow this."));
+    on_cancel_clicked(NULL, r);
+
+    /* A wrong finger and then a timeout is a timeout; five wrong ones are not. */
+    r = begin(NULL);
+    touchid_ready(0);
+    g_signal_emit_by_name(fakes[0], "show-error", "Failed to match fingerprint");
+    touchid_ready(0);
+    g_signal_emit_by_name(fakes[0], "show-error", "Failed to match fingerprint");
+    ask(0, FALSE);
+    CHECK(!strcmp(hint(r), "Touch ID requires your password.") && r->touchid_used_up);
+    on_cancel_clicked(NULL, r);
+
+    /* Never got a turn: fprintd is asked, but never overwrites something newer. */
+    r = begin(NULL);
+    ask(0, FALSE);
+    CHECK(r->why_cancel && !strcmp(hint(r), "Enter your password to allow this."));
+    show_why(r, "GDBus.Error:net.reactivated.Fprint.Error.NoSuchDevice: No devices available");
+    CHECK(!strcmp(hint(r), bq_fp_why_hint(BQ_FP_WHY_NO_READER)) && !r->why_cancel);
+    type(r, "wrong");
+    submit_response(r);
+    show_why(r, NULL);
+    CHECK(!strcmp(hint(r), "Authenticating…"));
+    ask_why(r);
+    on_cancel_clicked(NULL, r); /* with the question still open */
+    run_ms(100);
+
+    r = begin(NULL);
+    ask(0, FALSE);
+    WAIT_FOR(!r->why_cancel); /* no fprintd on this bus */
+    CHECK(!strcmp(hint(r), bq_fp_why_hint(BQ_FP_WHY_UNKNOWN)));
+    on_cancel_clicked(NULL, r);
+    run_ms(20);
+}
+
+/* Unlocking the session gives Touch ID another turn, unless that could cost something. */
+static void test_back_from_lock(void) {
+    AuthRequest *r = begin(NULL);
+    set_active(r, false);
+    set_active(r, true);
+    CHECK(n_fakes == 1); /* Touch ID still has its turn */
+    ask(0, FALSE);
+    set_active(r, true);
+    CHECK(n_fakes == 1); /* never away */
+    set_active(r, false);
+    type(r, "half");
+    set_active(r, true);
+    CHECK(n_fakes == 1 && !strcmp(gtk_editable_get_text(GTK_EDITABLE(r->pw_entry)), "half"));
+    clear_inputs(r);
+    test_socket = "/";
+    set_active(r, false);
+    set_active(r, true);
+    CHECK(n_fakes == 1);
+    test_socket = "/nonexistent";
+    set_active(r, false);
+    set_active(r, true);
+    CHECK(n_fakes == 2 && r->failed_attempts == 0);
+    touchid_ready(1);
+    CHECK(!strcmp(hint(r), "Touch ID or enter your password to allow this."));
+    complete(fakes[1], TRUE);
+    WAIT_FOR(results == 1);
+    CHECK(granted == 1);
+
+    r = begin(NULL);
+    ask(0, FALSE);
+    r->touchid_used_up = true;
+    set_active(r, false);
+    set_active(r, true);
+    CHECK(n_fakes == 1);
+    on_cancel_clicked(NULL, r);
+    run_ms(20);
+}
+
+static void test_program(const char *self) {
+    g_autofree char *want = g_path_get_basename(self);
+    g_autofree char *got = asking_program(getpid());
+    CHECK(!g_strcmp0(got, want));
+    /* A command typed in a shell is asked for by what the shell runs in: us. */
+    g_autoptr(GSubprocess) sh = g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE, NULL, "sh", "-c", "read x; :", NULL);
+    run_ms(300);
+    g_autofree char *via = asking_program(atoi(g_subprocess_get_identifier(sh)));
+    /* Under qemu-user every other process runs "qemu", so there is no shell to see. */
+    g_autofree char *exe_path = g_strdup_printf("/proc/%s/exe", g_subprocess_get_identifier(sh));
+    g_autofree char *exe = g_file_read_link(exe_path, NULL);
+    CHECK(!g_strcmp0(via, want) || (exe && strstr(exe, "qemu")));
+    g_subprocess_force_exit(sh);
+    CHECK(!asking_program(0) && !asking_program(-5) && !asking_program(999999999));
+
+    g_autoptr(PolkitDetails) d = polkit_details_new();
+    g_autofree char *pid = g_strdup_printf("%d", (int)getpid());
+    polkit_details_insert(d, "polkit.subject-pid", pid);
+    GList *ids = g_list_append(NULL, polkit_unix_user_new((gint)getuid()));
+    macos_polkit_listener_initiate_authentication(POLKIT_AGENT_LISTENER(g_listener), "a.b", "msg", "", d, "cookie", ids, NULL, on_done, NULL);
+    g_list_free_full(ids, g_object_unref);
+    AuthRequest *r = g_listener->active_req;
+    g_autofree char *title = g_strdup_printf("“%s” wants to make changes.", want);
+    CHECK(!strcmp(gtk_label_get_text(r->title_lbl), title));
+    on_cancel_clicked(NULL, r);
+    r = begin(NULL);
+    CHECK(!strcmp(gtk_label_get_text(r->title_lbl), "Authentication Required"));
+    on_cancel_clicked(NULL, r);
+    run_ms(20);
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    if (g_getenv("DBUS_SESSION_BUS_ADDRESS"))
+        g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_getenv("DBUS_SESSION_BUS_ADDRESS"), TRUE);
     g_autoptr(AdwApplication) app = adw_application_new(NULL, G_APPLICATION_NON_UNIQUE);
     if (!g_application_register(G_APPLICATION(app), NULL, NULL)) return 77;
     g_gtk_app = GTK_APPLICATION(app);
@@ -231,6 +352,9 @@ int main(void) {
     test_attempt_cap();
     test_drain();
     test_cancel_in_flight();
+    test_why_no_touchid();
+    test_back_from_lock();
+    test_program(argv[0]);
     g_clear_object(&g_listener);
     if (!failures) puts("polkit-agent: all passed");
     return failures != 0;
