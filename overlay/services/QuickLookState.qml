@@ -84,11 +84,18 @@ Singleton {
  }
  function show(files,position,source){if(!enabled || !files.length)return;desktopReturnPending=false;returnToDesktop=false;desktopReturn.stop();paths=files.slice();index=Math.max(0,Math.min(paths.length-1,position));context=source;if(!opened){openedSnapshot=GlassTracker.snapshotSerial+1;backgroundRefresh.restart();focusPending=true;focusSent=false;focusDeadline=Date.now()+1800}if(data.path!==paths[index]){const path=paths[index],name=path.slice(path.lastIndexOf('/')+1),ext=name.split('.').pop().toLowerCase();data={path:path,name:name,url:urlFor(path),kind:root.immediateKind(ext),preview:root.immediateKind(ext)==='image' ? urlFor(path):'',mime:ext==='gif' ? 'image/gif':''}}opened=true;backgroundRefresh.restart();send({action:'visible',value:finderPreview});inspect(1);requestFocus()}
  function inspect(page){loading=true;error='';notice='';send({action:'inspect',path:paths[index],page:page || 1,id:++requestId})}
- function close(){if(opened && enabled && context==='desktop'){desktopReturnPending=true}opened=false;root.finishDesktopReturn();focusPending=false;focusSent=false;data=({});loading=false;send({action:'visible',value:false})}
+ function close(){++requestId;if(opened && enabled && context==='desktop'){desktopReturnPending=true}opened=false;root.finishDesktopReturn();focusPending=false;focusSent=false;data=({});loading=false;send({action:'visible',value:false})}
  function navigate(direction){if(context==='finder'){send({action:'navigate',direction:direction});return}const step=direction===2 || direction===4 ? -1:1;index=Math.max(0,Math.min(paths.length-1,index+step));inspect(1)}
  function fileAction(operation,paths,name,destination){send({action:'fileOperation',operation:operation,paths:paths || [],name:name || '',destination:destination || ''})}
  function transfer(urls,destination,operation){const token=++transferSerial;send({action:'transfer',id:token,paths:urls.map(String),destination:destination,operation:operation});return token}
- function openDefault(){if(data.path){send({action:'openExternal',path:data.path});close()}}
+ function openDefault(choose=false){
+  if(!data.path || error || loading || opening)return
+  notice=''
+  opening=true
+  send({action:!choose && data.application ? 'openExternal':'chooseApp',path:data.path,id:requestId})
+ }
+ property bool opening:false
+ onRequestIdChanged:opening=false
  Process {
   id:worker;running:root.active && root.workerWanted && root.restartReady;stdinEnabled:true
   command:['/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/quicklook/backend.py']
@@ -103,6 +110,11 @@ Singleton {
     if(root.finderPreview && e.toggle && root.opened && current===e.uri)root.close();else root.show([e.uri],0,'finder')
    }else if(e.type==='close' && root.finderPreview)root.close()
    else if(e.type==='preview' && e.id===root.requestId){root.data=e.data;root.loading=false}
+   else if(e.type==='launched' && e.id===root.requestId && root.opened && root.data.path===e.path)root.close()
+   else if(e.type==='chooser' && e.id===root.requestId)root.opening=false
+   else if(e.type==='error' && ['chooseApp','openExternal'].includes(e.operation)){
+    if(e.id===root.requestId){root.opening=false;root.notice=e.message}
+   }
    else if(e.type==='fileOperation')root.filesChanged(e.paths,e.changes,e.operation)
    else if(e.type==='transferred')root.transferred(e.paths,e.id)
    else if(e.type==='saved'){root.saving=false;root.notice='Saved '+e.path.split('/').pop();Quickshell.execDetached(['notify-send','-a','Quick Look','Saved copy',e.path])}
@@ -110,9 +122,9 @@ Singleton {
   }catch(e){console.warn('Quick Look protocol:',e)}}}
   onExited:{root.ready=false;root.bridgeReady=false;root.opened=false;if(root.active && root.workerWanted){root.restartReady=false;retry.restart()}}
  }
- Timer{id:backgroundRefresh;interval:120;onTriggered:if(root.opened){GlassTracker.captureSnapshot();GlassTracker.refreshWindows()}}
+ Timer{id:backgroundRefresh;interval:120;onTriggered:if(root.opened){GlassTracker.refreshInventory()}}
  Timer{id:retry;interval:1000;onTriggered:root.restartReady=true}
  Timer{id:desktopReturn;interval:180;onTriggered:root.returnToDesktop=false}
- Timer{interval:120;running:root.opened && (!root.geometry.address || root.focusPending);repeat:true;triggeredOnStart:true;onTriggered:{GlassTracker.captureSnapshot();GlassTracker.refreshWindows();root.requestFocus()}}
+ Timer{interval:120;running:root.opened && (!root.geometry.address || root.focusPending);repeat:true;triggeredOnStart:true;onTriggered:{GlassTracker.refreshInventory();root.requestFocus()}}
  onEnabledChanged:if(!enabled){pending=[];returnToDesktop=false;close()}
 }

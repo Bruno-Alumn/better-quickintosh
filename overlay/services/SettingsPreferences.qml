@@ -2,11 +2,15 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 Singleton{
  id:root
  readonly property int displayNameLimit:32
  property bool ready:false
  property bool locked:false
+ property alias spaceOrder:adapter.spaceOrder
+ property alias spaceAssignments:adapter.spaceAssignments
+ property alias stageManager:adapter.stageManager
  property alias accessibility:adapter.accessibility
  property alias notifications:adapter.notifications
  property alias focus:adapter.focus
@@ -16,13 +20,23 @@ Singleton{
  property alias inputOverrides:adapter.inputOverrides
  property alias defaultApps:adapter.defaultApps
  property alias servers:adapter.servers
+ property alias holidayRegion:adapter.holidayRegion
  property alias lastPage:adapter.lastPage
  function input(key,value){const next=Object.assign({},root.inputOverrides);if(value===null)delete next[key];else next[key]=value;root.inputOverrides=next}
  function canPreview(){return root.notifications.previews!=='never' && (root.notifications.previews!=='unlocked' || !root.locked)}
  function appRule(name){return root.notifications.rules.find(rule=>rule.app===name) || {app:name,allowed:true,banners:true}}
  function rule(name,key,value){const list=root.notifications.rules.slice(),index=list.findIndex(rule=>rule.app===name);const entry=Object.assign({},root.appRule(name));entry[key]=value;if(index<0)list.push(entry);else list[index]=entry;root.notifications.rules=list}
+ // Use the existing compositor connection. A separate qs process per click
+ // delays the switch and can deliver consecutive requests out of order.
+ function requestStageManager(value) {
+  if (!Hyprland.requestSocketPath) { stageManager.enabled = value; return }
+  const action = "quickintosh:stage-manager-" + (value ? "enable" : "disable")
+  Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.global("' + action + '")' : "global " + action)
+ }
  Timer{id:save;interval:150;onTriggered:file.writeAdapter()}
- Timer{id:reload;interval:100;onTriggered:file.reload()}
+ // A notification from the previous write can arrive during a rapid
+ // on/off sequence. Never reload that older value over a pending edit.
+ Timer{id:reload;interval:100;onTriggered:{if(save.running)restart();else file.reload()}}
  FileView{
   id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/settings-preferences.json';watchChanges:true
   onFileChanged:reload.restart()
@@ -31,13 +45,63 @@ Singleton{
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{
    id:adapter
+   property string holidayRegion:'auto'
    property string lastPage:'general'
    property var inputOverrides:({})
+   property var spaceOrder:[]
+   property var spaceAssignments:({})
    property var defaultApps:({})
    property list<var> servers:[]
    property JsonObject profile:JsonObject{property string displayName:'';property string avatar:'';property bool hideSystemAvatar:false;property bool autoAppearance:false;property bool showLockNetwork:true}
+   property JsonObject stageManager:JsonObject {
+    property bool enabled:false
+    property bool recents:true
+    property bool together:false
+    property bool desktopItems:true
+   }
    property JsonObject accessibility:JsonObject{
     property bool reduceMotion:false
+    property bool controllerNavigation:false
+    property bool controllerCursor:false
+    property bool controllerDelete:true
+    property bool gamingAlerts:false
+    property string gamingShortcuts:""
+    property bool gamingBackdrop:true
+    property string gamingHub:""
+    property string gamingHubPhoto:""
+    property bool gamingLogo:true
+    property bool gamingOnline:false
+    property bool gamingVideos:false
+    property bool gamingOpening:true
+    property bool gamingGuide:true
+    property bool gamingLoop:false
+    property int gamingPreviewDelay:1500
+    property int gamingDensity:1
+    property bool gamingPosters:true
+    property bool gamingGallery:true
+    property bool gameActivities:false
+    property int gamingReplaySeconds:30
+    property int gamingCaptureHeight:1080
+    property int gamingCaptureFps:30
+    property bool gamingCaptureAudio:false
+    property string gamingPromptFamily:"auto"
+    property string gamingKeyLang:"auto"
+    property string gamingKeyLayout:"QWERTY"
+    property bool gamingKeyLower:false
+    property bool gamingAutoShift:false
+    property bool gamingClock12:false
+    property int gamingSafePercent:100
+    property int gamingNoticeDuration:2800
+    property int gamingNoticePosition:0
+    property bool gamingNoticeDesktop:true
+    property bool gamingNoticeContacts:true
+    property bool gamingNoticeAwards:true
+    property bool gamingNoticeTransfers:true
+    property bool gamingCaptureTimer:false
+    property bool gamingCaptureQuiet:true
+    property string gamingCaptureDirectory:""
+    property string gamingCaptureFolderId:""
+    property string gamingMonitor:""
     property bool reduceTransparency:false
     property bool increaseContrast:false
     property real textScale:1

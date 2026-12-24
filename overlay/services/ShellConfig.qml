@@ -20,13 +20,16 @@ Singleton {
 
     property bool ready: false
 
+    function deferGlassWrite() { glassWrite.restart() }
+    Timer { id: glassWrite; interval: 90; onTriggered: configurationSave.restart() }
+    Component.onDestruction: if (glassWrite.running) configFileView.writeAdapter()
     Timer{id:configurationSave;interval:0;onTriggered:configFileView.writeAdapter()}
     FileView {
         id: configFileView
         path: root.filePath
         watchChanges: true
         onFileChanged: reload()
-        onAdapterUpdated: configurationSave.restart()
+        onAdapterUpdated: if (!glassWrite.running) configurationSave.restart()
         onLoaded: {
             const backgrounds = configAdapter.wallpaper
             if (!backgrounds.independentLockBackground) {
@@ -35,6 +38,27 @@ Singleton {
                 configurationSave.restart()
             }
             const firstLoad = !root.ready
+            // Migrate once before publishing the first frame. Preserve output
+            // overrides, playlists, favorites and the independent lock screen.
+            const legacy = backgrounds.perWorkspace || {}
+            if (Object.keys(legacy).length) {
+                const first = legacy["1"] || {}
+                const displays = Object.assign({}, backgrounds.perDisplay)
+                for (const [output, choice] of Object.entries(first)) {
+                    if (!choice || typeof choice !== "object") continue
+                    const target = output ? Object.assign({}, displays[output]) : backgrounds
+                    for (const field of ["path", "pathLight", "pathDark", "videoPath", "engine"]) {
+                        if (choice[field] !== undefined) target[field] = choice[field]
+                    }
+                    if (output) displays[output] = target
+                }
+                backgrounds.perDisplay = displays
+                backgrounds.perWorkspace = {}
+                configurationSave.restart()
+            }
+            // SettingsRuntime takes "never" for a wish to be in balanced mode. Without a rule it
+            // leaves a profile picked by hand alone.
+            if (configAdapter.battery.lowPowerRule === "never") configAdapter.battery.lowPowerRule = ""
             root.ready = true
             if (configAdapter.spotlight.indexing.wallpaperDir === "~/Pictures/wallpaper") configAdapter.spotlight.indexing.wallpaperDir = "~/Pictures/Wallpapers"
             root.seedKeepAwake()
@@ -67,8 +91,8 @@ Singleton {
 
             property JsonObject battery: JsonObject {
                 property string powerProfile: ""
-                // never | always | only-battery | only-ac: see BatteryHealthState.
-                property string lowPowerRule: "never"
+                // "" | always | only-battery | only-ac: see BatteryHealthState.
+                property string lowPowerRule: ""
             }
 
             property JsonObject capture: JsonObject {
@@ -87,27 +111,42 @@ Singleton {
                 property string ocrLanguages:"eng+por"
                 property string lastSaveDirectory:""
             }
+            property JsonObject wifiJoin: JsonObject {
+                property bool notify: false
+                property string personal: "never"
+            }
             property JsonObject topbar: JsonObject {
+                property bool bluetoothActiveOnly: false
+                property bool wifiActiveOnly: false
+                property bool ethernetActiveOnly: false
+                property bool soundActiveOnly: false
+                property bool showWorkspaceManager: false
+                property bool workspaceNumbers: true
+                property string workspaceColorMode: "bar"
+                property string workspaceCustomColor: "#007aff"
                 property bool trayOnArrowOnly:false
                 property bool backgroundEnabled:false
                 property bool blurEnabled:false
+                property bool liquidGlassEnabled:false
                 property string backgroundColor:"#242428"
                 property real backgroundOpacity:0.65
                 property string foregroundMode:"auto"
                 property string foregroundColor:"#fafafa"
                 property bool logoVisible:true
-                property string logoType:"linux"
+                property string logoType:"mac"
                 property string logoSource:""
-                property string logoText:""
+                property string logoText:""
                 property string logoColorMode:"follow"
                 property string logoColor:"#fafafa"
                 property int logoSize:18
                 property string islandProvider: "rosa"
                 property bool notchVisible:      true
+                property bool weatherVisible:false
                 property bool clockVisible:      true
                 property bool clockTextVisible:  true
                 property bool clockBadgeVisible: true
 
+                property bool brightnessVisible:false
                 property bool volumeVisible:true
                 property bool batteryVisible:      true
                 property bool batteryTextVisible:  true
@@ -124,8 +163,23 @@ Singleton {
                 property int    barHeight:    30
             }
 
+            property JsonObject terminalChrome: JsonObject {
+                property bool enabled:true
+                property int height:30
+                property int titleMode:1
+                property int opacity:20
+                property int radius:13
+                property bool blur:true
+                property bool glass:true
+                property bool doubleClick:true
+            }
             property JsonObject dockAppearance: JsonObject {
                 property string position:"bottom"
+                property int innerPadding:8
+                property int iconSpacing:3
+                property int edgeDistance:4
+                property string clickAction:"default"
+                property list<var> clickOverrides: []
                 property bool showTrash:true
                 property bool confirmEmptyTrash:true
                 property bool showDownloads:true
@@ -138,6 +192,7 @@ Singleton {
                 property string stackView:"automatic"
                 property string stackSort:"modified"
                 property bool minimizeToAppIcon:true
+                property string minimizeEffect:"genie"
                 property bool animateOpening:true
                 property bool showIndicators:true
                 property int hideDelay:500
@@ -164,18 +219,23 @@ Singleton {
 
             property JsonObject menuBar: JsonObject {
                 property bool autoHide: false
+                property string hideMode: ""
             }
 
             property JsonObject appearance: JsonObject {
+                property var applicationIcons: ({})
+                property string appsIconSource: ""
+                property string appStoreIconSource: ""
                 property bool wallpaperGtk:false
                 property bool wallpaperFileIcons:false
                 property string highlightMode:"accent"
                 property string highlightColor:"#0a84ff"
-                property string scrollbarVisibility:"automatic"
+                property string scrollbarVisibility:"always"
                 property string sidebarSize:"medium"
                 property string accentMode:"manual"
                 property string iconStyle:"color"
                 property string iconAppearance:"auto"
+                property bool darkIconsAutomatic:false
                 property string iconPaletteRole:"primary"
                 property string iconLightColor:"#0061a4"
                 property string iconDarkColor:"#9ecaff"
@@ -207,6 +267,17 @@ Singleton {
             }
 
             property JsonObject spotlight: JsonObject {
+                property string layoutMode: "auto"
+                property bool searchOrAsk: true
+                property int listRows: 9
+                property int gridRows: 4
+                property int gridColumns: 7
+                property bool suggestApps: true
+                property bool suggestFiles: true
+                property bool filePreviews: true
+                property list<string> favoriteIds: []
+                property list<string> recentIds: []
+                property int usageReset: 0
                 property string hotkey: "Super"
 
                 property JsonObject aliases: JsonObject {
@@ -226,6 +297,8 @@ Singleton {
                 }
 
                 property JsonObject clipboard: JsonObject {
+                    property bool enabled: true
+                    property int retentionMinutes: 480
                     property bool enableText:  true
                     property bool enableImage: true
                     property int  maxEntries:  60
@@ -255,6 +328,16 @@ Singleton {
                 property var folders:[]
                 property var favorites:[]
                 property var perDisplay:({})
+                property var engine:({})
+                property var engineFolders:[]
+                property var pendingWorkshopRemoval:[]
+                property var engineControls:({})
+                property var playlist:[]
+                property int duration:900
+                property bool cycling:false
+                property bool randomize:false
+                property string schedule:""
+                property var perWorkspace:({})
                 property string fit:'fill'
                 property string backgroundColor:'#000000'
                 property real dim:0
@@ -350,24 +433,14 @@ Singleton {
                 property string nightShiftSchedule: "off"
                 // The half of the day the schedule applied last: day | night.
                 property string nightShiftPhase: ""
+                property bool nightSchedule: false
+                property string nightFrom: "21:00"
+                property string nightTo: "07:00"
             }
 
             property JsonObject controlCenter: JsonObject {
                 property bool keepAwakeSeeded: true
-                property list<var> items: [
-                    { "uid": "wifiWidget", "type": "wifiWidget", "x": 0, "y": 0 },
-                    { "uid": "btWidget", "type": "btWidget", "x": 2, "y": 0 },
-                    { "uid": "adWidget", "type": "adWidget", "x": 3, "y": 0 },
-                    { "uid": "musicWidget", "type": "musicWidget", "x": 0, "y": 1 },
-                    { "uid": "focusWidget", "type": "focusWidget", "x": 2, "y": 1 },
-                    { "uid": "stageWidget", "type": "stageWidget", "x": 2, "y": 2 },
-                    { "uid": "shareWidget", "type": "shareWidget", "x": 3, "y": 2 },
-                    { "uid": "darkWidget", "type": "darkWidget", "x": 0, "y": 3 },
-                    { "uid": "calcWidget", "type": "calcWidget", "x": 2, "y": 3 },
-                    { "uid": "gameModeWidget", "type": "gameModeWidget", "x": 3, "y": 3 },
-                    { "uid": "displayWidget", "type": "displayWidget", "x": 0, "y": 4 },
-                    { "uid": "volumeWidget", "type": "volumeWidget", "x": 0, "y": 5 }
-                ]
+                property list<var> items: [{"type": "wifiWidget", "uid": "wifiWidget", "x": 0, "y": 0}, {"type": "musicWidget", "uid": "musicWidget", "x": 2, "y": 0}, {"type": "btWidget", "uid": "btWidget", "x": 0, "y": 1}, {"type": "adWidget", "uid": "adWidget", "x": 1, "y": 1}, {"type": "focusWidget", "uid": "focusWidget", "x": 0, "y": 2}, {"type": "stageManagerWidget", "uid": "stageManagerWidget", "x": 2, "y": 2}, {"type": "mirrorWidget", "uid": "mirrorWidget", "x": 3, "y": 2}, {"type": "displayWidget", "uid": "displayWidget", "x": 0, "y": 3}, {"type": "volumeWidget", "uid": "volumeWidget", "x": 0, "y": 4}, {"type": "darkWidget", "uid": "darkWidget", "x": 0, "y": 5}, {"type": "calcWidget", "uid": "calcWidget", "x": 1, "y": 5}, {"type": "timerWidget", "uid": "timerWidget", "x": 2, "y": 5}, {"type": "shareWidget", "uid": "shareWidget", "x": 3, "y": 5}]
             }
         }
     }
@@ -414,30 +487,51 @@ Singleton {
 
     readonly property string powerProfileScript: Quickshell.env("HOME") + "/.config/quickintosh/hypr/power-profile.sh"
     readonly property string powerProfile: options.battery.powerProfile
-
-    function setPowerProfile(profileId) {
-        var valid = (profileId === "power-saver" || profileId === "balanced" || profileId === "performance")
-            ? profileId : "balanced"
-        root.options.battery.powerProfile = valid
-        _setProfileProc.running = false
-        _setProfileProc.command = [root.powerProfileScript, "set", valid]
+    readonly property bool profileBusy: _getProfileProc.running || _setProfileProc.running || pendingProfile !== ""
+    property string pendingProfile: ""
+    property string pendingRule: ""
+    property string profileError: ""
+    property bool profileAvailable: false
+    function setPowerProfile(profileId,rule) {
+        if (profileBusy || !["balanced","performance","power-saver"].includes(profileId)) return
+        profileError = ""
+        pendingProfile = profileId
+        pendingRule = rule || ""
         _setProfileProc.running = true
     }
-
+    function profileFailed() {
+        pendingProfile = ""
+        pendingRule = ""
+        profileError = "Could not confirm the power profile."
+    }
+    function verifyProfile() {
+        if (!_getProfileProc.running && !_setProfileProc.running) _getProfileProc.running = true
+    }
     Process {
         id: _setProfileProc
+        command: ["sh","-c",'exec "$1" set "$2"',"profile",root.powerProfileScript,root.pendingProfile]
+        onExited: code => {
+            if (code !== 0) root.profileFailed()
+            else _getProfileProc.running = true
+        }
     }
-
     Process {
         id: _getProfileProc
-        command: [root.powerProfileScript, "get"]
-        stdout: SplitParser {
-            onRead: function(data) {
-                var val = data.trim()
-                if ((val === "power-saver" || val === "balanced" || val === "performance") && val !== root.options.battery.powerProfile) {
-                    root.options.battery.powerProfile = val
-                }
+        command: ["sh","-c",'exec "$1" get',"profile",root.powerProfileScript]
+        stdout: StdioCollector { id: profileOutput }
+        onExited: code => {
+            const reported = profileOutput.text.trim()
+            root.profileAvailable = code === 0 && ["balanced","performance","power-saver"].includes(reported)
+            if (root.profileAvailable && root.options.battery.powerProfile !== reported) root.options.battery.powerProfile = reported
+            if (!root.pendingProfile) { if (root.profileAvailable) root.profileError = ""; return }
+            if (!root.profileAvailable || root.pendingProfile !== reported) {
+                root.profileFailed()
+                return
             }
+            root.options.battery.lowPowerRule = root.pendingRule
+            root.pendingRule = ""
+            root.pendingProfile = ""
+            root.profileError = ""
         }
     }
 
@@ -464,106 +558,50 @@ Singleton {
         else delete next[id]
         root.energyObservers = next
     }
-    onEnergyVisibleChanged: {
-        if (energyVisible) { root.previousTimestamp = 0; root.energyMeasured = false; root.topConsumers = []; _sampleProc.running = true; energyFirstSample.restart() }
-        else { energyFirstSample.stop(); _sampleProc.running = false }
-    }
-    Timer { id: energyFirstSample; interval: 1000; onTriggered: { if(root.energyVisible && !_sampleProc.running) _sampleProc.running = true } }
-    property var previousSample: ({})
-    property double previousTimestamp: 0
-    property double memTotalKb: 1
     property var topConsumers: []
-    // CPU use is a difference between two samples; the first one alone says nothing.
-    property bool energyMeasured: false
-    readonly property bool energyLoading:_sampleProc.running || energyFirstSample.running
-    readonly property bool hasCollectedOnce: root.previousTimestamp > 0
-
+    property bool hasCollectedOnce: false
+    readonly property bool energyLoading: energyVisible && !hasCollectedOnce
     function formatMemory(mb) {
-        if (mb >= 1024) return (mb / 1024).toFixed(1) + " GB"
-        return Math.round(mb) + " MB"
+        return mb >= 1024 ? (mb / 1024).toFixed(1) + " GB" : Math.round(mb) + " MB"
     }
-
-    Process {
-        id: _memTotalProc
-        command: ["bash", "-c", "awk '/^MemTotal:/{print $2}' /proc/meminfo"]
-        stdout: SplitParser {
-            onRead: function(data) {
-                var v = parseFloat(data.trim())
-                if (v > 0) root.memTotalKb = v
-            }
+    onEnergyVisibleChanged: {
+        if (energyVisible) energyStart.restart()
+        else {
+            energyStart.stop()
+            _sampleProc.running = false
         }
     }
-
+    // Skip pages crossed during navigation and let the opening frame finish.
+    Timer {
+        id: energyStart
+        interval: 120
+        onTriggered: if (root.energyVisible) _sampleProc.running = true
+    }
     Process {
         id: _sampleProc
         command: ["python3", Quickshell.shellDir + "/tools/energy-usage/sample-processes.py"]
-        property var pending: ({})
         stdout: SplitParser {
-            onRead: function(data) {
-                var line = data.trim()
-                if (line.length === 0) return
-                var parts = line.split(";")
-                if (parts.length === 4) {
-                    _sampleProc.pending[parts[0]] = {
-                        cpu:  parseFloat(parts[1]),
-                        rss:  parseFloat(parts[2]),
-                        swap: parseFloat(parts[3])
-                    }
+            onRead: line => {
+                if (!root.energyVisible) return
+                const top = JSON.parse(line)
+                for (const item of top) {
+                    const prior = root.topConsumers.find(row => row.name === item.name)
+                    item.icon = prior ? prior.icon : IconResolver.byName(item.name)
                 }
+                root.topConsumers = top
+                root.hasCollectedOnce = true
             }
         }
-        onExited: function() {
-            if (!root.energyVisible) { _sampleProc.pending = ({}); return }
-            var now = Date.now()
-            var current = _sampleProc.pending
-            _sampleProc.pending = ({})
-
-            if (root.previousTimestamp > 0) {
-                var elapsedSec = (now - root.previousTimestamp) / 1000
-                if (elapsedSec > 0.2) {
-                    var results = []
-                    for (var key in current) {
-                        var prev = root.previousSample[key]
-                        if (prev) {
-                            var deltaTicks = current[key].cpu - prev.cpu
-                            if (deltaTicks < 0) deltaTicks = 0
-                            var cpuPct = (deltaTicks / 100) / elapsedSec * 100
-                            var rssMb  = current[key].rss / 1024
-                            var swapMb = current[key].swap / 1024
-                            if (cpuPct > 0.3) {
-                                results.push({
-                                    name:  key,
-                                    cpu:   cpuPct,
-                                    rssMb: rssMb,
-                                    swap:  swapMb,
-                                    icon:  IconResolver.byName(key)
-                                })
-                            }
-                        }
-                    }
-                    results.sort(function(a, b) { return (b.cpu - a.cpu) || (b.rssMb - a.rssMb) })
-                    root.topConsumers = results.slice(0, 3)
-                    root.energyMeasured = true
-                }
-            }
-
-            root.previousSample   = current
-            root.previousTimestamp = now
+        onExited: {
+            if (root.energyVisible) energyRetry.restart()
         }
     }
-
     Timer {
+        id: energyRetry
         interval: 3000
-        running: root.energyVisible
-        repeat: true
-        onTriggered: {
-            if (!_sampleProc.running) _sampleProc.running = true
-        }
+        onTriggered: if (root.energyVisible && !_sampleProc.running) energyStart.restart()
     }
-
     Component.onCompleted: {
-        _memTotalProc.running = true
-        // Process sampling is requested by visible energy views.
         _getProfileProc.running = true
     }
 }

@@ -7,8 +7,8 @@ Item {
  property string text:I18n.tr('')
  property string position:'bottom'
  property real pointerX:width/2
- readonly property color fill:Theme.isLight ? '#eef6f6f8':'#e624262b'
- readonly property color edge:Theme.isLight ? '#22000000':'#2effffff'
+ readonly property color fill:MenuBarMetrics.submenuFill
+ readonly property color edge:MenuBarMetrics.submenuBorder
  width:Math.min(280,label.implicitWidth+24);height:30
  opacity:visible ? 1:0
  // Rasterize only the contour at twice the display resolution. Padding keeps

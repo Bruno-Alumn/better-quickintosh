@@ -6,6 +6,8 @@ Singleton {
  id:root
  property real value:0.5
  property bool available:false
+ readonly property string outputName: backend==="backlight" ? (Quickshell.screens.find(s=>/^(eDP|LVDS|DSI)/.test(s.name))?.name || ""):""
+ property string backend:""
  property bool ready:false
  property bool lastChangeAutomatic:false
  property real pending:-1
@@ -28,7 +30,6 @@ Singleton {
  property string device:''
  property int maximum:0
  property int raw:-1
- property string backend:''
  property int driftChecks:0
  readonly property bool busy:pending>=0 || request.running || debounce.running
  function drifted(){return maximum>0 && raw>=0 && Math.abs(raw*100/maximum-value*100)>1}
@@ -66,5 +67,5 @@ Singleton {
  Timer{id:screensSettled;interval:2000;onTriggered:{root.find();root.refresh()}}
  Component.onCompleted:{root.refresh();root.find()}
  // Only when the backlight is there but its file is not known.
- Timer{interval:30000;running:root.backend==='backlight' && !root.device;repeat:true;onTriggered:root.refresh()}
+ Timer{interval:30000;running:root.backend==='backlight' && !root.device && !GameMode.quickGaming;repeat:true;onTriggered:root.refresh()}
 }

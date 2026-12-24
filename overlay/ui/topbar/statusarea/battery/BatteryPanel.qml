@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
+import "BatteryStatus.js" as BatteryStatus
 import qs.components
 import qs.services
 import qs.ui.topbar.statusarea
@@ -22,7 +23,8 @@ Item {
 
     readonly property bool hasBattery: UPower.displayDevice.isLaptopBattery
     readonly property bool onBattery: UPower.onBattery
-    readonly property real batPercentage: hasBattery ? UPower.displayDevice.percentage : 1
+    readonly property var charge: BatteryStatus.read(UPower.displayDevice, onBattery, ShellConfig.powerProfile === "power-saver")
+    readonly property real batPercentage: charge.percent === null ? 0 : charge.percent / 100
     readonly property int batState: UPower.displayDevice.state
     readonly property bool fullyCharged: hasBattery && (batState === 4 || (!onBattery && batState !== 2 && batPercentage >= 0.995))
     readonly property bool charging: hasBattery && (batState === 1 || (!onBattery && !fullyCharged && batState !== 2 && batState !== 5))
@@ -104,7 +106,7 @@ Item {
             }
 
             CFText {
-                text: Math.round(root.batPercentage * 100) + "%"
+                text: root.charge.label
                 font.pixelSize: 12
                 font.weight: Font.Medium
             }
@@ -245,7 +247,8 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.setProfile(profileRow.modelData.id)
+                            onClicked: padActivate()
+                            function padActivate() { root.setProfile(profileRow.modelData.id) }
                         }
                     }
                 }
@@ -273,7 +276,7 @@ Item {
                 visible: root.topConsumers.length === 0
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: ShellConfig.energyMeasured ? I18n.tr("No Apps Using Significant Energy") : I18n.tr("Calculating...")
+                text: root.hasCollectedOnce ? I18n.tr("No Apps Using Significant Energy") : I18n.tr("Calculating...")
                 gray: true
                 font.pixelSize: 11
             }
@@ -397,7 +400,8 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
+                onClicked: padActivate()
+                function padActivate() {
                     SettingsLauncher.open("BatteryPage")
                     root.closeRequested()
                 }

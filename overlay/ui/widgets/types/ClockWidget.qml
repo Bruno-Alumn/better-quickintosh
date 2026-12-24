@@ -3,16 +3,16 @@ import QtQuick
 import Quickshell
 import qs.services
 
-Item {
+WidgetBase {
     id: root
-    property var widgetData:null
+    variant: "analog"
+    fullBleed: true
+    Loader {
+        anchors.fill: parent
+        active: ["numbered","indices","quarter"].includes(root.variant)
+        sourceComponent: ZoneDial {localClock:true;face:root.variant;ink:root.look?.primary || Theme.textPrimary}
+    }
 
-    property var look: null
-
-    property string size: "s"
-    property string variant: "analog"
-
-    readonly property bool fullBleed: true
     readonly property bool dark: root.look ? !root.look.light : true
 
     readonly property real u: Math.min(root.width, root.height) / 158
@@ -72,7 +72,7 @@ Item {
     Item {
         id: face
         anchors.fill: parent
-        visible: root.variant !== "digital"
+        visible: root.variant==="analog" || !root.variant
 
         Repeater {
             model: 60

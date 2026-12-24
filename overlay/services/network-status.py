@@ -90,7 +90,7 @@ def main():
     commands = (['nmcli', '-t', '-e', 'no', '-f', FIELDS, 'device', 'show'], ['nmcli', 'radio', 'wifi'])
     texts = []
     try:
-        running = [subprocess.Popen(c, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        running = [subprocess.Popen(c, env=env, encoding='utf-8', errors='replace', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                    for c in commands]
     except OSError:  # no NetworkManager here
         running = []

@@ -1,3 +1,6 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import "NotificationGrid.js" as GridSlots
 import qs.services as RenderPolicy
 import QtQuick
@@ -48,10 +51,12 @@ Scope {
     }
 
     Loader {
-        active: root.warmed || presence.present
+        active: !Startup.Gate.pending && (root.warmed || presence.present)
         asynchronous: !root.opened
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 id: ncWin
                 Connections {
                     target: root
@@ -87,11 +92,22 @@ Scope {
 
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: root.closing()
+                    onClicked: padActivate()
+function padActivate() { root.closing() }
+
                 }
 
                 Item {
                     id: panel
+
+PadUI.ControllerScope {
+        area: "notifications"
+        scope: panel
+        priority: 54
+        active: root.opened && ncWin.visible
+        onDismissed: { root.closing() }
+        
+    }
                     readonly property bool themed: true
                 visible: presence.present
                     width:  root.panelWidth
@@ -359,6 +375,12 @@ Repeater { id:slots
 
                                     delegate: Item {
                                         id: _wslot
+
+function padContext(){
+            _widgetMenu.target=modelData.id
+            const p=mapToItem(_widgetMenu,width/2,height/2)
+            _widgetMenu.openAt(p.x,p.y,WidgetState.menuEntries("notifCenter",modelData))
+        }
                                         required property var modelData
                                         readonly property var dims: WidgetState.sizeOf(_wslot.modelData)
                                         readonly property real widgetScale:Math.min(notificationScroll.cardWidth/WidgetState.sizeOf("m").w,notificationScroll.cardWidth/Math.max(1,_wslot.dims.w))
@@ -449,7 +471,9 @@ Repeater { id:slots
                                                 z: 102
                                                 preventStealing: true
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: removeTarget.removeItem()
+                                                onClicked: padActivate()
+function padActivate() { removeTarget.removeItem() }
+
                                             }
                                         }
 
@@ -491,7 +515,9 @@ Repeater { id:slots
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: WidgetState.openGallery("notifCenter")
+                                        onClicked: padActivate()
+function padActivate() { WidgetState.openGallery("notifCenter") }
+
                                     }
                                 }
                             }

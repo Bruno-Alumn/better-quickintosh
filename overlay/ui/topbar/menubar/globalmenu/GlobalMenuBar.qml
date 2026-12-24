@@ -1,3 +1,5 @@
+import qs as PadUI
+import qs.services as PadServices
 import Quickshell
 import QtQuick
 import QtQuick.Window
@@ -10,6 +12,15 @@ import "AppMenu.js" as AppMenu
 
 RowLayout {
     id: root
+
+PadUI.ControllerScope {
+        area: "menus"
+        scope: root
+        priority: 12
+        active: root.visible && PadServices.Controllers.desktopArea==="menus"
+        onDismissed: { PadServices.Controllers.desktopArea="" }
+        wrap:true
+    }
     objectName:"global-menubar"
     spacing: MenuBarMetrics.controlGap
     visible: GlobalMenuService.hasWindow
@@ -141,6 +152,8 @@ RowLayout {
 
         delegate: Text {
             id: menuLabel
+
+function padActivate() {root.openMenu(index,mapToItem(null,0,height).x,modelData.items)}
             objectName:"global-menu-title"
             onImplicitWidthChanged:Qt.callLater(root.recomputeOverflow)
             required property var modelData
@@ -182,6 +195,8 @@ RowLayout {
 
     Text {
         id: overflowBtn
+
+function padActivate() {root.openOverflow(mapToItem(null,0,height).x)}
         objectName:"global-menu-overflow"
         visible: root.overflowStart < root.menus.length
         text: I18n.tr("··")

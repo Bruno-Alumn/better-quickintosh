@@ -1,3 +1,5 @@
+import qs as PadUI
+import qs.services as PadServices
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.VectorImage
@@ -72,6 +74,9 @@ Item {
     component MenuRow: Item {
         id: _mr
         readonly property bool menuRow: true
+
+readonly property bool padAvailable:!dimmed
+        function padActivate() {if(hasSub)root.recentShown=true;else if(!dimmed) activated()}
         property string label: ""
         property string shortcut: ""
         property string icon: ""
@@ -99,11 +104,16 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 14
             height: 14
-            source: _mr.icon !== "" ? Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/" + _mr.icon) : ""
+            source: _mr.icon === "apps.png" ? LayeredIcons.appsSymbol : _mr.icon !== "" ? Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/" + _mr.icon) : ""
             visible: _mr.icon !== ""
             fillMode:Image.PreserveAspectFit
-            sourceSize:Qt.size(32,32)
-            layer.enabled: true
+            sourceSize: _mr.icon === "apps.png" ? Qt.size(128,128) : Qt.size(32,32)
+            smooth: true
+            mipmap: _mr.icon === "apps.png"
+            layer.smooth: true
+            layer.mipmap: _mr.icon === "apps.png"
+            layer.textureSize: _mr.icon === "apps.png" ? Qt.size(96,96) : Qt.size(0,0)
+            layer.enabled: _mr.icon !== "apps.png" || !LayeredIcons.customApps
             layer.effect: MultiEffect {
                 colorization: 1
                 colorizationColor: _mr._hovered ? root.hoverTextColor : root.textColor
@@ -156,7 +166,9 @@ Item {
             onEntered: root.highlight(_mr)
             onPositionChanged: if (!_mr._hovered) root.highlight(_mr)
             onExited:  _mr._hovered = false
-            onClicked: if (!_mr.dimmed) _mr.activated()
+            onClicked: padActivate()
+function padActivate() { if (!_mr.dimmed) _mr.activated() }
+
         }
     }
 
@@ -203,7 +215,7 @@ Item {
         }
         MenuRow {
             label: I18n.tr("Apps")
-            icon: "dropdown/store.svg"
+            icon: "apps.png"
             onActivated: {
                 LauncherState.openApplications()
                 root.closeRequested()
@@ -310,6 +322,15 @@ Item {
 
     Item {
         id: recentSub
+
+PadUI.ControllerScope {
+        area: "recent"
+        scope: recentSub
+        priority: 61
+        active: root.opened && root.recentShown
+        onDismissed: { root.recentShown=false }
+        
+    }
         readonly property bool hovered: subHover.hovered
         readonly property var items: RecentFiles.files.slice(0, 10)
         x: root.menuWidth - 4
@@ -411,7 +432,8 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onEntered: recentItem.hovered = true
                         onExited: recentItem.hovered = false
-                        onClicked: {
+                        onClicked: padActivate()
+function padActivate() {
                             Quickshell.execDetached(["xdg-open", recentItem.modelData])
                             root.closeRequested()
                         }

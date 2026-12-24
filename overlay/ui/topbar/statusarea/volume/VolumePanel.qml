@@ -182,12 +182,13 @@ Item {
                     anchors.fill: parent
                     anchors.margins: -4
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.toggleMute()
+                    onClicked: padActivate()
+                    function padActivate() { root.toggleMute() }
                 }
             }
 
             CFSlider {
-                id: volSlider
+                id: volSlider; autoHideHandle:true
                 Layout.fillWidth: true
                 from: 0
                 to: 1
@@ -216,12 +217,14 @@ Item {
         }
 
         Rectangle {
+            visible: root.outputs.length > 1
             Layout.fillWidth: true
             height: 1
             color: Theme.separator
         }
 
         ColumnLayout {
+            visible: root.outputs.length > 1
             Layout.fillWidth: true
             spacing: 4
 
@@ -291,7 +294,8 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.setDefaultOutput(outputRow.modelData)
+                            onClicked: padActivate()
+                            function padActivate() { root.setDefaultOutput(outputRow.modelData) }
                         }
                     }
                 }
@@ -331,7 +335,8 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
+                onClicked: padActivate()
+                function padActivate() {
                     SettingsLauncher.open("sound")
                     root.closeRequested()
                 }

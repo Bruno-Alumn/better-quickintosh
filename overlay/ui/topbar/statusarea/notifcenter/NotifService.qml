@@ -12,8 +12,6 @@ import "../../../../services/NotificationRouter.js" as NotificationRouter
 Singleton {
     id: root
 
-    readonly property var server: _server
-
     readonly property var systemApps: ["NetworkManager", "udisks", "udisks2", "systemd", "polkit", "upower", "gnome-power-manager"]
 
     function isSystemNotif(n) {
@@ -101,6 +99,7 @@ Singleton {
             allArr.push(_centerModel.get(k).notifObj)
         }
         root.trackedCount = allArr.length
+        root.gameMessages = allArr.slice().reverse()
         var sys = []
         var app = []
         for (var i = 0; i < allArr.length; i++) {
@@ -143,6 +142,24 @@ Singleton {
     readonly property alias popupModel: _popupModel
     property int  dismissGen:   0
     property bool centerOpened: false
+    property bool readingInGame: false
+    property var gameMessages: []
+    signal gamingAlert(string sender)
+    function readGamePage(items) {
+        if (!readingInGame || !unread.length) return
+        const remaining=unread.filter(n=>!items.includes(n))
+        if (remaining.length!==unread.length) unread=remaining
+    }
+    Connections {
+        target: GameMode
+        function onQuickGamingChanged() {
+            if (GameMode.quickGaming) {
+                _popupModel.clear()
+                root.stopGroupTimer()
+                NotificationAudio.stop()
+            }
+        }
+    }
 
     onDndEnabledChanged: {
         if(root.dndEnabled){NotificationAudio.stop();root.dismissGen++}
@@ -236,7 +253,7 @@ Singleton {
             property string windowAddress: ''
             property var senderWindow: null
             property var pendingAction: null
-            command: ['/nix/store/b5bpi6zfajzzrwwpgba2q6li3nnya4bs-python3-3.14.7/bin/python3', Quickshell.shellPath('tools/notification-focus.py'), windowAddress]
+            command: ['/nix/store/b5bpi6zfajzzrwwpgba2q6li3nnya4bs-python3-3.14.7/bin/python3', Quickshell.shellPath('tahoedock/window_navigation.py'), windowAddress]
             onExited: function(code, status) {
                 if (code !== 0 && senderWindow) {
                     console.warn('Notification workspace navigation failed', windowAddress)
@@ -403,10 +420,10 @@ Singleton {
         const critical=notification.urgency===NotificationUrgency.Critical && (FocusState.profile.allowCritical ?? prefs.focus.allowCritical)
         // A shell reload hands back every open notification; those are not news.
         const replayed=notification.lastGeneration===true
-        if((!root.dndEnabled || critical) && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
+        if(!GameMode.quickGaming && (!root.dndEnabled || critical) && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
         const present=!replayed && Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || critical || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
 
-        if(!replayed && (!root.dndEnabled || critical))Rosa.VoiceCalls.receiveNotification(notification)
+        if(!GameMode.quickGaming && !replayed && (!root.dndEnabled || critical))Rosa.VoiceCalls.receiveNotification(notification)
         if(!root.centerOpened && !replayed)root.unread=root.unread.concat([notification])
         _centerModel.append({ notifObj: notification, receivedAt: Date.now() })
         while (_centerModel.count > 60) {
@@ -417,6 +434,11 @@ Singleton {
             }
         }
         root.rebuild()
+        if(GameMode.quickGaming) {
+            if (present && (!root.dndEnabled || critical) && !prefs.locked && !root.readingInGame && prefs.accessibility.gamingAlerts)
+                root.gamingAlert(prefs.canPreview() ? String(notification.appName || "").slice(0,120) : "")
+            return
+        }
         const destination=rule.placement || prefs.notifications.placement
         const island=destination!=='corner' && ShellConfig.options.topbar.islandProvider==='rosa' && ShellConfig.options.topbar.notchVisible && Rosa.IslandConfig.s('enabled') && Rosa.IslandConfig.on('notif')
         if(island){if(present && !prefs.locked && !root.centerOpened)Rosa.LickNotifications.receive(notification);return}
@@ -475,21 +497,10 @@ Singleton {
 
     function openAppOptions(notification) { return root.openNotificationApp(notification) }
 
-    NotificationServer {
-        id: _server
-        keepOnReload: true
-        bodyMarkupSupported: true
-        actionsSupported: true
-        imageSupported: true
-        inlineReplySupported: true
-
-        onNotification: function(notification) {
-            notification.tracked = true
-
-
-
-            root.pushPopup(notification)
-        }
+    // Called by the notification server in shell.qml.
+    function receive(notification) {
+        notification.tracked = true
+        root.pushPopup(notification)
     }
 
     ListModel {

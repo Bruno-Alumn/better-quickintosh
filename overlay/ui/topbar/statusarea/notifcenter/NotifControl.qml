@@ -17,19 +17,25 @@ ToolButton {
  font.family:'SF Pro Text'
  font.pixelSize:16
  readonly property bool isClose: text.length === 0
+ readonly property color labelInk: Theme.ink(control, false)
  property real closeIconOpacity: Theme.textSecondary.a
  Accessible.name:I18n.tr('Clear')
  background:Item {
   Rectangle {
    anchors.centerIn:parent
    width:control.isClose ? 20 : parent.width
-   height:control.isClose ? 20 : parent.height
+   height:20
    radius:height/2
-   color:control.down
-    ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.28))
-    : control.hovered
-     ? Theme.fillControl
-     : Theme.fillHover
+   color:control.isClose
+         ? (control.down ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.28))
+            : control.hovered ? Theme.fillControl : Theme.fillHover)
+         : Qt.alpha(control.labelInk, control.down ? 0.20 : control.hovered || control.visualFocus ? 0.14 : 0.08)
+   border.width:!control.isClose && control.visualFocus ? 1 : 0
+   border.color:Qt.alpha(control.labelInk, 0.65)
+   Behavior on color {
+    enabled:!control.isClose
+    ColorAnimation { duration:ShellMotion.effects(.5) }
+   }
   }
  }
  contentItem:Item {
@@ -54,7 +60,7 @@ ToolButton {
    anchors.centerIn:parent
    text:control.text
    font:control.font
-   color:Theme.ink(control, true)
+   color:Qt.alpha(control.labelInk, 0.88)
   }
  }
 }

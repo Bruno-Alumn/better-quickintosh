@@ -69,7 +69,7 @@ Singleton {
         }
     }
 
-    Timer { interval: 500; running: root._urgent.length > 0; repeat: true; onTriggered: root._pruneUrgent() }
+    Timer { interval: 500; running: root._urgent.length>0; repeat: true; onTriggered: root._pruneUrgent() }
 
     readonly property var topUrgent: root._urgent.length > 0 ? root._urgent[root._urgent.length - 1] : null
 

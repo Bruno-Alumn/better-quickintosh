@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import QtQuick
 import QtQuick.Shapes
 import Quickshell
@@ -70,6 +71,8 @@ Scope {
     Variants {
         model: root.enabled && root.cfg.roundedCorners && root.radius > 0 ? Quickshell.screens : []
         PanelWindow {
+            Binding on visible { when: Startup.Gate.pending; value: false }
+
             id: window
             required property var modelData
             screen: modelData

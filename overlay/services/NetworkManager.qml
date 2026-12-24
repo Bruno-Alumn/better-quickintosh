@@ -12,16 +12,50 @@ Singleton {
 
     readonly property list<AccessPoint> realNetworks: []
     readonly property list<AccessPoint> realKnown: []
-    property bool radioEnabled: true
-    property bool adapterPresent: true
+    property bool radioEnabled: false
+    property bool adapterPresent: false
+    onAdapterPresentChanged: if (adapterPresent) refreshKnownNetworks()
     property string preview: ""
     readonly property bool simulating: preview !== ""
+    onSimulatingChanged: if (!simulating) radioCheck.restart() // signals were ignored meanwhile
+    readonly property bool wifiAvailable: simulating || adapterPresent
+    // nmcli monitor can miss radio changes when there is no Wi-Fi device.
+    // Both shell processes follow NetworkManager's system bus directly. The
+    // monitor also reports the service itself when either of them restarts.
+    Process {
+        id: radioEvents
+        running: true
+        command: ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.NetworkManager",
+                  "--object-path", "/org/freedesktop/NetworkManager"]
+        environment: ({ LC_ALL: "C" })
+        stdout: SplitParser {
+            onRead: line => {
+                if (root.simulating) return
+                if (line.includes("PropertiesChanged") && line.includes("'WirelessEnabled'")) {
+                    const value = line.match(/'WirelessEnabled': <(true|false)>/)
+                    if (value) root.radioEnabled = value[1] === "true"
+                    radioCheck.restart()
+                } else if (line.includes(" is owned by ")) radioCheck.restart()
+            }
+        }
+        onExited: radioReconnect.restart()
+    }
+    Timer {
+        id: radioReconnect
+        interval: 3000
+        onTriggered: radioEvents.running = true
+    }
+    Timer {
+        id: radioCheck
+        interval: 50
+        onTriggered: Wired.refresh()
+    }
     readonly property bool wifiEnabled: simulating ? preview !== "off" : radioEnabled
-    readonly property list<AccessPoint> networks: !wifiEnabled ? [] : simulating ? samples : realNetworks
-    readonly property list<AccessPoint> networksKnown: !wifiEnabled ? [] : simulating ? samples : realKnown
+    readonly property list<AccessPoint> networks: !wifiEnabled || !wifiAvailable ? [] : simulating ? samples : realNetworks
+    readonly property list<AccessPoint> networksKnown: !wifiEnabled || !wifiAvailable ? [] : simulating ? samples : realKnown
     readonly property string emptyMessage: {
         if (!wifiEnabled) return I18n.tr("Wi-Fi désactivé")
-        if (!simulating && !adapterPresent) return I18n.tr("Aucune carte Wi-Fi disponible")
+        if (!wifiAvailable) return I18n.tr("Aucune carte Wi-Fi disponible")
         if (scanning) return I18n.tr("Scanning…")
         return I18n.tr("No networks found")
     }
@@ -117,10 +151,11 @@ Singleton {
         if (simulating) return undefined
         if (!ssid) return
         root.detailsSSID    = ssid
+        const profile = root.savedWifi.find(p => p.ssid === ssid && p.active)
         root.detailsLoading = true
-        _connDetails.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
-        _connDetails.command = ["sh", "-c", "u=$(" + root._findScript + " | head -n1); [ -n \"$u\" ] || exit 0; " +
-            "exec nmcli -t -f IP4.ADDRESS,IP4.GATEWAY,ipv4.method,IP6.ADDRESS,ipv6.method connection show uuid \"$u\""]
+        const show = "nmcli -t -f IP4.ADDRESS,IP4.GATEWAY,ipv4.method,IP6.ADDRESS,ipv6.method connection show uuid \"$u\""
+        _connDetails.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_UUID: profile?.uuid || "" })
+        _connDetails.command = ["sh", "-c", "u=$LK_UUID; [ -n \"$u\" ] || u=$(" + root._findScript + " | head -n1); [ -n \"$u\" ] || exit 0; exec " + show]
         _connDetails.running = true
     }
 
@@ -253,6 +288,7 @@ Singleton {
 
     function enableWifi(enabled) {
         if (simulating) return selectPreview(enabled ? "Casa_5G" : "off")
+        if (_enableWifi.running) return
         _enableWifi.command = ["nmcli", "radio", "wifi", enabled ? "on" : "off"]
         _enableWifi.running = true
     }
@@ -266,7 +302,8 @@ Singleton {
         _connectTimeoutTimer.restart()
 
         if (password === "") {
-            root._hadProfile = root.networksKnown.some(function(n) { return n.ssid === ssid })
+            // Without the list of profiles, take it for saved: a failure must not delete it.
+            root._hadProfile = !root.profilesReady || root.networksKnown.some(function(n) { return n.ssid === ssid })
             _connect.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
             _connect.command = ["sh", "-c", root._upScript]
             _connect.running = true
@@ -281,8 +318,11 @@ Singleton {
     function disconnectFromNetwork() {
         if (simulating) return selectPreview("idle")
         if (root.active) {
+            root.holdUntil = Date.now() + 300000
+            manualPause.setText(String(root.holdUntil))
+            const profile = root.savedWifi.find(p => p.ssid === root.active.ssid && p.active)
             _disconnect.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: root.active.ssid })
-            _disconnect.command = ["sh", "-c", root._downScript]
+            _disconnect.command = profile ? ["nmcli", "connection", "down", "uuid", profile.uuid] : ["sh", "-c", root._downScript]
             _disconnect.running = true
         }
     }
@@ -296,8 +336,7 @@ Singleton {
     }
 
     function refreshKnownNetworks() {
-        if ((root.realNetworks.length || root.realKnown.length) && !_getKnown.running)
-            _getKnown.running = true
+        if (!simulating && adapterPresent) profileBatch.restart()
     }
 
     function refresh() {
@@ -328,8 +367,7 @@ Singleton {
     Process {
         id: _monitor
         running: true
-        // PR_SET_PDEATHSIG ensures nmcli monitor terminates cleanly whenever Quickshell restarts.
-        command: ["python3", "-c", "import ctypes,os,signal; ctypes.CDLL(None).prctl(1, signal.SIGTERM); os.execvp('nmcli', ['nmcli', 'monitor'])"]
+        command: ["/nix/store/zwv3i1aawb8zmxj029x7lyd0an5q4nj6-util-linux-2.42.2-bin/bin/setpriv", "--pdeathsig", "TERM", "nmcli", "monitor"]
         stdout: SplitParser {
             onRead: {
                 networkEventBatch.restart()
@@ -339,7 +377,7 @@ Singleton {
     }
 
     // One event of the monitor comes as several lines.
-    Timer{id:networkEventBatch;interval:180;onTriggered:{_getNetworks.running=true;Wired.refresh()}}
+    Timer{id:networkEventBatch;interval:180;onTriggered:{_getNetworks.running=true;Wired.refresh();Hotspot.refresh()}}
 
     Timer {
         id: _monitorRestartTimer
@@ -494,40 +532,63 @@ Singleton {
         }
     }
 
+    readonly property var profileCommand: ["/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3", Quickshell.shellDir + "/services/wifi_profiles.py"]
+    property var savedWifi: []
+    signal profilesRefreshed()
+    property bool profilesReady: false
+    property bool profileError: false
+    Timer {
+        id: profileBatch
+        interval: 120
+        onTriggered: {
+            if (root.simulating || !root.adapterPresent) return
+            if (_getKnown.running || editProfile.running) restart()
+            else _getKnown.running = true
+        }
+    }
+    readonly property bool marking: editProfile.running
+    property double holdUntil: 0
+    FileView {
+        id: manualPause
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/quickintosh-wifi-pause"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.holdUntil = Number(text()) || 0
+    }
+    function markPersonal(uuid, personal) {
+        if (simulating || marking || !savedWifi.some(p => p.uuid === uuid)) return
+        editProfile.command = profileCommand.concat([personal ? "mark" : "unmark", uuid])
+        editProfile.running = true
+    }
+    Process {
+        id: editProfile
+        onExited: code => {
+            if (code !== 0) root.profileError = true
+            root.refreshKnownNetworks()
+        }
+    }
     Process {
         id: _getKnown
-        running: false
-        // Match by SSID: profile names are free text ("Home 1", "Auto Home").
-        command: ["sh", "-c",
-            "nmcli -t -f UUID,TYPE connection show | { set --; " +
-            "while IFS=: read -r u t; do [ \"$t\" = 802-11-wireless ] && set -- \"$@\" uuid \"$u\"; done; " +
-            "[ $# -eq 0 ] || nmcli -g 802-11-wireless.ssid connection show \"$@\"; }"]
-        environment: ({ LANG: "C", LC_ALL: "C" })
+        command: root.profileCommand
         stdout: StdioCollector {
             onStreamFinished: {
-                var known = text.split("\n").filter(function(line) { return line !== "" })
-                    .map(function(line) { return line.replace(/\\([:\\])/g, "$1") })
-
-                var newKnown = []
-                for (var j = 0; j < root.realNetworks.length; j++) {
-                    if (known.indexOf(root.realNetworks[j].ssid) !== -1) {
-                        newKnown.push(root.realNetworks[j])
+                if (root.simulating) return
+                try {
+                    const profiles = JSON.parse(text)
+                    root.profileError = false
+                    root.profilesReady = true
+                    if (JSON.stringify(profiles) !== JSON.stringify(root.savedWifi)) root.savedWifi = profiles
+                    root.profilesRefreshed()
+                    const newKnown = root.realNetworks.filter(n => profiles.some(p => p.ssid === n.ssid))
+                    const known = root.realKnown
+                    if (known.length !== newKnown.length || newKnown.some((n,i) => known[i] !== n)) {
+                        known.splice(0, known.length)
+                        for (const network of newKnown) known.push(network)
                     }
-                }
-
-                var rk = root.realKnown
-                var sameLength = rk.length === newKnown.length
-                var sameItems  = sameLength
-                if (sameItems) {
-                    for (var s = 0; s < rk.length; s++) {
-                        if (rk[s] !== newKnown[s]) { sameItems = false; break }
-                    }
-                }
-                if (!sameItems) {
-                    rk.splice(0, rk.length)
-                    for (var t = 0; t < newKnown.length; t++) {
-                        rk.push(newKnown[t])
-                    }
+                } catch (error) {
+                    root.profilesReady = false
+                    root.profileError = true
                 }
             }
         }

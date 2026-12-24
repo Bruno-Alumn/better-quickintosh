@@ -10,6 +10,7 @@ RowLayout {
     spacing: 0
 
     signal toggleVolume(int xPos)
+    VolumeWheel { sink: root.sink; margin: 4 }
 
     readonly property var sink: Pipewire.defaultAudioSink
 

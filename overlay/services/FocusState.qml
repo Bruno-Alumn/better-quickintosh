@@ -65,12 +65,6 @@ Singleton {
  Connections{target:SettingsPreferences;function onReadyChanged(){root.tick()}function onLockedChanged(){root.tick()}}
  Component.onCompleted:tick()
  Timer{interval:15000;running:root.scheduling;repeat:true;triggeredOnStart:true;onTriggered:root.tick()}
- // The shell loads the two services below only when a panel shows them. Their automatic rules
- // must work without a panel, so load them from here when a rule is on.
- readonly property bool nightRule:primary && ShellConfig.ready && ShellConfig.options.session.nightShiftSchedule==='sun'
- readonly property bool powerRule:primary && ShellConfig.ready && ShellConfig.options.battery.lowPowerRule!=='never'
- onNightRuleChanged:if(nightRule)Qt.callLater(()=>NightShift.scheduled)
- onPowerRuleChanged:if(powerRule)Qt.callLater(()=>BatteryHealthState.lowPowerRule)
  IpcHandler{
   target:'nightShift'
   function schedule(mode:string):string{

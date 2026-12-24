@@ -1,3 +1,6 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
@@ -25,12 +28,14 @@ Scope {
     Presence { id: presence; wanted: root.opened || root.closingAnimation; exitDuration:0 }
 
     Loader {
-        active: root.warmed || presence.present
+        active: !Startup.Gate.pending && (root.warmed || presence.present)
         asynchronous: !root.opened
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 id: panel
-                BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.glassEnabled ? appleMenu:null;radius:12}
+                BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.blurMenus ? appleMenu:null;radius:12}
                 visible: presence.present
                 mask: Region {x:0;y:32;width:panel.width;height:root.opened ? Math.max(0,panel.height-32):0}
                 property bool entered: false
@@ -56,6 +61,15 @@ Scope {
 
                 AppleMenu {
                     id: appleMenu
+
+PadUI.ControllerScope {
+        area: "system"
+        scope: appleMenu
+        priority: 60
+        active: root.opened
+        onDismissed: { root.closeRequested() }
+        wrap:true
+    }
                     onTransitioningChanged:{root.animating=appleMenu.transitioning;if(!root.animating && !root.opened)root.closingAnimation=false}
                     x: 12
                     y: MenuBarMetrics.panelTop

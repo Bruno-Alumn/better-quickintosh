@@ -67,7 +67,7 @@ Singleton {
  Timer{id:workerRestart;interval:5000;onTriggered:root.workerRestartReady=true}
  Process {
   id:worker;running:root.ownsInhibition && ShellConfig.ready && root.active && root.workerRestartReady;stdinEnabled:true
-  command:['/nix/store/10knzgbj4c8mlmx2dqs4v8wslcqjfmw3-python3-3.14.7-env/bin/python3',Quickshell.shellPath('island-shelf/awake_inhibit.py')]
+  command:['/nix/store/2xls1fgrdvrdvg33swl8vv0q3nmk3cri-python3-3.14.7-env/bin/python3',Quickshell.shellPath('island-shelf/awake_inhibit.py')]
   stdout:SplitParser{onRead:line=>{try{const data=JSON.parse(line);if(data.type==='ready'){root.workerReady=true;root.sync()}else if(data.type==='inhibit'){root.systemInhibited=data.active===true;root.error=data.error ? I18n.tr('System sleep inhibition is unavailable. Display idle prevention remains active.'):''}}catch(_){root.error=I18n.tr('System sleep inhibition returned an invalid response.')}}}
   onExited:{root.workerReady=false;root.systemInhibited=false;if(root.active && root.ownsInhibition){if(root.enabled)root.error=I18n.tr('System sleep inhibition is unavailable. Display idle prevention remains active.');root.workerRestartReady=false;workerRestart.restart()}}
  }

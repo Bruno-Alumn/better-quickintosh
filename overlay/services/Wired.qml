@@ -19,7 +19,7 @@ Singleton {
     // monitor reports the best connectivity of all links only, so one of two links can lose the
     // internet unnoticed: look now and then, more often while there are two.
     readonly property int connectedLinks: links.filter(link => link.connected).length + (wifi?.connected ? 1 : 0)
-    Timer { interval: root.connectedLinks > 1 ? 60000 : 300000; repeat: true; running: root.connectedLinks > 0; onTriggered: root.refresh() }
+    Timer { interval: root.connectedLinks > 1 ? 60000 : 300000; repeat: true; running: root.connectedLinks > 0 && !GameMode.quickGaming; onTriggered: root.refresh() }
     Component.onCompleted: Qt.callLater(() => NetworkManager.refreshKnownNetworks())
     property bool pending: false
     onLinksChanged: if (!first || (first.connected && !first.failed)) failed = false

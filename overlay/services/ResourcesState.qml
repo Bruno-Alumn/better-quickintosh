@@ -10,8 +10,30 @@ Singleton {
     id: root
     property int watchers:0
     property int storageWatchers:0
+    property int panelWatchers:0
+    property bool panelCpuReady:false
+    property bool panelMemoryReady:false
+    property bool panelTemperatureReady:false
+    readonly property bool desktopSampling:watchers>0 && !GameMode.enabled && !SettingsPreferences.locked
+    readonly property bool storageSampling:(watchers>0 || storageWatchers>0) && !GameMode.enabled && !SettingsPreferences.locked
+    readonly property bool panelSampling:panelWatchers>0
     function watch(active){watchers=Math.max(0,watchers+(active ? 1:-1))}
     function watchStorage(active){storageWatchers=Math.max(0,storageWatchers+(active ? 1:-1))}
+    function watchPanel(active){
+        panelWatchers=Math.max(0,panelWatchers+(active ? 1:-1))
+    }
+    onPanelSamplingChanged:{
+        panelCpuReady=false
+        panelMemoryReady=false
+        panelTemperatureReady=false
+        if(!panelSampling)return
+        // Do not average the first CPU sample across time spent playing.
+        _prevCpu=null
+        _cpuFile.reload()
+        _memFile.reload()
+        if(_cpuTempPath)_cpuTempFile.reload()
+        else if(!_cpuTempProc.running)_cpuTempProc.running=true
+    }
 
     reloadableId: "resourcesState"
 
@@ -92,6 +114,7 @@ Singleton {
             if (deltaTotal > 0) {
                 root.cpuPercent = Math.max(0, Math.min(100, 100 * (1 - deltaIdle / deltaTotal)))
                 root.cpuHistory = root._pushHistory(root.cpuHistory, root.cpuPercent)
+                root.panelCpuReady = root.panelSampling
             }
         }
         root._prevCpu = { total: total, idle: idle }
@@ -121,7 +144,10 @@ Singleton {
         onLoaded: {
             var v = parseFloat(text().trim())
             root.cpuTempAvailable = !isNaN(v) && v > 0
-            if (root.cpuTempAvailable) root.cpuTempC = v > 1000 ? v / 1000 : v
+            if (root.cpuTempAvailable) {
+                root.cpuTempC = v > 1000 ? v / 1000 : v
+                root.panelTemperatureReady = root.panelSampling
+            }
         }
         // hwmon numbers can change when a driver is loaded again: search anew.
         onLoadFailed: { root.cpuTempAvailable = false; root._cpuTempPath = "" }
@@ -145,6 +171,7 @@ Singleton {
         root.memoryUsedGb  = usedKb  / 1048576
         root.memoryPercent = Math.max(0, Math.min(100, 100 * usedKb / totalKb))
         root.memoryHistory = root._pushHistory(root.memoryHistory, root.memoryPercent)
+        root.panelMemoryReady = root.panelSampling
     }
 
     Process {
@@ -200,15 +227,16 @@ Singleton {
 
     Timer {
         interval: 2000
-        running: root.watchers > 0 && !GameMode.enabled && !SettingsPreferences.locked
+        running: root.desktopSampling || root.panelSampling
         repeat: true
         triggeredOnStart: true
         onTriggered: {
             _cpuFile.reload()
             _memFile.reload()
+            if (root._cpuTempPath) _cpuTempFile.reload()
+            if (!root.desktopSampling) return
             _netFile.reload()
             root.batteryHistory = root._pushHistory(root.batteryHistory, NotchState.batteryPercent)
-            if (root._cpuTempPath) _cpuTempFile.reload()
             // ps walks through every process; the list of the largest hardly changes in 2 s.
             if (root.topMemoryWatchers > 0 && !_topProc.running && Math.abs(Date.now() - root._topAt) >= 5500) {
                 root._topAt = Date.now()
@@ -219,12 +247,12 @@ Singleton {
 
     Timer {
         interval: 60000
-        running: (root.watchers > 0 || root.storageWatchers > 0) && !GameMode.enabled && !SettingsPreferences.locked
+        running: root.storageSampling || root.panelSampling
         repeat: true
         triggeredOnStart: true
         onTriggered: {
-            if (!_storageProc.running) _storageProc.running = true
-            if (root.watchers > 0 && !root._cpuTempPath && !_cpuTempProc.running) _cpuTempProc.running = true
+            if (root.storageSampling && !_storageProc.running) _storageProc.running = true
+            if ((root.desktopSampling || root.panelSampling) && !root._cpuTempPath && !_cpuTempProc.running) _cpuTempProc.running = true
         }
     }
 }

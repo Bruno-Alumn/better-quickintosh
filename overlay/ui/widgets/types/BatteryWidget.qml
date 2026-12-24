@@ -6,12 +6,11 @@ import Quickshell.Services.UPower
 import qs.services
 import qs.ui.widgets
 
-Item {
+WidgetBase {
     id: root
+    fullBleed: true
     clip: true
-    property bool isSnapshot:false
-    property bool desktopWidget:false
-    readonly property bool paused:SettingsPreferences.locked || (root.desktopWidget && !!Hyprland.focusedWorkspace?.hasFullscreen)
+    readonly property bool paused: SettingsPreferences.locked || (root.desktopWidget && !!Hyprland.focusedWorkspace?.hasFullscreen)
 
     QtObject{
         id:resourceWatch
@@ -23,20 +22,13 @@ Item {
         Component.onDestruction:if(held)ResourcesState.watch(false)
     }
 
-    property var widgetData:null
-
-    property var look: null
-
-    property string size: "s"
-
-    readonly property bool fullBleed: true
     readonly property bool isSmall: root.size === "s"
     readonly property bool isMedium: root.size === "m"
     readonly property bool isLarge: root.size === "l" && root.visible && (!!root.Window.window?.visible && root.Window.window.contentItem.opacity>0) && !root.isSnapshot
     readonly property bool dark: root.look ? !root.look.light : true
     readonly property string fam: "SF Pro Text"
 
-    readonly property real k: root.isSmall ? root.width / 202 : (root.isMedium ? root.height / 202 : root.width / 446)
+    readonly property real k: Math.max(.01, Math.min(root.width / (root.isSmall ? 202 : 446), root.height / (root.isLarge ? 446 : 202)))
     readonly property real wr: root.width / root.k
     readonly property real hr: root.height / root.k
     readonly property real mx: 23

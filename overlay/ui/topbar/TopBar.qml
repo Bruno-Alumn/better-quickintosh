@@ -1,4 +1,5 @@
 import qs.services as RenderPolicy
+import "../../island-shelf" as Shelf
 import QtQuick
 import qs.rosa.services as Rosa
 import QtQuick.Layouts
@@ -14,6 +15,7 @@ import qs.ui.topbar.statusarea.notifcenter
 
 Rectangle {
     id: root
+    property bool overviewVisible: false
     readonly property bool themed: false
     signal toggleCC()
     signal toggleAppleMenu()
@@ -81,7 +83,7 @@ Rectangle {
         anchors.leftMargin:  root.themeLeftMargin
         anchors.rightMargin: root.themeMargin
 
-        opacity: NotchState.expanded || root.rosaTakeover ? 0 : 1
+        opacity: NotchState.expanded || root.overviewVisible || root.rosaTakeover ? 0 : 1
         enabled: !NotchState.expanded && !root.rosaTakeover
         Behavior on opacity { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(180); easing.type: Easing.OutCubic } }
 
@@ -130,6 +132,24 @@ Rectangle {
                 onToggleBattery:    (x) => root.toggleBattery(x)
                 onToggleVolume:    (x) => root.toggleVolume(x)
             }
+        }
+    }
+
+
+    Loader {
+        id: workspaceLoader
+        objectName: "workspace-manager-loader"
+        active: MenuBarMetrics.showWorkspaceManager
+        visible: active && !root.overviewVisible && width > 0
+        enabled: visible
+        readonly property real start: root.notchZoneLeft + 8
+        readonly property real end: root.notchZoneRight - 8
+        width: Math.max(0, Math.min(end - start, item ? item.implicitWidth : 0))
+        height: root.height
+        x: Math.round(Math.max(start, Math.min((root.width-width)/2, end-width)))
+        sourceComponent: Shelf.MenuWorkspaces {
+            output: root.hostWindow?.screen ?? Quickshell.screens[0]
+            numbered: ShellConfig.options.topbar.workspaceNumbers
         }
     }
 

@@ -1,3 +1,5 @@
+import "Library.js" as Library
+import QtQuick.Controls.impl as Impl
 import qs.services as RenderPolicy
 import qs.components
 import QtQuick
@@ -37,10 +39,56 @@ ListView {
         return "'" + String(s).replace(/'/g, "'\\''") + "'"
     }
 
-    function activateIndex(idx) {
-        var item = itemAtIndex(idx)
-        if (item) item.activate()
-    }
+    property var browser: null
+    function activateIndex(idx) { if (answers[idx]) run(answers[idx]) }
+        function run(data) {
+            if (data.dummy) {
+                return
+            }
+
+            if (data.controllerPage) {
+                root.itemClicked(data)
+                if (data.controllerPage==="library") Controllers.openQuickGaming()
+                else Controllers.open(data.controllerPage)
+            } else if (typeof data.execute === "function") {
+                data.execute()
+                root.itemClicked(data)
+            } else if (data.isWallpaper) {
+                root.itemClicked(data)
+            } else if (data.isCalc) {
+                Quickshell.execDetached(["wl-copy",String(data.value)])
+                root.itemClicked(data)
+            } else if (data.isWeb) {
+                Quickshell.execDetached(["xdg-open", "https://search.brave.com/search?q=" + encodeURIComponent(data.query)])
+                root.itemClicked(data)
+            } else if (data.clearClipboard) {
+                root.itemClicked(data)
+            } else if (data.isEmoji) {
+                Quickshell.execDetached(["sh", "-c", "printf '%s' " + root.shQuote(data.value) + " | wl-copy"])
+                root.itemClicked(data)
+            } else if (data.isShellCmd) {
+                root.shellCmdRequested(data.value)
+            } else if (data.isTodoAdd) {
+                root.todoAddRequested(data.value)
+            } else if (data.isTodoItem) {
+                root.todoItemActivated(data.todoId, data.todoDone)
+            } else if (data.randomWallpaper) {
+                root.randomWallpaperRequested()
+                root.itemClicked(data)
+            } else if (data.reindex) {
+                root.reindexRequested()
+                root.itemClicked(data)
+            } else if (data.powerAction) {
+                PowerState.request(data.powerAction)
+                root.itemClicked(data)
+            } else if (data.cmd) {
+                Quickshell.execDetached(["sh", "-c", data.cmd])
+                root.itemClicked(data)
+            } else if (data.path) {
+                Quickshell.execDetached(["xdg-open", data.path])
+                root.itemClicked(data)
+            }
+        }
 
     onCurrentIdxChanged: {
         positionViewAtIndex(currentIdx, ListView.Contain)
@@ -66,54 +114,7 @@ ListView {
         readonly property bool showHeader: root.sectioned && !!row.modelData._section
             && (row.index === 0 || !root.answers[row.index - 1] || root.answers[row.index - 1]._section !== row.modelData._section)
 
-        function activate() {
-            if (row.modelData.dummy) {
-                return
-            }
-
-            if (row.isApp) {
-                row.modelData.execute()
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.isWallpaper) {
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.isCalc) {
-                Quickshell.execDetached(["sh", "-c", "echo -n '" + row.modelData.value + "' | wl-copy"])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.isWeb) {
-                Quickshell.execDetached(["xdg-open", "https://search.brave.com/search?q=" + encodeURIComponent(row.modelData.query)])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.clipImage) {
-                Quickshell.execDetached(["bash", "-c", "wl-copy --type image/png < '" + row.modelData.clipImage + "'"])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.clipFile) {
-                Quickshell.execDetached(["bash", "-c", "wl-copy < '" + row.modelData.clipFile + "'"])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.isEmoji) {
-                Quickshell.execDetached(["sh", "-c", "printf '%s' " + root.shQuote(row.modelData.value) + " | wl-copy"])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.isShellCmd) {
-                root.shellCmdRequested(row.modelData.value)
-            } else if (row.modelData.isTodoAdd) {
-                root.todoAddRequested(row.modelData.value)
-            } else if (row.modelData.isTodoItem) {
-                root.todoItemActivated(row.modelData.todoId, row.modelData.todoDone)
-            } else if (row.modelData.randomWallpaper) {
-                root.randomWallpaperRequested()
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.reindex) {
-                root.reindexRequested()
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.powerAction) {
-                PowerState.request(row.modelData.powerAction)
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.cmd) {
-                Quickshell.execDetached(["sh", "-c", row.modelData.cmd])
-                root.itemClicked(row.modelData)
-            } else if (row.modelData.path) {
-                Quickshell.execDetached(["xdg-open", row.modelData.path])
-                root.itemClicked(row.modelData)
-            }
-        }
+        function activate() { root.run(row.modelData) }
 
         Text {
             visible: row.showHeader
@@ -122,7 +123,7 @@ ListView {
             bottomPadding: 4
             leftPadding: 12
             text: row.modelData._section || ""
-            color: Theme.ink(parent, false)
+            color: Theme.textPrimary
             opacity: 0.5
             font.family:    root.fontFamilyMedium
             font.pixelSize: 12
@@ -133,12 +134,12 @@ ListView {
         Item {
         id: content
         width:    row.width
-        height:   50
+        height:   44
 
         Rectangle {
             anchors.fill: parent
             radius:       12
-            color:        row.isCurrent ? Theme.pick("#1f000000", "#50ffffff") : "transparent"
+            color: row.isCurrent ? Qt.alpha(AppearanceState.wallpaperAccent,.34) : "transparent"
             Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(120) } }
         }
 
@@ -147,14 +148,14 @@ ListView {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left:           parent.left
             anchors.leftMargin:     12
-            width: 36; height: 36
+            width: 30; height: 30
 
             Image {
                 layer.enabled:false
                 layer.effect:IconTreatment{}
                 id:       ico
                 anchors.fill: parent
-                visible:  !row.modelData.icon || !row.modelData.icon.endsWith(".svg")
+                visible: row.isApp || !!row.modelData.isImage || !!row.modelData.isWallpaper || !!row.modelData.isEmoji
                 property bool directLoadFailed: false
                 onStatusChanged: if (status === Image.Error) directLoadFailed = true
                 source: {
@@ -182,42 +183,27 @@ ListView {
                 onLoaded: item.source = row.modelData.path
             }
 
-            VectorImage {
-                anchors.centerIn: parent
-                width: 22; height: 22
-                visible: !!(row.modelData.icon && row.modelData.icon.endsWith(".svg"))
-                source: row.modelData.icon && row.modelData.icon.endsWith(".svg")
-                        ? (row.modelData.icon.startsWith("/") ? "file://" + row.modelData.icon : Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/" + row.modelData.icon))
-                        : ""
-                preferredRendererType: VectorImage.CurveRenderer
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1
-                    colorizationColor: Theme.ink(content, false)
-                }
-            }
 
-            Text {
+            Impl.IconImage {
                 anchors.centerIn: parent
-                visible:  (!row.isApp && !row.modelData.isWallpaper && !row.modelData.clipImage && !row.modelData.isImage && !row.modelData.isEmoji && !row.modelData.icon) || (ico.status !== Image.Ready && !row.modelData.icon)
-                text:     row.modelData.isEmoji ? row.modelData.value : (row.modelData.name || row.modelData.title || "?")[0].toUpperCase()
-                color: Theme.ink(parent, false)
-                font.pixelSize: row.modelData.isEmoji ? 20 : 16
-                font.weight:    Font.Bold
-                renderType:     Text.NativeRendering
+                visible: (!ico.visible || ico.status === Image.Error) && !row.modelData.isVideo
+                width: 23; height: 23; mipmap: true
+                readonly property bool appsGlyph: Library.symbol(row.modelData) === "apps"
+                source: !visible ? "" : appsGlyph && LayeredIcons.customApps ? LayeredIcons.appsSymbol : "icons/"+Library.symbol(row.modelData)+".png"
+                color: Library.symbolTint(Theme.textPrimary, appsGlyph, LayeredIcons.customApps)
             }
         }
 
         Text {
             anchors.top:         parent.top
-            anchors.topMargin:   8
+            anchors.topMargin:   5
             anchors.left:        iconBg.right
             anchors.leftMargin:  10
             anchors.right:       parent.right
             anchors.rightMargin: 12
             textFormat:Text.PlainText
             text:           I18n.tr(row.modelData.name || row.modelData.title || "")
-            color:          row.modelData.isTodoItem && row.modelData.todoDone ? Theme.ink(content, true) : Theme.ink(content, false)
+            color: row.modelData.isTodoItem && row.modelData.todoDone ? Theme.textSecondary : Theme.textPrimary
             font.family:    root.fontFamilyMedium
             font.pixelSize: 15
             font.strikeout: !!(row.modelData.isTodoItem && row.modelData.todoDone)
@@ -228,19 +214,20 @@ ListView {
 
         Text {
             anchors.bottom:       parent.bottom
-            anchors.bottomMargin: 8
+            anchors.bottomMargin: 5
             anchors.left:         iconBg.right
             anchors.leftMargin:   10
             anchors.right:        parent.right
             anchors.rightMargin:  12
+            textFormat: Text.PlainText
             text: {
                 if (row.isApp) return I18n.tr("Application")
                 if (row.modelData.isWallpaper) return I18n.tr("Wallpaper")
-                if (row.modelData.isCalc) return I18n.tr("Calculator")
-                if (row.modelData.isWeb) return I18n.tr("Search")
+                if (row.modelData.isCalc) return I18n.tr("Calculatrice")
+                if (row.modelData.isWeb) return I18n.tr("Recherche")
                 return I18n.tr(row.modelData.description || "")
             }
-            color:          Theme.ink(content, true)
+            color: Theme.textSecondary
             font.family:    root.fontFamily
             font.pixelSize: 12
             renderType:     Text.NativeRendering
@@ -252,11 +239,16 @@ ListView {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape:  Qt.PointingHandCursor
-            onEntered:  root.hoverAt(rowMouse, row.index)
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onEntered: root.hoverAt(rowMouse, row.index)
             onPositionChanged: root.hoverAt(rowMouse, row.index)
-            onClicked: {
+            onClicked: event => {
+                if (event.button === Qt.RightButton) {
+                    root.browser?.context(this,event.x,event.y,row.modelData)
+                    return
+                }
                 if (row.modelData.dummy && row.modelData.targetPrefix) {
-                    searchField.applyPrefix(row.modelData.targetPrefix)
+                    root.browser?.activate(row.modelData)
                 } else {
                     row.activate()
                 }

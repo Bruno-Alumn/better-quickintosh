@@ -37,14 +37,14 @@ Singleton {
         clientsQuery.running=true
         return snapshotSerial+1
     }
-    Process {
+    CompositorQuery {
         id:clientsQuery
+        queries: ["clients"]
         property int workspaceQueryEpoch: 0
         onRunningChanged: if (running) workspaceQueryEpoch = root.workspaceEpoch
 
         command:[(Quickshell.env("QUICKINTOSH_ISOLATED")==="1" ? "/nix/store/3wb1qkzr90r0hwcss26kgl8ncp11pfnk-quickintosh-query/bin/quickintosh-query" : "hyprctl"),"clients","-j"]
-        stdout:StdioCollector {
-            onStreamFinished:{
+        onFinished:text=>{
                 try{
                     const data=JSON.parse(text),signature=JSON.stringify(data)
                     if (clientsQuery.workspaceQueryEpoch === root.workspaceEpoch) {
@@ -62,20 +62,18 @@ Singleton {
                 root.pairedInventory=false
                 root.clientQueries++;root.clientsUpdated=Date.now();root.snapshotSerial++
             }
-        }
         onExited:if(root.snapshotAgain){root.snapshotAgain=false;Qt.callLater(function(){clientsQuery.running=true})}
     }
     property bool monitorQueryAgain:false
-    Process {
+    CompositorQuery {
         id: monitorQuery
+        queries: ["monitors"]
         onExited:if(root.monitorQueryAgain){root.monitorQueryAgain=false;Qt.callLater(function(){monitorQuery.running=true})}
         command: [(Quickshell.env("QUICKINTOSH_ISOLATED")==="1" ? "/nix/store/3wb1qkzr90r0hwcss26kgl8ncp11pfnk-quickintosh-query/bin/quickintosh-query" : "hyprctl"), "monitors", "-j"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try { const data=JSON.parse(this.text);if(JSON.stringify(data)!==JSON.stringify(root.monitorSnapshots))root.monitorSnapshots=data }
+        onFinished:text=>{
+                try { const data=JSON.parse(text);if(JSON.stringify(data)!==JSON.stringify(root.monitorSnapshots))root.monitorSnapshots=data }
                 catch (error) { console.warn("Glass monitor query:", error) }
             }
-        }
     }
     Component.onCompleted: monitorQuery.running = true
 
@@ -85,8 +83,9 @@ Singleton {
     }
     property int inventoryUsers:0
     property int captureUsers: 0
+    property int captureRequestSerial:0
     onCaptureUsersChanged: {
-        if (captureUsers > 0) { refreshMonitorSnapshot(); refreshWindows() }
+        if (captureUsers > 0) { refreshMonitorSnapshot(); captureRequestSerial=refreshWindows() || 0 }
     }
     property int precisionUsers: 0
     onInventoryUsersChanged:if(inventoryUsers>0){root.refreshMonitorSnapshot();root.captureSnapshot()}
@@ -119,7 +118,7 @@ Singleton {
 
     onSessionLockedChanged: {
         if (!sessionLocked){
-            root.clientsUpdated=0;root.captureSnapshot();root.refreshMonitorSnapshot();root.refreshWindows()
+            root.clientsUpdated=0;root.refreshInventory();root.refreshMonitorSnapshot()
             unlockSettle.restart()
         }
     }
@@ -157,7 +156,14 @@ Singleton {
 
     function refreshWindows() {
         if(root.precisionUsers>0 || root.fast){root.nativeGeometry="";root.nativeRefreshes++;Hyprland.refreshToplevels();return}
-        root.nativePending=true;root.captureSnapshot();if(!clientsQuery.running)root.refreshNativeIfChanged()
+        root.nativePending=true
+        const serial=root.captureSnapshot()
+        if(!clientsQuery.running)root.refreshNativeIfChanged()
+        return serial
+    }
+    // Native precision refresh bypasses IPC. Other modes already requested it.
+    function refreshInventory() {
+        return root.refreshWindows() || root.captureSnapshot()
     }
 
     Connections {
@@ -181,7 +187,7 @@ Singleton {
                 closingOff.restart()
             }
             if(n === "activewindow" || n === "activewindowv2") {
-                if(root.inventoryUsers>0 && !root.captureUsers && !root.precisionUsers && !root.fast)
+                if((root.inventoryUsers>0 || root.captureUsers>0) && !root.precisionUsers && !root.fast)
                     root.refreshFocusInventory(n)
                 else if(root.captureUsers>0 || root.inventoryUsers>0)root.refreshWindows()
                 if(root.captureUsers>0)RenderingState.updateGeometry()
@@ -200,9 +206,9 @@ Singleton {
         id: windowSettle
         interval: 25
         onTriggered: {
-            if(root.inventoryUsers>0)root.captureSnapshot()
-            if (root.captureUsers > 0)
-                root.refreshWindows()
+            if(root.captureUsers>0 && root.inventoryUsers>0)root.refreshInventory()
+            else if(root.captureUsers>0)root.refreshWindows()
+            else if(root.inventoryUsers>0)root.captureSnapshot()
         }
     }
 

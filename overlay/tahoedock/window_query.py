@@ -13,7 +13,7 @@ from pathlib import Path
 import finder_windows
 import window_state
 
-CLIENT_FIELDS = ('address', 'pid', 'class', 'initialClass', 'title', 'initialTitle', 'workspace', 'size', 'pinned', 'tags', 'focusHistoryID')
+CLIENT_FIELDS = ('address', 'pid', 'class', 'initialClass', 'title', 'initialTitle', 'workspace', 'size', 'floating', 'pinned', 'tags', 'focusHistoryID')
 ACTIVE_FIELDS = ('address', 'pid', 'class', 'initialClass', 'title', 'initialTitle', 'fullscreen', 'monitor')
 _hyprctl = finder_windows.command
 
