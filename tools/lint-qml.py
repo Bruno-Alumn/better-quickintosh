@@ -9,6 +9,8 @@
     file; inside an expression the fraction is dropped. Use a whole number or Math.round().
   * `property var status` beside `function status(d)` in the same object: the property hides
     the function, and every caller gets "Property 'status' ... is not a function" at run time.
+  * JavaScript that Qt's engine does not have (Qt 6.11 and 6.12): `list.flatMap(...)` and other
+    newer methods fail when they are called, `a ||= b` keeps the file from loading.
   * a symbolic link: deploy.sh copies regular files only and would skip it without a word.
 
 Prints "file:line: message" and exits 1 if there are any.
@@ -23,6 +25,8 @@ FRACTION = re.compile(r"(?<![\w.])\d*\.\d*[1-9]")
 ROUNDED = re.compile(r"\bMath\.(?:round|floor|ceil|trunc)\b")
 PROPERTY_DECL = re.compile(r"\bproperty\s+[\w.<>]+\s+(\w+)")
 FUNCTION_DECL = re.compile(r"\bfunction\s+(\w+)\s*\(")
+MISSING_JS = re.compile(r"\.(flat|flatMap|toSorted|toReversed|findLast|findLastIndex|replaceAll|matchAll|trimStart|trimEnd|"
+                        r"fromEntries|hasOwn|groupBy|allSettled)\s*\(|(\?\?|\|\||&&)=")
 TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
 
 
@@ -45,9 +49,9 @@ def scopes(code):
 
 
 def lint(text):
-    """[(line, message)] for one QML file."""
+    """[(line, message)] for one QML or JavaScript file."""
     code = TOKEN.sub(blank, text)
-    found = []
+    found = [(m.start(), f"Qt's JavaScript has no '{m.group(1) or m.group(2) + '='}'") for m in MISSING_JS.finditer(code)]
     scope = scopes(code)
     properties = {(scope[m.start()], m.group(1)) for m in PROPERTY_DECL.finditer(code)}
     for m in FUNCTION_DECL.finditer(code):
@@ -73,7 +77,7 @@ def main(argv):
             if os.path.islink(path):
                 bad += 1
                 print(f"{path}: symbolic link; deploy.sh installs regular files only")
-            elif name.endswith(".qml") and os.path.isfile(path):
+            elif name.endswith((".qml", ".js")) and os.path.isfile(path):
                 count += 1
                 with open(path, encoding="utf-8") as fh:
                     for line, msg in lint(fh.read()):
