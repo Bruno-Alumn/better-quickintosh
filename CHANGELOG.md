@@ -4,6 +4,23 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.4.0 - 2026-12-24
+
+One command to update the laptop.
+
+### Added
+
+- `tools/update.sh` fetches the newest release, checks the machine, installs it
+  and prints what is new. It compares the health check from before and after, so
+  only problems the update caused count, and says how to go back. It also says
+  when the plugin or the files under `/etc` changed, which it does not install.
+  `--check` only looks.
+
+### Not tested
+
+- Not run on the laptop. The script ran with real git repositories and stand-ins
+  for the deploy and the health check.
+
 ## 0.3.0 - 2026-12-24
 
 Automatic locking you can set, on battery and on the power adapter.

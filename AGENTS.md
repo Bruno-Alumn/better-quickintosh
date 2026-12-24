@@ -56,6 +56,7 @@ ssh hplaptop 'XDG_RUNTIME_DIR="/run/user/$(id -u)" ~/src/better-quickintosh/tool
 - `deploy.sh all` builds Rust and C before it installs anything: a failed build installs nothing. A missing build tool skips that part and the exit status is 1.
 - `deploy.sh c` runs `make -C c test` first. A running polkit agent keeps its old version until the next login.
 - `deploy.sh rollback [STAMP]` undoes deploys from the `manifest` in each backup directory. It only knows files that went through `backup FILE NAME`, so every new install step must call that first, also for a file that does not exist yet.
+- `tools/update.sh` is what the owner runs on the laptop: newest release tag, `preflight.sh`, `deploy.sh all`, and `smoke-live.sh` before and after. A `FAIL` line of `smoke-live.sh` must keep its wording between runs (numbers are ignored), or it counts as a new problem.
 - Releases: raise `VERSION`, add a `## X.Y.Z - DATE` entry to `CHANGELOG.md` (with **Not tested**), commit, run `tools/release.sh`. It checks here, waits for GitHub's checks (`.github/workflows/check.yml`), tags and publishes. Never move or reuse a published tag.
 - `deploy.sh plugin` tests, builds and installs the Hyprland plugin for the next login, and runs `check-hooks` and `check-load` on the build. It is not part of `all`.
 

@@ -76,6 +76,12 @@ leaves duplicate panels on this config, so a full restart is needed. If a new
 Hyprland config brings errors, it puts the previous one back. `deploy.sh all`
 builds everything first, so a failed build installs nothing.
 
+Later, to get the newest release (from a checkout made with `git clone`):
+
+```sh
+tools/update.sh           # fetch, check the machine, install, compare its health before and after
+```
+
 If a deploy makes something worse, take it back:
 
 ```sh
