@@ -5,12 +5,12 @@ import QtQuick.Layouts
 import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Notifications
 import qs.components.glass
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 import qs.ui.topbar.statusarea.notifcenter
 import qs.ui.widgets
 
@@ -35,7 +35,8 @@ Scope {
     }
     Connections{target:NotifService;function onNotificationActivated(){if(root.opened)root.closing()}}
 
-    readonly property var displayScreen:Quickshell.screens.find(s=>s.name===Hyprland.focusedMonitor?.name) || Quickshell.screens[0]
+    readonly property var displayScreen:panelScreen.screen
+    FocusedScreen { id: panelScreen; held: presence.present }
     readonly property int panelWidth:   Math.min(296,(root.displayScreen?.width || 1920)-32)
     readonly property int panelMarginR: 12
     readonly property int topOffset: MenuBarMetrics.panelTop

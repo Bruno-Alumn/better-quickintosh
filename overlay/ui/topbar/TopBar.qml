@@ -68,6 +68,8 @@ Rectangle {
 
     Connections {
         target: root.notifServer
+        // NotchState is shared: one bar reports for all monitors.
+        enabled: !root.hostWindow || root.hostWindow.screen === Quickshell.screens[0]
         function onNotification(notification) {
             if (NotifService.dndEnabled || !root.notchEnabled) return
             NotchState.notifyIncoming(notification.appName, notification.summary, notification.appIcon)
@@ -86,7 +88,9 @@ Rectangle {
         Item {
             id: menuBarItem
             Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-            Layout.maximumWidth: root.width * 0.42
+            // Never under the status area, whatever the screen's width or scale.
+            Layout.maximumWidth: Math.max(120, Math.min(root.width * 0.42,
+                root.width - root.themeLeftMargin - root.themeMargin - statusAreaItem.implicitWidth - 12))
             implicitWidth:  Math.min(menuBarContent.implicitWidth, Layout.maximumWidth)
             implicitHeight: menuBarContent.implicitHeight
             clip: true

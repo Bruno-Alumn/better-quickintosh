@@ -8,11 +8,12 @@ import Quickshell.Io
 import Quickshell.Services.UPower
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Item {
     id: root
     readonly property bool energyActive: visible && (QsWindow.window ? QsWindow.window.visible : false)
-    onEnergyActiveChanged: ShellConfig.watchEnergy("battery-panel", energyActive)
+    onEnergyActiveChanged: { ShellConfig.watchEnergy("battery-panel", energyActive); if (energyActive) BatteryEstimate.publish() }
     Component.onDestruction: ShellConfig.watchEnergy("battery-panel", false)
     signal closeRequested()
     property bool needsKeyboard: false
@@ -47,12 +48,14 @@ Item {
         if (!hasBattery) return ""
         if (fullyCharged) return I18n.tr("Fully Charged")
         if (charging) {
-            var ttf = UPower.displayDevice.timeToFull
+            if (BatteryEstimate.settling) return I18n.tr("Estimating…")
+            var ttf = BatteryEstimate.seconds || UPower.displayDevice.timeToFull
             if (ttf > 0) return formatDuration(ttf) + " " + I18n.tr("until full")
             return I18n.tr("Charging")
         }
         if (onBattery || batState === 2) {
-            var tte = UPower.displayDevice.timeToEmpty
+            if (BatteryEstimate.settling) return I18n.tr("Estimating…")
+            var tte = BatteryEstimate.seconds || UPower.displayDevice.timeToEmpty
             if (tte > 0) return formatDuration(tte) + " " + I18n.tr("remaining")
             return ""
         }

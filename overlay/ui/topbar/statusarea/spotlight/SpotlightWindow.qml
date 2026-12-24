@@ -16,8 +16,11 @@ import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs.components.glass
 import qs.services
+import qs.ui.topbar.statusarea
 import "SpotlightEmojiData.js" as EmojiData
 import "SpotlightCalc.js" as Calc
+import "SpotlightRank.js" as Rank
+import "SpotlightUnits.js" as Units
 
 Scope {
     id: root
@@ -125,39 +128,54 @@ Scope {
         root.fileIndex = fresh.concat(kept)
     }
 
-    Process {
-        id: indexLoadProc
-        running: true
-        command: ["bash", "-c", "idx=" + root.fileIndexCache + "; [ -s \"$idx\" ] && cat \"$idx\" || echo __EMPTY__"]
-        stdout: StdioCollector { id: indexLoadOut }
-        onExited: {
-            var text = indexLoadOut.text.trim()
-            if (text === "" || text === "__EMPTY__") {
-                indexProc.running = true
-            } else {
-                root.applyIndexOutput(text)
-                startupReindexTimer.restart()
-            }
-        }
+    // Nothing reads the index until Spotlight is opened, and many sessions never do. The
+    // first opening loads the saved list and catches up from its date; a full walk, which
+    // drops deleted files, waits until Spotlight closes. Before, every login read the list
+    // and walked the whole home folder.
+    property double lastFullIndex: 0
+    function loadIndex() {
+        if (root.indexReady) root.runIncrementalIndex()
+        else if (!indexLoadProc.running && !indexProc.running) indexLoadProc.running = true
+    }
+    function reindexWhenDue() {
+        if (!root.indexReady || indexProc.running || incrementalIndexProc.running) return
+        const hours = Math.max(1, ShellConfig.options.spotlight.indexing.fullReindexHours)
+        if (Date.now() - root.lastFullIndex >= hours * 3600000) indexProc.running = true
     }
 
-    Timer {
-        id: startupReindexTimer
-        interval: 8000
-        repeat: false
-        onTriggered: {
-            if (!indexProc.running) indexProc.running = true
+    Process {
+        id: indexLoadProc
+        // First line: when the list was last touched and when the last full walk ended.
+        command: ["bash", "-c", "idx=" + root.fileIndexCache + "; [ -s \"$idx\" ] || { echo __EMPTY__; exit; }; " +
+            "echo \"$(stat -c %Y \"$idx\") $(stat -c %Y \"$idx.full\" 2>/dev/null || echo 0)\"; cat \"$idx\""]
+        stdout: StdioCollector { id: indexLoadOut }
+        onExited: {
+            const text = indexLoadOut.text, end = text.indexOf("\n")
+            const times = (end < 0 ? "" : text.slice(0, end)).split(" ")
+            if (times.length !== 2 || !(Number(times[0]) > 0)) {
+                indexProc.running = true
+                return
+            }
+            root.lastIndexWalk = Number(times[0]) * 1000
+            root.lastFullIndex = Number(times[1]) * 1000
+            root.applyIndexOutput(text.slice(end + 1))
+            root.runIncrementalIndex()
         }
     }
 
     Process {
         id: indexProc
-        command: ["bash", "-c",
+        command: ["nice", "-n", "19", "bash", "-c",
             "idx=" + root.fileIndexCache + "; mkdir -p ~/.cache/quickintosh; " +
-            "find ~ " + root.findExcludes + " -type f -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | tee \"$idx\""
+            // Written beside the list and moved over it: a walk that is cut short keeps the old one.
+            "find ~ " + root.findExcludes + " -type f -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2- | tee \"$idx.new\" && mv -f \"$idx.new\" \"$idx\" && touch \"$idx.full\""
         ]
         stdout: StdioCollector { id: indexOut }
-        onExited: root.applyIndexOutput(indexOut.text)
+        onExited: code => {
+            if (code !== 0) return
+            root.lastFullIndex = Date.now()
+            root.applyIndexOutput(indexOut.text)
+        }
     }
 
     Process {
@@ -166,14 +184,17 @@ Scope {
             "idx=" + root.fileIndexCache + "; mkdir -p ~/.cache/quickintosh; touch \"$idx\"; " +
             "new=$(find ~ " + root.findExcludes + " -type f -mmin -" + Math.max(2, root.incrementalWindow) + " -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
             "if [ -n \"$new\" ]; then " +
-            "tmp=$(mktemp); printf '%s\\n' \"$new\" > \"$tmp\"; " +
+            "tmp=$(mktemp \"$idx.XXXXXX\"); printf '%s\\n' \"$new\" > \"$tmp\"; " +
             "grep -vFxf <(printf '%s\\n' \"$new\") \"$idx\" >> \"$tmp\"; " +
             "mv \"$tmp\" \"$idx\"; " +
             "printf '%s\\n' \"$new\"; " +
             "fi"
         ]
         stdout: StdioCollector { id: incrementalIndexOut }
-        onExited: root.mergeIncrementalOutput(incrementalIndexOut.text)
+        onExited: {
+            root.mergeIncrementalOutput(incrementalIndexOut.text)
+            if (!root.opened) root.reindexWhenDue()
+        }
     }
 
     function startReindex() { indexProc.running = true }
@@ -200,15 +221,12 @@ Scope {
         onTriggered: root.runIncrementalIndex()
     }
 
-    Timer {
-        interval: ShellConfig.options.spotlight.indexing.fullReindexHours * 60 * 60 * 1000
-        running: true
-        repeat: true
-        onTriggered: indexProc.running = true
-    }
-
     function searchIndex(query, limit) {
-        return query===root.completedQuery ? root.fileMatches.slice(0,limit || 30):[]
+        if(query===root.completedQuery)return root.fileMatches.slice(0,limit || 30)
+        // Until the worker answers, keep what still matches: the list must not empty and
+        // fill again, with another top hit, on every key.
+        const words=Rank.normalize(query).split(/\s+/).filter(Boolean)
+        return words.length ? root.fileMatches.filter(path=>{const text=Rank.normalize(path);return words.every(word=>text.includes(word))}).slice(0,limit || 30):[]
     }
 
     property bool _spotlightLoaded: false
@@ -218,6 +236,7 @@ Scope {
         id: metadataRefresh
         interval: 180
         onTriggered: {
+            if (root.opened) root.loadIndex()
             if (!root.opened || Date.now() - root.lastMetadataRefresh < 10000) return
             root.lastMetadataRefresh = Date.now()
             RecentFiles.refresh()
@@ -232,12 +251,12 @@ Scope {
             root._spotlightLoaded = true
             if (wasLoaded) { spotlightLoader.item.reopen(); root.applyPending() }
             metadataRefresh.restart()
-            root.runIncrementalIndex()
         } else if (spotlightLoader.item) {
             spotlightLoader.item.closeGracefully()
         } else {
             root._spotlightLoaded = false
         }
+        if (!root.opened) root.reindexWhenDue()
     }
 
     readonly property string clipDir: "$HOME/.cache/quickshell/spotlight_clip"
@@ -592,8 +611,50 @@ Scope {
         counts[key] = (counts[key] || 0) + 1
         root.appUsage = counts
         var b64 = root.toBase64(JSON.stringify(counts))
-        usageSaveProc.command = ["sh", "-c", "mkdir -p ~/.cache/quickintosh && echo " + b64 + " | base64 -d > ~/.cache/quickshell/spotlight_app_usage.json"]
+        usageSaveProc.command = ["sh", "-c", "d=~/.cache/quickshell; mkdir -p $d && echo " + b64 + " | base64 -d > $d/.usage.$$ && mv -f $d/.usage.$$ $d/spotlight_app_usage.json"]
         usageSaveProc.running = true
+    }
+
+    // What was picked for a query before. Queries are kept on this machine only, at most
+    // 200 of them, and lose half their weight every 30 days without use.
+    property var picks: ({})
+    function dayNow() { return Math.floor(Date.now() / 86400000) }
+    FileView {
+        id: picksFile
+        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickintosh/spotlight-picks.json"
+        printErrors: false
+        onLoaded: {
+            try {
+                const saved = JSON.parse(text())
+                if (saved && typeof saved === "object" && !Array.isArray(saved)) root.picks = saved
+            } catch (_) {}
+        }
+    }
+    function resultKey(item) {
+        if (!item || item.isWeb || item.isCalc || item.isWallpaper || item.isEmoji || item.dummy) return ""
+        if (typeof item.execute === "function") return "app:" + (item.id || item.name)
+        if (item.path) return "file:" + item.path
+        return item.cmd || item.powerAction || item.reindex || item.randomWallpaper ? "action:" + item.title : ""
+    }
+    function rememberPick(query, item) {
+        const key = root.resultKey(item)
+        if (!key || query.trim() === "" || query.startsWith(">")) return
+        root.picks = Rank.remember(root.picks, query, key, root.dayNow())
+        picksFile.setText(JSON.stringify(root.picks))
+    }
+
+    // Prepared once per change of the installed apps, not per key.
+    readonly property var searchableApps: DesktopEntries.applications.values.map(entry => ({
+        entry: entry, name: entry.name, key: "app:" + (entry.id || entry.name),
+        prepared: Rank.prepare(entry.name, [entry.genericName].concat(Array.from(entry.keywords || [])))
+    }))
+    function searchApps(query, limit) {
+        return Rank.rank(query, root.searchableApps.map(app => ({
+            prepared: app.prepared, key: app.key, launches: root.appUsage[app.name] || 0, name: app.name, value: app.entry
+        })), root.picks, root.dayNow(), limit)
+    }
+    function matchesAction(action, query) {
+        return Rank.has(action.title, query) || (action.keywords || []).some(word => Rank.has(word, query))
     }
 
     function sortAppsByUsage(apps) {
@@ -813,6 +874,8 @@ Scope {
         }
     }
 
+    FocusedScreen { id: panelScreen; held: root.opened || (spotlightLoader.item !== null && spotlightLoader.item.visible) }
+
     Loader {
         id: spotlightLoader
         active: root._spotlightLoaded
@@ -823,14 +886,7 @@ Scope {
                 visible: root.opened || hideAnim.running
                 mask: Region {x:0;y:32;width:win.width;height:root.opened && !win.closing ? Math.max(0,win.height-32):0}
 
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) { return sc.name === focused.name })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: panelScreen.screen
 
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace:     "quickshell:spotlight"
@@ -855,7 +911,16 @@ Scope {
                 readonly property bool gridMode: (selectedAction === "applications" || selectedAction === "files") && searchField.text === ""
                 readonly property bool wallpaperMode: win.answers.length > 0 && win.answers[0].isWallpaper === true
 
+                // What the user moved to. File results arrive a moment after the rest, and
+                // must not put another row under the selection.
+                property string selectedKey: ""
+                function answerKey(item) { return item ? root.resultKey(item) || String(item.title || item.name || "") : "" }
+
                 onAnswersChanged: {
+                    if (win.currentIdx > 0 && win.selectedKey !== "" && win.answerKey(win.answers[win.currentIdx]) !== win.selectedKey) {
+                        for (var at = 0; at < win.answers.length; at++)
+                            if (win.answerKey(win.answers[at]) === win.selectedKey) { win.currentIdx = at; break }
+                    }
                     if (win.currentIdx >= win.answers.length) win.currentIdx = Math.max(0, win.answers.length - 1)
                     // A new filter can put another wallpaper on the same row.
                     var current = win.answers[win.currentIdx]
@@ -871,6 +936,7 @@ Scope {
                     }
                 }
                 onCurrentIdxChanged: {
+                    win.selectedKey = win.currentIdx > 0 ? win.answerKey(win.answers[win.currentIdx]) : ""
                     if (win.wallpaperMode && win.answers[win.currentIdx]) wallPreviewDebounce.trigger(win.answers[win.currentIdx].path)
                 }
 
@@ -891,17 +957,12 @@ Scope {
                     if (tl === "") return []
                     var sections = []
 
-                    var apps = ShellConfig.options.spotlight.sources.applications
-                        ? DesktopEntries.applications.values
-                            .filter(function(a) { return a.name.toLowerCase().indexOf(tl) !== -1 })
-                            .sort(function(a, b) {
-                                var ca = root.appUsage[a.name] || 0, cb = root.appUsage[b.name] || 0
-                                if (ca !== cb) return cb - ca
-                                var ai = a.name.toLowerCase().indexOf(tl), bi = b.name.toLowerCase().indexOf(tl)
-                                return ai !== bi ? ai - bi : a.name.localeCompare(b.name)
-                            })
-                            .slice(0, 5)
-                        : []
+                    // An answer comes first when the text can only be a sum or a conversion.
+                    var unit = Units.convert(t, Calc.evaluate)
+                    var unitSection = unit ? { title: I18n.tr("Calculatrice"), items: [{ title: unit.text, description: t.trim(), icon: "accessories-calculator", isCalc: true, value: unit.value }] } : null
+                    if (unit && unit.explicit) sections.push(unitSection)
+
+                    var apps = ShellConfig.options.spotlight.sources.applications ? root.searchApps(t, 5) : []
                     if (apps.length > 0) sections.push({ title: I18n.tr("Applications"), items: apps })
 
                     var filePaths = ShellConfig.options.spotlight.sources.files ? root.searchIndex(t, 6) : []
@@ -912,15 +973,7 @@ Scope {
                     }
 
                     var sys = ShellConfig.options.spotlight.sources.actions
-                        ? root.allActions.filter(function(a) {
-                            if (a.title.toLowerCase().indexOf(tl) !== -1) return true
-                            if (a.keywords) {
-                                for (var ki = 0; ki < a.keywords.length; ki++) {
-                                    if (a.keywords[ki].indexOf(tl) !== -1) return true
-                                }
-                            }
-                            return false
-                        }).slice(0, 4)
+                        ? root.allActions.filter(function(a) { return root.matchesAction(a, tl) }).slice(0, 4)
                         : []
                     if (sys.length > 0) sections.push({ title: I18n.tr("Actions"), items: sys })
 
@@ -928,9 +981,29 @@ Scope {
                     if (/[0-9]/.test(t) && /^[0-9+\-*/^%!().,\s]*$/.test(mathStripped)) {
                         var calcRes = Calc.evaluate(t)
                         if (calcRes.ok) {
-                            sections.push({ title: I18n.tr("Calculatrice"), items: [{ title: calcRes.display, description: I18n.tr("Entrée pour copier"), icon: "accessories-calculator", isCalc: true, value: calcRes.display }] })
+                            var calcSection = { title: I18n.tr("Calculatrice"), items: [{ title: calcRes.display, description: I18n.tr("Entrée pour copier"), icon: "accessories-calculator", isCalc: true, value: calcRes.display }] }
+                            // "2+2" is a sum; "2024" or "2024-12-23" is as likely part of a name.
+                            if (/[-+*/^%!()]/.test(t.trim()) && !/^\d+([-/]\d+)+$/.test(t.trim())) sections.unshift(calcSection)
+                            else sections.push(calcSection)
                         }
                         // No error row here: "192.168.1.1" is a search. ">calc" reports errors.
+                    }
+
+                    if (unit && !unit.explicit) sections.push(unitSection)
+
+                    // A file or action chosen for this query before leads. Apps already
+                    // carry that in their own order.
+                    var past = Rank.learned(root.picks, t, root.dayNow()), lead = null, best = 0.25
+                    for (var ps = 0; ps < sections.length; ps++) {
+                        for (var pi = 0; pi < sections[ps].items.length; pi++) {
+                            var share = past[root.resultKey(sections[ps].items[pi])] || 0
+                            if (share > best) { best = share; lead = { section: ps, item: pi } }
+                        }
+                    }
+                    if (lead && !(sections[0].items[0] || {}).isCalc) {
+                        var front = sections.splice(lead.section, 1)[0]
+                        var chosen = front.items[lead.item]
+                        sections.unshift({ title: front.title, items: [chosen].concat(front.items.filter(function(x) { return x !== chosen })) })
                     }
 
                     if (ShellConfig.options.spotlight.sources.webSearch) {
@@ -972,9 +1045,9 @@ Scope {
                                 var wallRest = root.extractRest(sub, root.wallAliases)
                                 if (wallRest !== null) {
                                     if (!WallpaperLibrary.loaded) Qt.callLater(root.refreshWallpaperList)
-                                    var wq = wallRest.trim().toLowerCase()
+                                    var wq = wallRest.trim()
                                     for (var i = 0; i < root.wallpaperList.length; i++) {
-                                        if (wq === "" || root.wallpaperList[i].title.toLowerCase().indexOf(wq) !== -1) {
+                                        if (wq === "" || Rank.has(root.wallpaperList[i].title, wq)) {
                                             out.push(root.wallpaperList[i])
                                         }
                                     }
@@ -1032,14 +1105,7 @@ Scope {
                                                     out.push({ title: I18n.tr("Todo"),            description: I18n.tr("Prefix: >+ ou >todo — vide pour voir la liste"),    icon: "notch/check-circle.svg",               dummy: true, targetPrefix: ">todo " })
                                                 }
                                                 var sys2 = root.allActions.filter(function(a) {
-                                                    if (filter === "") return true
-                                                    if (a.title.toLowerCase().indexOf(filter) !== -1) return true
-                                                    if (a.keywords) {
-                                                        for (var ki = 0; ki < a.keywords.length; ki++) {
-                                                            if (a.keywords[ki].indexOf(filter) !== -1) return true
-                                                        }
-                                                    }
-                                                    return false
+                                                    return filter === "" || root.matchesAction(a, filter)
                                                 })
                                                 for (var j = 0; j < sys2.length; j++) out.push(sys2[j])
                                             }
@@ -1071,15 +1137,7 @@ Scope {
                             var allApps = root.alphabeticalApps
                             return allApps
                         }
-                        var aq = t.trim().toLowerCase()
-                        return DesktopEntries.applications.values
-                            .filter(function(a) { return a.name.toLowerCase().indexOf(aq) !== -1 })
-                            .sort(function(a, b) {
-                                var ai = a.name.toLowerCase().indexOf(aq)
-                                var bi = b.name.toLowerCase().indexOf(aq)
-                                return ai !== bi ? ai - bi : a.name.localeCompare(b.name)
-                            })
-                            .slice(0, 12)
+                        return root.searchApps(t, 12)
                     }
 
                     if (action === "files")     return win.fileAnswers
@@ -1206,7 +1264,7 @@ Scope {
                 Shortcut { sequence:"Escape";context:Qt.WindowShortcut;enabled:root.opened && !win.closing;onActivated:win.closeGracefully() }
                 function refreshClipboardIfVisible(){if(selectedAction === "clipboard")refreshClipboard(searchField.text)}
                 function refreshClipboard(query) {
-                    var q = query.toLowerCase()
+                    var q = query.trim()
                     var out = []
                     for (var i = 0; i < root.clipHistory.length; i++) {
                         var e = root.clipHistory[i]
@@ -1216,7 +1274,7 @@ Scope {
                             out.push({ name: I18n.tr("Image copiée"), title: I18n.tr("Image copiée"), description: I18n.tr("Presse-papier · Image"), clipImage: e.ref })
                         } else {
                             if (!ShellConfig.options.spotlight.clipboard.enableText) continue
-                            if (q !== "" && e.preview.toLowerCase().indexOf(q) === -1) continue
+                            if (q !== "" && !Rank.has(e.preview, q)) continue
                             out.push({ name: e.preview, title: e.preview, description: I18n.tr("Presse-papier · Texte"), icon: "edit-paste", clipFile: e.ref })
                         }
                     }
@@ -1547,7 +1605,7 @@ Scope {
                                     sectioned:        win.selectedAction === "search"
                                     onHoveredIdx:     function(idx) { win.currentIdx = idx }
                                     onItemClicked:    function(data) {
-                                        if (data.isWallpaper) { root.setWallpaper(data.path, true) } else { root.recordAppUsage(data) }
+                                        if (data.isWallpaper) { root.setWallpaper(data.path, true) } else { root.recordAppUsage(data); root.rememberPick(searchField.text, data) }
                                         if (data.instantClose) { win.doClose() } else { win.closeGracefully() }
                                     }
                                     onReindexRequested: root.startReindex()

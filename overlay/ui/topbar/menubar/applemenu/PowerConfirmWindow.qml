@@ -1,5 +1,4 @@
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Wayland
 import QtQuick
 import QtQuick.Layouts
@@ -8,6 +7,7 @@ import QtQuick.Effects
 import qs.components.glass
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Scope {
     id: root
@@ -69,6 +69,7 @@ Scope {
     }
 
     Presence { id: presence; wanted: root.opened }
+    FocusedScreen { id: panelScreen; held: presence.present }
 
     Loader {
         active: presence.present
@@ -78,14 +79,7 @@ Scope {
                 property bool entered: false
                 Component.onCompleted: panel.entered = true
 
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) { return sc.name === focused.name })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: panelScreen.screen
 
                 anchors {
                     top: true

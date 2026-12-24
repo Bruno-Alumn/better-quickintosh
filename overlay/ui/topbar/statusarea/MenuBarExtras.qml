@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Window
 import QtQuick.Layouts
-import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -16,12 +15,13 @@ Item {
     onCloseRequested: closeMenu()
 
     readonly property string homeDir: Quickshell.env("HOME") || ""
-    readonly property string pluginDir: homeDir + "/.config/quickintosh/menubar.d"
     readonly property string appleIconsDir: "file://" + homeDir + "/.local/share/quickintosh/apple-icons/"
     readonly property color rightTint: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
     readonly property bool needsTintLayer: !(rightTint.r > 0.96 && rightTint.g > 0.96 && rightTint.b > 0.96)
 
-    property var plugins: []
+    // The manifests, polls and IPC are in MenuBarExtrasState, once for all bars.
+    readonly property var plugins: MenuBarExtrasState.plugins
+    readonly property string screenName: root.hostWindow && root.hostWindow.screen ? root.hostWindow.screen.name : ""
     property string activePluginId: ""
     property var activePlugin: null
     property real activeAnchorX: 0
@@ -42,13 +42,6 @@ Item {
     implicitHeight: MenuBarMetrics.controlHeight
     visible: plugins.length > 0
 
-    function expandPath(p) {
-        if (!p || typeof p !== "string") return ""
-        if (p === "~") return root.homeDir
-        if (p.startsWith("~/")) return root.homeDir + p.slice(1)
-        return p
-    }
-
     function resolveIconUrl(icon) {
         if (!icon || typeof icon !== "string") return ""
         if (icon.startsWith("file://") || icon.startsWith("http://") || icon.startsWith("https://")) return Qt.url(icon)
@@ -57,29 +50,8 @@ Item {
         return Qt.url(root.appleIconsDir + icon)
     }
 
-    function toJsArray(v) {
-        if (!v || typeof v === "string") return []
-        if (Array.isArray(v)) return v
-        if (typeof v.length === "number") {
-            const out = []
-            for (let i = 0; i < v.length; i++) out.push(v[i])
-            return out
-        }
-        return []
-    }
-
-    function expandCmd(cmd) {
-        if (!cmd) return []
-        if (typeof cmd === "string") return ["bash", "-lc", cmd]
-        const arr = toJsArray(cmd)
-        if (arr.length > 0) {
-            return arr.map(function(arg, idx) {
-                const s = String(arg)
-                return idx === 0 ? root.expandPath(s) : s.replace(/^~\//, root.homeDir + "/")
-            })
-        }
-        return []
-    }
+    function toJsArray(v) { return MenuBarExtrasState.toJsArray(v) }
+    function expandCmd(cmd) { return MenuBarExtrasState.expandCmd(cmd) }
 
     function isItemInteractive(item) {
         if (!item) return false
@@ -158,9 +130,15 @@ Item {
         }
     }
 
-    function reloadPlugins() {
-        manifestLoaderProc.running = false
-        manifestLoaderProc.running = true
+    function openById(id) {
+        for (let i = 0; i < pluginRepeater.count; i++) {
+            const slot = pluginRepeater.itemAt(i)
+            if (slot && slot.pluginData && slot.pluginData.id === id) {
+                root.openPlugin(slot.pluginData, slot.mapToItem(null, slot.width / 2, 0).x)
+                return true
+            }
+        }
+        return false
     }
 
     Timer {
@@ -177,51 +155,6 @@ Item {
                     menuLoaderProc.running = true
                 }
             }
-        }
-    }
-
-    Timer {
-        id: reloadDebounce
-        interval: 150
-        repeat: false
-        onTriggered: root.reloadPlugins()
-    }
-
-    // Native zero-polling directory watch for ~/.config/quickintosh/menubar.d/*.json
-    FolderListModel {
-        id: pluginDirWatch
-        folder: Qt.url("file://" + root.pluginDir)
-        nameFilters: ["*.json"]
-        showDirs: false
-        showDotAndDotDot: false
-        onCountChanged: reloadDebounce.restart()
-        onStatusChanged: if (status === FolderListModel.Ready) reloadDebounce.restart()
-    }
-
-    // Allow external apps / CLI (`quickintosh-menubar reload`) to trigger instant reload
-    IpcHandler {
-        target: "menubarExtras"
-        function reload(): string {
-            root.reloadPlugins()
-            return "reloaded"
-        }
-        function list(): string {
-            return JSON.stringify(root.plugins.map(function(p) { return { id: p.id, title: p.title, order: p.order } }))
-        }
-        function open(id: string): string {
-            for (let i = 0; i < pluginRepeater.count; i++) {
-                const slot = pluginRepeater.itemAt(i)
-                if (slot && slot.pluginData && slot.pluginData.id === id) {
-                    const ax = slot.mapToItem(null, slot.width / 2, 0).x
-                    root.openPlugin(slot.pluginData, ax)
-                    return "opened:" + id
-                }
-            }
-            return "not-found:" + id
-        }
-        function close(): string {
-            root.closeMenu()
-            return "closed"
         }
     }
 
@@ -242,56 +175,8 @@ Item {
         }
     }
 
-    Component.onDestruction: StatusMenuState.release(root)
-    Component.onCompleted: reloadPlugins()
-
-    Process {
-        id: manifestLoaderProc
-        command: [
-            "python3", "-c",
-            "import glob, json, os\n" +
-            "d = os.path.expanduser('~/.config/quickintosh/menubar.d')\n" +
-            "out = []\n" +
-            "if os.path.isdir(d):\n" +
-            "    for p in sorted(glob.glob(os.path.join(d, '*.json'))):\n" +
-            "        try:\n" +
-            "            with open(p, 'r', encoding='utf-8') as f:\n" +
-            "                obj = json.load(f)\n" +
-            "            if not isinstance(obj, dict) or obj.get('enabled', True) is False:\n" +
-            "                continue\n" +
-            "            obj.setdefault('id', os.path.splitext(os.path.basename(p))[0])\n" +
-            "            obj.setdefault('order', 100)\n" +
-            "            obj.setdefault('title', obj['id'])\n" +
-            "            obj.setdefault('tint', True)\n" +
-            "            obj.setdefault('iconWidth', 15)\n" +
-            "            obj.setdefault('iconHeight', 14)\n" +
-            "            obj.setdefault('pollInterval', 0)\n" +
-            "            out.append(obj)\n" +
-            "        except Exception:\n" +
-            "            pass\n" +
-            "def _order(x):\n" +
-            "    try:\n" +
-            "        return float(x.get('order', 100))\n" +
-            "    except (TypeError, ValueError):\n" +
-            "        return 100.0\n" +
-            "out.sort(key=lambda x: (_order(x), str(x.get('id', ''))))\n" +
-            "print(json.dumps(out))\n"
-        ]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                // "[]" is printed when there are no plugins. Nothing at all means the
-                // run failed or was replaced by a newer reload: keep what is shown.
-                const raw = text.trim()
-                if (!raw) return
-                try {
-                    const parsed = JSON.parse(raw)
-                    if (Array.isArray(parsed)) root.plugins = parsed
-                } catch (e) {
-                    console.warn("MenuBarExtras: failed to parse manifests:", e)
-                }
-            }
-        }
-    }
+    Component.onDestruction: { MenuBarExtrasState.detach(root); StatusMenuState.release(root) }
+    Component.onCompleted: MenuBarExtrasState.attach(root)
 
     Process {
         id: menuLoaderProc
@@ -331,52 +216,20 @@ Item {
                 readonly property bool isOpen: root.activePluginId === pluginData.id
 
                 // Optional live-polled status text / icon / visibility (only active if pollCommand + pollInterval > 0)
-                property string liveText: String(pluginData.text || "")
-                property string liveIcon: String(pluginData.icon || "")
-                property bool liveVisible: true
+                readonly property var live: MenuBarExtrasState.live[pluginData.id] || ({})
+                readonly property string liveText: String((live.text !== undefined ? live.text : pluginData.text) || "")
+                readonly property string liveIcon: String((live.icon !== undefined ? live.icon : pluginData.icon) || "")
+                readonly property bool liveVisible: live.visible !== false
 
                 readonly property bool hasIcon: liveIcon.length > 0
                 readonly property bool hasText: liveText.length > 0
                 readonly property bool shouldTint: pluginData.tint !== false && root.needsTintLayer
-                readonly property var pollArgv: root.expandCmd(pluginData.pollCommand)
-                readonly property int pollSecs: Math.max(0, Number(pluginData.pollInterval) || 0)
 
                 objectName: "menubar-extra-" + pluginData.id
                 visible: liveVisible
                 implicitWidth: liveVisible ? (contentRow.implicitWidth + 2 * MenuBarMetrics.controlPadding) : 0
                 implicitHeight: MenuBarMetrics.controlHeight
                 Layout.alignment: Qt.AlignVCenter
-
-                Process {
-                    id: slotPollProc
-                    command: slot.pollArgv
-                    stdout: StdioCollector {
-                        onStreamFinished: {
-                            const raw = text.trim()
-                            if (!raw) return
-                            if (raw.startsWith("{")) {
-                                try {
-                                    const obj = JSON.parse(raw)
-                                    if (obj.text !== undefined) slot.liveText = String(obj.text)
-                                    if (obj.icon !== undefined) slot.liveIcon = String(obj.icon)
-                                    if (obj.visible !== undefined) slot.liveVisible = !!obj.visible
-                                    return
-                                } catch (_) {}
-                            }
-                            slot.liveText = raw.split(/\r?\n/)[0]
-                        }
-                    }
-                }
-
-                Timer {
-                    interval: Math.max(1000, slot.pollSecs * 1000)
-                    running: slot.pollSecs > 0 && slot.pollArgv.length > 0
-                    repeat: true
-                    triggeredOnStart: true
-                    onTriggered: {
-                        if (!slotPollProc.running) slotPollProc.running = true
-                    }
-                }
 
                 BarMenuHighlight { active: slot.isOpen }
 

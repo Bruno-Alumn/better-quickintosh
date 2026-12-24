@@ -3,14 +3,13 @@ import QtQuick
 import qs.ui.topbar.menubar.globalmenu
 import qs.ui.topbar.menubar.globalmenu.data
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
+import "../globalmenu/AppMenu.js" as AppMenu
 
 Text {
     id: activeWindowText
 
     property string hostname: "Linux"
-    readonly property var currentToplevel: Hyprland.activeToplevel
     readonly property var currentWayland:GlobalMenuService.currentWayland
     readonly property string currentAppId: activeWindowText.currentWayland ? (activeWindowText.currentWayland.appId ? activeWindowText.currentWayland.appId : "") : ""
     readonly property string currentTitle: activeWindowText.currentWayland ? (activeWindowText.currentWayland.title ? activeWindowText.currentWayland.title : I18n.tr("")) : ""
@@ -19,12 +18,29 @@ Text {
     function closeMenus(){appMenuOpen=false}
     onAppMenuOpenChanged:if(!appMenuOpen)MenuCoordinator.release(activeWindowText)
     Connections{target:GlobalMenuService;function onAppIdChanged(){activeWindowText.appMenuOpen=false}}
-    MouseArea{
-        anchors.fill:parent;enabled:['filemanager','settings','calculator'].includes(GlobalMenuService.category) || String(currentAppId).toLowerCase()==='org.quickintosh.activitymonitor'
-        cursorShape:Qt.PointingHandCursor
-        onClicked:{if(activeWindowText.appMenuOpen)activeWindowText.appMenuOpen=false;else{MenuCoordinator.claim(activeWindowText);const p=activeWindowText.mapToItem(null,0,activeWindowText.height);appMenu.xPos=p.x;appMenu.yPos=MenuBarMetrics.panelTop;appMenu.items=GlobalMenuService.category==='filemanager' ? FinderMenus.applicationMenu:GlobalMenuService.category==='settings' ? [SettingsMenus.item('About Quickintosh','about'),{separator:true},SettingsMenus.item('Close Window','close')]:GlobalMenuService.category==='calculator' ? [CalculatorMenus.item('Close Window','close')]:NativeAppMenus.menus.flatMap(menu=>menu.submenu || menu.items || []).filter(item=>item.label===I18n.tr('Close Window'));activeWindowText.appMenuOpen=true}}
+    // What this app adds to its own menu, above Hide and Quit.
+    function ownItems(){
+        if(String(currentAppId).toLowerCase()==='org.quickintosh.activitymonitor')return NativeAppMenus.menus.flatMap(menu=>menu.submenu || menu.items || []).filter(item=>item.label===I18n.tr('Close Window'))
+        switch(GlobalMenuService.category){
+        case 'filemanager':return FinderMenus.applicationMenu
+        case 'settings':return [SettingsMenus.item('About Quickintosh','about'),{separator:true},SettingsMenus.item('Close Window','close')]
+        case 'calculator':return [CalculatorMenus.item('Close Window','close')]
+        }
+        return []
     }
-    PopupMenu{id:appMenu;opened:activeWindowText.appMenuOpen;onCloseRequested:activeWindowText.appMenuOpen=false}
+    function openAppMenu(){
+        MenuCoordinator.claim(activeWindowText)
+        const p=activeWindowText.mapToItem(null,0,activeWindowText.height)
+        appMenu.xPos=p.x;appMenu.yPos=MenuBarMetrics.panelTop
+        appMenu.items=GlobalMenuService.desktopMode ? FinderMenus.applicationMenu:AppMenu.applicationItems(ownItems(),appName,I18n.tr,I18n.lang)
+        activeWindowText.appMenuOpen=true
+    }
+    MouseArea{
+        anchors.fill:parent;enabled:GlobalMenuService.desktopMode || !!GlobalMenuService.windowSnapshot.address
+        cursorShape:Qt.PointingHandCursor
+        onClicked:if(activeWindowText.appMenuOpen)activeWindowText.appMenuOpen=false;else activeWindowText.openAppMenu()
+    }
+    PopupMenu{id:appMenu;hostScreen:activeWindowText.QsWindow.window ? activeWindowText.QsWindow.window.screen:null;opened:activeWindowText.appMenuOpen;onCloseRequested:activeWindowText.appMenuOpen=false}
 
     Process {
         id: hostnameProc
@@ -34,20 +50,6 @@ Text {
             onRead: data => hostname = data.trim()
         }
     }
-
-    Connections {
-        target: Hyprland
-        function onActiveToplevelChanged() {
-            Hyprland.refreshToplevels()
-        }
-        function onRawEvent(event) {
-            if (event.name === "openwindow" || event.name === "activewindow" || event.name === "activewindowv2") {
-                Hyprland.refreshToplevels()
-            }
-        }
-    }
-
-    Component.onCompleted: Hyprland.refreshToplevels()
 
     function findCommonWord(classStr, titleStr) {
         if (!classStr || !titleStr) return null
@@ -72,6 +74,10 @@ Text {
         if(String(winClass).toLowerCase()==="org.quickintosh.settings")return I18n.tr("Réglages")
         if(String(winClass).toLowerCase()==="org.gnome.nautilus" || String(winTitle).startsWith("Quickintosh Quick Look"))return "Finder"
         if (!winClass && !winTitle) return activeWindowText.hostname
+
+        // "com.example.Notes" without a desktop file is Notes, not Com.
+        const reverse=/^(com|org|net|io|dev|app|me|page|de|es|fr|br|co)\.[^.]+\.(?:.+\.)?([^.]+)$/i.exec(String(winClass || ""))
+        if(reverse)return reverse[2].charAt(0).toUpperCase()+reverse[2].slice(1)
 
         const commonWord = activeWindowText.findCommonWord(winClass, winTitle)
         if (commonWord) {

@@ -27,10 +27,12 @@ RowLayout {
     ActiveWindow {
         id:activeAppLabel
         Layout.alignment: Qt.AlignVCenter
+        Layout.maximumWidth: Math.max(60, menuBarRoot.availableWidth * 0.5)
+        elide: Text.ElideRight
     }
 
     GlobalMenuBar {
-        availableWidth:Math.max(0,menuBarRoot.availableWidth-(appleSlot.visible ? appleSlot.Layout.preferredWidth:0)-activeAppLabel.implicitWidth-2*MenuBarMetrics.controlGap)
+        availableWidth:Math.max(0,menuBarRoot.availableWidth-(appleSlot.visible ? appleSlot.Layout.preferredWidth:0)-Math.min(activeAppLabel.implicitWidth,activeAppLabel.Layout.maximumWidth)-2*MenuBarMetrics.controlGap)
         Layout.maximumWidth:availableWidth
         Layout.alignment: Qt.AlignVCenter
     }
