@@ -27,14 +27,16 @@ if [ "$CHECK" = 1 ]; then echo "release: $V is ready"; exit 0; fi
 git push -q origin HEAD:main
 SHA="$(git rev-parse HEAD)"
 echo "release: waiting for the checks of ${SHA:0:7} on GitHub"
-RUN=""
-for _ in $(seq 30); do
-    RUN="$(gh run list --workflow check.yml --commit "$SHA" --event push --json databaseId --jq '.[0].databaseId // empty')"
-    [ -z "$RUN" ] || break
-    sleep 4
+for WORKFLOW in check.yml shell.yml; do
+    RUN=""
+    for _ in $(seq 30); do
+        RUN="$(gh run list --workflow "$WORKFLOW" --commit "$SHA" --event push --json databaseId --jq '.[0].databaseId // empty')"
+        [ -z "$RUN" ] || break
+        sleep 4
+    done
+    [ -n "$RUN" ] || fail "GitHub started no $WORKFLOW for $SHA"
+    gh run watch "$RUN" --exit-status --interval 15 >/dev/null || fail "$WORKFLOW failed: gh run view $RUN --log-failed"
 done
-[ -n "$RUN" ] || fail "GitHub started no checks for $SHA"
-gh run watch "$RUN" --exit-status --interval 15 >/dev/null || fail "checks failed: gh run view $RUN --log-failed"
 
 PRE=(); case "$V" in 0.*) PRE=(--prerelease) ;; esac
 git tag -a "v$V" -m "Better Quickintosh $V" "$SHA"   # not HEAD: it may have moved meanwhile
