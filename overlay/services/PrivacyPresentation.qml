@@ -11,7 +11,60 @@ Singleton {
  property int epoch:0
  property bool again:false
  property bool initialized:false
- function refresh(){if(query.running){again=true;return}query.running=true}
+ // A focus change arrives as several events; ask once for all of them.
+ function refresh(){if(!settle.running)settle.start()}
+ Timer{id:settle;interval:16;onTriggered:root.ask()}
+ property int failures:0
+ property string reply:''
+ property bool waiting:false
+ property bool answered:false
+ property bool socketBroken:false
+ // Ask Hyprland over its socket: this happens on every focus change, too often to start
+ // hyprctl for it. hyprctl stays for the isolated session and as the second try.
+ readonly property bool direct:Quickshell.env('QUICKINTOSH_ISOLATED')!=='1' && Hyprland.requestSocketPath!=='' && !socketBroken
+ function ask(){
+  if(waiting || channel.connected){again=true;return}
+  waiting=true;answered=false;reply=''
+  if(!direct || failures>0){query.running=true;return}
+  patience.restart();channel.connected=true
+ }
+ function finish(ok){
+  if(!waiting)return
+  waiting=false;patience.stop();failures=ok ? 0:failures+1
+  if(failures>0 && failures<4)retry.restart()
+  if(again){again=false;refresh()}
+ }
+ function parse(text){
+  // Between the replies are line breaks; inside a window title there never is one.
+  const parts=JSON.parse('['+text.trim().replace(/}\s*\n\s*\[/,'},[')+']')
+  if(parts.length!==2)throw new Error('incomplete reply')
+  const w=parts[0],monitors=parts[1],next={}
+  if(w.address && w.address!=='0x0' && Number(w.fullscreen)===2){
+   const mon=monitors.find(m=>m.id===w.monitor)
+   if(mon && (w.workspace?.id===mon.activeWorkspace?.id || w.workspace?.id===mon.specialWorkspace?.id))next[mon.name]=true
+  }
+  if(JSON.stringify(next)!==JSON.stringify(root.focused))root.focused=next
+  root.initialized=true;root.epoch++
+ }
+ Timer{id:retry;interval:1000;onTriggered:root.refresh()}
+ Timer{id:patience;interval:1500;onTriggered:{root.finish(false);channel.connected=false}}
+ Socket{
+  id:channel;path:Hyprland.requestSocketPath
+  parser:SplitParser{splitMarker:'';onRead:data=>{
+   if(!root.waiting || root.answered)return
+   root.reply+=data
+   // The reply has no end mark. Until all of it is here it does not parse.
+   try{root.parse(root.reply)}catch(error){return}
+   root.answered=true;channel.connected=false
+  }}
+  onConnectedChanged:{
+   if(connected){write('[[BATCH]]j/activewindow;j/monitors');flush()}
+   else Qt.callLater(root.finish,root.answered)
+  }
+  // Quickshell never retries a socket that could not connect. The other error is Hyprland
+  // hanging up after its reply.
+  onError:if(!connected && !root.answered){root.socketBroken=true;Qt.callLater(root.finish,false)}
+ }
  function fullscreen(name){
   const mon=Hyprland.monitors.values.find(m=>m.name===name)
   const active=Hyprland.activeToplevel
@@ -26,24 +79,15 @@ Singleton {
  Process {
   id:query
   command:[(Quickshell.env("QUICKINTOSH_ISOLATED")==="1" ? "/nix/store/3wb1qkzr90r0hwcss26kgl8ncp11pfnk-quickintosh-query/bin/quickintosh-query" : "hyprctl"),'-j','--batch','activewindow;monitors']
-  stdout:StdioCollector{onStreamFinished:{try{
-   const parts=JSON.parse('['+text.trim().replace(/}\s*\[/,'},[')+']')
-   const w=parts[0],monitors=parts[1],next={}
-   if(w.address && w.address!=='0x0' && Number(w.fullscreen)===2){
-    const mon=monitors.find(m=>m.id===w.monitor)
-    if(mon && (w.workspace?.id===mon.activeWorkspace?.id || w.workspace?.id===mon.specialWorkspace?.id))next[mon.name]=true
-   }
-   if(JSON.stringify(next)!==JSON.stringify(root.focused))root.focused=next
-   root.initialized=true;root.epoch++
-  }catch(error){console.warn('Fullscreen focus:',error)}}}
-  onExited:if(root.again){root.again=false;Qt.callLater(root.refresh)}
+  stdout:StdioCollector{id:answer}
+  onExited:{let ok=false;try{root.parse(answer.text);ok=true}catch(error){if(root.failures>=3)console.warn('Fullscreen focus:',error)}root.finish(ok)}
  }
  Connections{target:Hyprland
   function onRawEvent(event){
-   if(['fullscreen','activewindowv2','workspace','workspacev2','focusedmon','activespecial','activespecialv2','openwindow','closewindow'].includes(event.name))root.refresh()
+   if(['fullscreen','activewindowv2','workspace','workspacev2','focusedmon','activespecial','activespecialv2','openwindow','closewindow','movewindowv2','moveworkspacev2','monitoraddedv2','monitorremoved','configreloaded'].includes(event.name))root.refresh()
   }
   function onActiveToplevelChanged(){root.refresh()}
  }
  Connections{target:SettingsPreferences;function onLockedChanged(){root.refresh()}}
- Timer{interval:30000;running:true;repeat:true;triggeredOnStart:true;onTriggered:root.refresh()}
+ Component.onCompleted:refresh()
 }

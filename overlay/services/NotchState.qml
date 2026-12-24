@@ -105,7 +105,14 @@ Singleton {
         root._btSeeded = true
     }
 
-    Timer { interval: 3000; running: ShellConfig.options.topbar.notchVisible && ShellConfig.options.topbar.islandProvider !== "rosa" && !GameMode.enabled; repeat: true; onTriggered: root._checkBluetoothTransitions() }
+    readonly property bool watchBluetooth: ShellConfig.options.topbar.notchVisible && ShellConfig.options.topbar.islandProvider !== "rosa" && !GameMode.enabled
+    // Reads every device's `connected`, so it changes when one connects or leaves.
+    readonly property string connectedDevices: root.watchBluetooth
+        ? BluetoothState.devices.filter(d => d.connected).map(d => d.bluetoothAddress || d.address || d.name).join("\n") : ""
+    onWatchBluetoothChanged: root._btSeeded = false
+    onConnectedDevicesChanged: if (root._btSeeded) Qt.callLater(root._checkBluetoothTransitions)
+    // What is connected at login, or when the notch comes back, is not news.
+    Timer { interval: 3000; running: root.watchBluetooth && !root._btSeeded; onTriggered: root._checkBluetoothTransitions() }
 
     property bool focusActive: false
 

@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "AlarmSchedule.js" as Schedule
 
 Singleton {
     id: root
@@ -105,22 +106,16 @@ Singleton {
     }
 
     function _checkAlarms() {
-        var now = new Date()
-        var curMinute = now.getHours() * 60 + now.getMinutes()
-        if (curMinute === root._lastCheckedMinute) return
-        root._lastCheckedMinute = curMinute
-
-        var curDay = now.getDay()
-        for (var i = 0; i < root.alarms.length; i++) {
-            var a = root.alarms[i]
-            if (!a.enabled) continue
-            if (a.hour !== now.getHours() || a.minute !== now.getMinutes()) continue
-            if (a.repeatDays.length > 0 && a.repeatDays.indexOf(curDay) === -1) continue
-            root.firingAlarmId = a.id
-            root._rings = 0
-            _alarmSoundProc.running = true
-            if (a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
-        }
+        var now = Date.now()
+        var due = Schedule.due(root.alarms, root._lastCheckedMinute, now)
+        root._lastCheckedMinute = Math.floor(now / 60000)
+        if (due.length === 0) return
+        root.firingAlarmId = due[0].id
+        root._rings = 0
+        _alarmSoundProc.running = true
+        due.forEach(function(a) {
+            if (!a.repeatDays || a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
+        })
     }
 
     Process {
@@ -136,10 +131,18 @@ Singleton {
     }
 
     Timer {
-        interval: 5000
+        id: _nextMinute
         running: root.alarms.some(function(a) { return a && a.enabled })
         repeat: true
-        onTriggered: root._checkAlarms()
+        onRunningChanged: {
+            if (!running) return
+            root._lastCheckedMinute = Math.floor(Date.now() / 60000)
+            interval = Schedule.untilNextMinute(Date.now())
+        }
+        onTriggered: {
+            root._checkAlarms()
+            interval = Schedule.untilNextMinute(Date.now())
+        }
     }
 
     Component.onCompleted: root._checkAlarms()

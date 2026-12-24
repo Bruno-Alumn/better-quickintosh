@@ -338,7 +338,8 @@ Singleton {
         onExited: _monitorRestartTimer.start()
     }
 
-    Timer{id:networkEventBatch;interval:180;onTriggered:{_getNetworks.running=true;root.refreshKnownNetworks();_wifiStatus.running=true;_getEthernet.running=true;Wired.refresh();_getPrimaryLink.running=true}}
+    // One event of the monitor comes as several lines.
+    Timer{id:networkEventBatch;interval:180;onTriggered:{_getNetworks.running=true;Wired.refresh()}}
 
     Timer {
         id: _monitorRestartTimer
@@ -347,52 +348,25 @@ Singleton {
         onTriggered: _monitor.running = true
     }
 
-    Process {
-        id: _wifiStatus
-        running: true
-        command: ["nmcli", "radio", "wifi"]
-        environment: ({ LANG: "C", LC_ALL: "C" })
-        stdout: StdioCollector {
-            onStreamFinished: root.radioEnabled = text.trim() === "enabled"
-        }
+    // Wired.qml asks once for everything about devices, radio and routes.
+    function _adoptStatus() {
+        const status = Wired.answer
+        if (!status) return
+        root.radioEnabled = status.radio === true
+        root.adapterPresent = status.adapter === true
+        root._ethernetInterface = status.ethernet?.device || ""
+        root._ethernetConnectionName = status.ethernet?.connection || ""
+        root.primaryLinkKind = status.primary || "offline"
     }
+    Connections { target: Wired; function onAnswerChanged() { root._adoptStatus() } }
+    Component.onCompleted: root._adoptStatus()
 
     Process {
         id: _enableWifi
         onExited: {
-            _wifiStatus.running  = true
+            Wired.refresh()
             _getNetworks.running = true
             root.refreshKnownNetworks()
-        }
-    }
-
-    Process {
-        id: _getEthernet
-        running: true
-        command: ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"]
-        environment: ({ LANG: "C", LC_ALL: "C" })
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var lines = text.trim().split("\n")
-                root.adapterPresent = lines.some(line => line.split(":")[1] === "wifi")
-                var foundInterface = ""
-                var foundConnName  = ""
-                for (var i = 0; i < lines.length; i++) {
-                    var p = lines[i].split(":")
-                    if (p.length < 4) continue
-                    var device = p[0]
-                    var type   = p[1]
-                    var state  = p[2]
-                    var connName = p[3]
-                    if (type === "ethernet" && state === "connected") {
-                        foundInterface = device
-                        foundConnName  = connName
-                        break
-                    }
-                }
-                root._ethernetInterface     = foundInterface
-                root._ethernetConnectionName = foundConnName
-            }
         }
     }
 
@@ -573,16 +547,5 @@ Singleton {
     Component {
         id: _apComp
         AccessPoint {}
-    }
-    Process {
-        id: _getPrimaryLink
-        running: true
-        command: ["python3", Quickshell.shellDir + "/services/lock-network-status.py"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try { root.primaryLinkKind = JSON.parse(text).kind || "offline" }
-                catch (error) { root.primaryLinkKind = "offline" }
-            }
-        }
     }
 }

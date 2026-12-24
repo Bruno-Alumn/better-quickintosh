@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Tests of overlay/services, overlay/tools and the menu bar plugins: their parsing and decisions."""
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SERVICES = REPO / "overlay/services"
+PLUGINS = REPO / "config/quickintosh/menubar.d/scripts"
+HOUR = 3600000
+
+
+def js(name, expression, tz="Europe/Madrid"):
+    """The value of an expression evaluated after a QML library file."""
+    source = (SERVICES / name).read_text(encoding="utf-8").replace(".pragma library", "", 1)
+    env = dict(os.environ, TZ=tz)
+    if shutil.which("node"):
+        command = ["node", "-e", f"{source}\nconsole.log(JSON.stringify({expression}))"]
+    elif shutil.which("qjs"):
+        command = ["qjs", "-e", f"{source}\nconsole.log(JSON.stringify({expression}))"]
+    elif shutil.which("osascript"):
+        command = ["osascript", "-l", "JavaScript", "-e", f"{source}\nJSON.stringify({expression})"]
+    else:
+        raise unittest.SkipTest("no JavaScript engine")
+    done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+    if done.returncode:
+        raise AssertionError(done.stderr)
+    return json.loads(done.stdout)
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SunTimes(unittest.TestCase):
+    MADRID = "40.4,-3.6833"
+
+    def next_at(self, now, place, tz="Europe/Madrid"):
+        return js("SunTimes.js", f"(()=>{{const p=phase(new Date('{now}').getTime(),{place});return [p.night,new Date(p.next).toISOString()]}})()", tz)
+
+    def close(self, iso, wanted, minutes=3):
+        self.assertLessEqual(js("SunTimes.js", f"Math.abs(new Date('{iso}')-new Date('{wanted}'))/60000"), minutes, (iso, wanted))
+
+    def test_madrid_in_winter_and_summer(self):
+        # Almanac times: 8:35 and 17:52 CET, 6:45 and 21:48 CEST.
+        for now, night, wanted in (("2026-12-23T03:00:00Z", True, "2026-12-23T07:35:00Z"),
+                                   ("2026-12-23T12:00:00Z", False, "2026-12-23T16:52:00Z"),
+                                   ("2026-06-21T03:00:00Z", True, "2026-06-21T04:45:00Z"),
+                                   ("2026-06-21T12:00:00Z", False, "2026-06-21T19:48:00Z"),
+                                   ("2026-06-21T22:30:00Z", True, "2026-06-22T04:45:00Z")):
+            state, at = self.next_at(now, self.MADRID)
+            self.assertEqual(state, night, now)
+            self.close(at, wanted)
+
+    def test_far_from_greenwich(self):
+        # Auckland 2026-12-23: sunrise 5:58, sunset 20:39 NZDT (UTC+13).
+        state, at = self.next_at("2026-12-22T20:00:00Z", "-36.8667,174.7667")
+        self.assertFalse(state)
+        self.close(at, "2026-12-23T07:39:00Z")
+        state, at = self.next_at("2026-12-23T10:00:00Z", "-36.8667,174.7667")
+        self.assertTrue(state)
+        self.close(at, "2026-12-23T16:59:00Z")
+
+    def test_polar_day_and_night(self):
+        self.assertTrue(self.next_at("2026-12-23T12:00:00Z", "69.65,18.95")[0])
+        self.assertFalse(self.next_at("2026-06-21T00:00:00Z", "69.65,18.95")[0])
+
+    def test_the_next_switch_is_always_ahead(self):
+        bad = js("SunTimes.js", """(()=>{const bad=[];for(const lon of [-179,-74,0,3,100,179])for(const lat of [-65,-30,0,45,65])
+            for(let h=0;h<24*365;h+=7){const now=1767225600000+h*3600000,p=phase(now,lat,lon);if(!(p.next>now && p.next-now<26*3600000))bad.push([lat,lon,h,p])}
+            return bad.slice(0,3)})()""")
+        self.assertEqual(bad, [])
+
+    def test_the_place_of_a_time_zone(self):
+        table = json.dumps("# comment\nES\t+4024-00341\tEurope/Madrid\tSpain (mainland)\nUS\t+404251-0740023\tAmerica/New_York\tEastern\n")
+        madrid = js("SunTimes.js", f"zonePlace({table},'/usr/share/zoneinfo/Europe/Madrid')")
+        self.assertAlmostEqual(madrid["lat"], 40.4)
+        self.assertAlmostEqual(madrid["lon"], -3.6833, 3)
+        self.assertAlmostEqual(js("SunTimes.js", f"zonePlace({table},'America/New_York')")["lon"], -74.0064, 3)
+        for zone in ("", "Nowhere/Town", "/etc/localtime"):
+            self.assertIsNone(js("SunTimes.js", f"zonePlace({table},'{zone}')"))
+
+    def test_the_weather_place(self):
+        self.assertEqual(js("SunTimes.js", "parsePlace('40.4,-3.7')"), {"lat": 40.4, "lon": -3.7})
+        for text in ("", "Madrid", "400,3"):
+            self.assertIsNone(js("SunTimes.js", f"parsePlace('{text}')"))
+
+    def test_without_a_place_it_goes_by_the_clock(self):
+        self.assertEqual(js("SunTimes.js", "[6,7,18,19].map(h=>clockPhase(new Date(2026,11,23,h,30).getTime()).night)"), [True, False, False, True])
+        self.assertEqual(js("SunTimes.js", "new Date(clockPhase(new Date(2026,11,23,23,0).getTime()).next).toString().slice(0,21)"), "Thu Dec 24 2026 07:00")
+
+
+class AlarmSchedule(unittest.TestCase):
+    def due(self, last_ago, alarm=None):
+        alarm = alarm or {"id": "a", "enabled": True, "hour": 7, "minute": 0, "repeatDays": []}
+        return js("AlarmSchedule.js", f"(()=>{{const now=new Date(2026,11,23,7,3,20).getTime();return due([{json.dumps(alarm)}],{last_ago} < 0 ? -1:Math.floor(now/60000)-({last_ago}),now).map(a=>a.id)}})()")
+
+    def test_minutes_skipped_by_sleep_are_caught_up(self):
+        self.assertEqual(self.due(4), ["a"])  # last looked at 6:59
+        self.assertEqual(self.due(3), [])     # 7:00 was already looked at
+        self.assertEqual(self.due(500), ["a"])
+        self.assertEqual(self.due(-1), [])    # first look: this minute only
+
+    def test_an_alarm_long_gone_stays_silent(self):
+        self.assertEqual(self.due(500, {"id": "a", "enabled": True, "hour": 6, "minute": 40}), [])
+
+    def test_days_and_the_switch_count(self):
+        wednesday = {"id": "a", "enabled": True, "hour": 7, "minute": 0, "repeatDays": [3]}
+        self.assertEqual(self.due(4, wednesday), ["a"])
+        self.assertEqual(self.due(4, dict(wednesday, repeatDays=[4])), [])
+        self.assertEqual(self.due(4, dict(wednesday, enabled=False)), [])
+
+    def test_the_timer_wakes_just_after_the_minute(self):
+        self.assertEqual(js("AlarmSchedule.js", "[untilNextMinute(120000),untilNextMinute(179999)]"), [60050, 51])
+
+
+class ResourceParse(unittest.TestCase):
+    HEAD = "Inter-|   Receive  |  Transmit\n face |bytes packets |bytes\n"
+
+    def traffic(self, **devices):
+        rows = "".join(f"{n.replace('_', '-')}: {rx} 1 0 0 0 0 0 0 {tx} 1 0 0 0 0 0 0\n" for n, (rx, tx) in devices.items())
+        return js("ResourceParse.js", f"(()=>{{const t=traffic({json.dumps(self.HEAD + rows)});return [t.rx,t.tx]}})()")
+
+    def test_a_tunnel_is_not_counted_on_top_of_its_link(self):
+        self.assertEqual(self.traffic(lo=(9, 9), wlan0=(100, 10), tun0=(90, 9), docker0=(5, 5), br_12ab=(5, 5), enp0s20f0u1=(7, 3)), [107, 13])
+
+    def test_only_virtual_ones(self):
+        self.assertEqual(self.traffic(lo=(9, 9), tun0=(90, 8)), [90, 8])
+
+
+class WeatherCache(unittest.TestCase):
+    def view(self, age_hours):
+        return js("WeatherCache.js", f"""(()=>{{const at=Date.UTC(2026,11,23,9,10);const time=[],temps=[];
+            for(let d=23;d<30;d++)for(let h=0;h<24;h++){{time.push('2026-12-'+d+'T'+String(h).padStart(2,'0')+':00');temps.push((d-23)*100+h)}}
+            const days=[23,24,25,26,27,28,29].map(d=>'2026-12-'+d);
+            const json={{utc_offset_seconds:3600,current:{{time:'2026-12-23T10:00',temperature_2m:5.5,apparent_temperature:4,relative_humidity_2m:70,wind_speed_10m:3,weather_code:2,is_day:1}},
+              hourly:{{time:time,temperature_2m:temps,weather_code:temps.map(()=>3),is_day:temps.map(()=>0)}},
+              daily:{{time:days,weather_code:days.map(()=>1),temperature_2m_max:days.map((_,i)=>i),temperature_2m_min:days.map(()=>0),sunrise:days.map(d=>d+'T08:3'+d.slice(-1)),sunset:days.map(d=>d+'T17:50')}}}};
+            return view(json,at,at+{age_hours}*3600000)}})()""")
+
+    def test_a_fresh_answer_shows_the_measured_values(self):
+        fresh = self.view(0)
+        self.assertEqual((fresh["temp"], fresh["code"], fresh["isDay"]), (5.5, 2, True))
+        self.assertEqual([h["temp"] for h in fresh["hourly"]], [10, 11, 12, 13, 14, 15])
+        self.assertEqual((len(fresh["forecast"]), fresh["sunrise"]), (7, "08:33"))
+
+    def test_an_old_answer_shows_the_forecast_for_now(self):
+        old = self.view(20)  # the next day, 6:10 local time
+        self.assertEqual((old["temp"], old["code"], old["isDay"]), (106, 3, False))
+        self.assertEqual(old["hourly"][0]["time"], "2026-12-24T06:00")
+        self.assertEqual((old["forecast"][0]["date"], old["sunrise"]), ("2026-12-24", "08:34"))
+
+    def test_too_old_or_from_the_future(self):
+        self.assertIsNone(self.view(49))
+        self.assertIsNone(self.view(-3))
+
+
+class NetworkStatus(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = load(SERVICES / "network-status.py", "network_status")
+
+    def device(self, name, kind, state="100 (connected)", v4="4 (full)", route=None, **more):
+        lines = [f"GENERAL.DEVICE:{name}", f"GENERAL.TYPE:{kind}", f"GENERAL.STATE:{state}",
+                 f"GENERAL.CONNECTION:{more.get('connection', 'Home: 5G')}", "GENERAL.CON-UUID:u-1",
+                 f"GENERAL.IP4-CONNECTIVITY:{v4}", "GENERAL.IP6-CONNECTIVITY:1 (none)", "GENERAL.HWADDR:AA:BB"]
+        if kind == "ethernet":
+            lines.append(f"WIRED-PROPERTIES.CARRIER:{more.get('carrier', 'on')}")
+        lines += ["IP4.ADDRESS[1]:192.168.1.5/24", "IP4.GATEWAY:192.168.1.1", "IP4.DNS[1]:1.1.1.1", "IP4.DNS[2]:9.9.9.9",
+                  "IP4.ROUTE[1]:dst = 192.168.1.0/24, nh = 0.0.0.0, mt = 5"]
+        if route is not None:
+            lines.append(f"IP4.ROUTE[2]:dst = 0.0.0.0/0, nh = 192.168.1.1, mt = {route}")
+        return "\n".join(lines) + "\n\n"
+
+    def snapshot(self, *devices, radio="enabled\n", physical=("eth0", "eth1")):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in physical:
+                (Path(tmp) / name / "device").mkdir(parents=True)
+                (Path(tmp) / name / "speed").write_text("1000\n")
+            return self.tool.snapshot("".join(devices), radio, Path(tmp))
+
+    def test_wifi_only(self):
+        s = self.snapshot(self.device("wlp0s20f3", "wifi", route=600), self.device("lo", "loopback"))
+        self.assertEqual((s["radio"], s["adapter"], s["links"], s["ethernet"], s["primary"]), (True, True, [], None, "wifi"))
+        self.assertEqual(s["wifi"], dict(device="wlp0s20f3", connected=True, failed=False, busy=False, limited=False))
+
+    def test_a_dock_wins_by_its_metric(self):
+        s = self.snapshot(self.device("wlan0", "wifi", route=600), self.device("eth1", "ethernet", route=100, connection="Dock"),
+                          self.device("eth0", "ethernet", "20 (unavailable)", carrier="off"))
+        self.assertEqual(s["primary"], "ethernet")
+        self.assertEqual(s["ethernet"], dict(device="eth1", connection="Dock"))
+        self.assertEqual([d["device"] for d in s["links"]], ["eth1", "eth0"])
+        first = s["links"][0]
+        self.assertEqual((first["dns"], first["ip"], first["speed"], first["carrier"]), ("1.1.1.1, 9.9.9.9", "192.168.1.5/24", "1000 Mbps", True))
+        self.assertFalse(s["links"][1]["managed"])
+
+    def test_wired_without_internet_and_a_better_wifi(self):
+        s = self.snapshot(self.device("wlan0", "wifi", route=600), self.device("eth0", "ethernet", v4="3 (limited)", route=20100))
+        self.assertTrue(s["links"][0]["limited"])
+        self.assertEqual(s["primary"], "wifi")
+
+    def test_vpn_over_wifi_and_container_links(self):
+        s = self.snapshot(self.device("tun0", "tun", route=50), self.device("wlan0", "wifi"),
+                          self.device("veth1", "ethernet", "100 (connected (externally))"))
+        self.assertEqual((s["primary"], s["ethernet"], s["links"]), ("wifi", None, []))
+
+    def test_no_wifi_device_and_no_network_manager(self):
+        s = self.snapshot(self.device("eth0", "ethernet", route=100), radio="disabled\n")
+        self.assertEqual((s["radio"], s["adapter"], s["wifi"], s["primary"]), (False, False, None, "ethernet"))
+        nothing = dict(radio=False, adapter=False, links=[], wifi=None, ethernet=None, primary="offline")
+        self.assertEqual(self.snapshot(radio=""), nothing)
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run([sys.executable, str(SERVICES / "network-status.py")], env=dict(os.environ, PATH=empty), capture_output=True, text=True)
+            self.assertEqual(json.loads(done.stdout), nothing)
+
+    def test_one_run_asks_nmcli_twice_in_plain_english(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "nmcli"
+            fake.write_text('#!/bin/sh\necho "$LC_ALL $*" >> "$LOG"\n[ "$1" = radio ] && echo enabled\nexit 0\n')
+            fake.chmod(0o755)
+            log = Path(tmp) / "log"
+            env = dict(os.environ, PATH=f"{tmp}:/usr/bin:/bin", LOG=str(log), LC_ALL="es_ES.UTF-8")
+            done = subprocess.run([sys.executable, str(SERVICES / "network-status.py")], env=env, capture_output=True, text=True)
+            self.assertTrue(json.loads(done.stdout)["radio"], done.stderr)
+            calls = log.read_text().splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(c.startswith("C ") for c in calls), calls)
+
+
+class Backlight(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        old = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = self.tmp.name
+        self.addCleanup(lambda: os.environ.pop("XDG_RUNTIME_DIR") if old is None else os.environ.update(XDG_RUNTIME_DIR=old))
+        self.tool = load(REPO / "overlay/tools/brightness.py", "brightness_tool")
+        self.sys = Path(self.tmp.name) / "backlight"
+
+    def panel(self, name, kind="raw", top="24000", now="12000"):
+        d = self.sys / name
+        d.mkdir(parents=True)
+        for file, text in (("type", kind), ("max_brightness", top), ("brightness", now)):
+            (d / file).write_text(text + "\n")
+        return d
+
+    def test_choice(self):
+        self.assertIsNone(self.tool.backlight(self.sys))
+        self.panel("acpi_video0", "firmware")
+        self.assertEqual(self.tool.backlight(self.sys).name, "acpi_video0")
+        self.panel("amdgpu_bl1")
+        self.assertEqual(self.tool.backlight(self.sys).name, "amdgpu_bl1")
+        self.panel("a_dead_one", top="0")
+        self.panel("intel_backlight")
+        self.assertEqual(self.tool.backlight(self.sys).name, "intel_backlight")
+
+    def test_reading_starts_no_process(self):
+        self.tool.run = lambda args: self.fail(args)
+        self.assertEqual(self.tool.read(self.panel("intel_backlight", now="12100")), {"available": True, "value": 50, "backend": "backlight"})
+
+
+class CpuTempPath(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sys = Path(self.tmp.name)
+
+    def put(self, path, text):
+        file = self.sys / "class" / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text + "\n")
+
+    def found(self):
+        out = subprocess.run(["sh", str(REPO / "overlay/tools/cpu-temp-path.sh"), str(self.sys)], capture_output=True, text=True, check=True)
+        self.assertEqual(out.stderr, "")
+        return out.stdout.strip().replace(str(self.sys) + "/class/", "")
+
+    def test_intel_amd_and_neither(self):
+        self.assertEqual(self.found(), "")
+        self.put("thermal/thermal_zone0/type", "acpitz")
+        self.put("thermal/thermal_zone0/temp", "40000")
+        self.assertEqual(self.found(), "thermal/thermal_zone0/temp")
+        self.put("hwmon/hwmon0/name", "nvme")
+        self.put("hwmon/hwmon3/name", "k10temp")
+        self.put("hwmon/hwmon3/temp1_input", "51000")
+        self.assertEqual(self.found(), "hwmon/hwmon3/temp1_input")
+        self.put("thermal/thermal_zone5/type", "x86_pkg_temp")
+        self.put("thermal/thermal_zone5/temp", "52000")
+        self.assertEqual(self.found(), "thermal/thermal_zone5/temp")
+
+    def test_a_sensor_that_does_not_answer_is_passed_over(self):
+        self.put("thermal/thermal_zone1/type", "TCPU")
+        self.put("thermal/thermal_zone1/temp", "0")
+        self.put("thermal/thermal_zone2/type", "x86_pkg_temp")
+        self.put("thermal/thermal_zone2/temp", "47000")
+        self.assertEqual(self.found(), "thermal/thermal_zone2/temp")
+
+
+class DisplayMenu(unittest.TestCase):
+    def menu(self, monitors, session=None, files=None, fan="auto"):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, runtime = Path(tmp) / "home", Path(tmp) / "run"
+            binaries = home / ".local/share/quickintosh/bin"
+            scripts = home / ".config/quickintosh/hypr"
+            for d in (binaries, scripts, runtime):
+                d.mkdir(parents=True)
+            log = Path(tmp) / "log"
+            (binaries / "hyprctl").write_text(f"#!/bin/sh\necho hyprctl >> '{log}'\ncat <<'EOF'\n{json.dumps(monitors)}\nEOF\n")
+            (scripts / "power-profile.sh").write_text(f"#!/bin/sh\necho power-profile.sh >> '{log}'\necho performance\n")
+            for f in (binaries / "hyprctl", scripts / "power-profile.sh"):
+                f.chmod(0o755)
+            (home / ".config/quickintosh/fan-curve.json").write_text(json.dumps({"mode": fan}))
+            (home / ".config/quickintosh/shell-config.json").write_text(json.dumps({"session": session or {}}))
+            for name, text in (files or {}).items():
+                (runtime / name).write_text(text)
+            out = subprocess.run(["bash", str(PLUGINS / "display-menu.sh")], env=dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime)),
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return {i.get("label", ""): i for i in json.loads(out.stdout)}, log.read_text().split()
+
+    PANEL = {"name": "eDP-1", "width": 1920, "height": 1080, "refreshRate": 60.033}
+
+    def test_the_state_files_answer_without_a_script(self):
+        items, started = self.menu([self.PANEL], {"nightShiftSchedule": "sun", "keepAwake": True},
+                                   {"quickintosh-power-mode": "eco\n", "quickintosh-fan-state.json": '{"temp_c": 51.4, "mode": "auto"}'})
+        self.assertEqual(started, ["hyprctl"])
+        self.assertTrue(items["Low Power Mode"]["checked"])
+        self.assertFalse(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertTrue(items["Night Shift: Sunset to Sunrise"]["checked"])
+        self.assertTrue(items["Keep Awake (Prevent Sleep)"]["checked"])
+        self.assertEqual(items["Energy & Cooling"]["detail"], "51°C")
+
+    def test_without_state_files(self):
+        items, started = self.menu([self.PANEL], fan="max")
+        self.assertEqual(sorted(started), ["hyprctl", "power-profile.sh"])
+        self.assertTrue(items["High Power Mode"]["checked"])
+        self.assertTrue(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertFalse(items["Night Shift: Sunset to Sunrise"]["checked"])
+
+    def test_an_external_monitor_is_listed_and_the_panel_described(self):
+        dock = {"name": "DP-3", "model": "DELL U2720Q", "width": 3840, "height": 2160, "refreshRate": 59.997}
+        items, _ = self.menu([dock, self.PANEL])
+        self.assertIn("DELL U2720Q: 3840×2160 · 60 Hz", items)
+        self.assertEqual(items["Display"]["detail"], "1920×1080 · 60 Hz")
+        self.assertIn("60 Hz (Smooth)", items)
+        self.assertNotIn("60 Hz (Smooth)", self.menu([dock])[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
