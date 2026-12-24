@@ -12,7 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 SERIOUS = re.compile(r"\bERROR\b|TypeError|ReferenceError|SyntaxError|is not a type|is not installed|Unable to assign|"
                      r"Cannot (?:assign|read|call|find)|non-existent property|[Bb]inding loop|used before its declaration|Error decoding")
 # The machine it runs on: no Hyprland, sound server, icons or network.
-MACHINE = re.compile(r"File does not exist|dropped operation|binary could not be found|apple-icons/|icons_desktop|pipewire|PulseAudio|DBus", re.I)
+MACHINE = re.compile(r"File does not exist|Cannot load font|dropped operation|binary could not be found|apple-icons/|icons_desktop|pipewire|PulseAudio|DBus", re.I)
 
 
 def complaints(path, tree):

@@ -6,6 +6,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../.." && pwd)"
 export RIG="${RIG:-/work}" PATH="$PATH:/usr/lib/qt6/bin"; mkdir -p "$RIG"
 up="$(cd "$1" && pwd)"
+# There is no Hyprland here. Upstream shows its island only once hyprctl has answered or failed, and a
+# missing program does neither: then only our island would run, with nothing to compare it to.
+mkdir -p "$RIG/bin"; printf '#!/bin/sh\necho "no Hyprland here" >&2\nexit 1\n' > "$RIG/bin/hyprctl"
+chmod +x "$RIG/bin/hyprctl"; export PATH="$RIG/bin:$PATH"
 # Upstream's own QML module. Not from the system: an older one there would hide what is missing.
 {
     cmake -S "$up/modules/quickintosh/rendering/native" -B "$RIG/render" -G Ninja -DCMAKE_BUILD_TYPE=Release \
