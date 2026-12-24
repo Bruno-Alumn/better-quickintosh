@@ -14,10 +14,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   hyprland:
+    strategy:
+      fail-fast: false
+      matrix:
+        drive: [windows, shell]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - if: matrix.drive == 'shell'
+        run: tools/shell-rig/fetch-upstream.sh upstream-src "$(cat tools/shell-rig/upstream-commit)"
       - name: Virtual graphics card
         run: |
           sudo modprobe vkms || {
@@ -28,13 +34,13 @@ jobs:
       # The network of the host: what udev says about a new keyboard does not reach another one.
       - run: >
           docker run --rm --privileged --net=host -v /dev:/dev -v /run/udev:/run/udev:ro -v "$PWD:/repo"
-          -e ARCH_DATE archlinux:latest bash /repo/tools/hypr-rig/arch.sh
+          -e ARCH_DATE archlinux:latest bash /repo/tools/hypr-rig/arch.sh ${{ matrix.drive }}
         env:
           ARCH_DATE: ${{ github.event_name != 'schedule' && '2026/12/23' || '' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hyprland
+          name: hyprland-${{ matrix.drive }}
           path: build/hypr-rig/*.*
           retention-days: 7
           if-no-files-found: ignore

@@ -41,6 +41,7 @@ Scope {
         if (a === "ask") a = "spotlight"
         LauncherState.pendingAction = ""
         spotlightLoader.item.clickAction(a)
+        spotlightLoader.item.openedIn = spotlightLoader.item.selectedAction
     }
 
     GlobalShortcut {
@@ -257,6 +258,8 @@ Scope {
                 property real   splitProgress:  splitTarget ? 1 : 0
                 Behavior on splitProgress { NumberAnimation { duration: win.splitTarget ? splitGlass.totalDuration : splitGlass.totalDuration * 0.7; easing.type: Easing.Linear } }
                 property string selectedAction: "applications"
+                // The section it was opened in: Escape leaves that one by closing.
+                property string openedIn: ""
                 property string preparedGrid:"applications"
                 onSelectedActionChanged:if(selectedAction==="applications" || selectedAction==="files")preparedGrid=selectedAction
                 property string hoveredAction:  ""
@@ -404,6 +407,7 @@ Scope {
                     win.closing = false
                     hideAnim.stop()
                     nav.reset()
+                    openedIn = ""
                     if (LauncherState.pendingAction === "") selectedAction = ""
                     root.applyPending()
                     win.focusInput()
@@ -428,6 +432,7 @@ Scope {
                         var pa = LauncherState.pendingAction
                         LauncherState.pendingAction = ""
                         win.clickAction(pa)
+                        win.openedIn = win.selectedAction
                     }
                 }
 
