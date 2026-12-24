@@ -33,13 +33,36 @@ to that laptop. Many paths still assume the user `hotpe`.
 | `system/` | Files installed under `/etc` (PAM, TLP, sysctl, udev, sshd, firewalld) and `apply-root-fixes.sh` | conf |
 | `config/` | User config: Ghostty, GTK, PipeWire/WirePlumber, fan curve, ambient settings | conf |
 | `config/quickintosh/menubar.d/` | Menu bar plugins (audio output, display and energy, TailClip): a JSON manifest plus an optional script. They replaced the tray icons helperd used to draw. Format: `docs/menubar-plugins.md`; CLI: `quickintosh-menubar` | JSON / sh / Python |
-| `tools/` | `verify-offline.sh` (every check that needs no laptop), `check-hypr-api.py` with `hypr-api.json` (every use of the Hyprland API in the repo, checked against the API of 0.57.2), `lint-qml.py`, `deploy.sh` (repo → live system), `smoke-live.sh` (health check of the running session), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
+| `tools/` | `verify-offline.sh` (every check that needs no laptop), `check-hypr-api.py` with `hypr-api.json` (every use of the Hyprland API in the repo, checked against the API of 0.57.2), `lint-qml.py`, `deploy.sh` (repo → live system), `preflight.sh` (what this machine has and lacks, before a deploy), `smoke-live.sh` (health check of the running session), `rebase-store-paths.py` (used by deploy), `import-live.sh` (live → repo), `bq-input.py` (scripted input for UI tests) | sh / Python |
+
+## How it behaves
+
+- **Displays.** Unplugging a display fits its windows to the remaining one;
+  plugging it back restores them. Closing the lid with a display connected
+  turns the built-in panel off, and opening it turns it back on. The Dock
+  stays on one display and moves when the pointer rests at the bottom edge of
+  another. Open panels stay on the monitor they were opened on.
+- **Keyboards.** Shortcuts on punctuation and digit keys are bound by key
+  position, so they work on any layout.
+- **Idle.** On battery the laptop dims, locks and sleeps. A call holds all
+  three back and music holds back sleep, except at 10 % battery or less. The
+  display also stays awake while the screen is shared or recorded.
+- **Night Shift** can follow sunset and sunrise (Settings > Displays, the
+  Display menu, or `quickintosh ipc call nightShift schedule sun|off|toggle`).
+  The times are computed on the laptop.
+- **Search.** Tinycast and Spotlight match initials (`vsc`), typing mistakes
+  and text without accents (`camara`), and put what you picked last time for
+  the same text first. The picks are kept in `~/.local/state` and never leave
+  the laptop.
+- **Devices.** The battery, backlight, camera and fan are found by looking,
+  not by name, and a feature whose device is missing switches itself off.
 
 ## Build and install
 
 On the laptop, from a checkout:
 
 ```sh
+tools/preflight.sh         # read-only: what this machine has and lacks (Hyprland version, tools, devices)
 tools/deploy.sh all        # build Rust + C, install to ~/.local/bin, copy overlay + hypr config
 sudo system/apply-root-fixes.sh   # root-only changes (see below)
 ```
@@ -48,7 +71,8 @@ sudo system/apply-root-fixes.sh   # root-only changes (see below)
 `~/.local/state/better-quickintosh/backup/`. It reloads Hyprland after config
 changes and restarts the shell after overlay changes. Quickshell's hot reload
 leaves duplicate panels on this config, so a full restart is needed. If a new
-Hyprland config brings errors, it puts the previous one back.
+Hyprland config brings errors, it puts the previous one back. `deploy.sh all`
+builds everything first, so a failed build installs nothing.
 
 ```sh
 tools/deploy.sh restart-daemons   # helperd, ambientd and the snap overlay, in the session

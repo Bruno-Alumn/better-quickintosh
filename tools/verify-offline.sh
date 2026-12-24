@@ -213,6 +213,18 @@ check_rules() {
     if [ -z "$out" ] && grep -q 'authtok_err=die.*pam_unix' system/etc/pam.d/polkit-1; then ok "polkit PAM follows system-auth"
     else bad "system/etc/pam.d/polkit-1 no longer matches system-auth (AGENTS.md 8)" "$out"; fi
 
+    # 9: the lock screen stays light and safe. Each cmd[update:N] is a process per N ms while locked
+    # (0 is "never"), and hyprlock's SIGUSR2 handler takes locks, so a signal can hang the lock.
+    out="$(grep -nE '^[^#]*cmd\[update:' hypr/hyprlock.conf | awk '{ n = $0; sub(/.*cmd\[update:/, "", n); if (n + 0 > 0 && n + 0 < 500) print }'
+        grep -E '^(hypr|scripts|tools|rust|overlay)/' "$TMP/files" | grep -vE '^tools/(verify-offline\.sh|tests/)' | tr '\n' '\0' |
+            xargs -0 grep -nIE '^[^#]*(kill|signal)[^/#]*USR2' 2>/dev/null)"
+    if [ -z "$out" ]; then ok "lock screen labels: no fast timers, no SIGUSR2"; else bad "lock screen labels (AGENTS.md 9)" "$out"; fi
+
+    # Device names are looked up in one place.
+    out="$(grep -E '^hypr/.*\.(sh|conf)$' "$TMP/files" | grep -v '^hypr/find-device\.sh$' | tr '\n' '\0' |
+        xargs -0 grep -nE '/dev/video[0-9]|renderD[0-9]|power_supply/(BAT|A)|(-d|=) *"?intel_backlight' 2>/dev/null | grep -v 'battery-idle-action.sh:[0-9]*:BACKLIGHT=')"
+    if [ -z "$out" ]; then ok "device names come from hypr/find-device.sh"; else bad "written-down device names (use hypr/find-device.sh)" "$out"; fi
+
     # `silent = true` is not a Hyprland 0.57 option: the move opens the special workspace.
     out="$(grep '^hypr/' "$TMP/files" | tr '\n' '\0' | xargs -0 grep -nE 'silent *= *true' 2>/dev/null)"
     if [ -z "$out" ]; then ok "window moves use follow = false"; else bad "window.move ignores silent = true" "$out"; fi

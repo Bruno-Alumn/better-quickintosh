@@ -68,11 +68,18 @@ fi
 mkdir -p "$OUT_DIR" "$(dirname "$PID_FILE")"
 FILE="$OUT_DIR/Screencast_$(date +%Y%m%d_%H%M%S).mp4"
 
+. "${BASH_SOURCE[0]%/*}/find-device.sh"
+find_render_node
+
 GEOM_ARGS=()
 if [ "${MODE:-region}" = "region" ]; then
     GEOM="$("$SLURP" -b '#0e131188' -c '#ff453aff' -w 2 2>/dev/null || true)"
     [ -z "$GEOM" ] && exit 0
     GEOM_ARGS=(-g "$GEOM")
+else
+    # With a second monitor wf-recorder asks on its terminal which one to record, and there is none.
+    OUTPUT="$("$HOME/.local/share/quickintosh/bin/hyprctl" monitors -j 2>/dev/null | jq -r 'first(.[] | select(.focused)) | .name' 2>/dev/null || true)"
+    [ -z "$OUTPUT" ] || GEOM_ARGS=(-o "$OUTPUT")
 fi
 
 echo "$FILE" > "$STATE"
@@ -81,12 +88,12 @@ if [ -r "$START_SND" ]; then
     (pw-play --volume 0.55 "$START_SND" >/dev/null 2>&1 || "$PAPLAY" "$START_SND" >/dev/null 2>&1 || true) &
 fi
 # Prefer Intel VA-API hardware encoder; fall back to libx264 only if VA-API failed to start.
-"$WFREC" "${GEOM_ARGS[@]}" -c h264_vaapi -d /dev/dri/renderD128 -f "$FILE" >/dev/null 2>&1 &
+"$WFREC" ${GEOM_ARGS[@]+"${GEOM_ARGS[@]}"} -c h264_vaapi -d "$RENDER_NODE" -f "$FILE" >/dev/null 2>&1 &
 WPID=$!
 printf '%s\n' "$WPID" > "$PID_FILE"
 wait "$WPID" || true
 if [ -f "$STATE" ] && [ ! -s "$FILE" ]; then
-    "$WFREC" "${GEOM_ARGS[@]}" -c libx264 -p preset=ultrafast -f "$FILE" >/dev/null 2>&1 &
+    "$WFREC" ${GEOM_ARGS[@]+"${GEOM_ARGS[@]}"} -c libx264 -p preset=ultrafast -f "$FILE" >/dev/null 2>&1 &
     WPID=$!
     printf '%s\n' "$WPID" > "$PID_FILE"
     wait "$WPID" || true

@@ -50,9 +50,14 @@ STATUS_SH="$HOME/.config/quickintosh/hypr/lock-status.sh"
 if [ -x "$STATUS_SH" ]; then
     for kind in wifi bat; do
         icon="$("$STATUS_SH" "$kind-icon" 2>/dev/null || true)"
-        [ -n "$icon" ] && ln -sfn "$icon" "$CACHE/lock-$kind-icon.png"
+        # No battery: no icon, not the one of an earlier machine.
+        if [ -n "$icon" ]; then ln -sfn "$icon" "$CACHE/lock-$kind-icon.png"; else rm -f "$CACHE/lock-$kind-icon.png"; fi
     done
 fi
+
+# The clock is hyprlock's own $TIME. It learns the time zone from where /etc/localtime points and
+# ends with an uncaught C++ exception when that is no link: a clock in UTC is better than no lock.
+if [ -z "${TZ:-}" ] && [ ! -L "${QI_LOCALTIME:-/etc/localtime}" ]; then export TZ=UTC; fi
 
 trap 'rm -f "$RUNTIME/quickintosh-lock-active" "$RUNTIME/quickintosh-touchid-status"' EXIT
 crashes=0

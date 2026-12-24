@@ -147,6 +147,15 @@ class LintQml(unittest.TestCase):
                      "text: 'font.pixelSize: 12.5'"):
             self.assertEqual(self.lines(fine), [], fine)
 
+    def test_a_property_that_hides_a_function(self):
+        self.assertEqual(self.lines("Item {\nproperty var status: null\nfunction status(d) { return d }\n}"), [3])
+        self.assertEqual(self.lines("Item {\nfunction status(d) { return d }\nproperty alias status: x.y\n}"), [2])
+        for fine in ("Item {\nproperty var status\nItem { function status() {} }\n}",   # another object
+                     "Item {\nItem { property int x: 1 }\nfunction x() {}\n}",
+                     "Item {\nproperty var status\n// function status() {}\n}",
+                     "Item {\nproperty var state2\nfunction refresh() { const status = 1 }\n}"):
+            self.assertEqual(self.lines(fine), [], fine)
+
     def test_links_are_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.qml").write_text("Item {}\n")
@@ -396,13 +405,21 @@ class Cli(unittest.TestCase):
     def test_now_playing_is_valid_markup(self):
         player = self.home / ".local/share/quickintosh/bin/playerctl"
         player.parent.mkdir(parents=True)
-        player.symlink_to(self.stub("fake-playerctl", 'case "$*" in status) echo Playing;; *artist) echo "A&B";; '
-                                                      '*) echo "' + "ñ" * 58 + '&&&&<b>";; esac\n'))
+        player.symlink_to(self.stub("fake-playerctl", f'echo x >> {self.home}/asked\n'
+                                    'printf "Paused\\tNobody\\tA browser tab\\nPlaying\\t%s\\t%s\\nPlaying\\tC\\tD\\n" '
+                                    '"$(cat "$HOME/artist")" "$(cat "$HOME/title")"\n'))
+        (self.home / "artist").write_text("A&B")
+        (self.home / "title").write_text("ñ" * 58 + "&&&&<b>")
         out = self.run_it("bash", REPO / "hypr/lock-nowplaying.sh").stdout
         import xml.etree.ElementTree as ET
         text = ET.fromstring(out.strip()).text
         self.assertTrue(text.startswith("♫  A&B — ñ"), text)
         self.assertTrue(text.endswith("…"), text)
+        self.assertEqual((self.home / "asked").read_text(), "x\n")  # one process per tick
+        (self.home / "artist").write_text("")
+        (self.home / "title").write_text("Only <title>")
+        self.assertEqual(self.run_it("bash", REPO / "hypr/lock-nowplaying.sh").stdout,
+                         '<span weight="medium">♫  Only &lt;title&gt;</span>\n')
 
     def test_fan_control(self):
         cfg = self.home / ".config/quickintosh/fan-curve.json"
@@ -554,6 +571,38 @@ class Cli(unittest.TestCase):
         out = self.deploy("hypr", {"hypr/a.sh": "true\n"})
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertTrue(os.access(live / "a.sh", os.X_OK))
+
+    def test_deploy_all_builds_first_and_survives_a_missing_compiler(self):
+        live = self.home / ".config/quickintosh/hypr"
+        live.unlink()
+        # Only what is named here exists: this machine may have a real cargo.
+        self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        self.stub("jq", "exit 1\n")
+        self.stub("md5sum", "echo 0\n")
+        for name in ("make", "cc", "pkg-config"):
+            self.stub(name, f"echo {name} >> {self.home}/built\nexit 1\n")
+        files = {"hypr/a.lua": "-- new\n", "overlay/A.qml": "new", "rust/x": "", "rust-ambientd/x": "",
+                 "scripts/hyprland-macos-scroll": "exit 0\n", "config/systemd-user/a.service": "x\n"}
+        self.stub("systemctl", "exit 0\n")
+        self.stub("luac", "exit 0\n")
+        # The C tests fail: nothing at all is installed.
+        self.stub("cargo", "exit 0\n")
+        self.assertNotEqual(self.deploy("all", files).returncode, 0)
+        self.assertTrue((self.home / "built").exists())
+        self.assertFalse((live / "a.lua").exists())
+        self.assertFalse((self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom/A.qml").exists())
+        if shutil.which("cargo", path="/usr/bin:/bin"):
+            return
+        # No Rust at all: the rest is still deployed, and the exit status says that something is missing.
+        (self.bin / "cargo").unlink()
+        self.stub("make", "exit 0\n")
+        for name in ("macos-polkit-agent", "macos-keyring-prompter", "brightness-send"):
+            files[f"build/{name}"] = name
+        out = self.deploy("all", files)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("rust: SKIPPED, cargo is not installed", out.stderr)
+        self.assertEqual((live / "a.lua").read_text(), "-- new\n")
+        self.assertEqual((self.home / ".local/bin/brightness-send").read_text(), "brightness-send")
 
     def test_deploy_stops_when_the_backup_fails(self):
         live = self.home / ".config/quickintosh/hypr"
@@ -838,6 +887,318 @@ esac
 
     def test_idle_does_nothing_on_any_mains_adapter(self):
         self.assertEqual(self.idle("dim", {"ACAD": ("Mains", "1")}), "")
+
+    def test_idle_sleep_waits_for_music_and_calls(self):
+        """Exit 75 = ask again later, only for an idled that said it will."""
+        log = self.home / "suspends"
+        self.stub("systemctl", f'echo "$*" >> {log}\n')
+        player = self.home / ".local/share/quickintosh/bin/playerctl"
+        player.parent.mkdir(parents=True)
+        player.symlink_to(self.stub("fake-playerctl", 'cat "$HOME/players"\n'))
+        self.stub("pactl", 'case "$*" in *sink-inputs) cat "$HOME/out.json" ;; *source-outputs) cat "$HOME/in.json" ;; esac\n')
+        bat = self.home / "power/BAT0"
+        bat.mkdir(parents=True)
+        (bat / "type").write_text("Battery\n")
+        self.env["QI_POWER_SUPPLY_DIR"] = str(bat.parent)
+
+        def stream(pid, corked=False, mute=False, **props):
+            return {"corked": corked, "mute": mute,
+                    "properties": {"application.process.id": pid, **{k.replace("_", "."): v for k, v in props.items()}}}
+
+        eq = {"corked": False, "mute": False, "properties": {"node.link-group": "filter-chain-1", "node.passive": "true"}}
+
+        def sleep(players, out, rec, capacity=60, retry=True):
+            (self.home / "players").write_text(players)
+            (self.home / "out.json").write_text(json.dumps(out))
+            (self.home / "in.json").write_text(json.dumps(rec))
+            (bat / "capacity").write_text(f"{capacity}\n")
+            log.unlink(missing_ok=True)
+            self.env["QI_IDLE_RETRY"] = "1" if retry else ""
+            rc = self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "sleep").returncode
+            self.assertEqual(rc, 0 if log.exists() else 75)
+            return log.exists()
+
+        song, call = [eq, stream("7")], [stream("9")]
+        self.assertFalse(sleep("Paused\nPlaying\n", song, []), "music")
+        self.assertFalse(sleep("", call, call), "a call")
+        self.assertTrue(sleep("Playing\n", song, [], retry=False), "an older idled")
+        self.assertTrue(sleep("Playing\n", song, [], capacity=10), "a nearly empty battery")
+        self.assertTrue(sleep("Playing\n", [eq], [eq]), "only the EQ")
+        self.assertTrue(sleep("Playing\n", [stream("7", mute=True), stream("8", corked=True)], []), "muted or paused")
+        self.assertTrue(sleep("Paused\n", song, []), "a silent stream left open")
+        self.assertTrue(sleep("", song, [stream("7", stream_monitor="true"), stream("8")]), "a visualizer")
+        # A call holds back dim and lock too; music does not.
+        self.stub("brightnessctl", f'echo "$*" >> {self.home}/bright\necho "x,backlight,1,80%,100"\n')
+        dim = lambda: self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "dim").returncode
+        sleep("", call, call)
+        self.assertEqual((dim(), (self.home / "bright").exists()), (75, False))
+        self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "lock").returncode, 75)
+        sleep("Playing\n", song, [])
+        self.assertEqual((dim(), (self.home / "bright").exists()), (0, True))
+        # logind refuses: a new idled asks again. Without hibernation: plain suspend.
+        sleep("", [], [])
+        self.stub("busctl", "echo 's \"yes\"'\n")
+        self.stub("systemctl", f'echo "$*" >> {log}\n[ "$1" = suspend ]\n')
+        for retry, want in (("1", 75), ("", 0)):
+            self.env["QI_IDLE_RETRY"] = retry
+            self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "sleep").returncode, want)
+        self.stub("busctl", "echo 's \"na\"'\n")
+        log.unlink()
+        self.env["QI_IDLE_RETRY"] = "1"
+        self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "sleep").returncode, 0)
+        self.assertEqual(log.read_text(), "suspend-then-hibernate\nsuspend\n")
+        (self.home / "out.json").write_text("not json")
+        (self.home / "in.json").write_text("")
+        self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", "sleep").returncode, 0)
+
+    # --- devices found by looking (hypr/find-device.sh) --------------------------------------
+
+    def tree(self, files):
+        for name, value in files.items():
+            path = self.home / "sys" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value + "\n")
+        self.env["QI_SYS"] = str(self.home / "sys")
+        self.env["QI_DEV"] = str(self.home / "dev")
+
+    def found(self, function, variable):
+        shells = ["bash"] + (["dash"] if shutil.which("dash") else [])
+        out = {self.run_it(sh, "-euc", f'. "{REPO}/hypr/find-device.sh"; {function}; echo "${variable}"').stdout.strip()
+               for sh in shells}
+        self.assertEqual(len(out), 1, out)
+        return out.pop().replace(str(self.home), "")
+
+    def camera(self, n, ids, index="0", virtual=False):
+        base = f"devices/cam{n}/1-1:1.0"
+        node = self.home / f"sys/class/video4linux/video{n}"
+        self.tree({f"devices/cam{n}/idVendor": ids.split(":")[0], f"devices/cam{n}/idProduct": ids.split(":")[1],
+                   f"{base}/x": "", f"class/video4linux/video{n}/index": index})
+        if not virtual:
+            (node / "device").symlink_to(self.home / "sys" / base)
+        (self.home / "dev").mkdir(exist_ok=True)
+        (self.home / f"dev/video{n}").write_text("")
+
+    def test_devices_fall_back_to_the_names_of_the_laptop(self):
+        self.tree({"x": ""})
+        for function, variable, want in (("find_battery", "BATTERY", "/sys/class/power_supply/BAT0"),
+                                         ("find_backlight", "BACKLIGHT", "intel_backlight"),
+                                         ("find_camera", "CAMERA", "/dev/video0"),
+                                         ("find_render_node", "RENDER_NODE", "/dev/dri/renderD128")):
+            self.assertEqual(self.found(function, variable), want)
+
+    def test_devices_are_found_by_what_they_are(self):
+        power, light, drm = "class/power_supply/", "class/backlight/", "class/drm/"
+        self.tree({power + "ACAD/type": "Mains", power + "BAT-mouse/type": "Battery", power + "BAT-mouse/scope": "Device",
+                   power + "BAT1/type": "Battery", light + "acpi_video0/type": "firmware", light + "amdgpu_bl1/type": "raw",
+                   drm + "renderD128/device/vendor": "0x10de", drm + "renderD129/device/vendor": "0x8086"})
+        self.assertEqual(self.found("find_battery", "BATTERY"), "/sys/class/power_supply/BAT1")
+        self.assertEqual(self.found("find_backlight", "BACKLIGHT"), "amdgpu_bl1")
+        self.tree({light + "intel_backlight/type": "raw"})
+        self.assertEqual(self.found("find_backlight", "BACKLIGHT"), "intel_backlight")
+        self.assertEqual(self.found("find_render_node", "RENDER_NODE"), "/dev/dri/renderD129")
+        self.camera(0, "0000:0000", virtual=True)
+        self.camera(1, "046d:0825", index="1")
+        self.camera(2, "046d:0825")
+        self.assertEqual(self.found("find_camera", "CAMERA"), "/dev/video2")
+        self.assertEqual(self.found("find_camera", "CAMERA_BUILTIN"), "0")
+        self.camera(3, "05c8:03d3")
+        self.assertEqual(self.found("find_camera", "CAMERA"), "/dev/video3")
+        self.assertEqual(self.found("find_camera", "CAMERA_BUILTIN"), "1")
+
+    def status(self, kind):
+        return self.run_it("bash", REPO / "hypr/lock-status.sh", kind).stdout.strip().rsplit("/", 1 if "icon" in kind else 0)[-1]
+
+    def test_lock_status_battery_and_wifi(self):
+        self.tree({"x": ""})
+        self.assertEqual([self.status(k) for k in ("pct", "bat-icon", "wifi-icon")], ["", "", "wifi-off.png"])
+        bat = "class/power_supply/BAT1/"
+        self.tree({bat + "type": "Battery", bat + "capacity": "64", bat + "status": "Discharging",
+                   "class/net/wlan0/operstate": "down", "class/net/wlp1s0/operstate": "up"})
+        self.assertEqual([self.status(k) for k in ("pct", "bat-icon", "wifi-icon")],
+                         ['<span weight="medium">64%</span>', "battery-75.png", "wifi-on.png"])
+        self.tree({bat + "status": "Charging"})
+        self.assertEqual(self.status("bat-icon"), "battery-charging.png")
+
+    def test_lock_status_names_the_active_layout(self):
+        hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"
+        hyprctl.parent.mkdir(parents=True)
+        hyprctl.symlink_to(self.stub("fake-hyprctl", 'cat "$HOME/devices"\n'))
+        for layout, index, name, want in (("es", 0, "Spanish", "ES"), ("es,us", 1, "English (US)", "US"),
+                                          ("gb", 0, "English (UK)", "UK"), ("pt", "none", "Portuguese", "PT"),
+                                          ("", 0, "Spanish", "ES"), ("", 0, "German", "DE"), ("", "none", "", "ES")):
+            (self.home / "devices").write_text(
+                '{"keyboards": [{"layout": "us", "active_layout_index": none, "active_keymap": "x", "main": false},\n'
+                f'{{"layout": "{layout}", "active_layout_index": {index}, "active_keymap": "{name}", "main": true}}]}}')
+            self.assertEqual(self.status("kb"), f'<span weight="semibold">{want}</span>', (layout, index, name))
+        (self.home / "devices").write_text("")
+        self.assertEqual(self.status("kb"), '<span weight="semibold">ES</span>')
+
+    def test_lock_screen_touch_id_label(self):
+        """The command in hyprlock.conf, run the way hyprlock runs it: /bin/sh -c."""
+        conf = (REPO / "hypr/hyprlock.conf").read_text(encoding="utf-8")
+        (cmd,) = re.findall(r"text = cmd\[update:\d+\] (.*touchid-status.*)", conf)
+        ready = '<span weight="medium">Touch ID or Enter Password</span>\n'
+        out = self.run_it("/bin/sh", "-c", cmd)
+        self.assertEqual((out.stdout, out.stderr), (ready, ""))
+        (self.home / "quickintosh-touchid-status").write_text('<span weight="medium">Try Again</span>\n')
+        self.assertEqual(self.run_it("/bin/sh", "-c", cmd).stdout, '<span weight="medium">Try Again</span>\n')
+
+    def test_lock_screen_survives_a_localtime_that_is_no_link(self):
+        zone = self.home / "zone"
+        self.env.pop("TZ", None)
+        for make, want in ((lambda: zone.symlink_to("/usr/share/zoneinfo/Europe/Madrid"), ""), (lambda: zone.write_text("x"), "UTC")):
+            zone.unlink(missing_ok=True)
+            make()
+            self.env["QI_LOCALTIME"] = str(zone)
+            out, runs, _ = self.lock(f'echo "${{TZ:-}}" > {self.home}/tz')
+            self.assertEqual((out.returncode, runs, (self.home / "tz").read_text().strip()), (0, 1, want), out.stderr)
+
+    def test_refresh_rate_uses_the_modes_of_the_panel(self):
+        hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"
+        hyprctl.parent.mkdir(parents=True)
+        hyprctl.symlink_to(self.stub("fake-hyprctl", 'case "$1" in monitors) cat "$HOME/monitors" ;; *) echo "$2" >> "$HOME/evals" ;; esac\n'))
+
+        def ask(hz, name="eDP-1", size=(1920, 1080), modes=("1920x1080@60.03Hz", "1920x1080@40.02Hz")):
+            (self.home / "evals").write_text("")
+            (self.home / "monitors").write_text(json.dumps([
+                {"name": "DP-1", "width": 3840, "height": 2160, "x": 0, "y": 0, "scale": 1, "availableModes": ["3840x2160@60.00Hz"]},
+                {"name": name, "width": size[0], "height": size[1], "x": 3840, "y": 0, "scale": 1.2, "transform": 0, "availableModes": modes}]))
+            rc = self.run_it("bash", REPO / "hypr/power-profile.sh", hz).returncode
+            lua = (self.home / "evals").read_text().strip()
+            self.assertEqual(rc, 0 if lua else 1)
+            return lua
+
+        self.assertEqual(ask("40hz"), 'hl.monitor({ output = "eDP-1", mode = "1920x1080@40.02", position = "3840x0", scale = 1.2, transform = 0 })')
+        self.assertIn('mode = "1920x1080@60.03"', ask("60hz"))
+        self.assertIn('mode = "2880x1800@59.99"', ask("60hz", size=(2880, 1800), modes=["2880x1800@120.00Hz", "2880x1800@59.99Hz", "1920x1080@60.00Hz"]))
+        self.assertEqual(ask("40hz", modes=["1920x1080@60.03Hz"]), "")
+        self.assertEqual(ask("60hz", name="HDMI-A-1"), "")
+
+    def test_webcam_preset_on_another_camera(self):
+        self.camera(4, "046d:0825")
+        self.tree({"x": ""})
+        self.stub("notify-send", f'echo "$*" >> {self.home}/notes\n')
+        # v4l2-ctl refuses everything when one control is unknown.
+        self.stub("v4l2-ctl", f'case "$*" in *gamma*) exit 255 ;; esac\necho "$*" >> {self.home}/v4l\n')
+        self.assertEqual(self.run_it("bash", REPO / "hypr/webcam-preset.sh", "studio").returncode, 0)
+        calls = (self.home / "v4l").read_text().splitlines()
+        self.assertEqual((len(calls), calls[0]), (10, f"-d {self.home}/dev/video4 -c power_line_frequency=1"))
+        self.stub("v4l2-ctl", "exit 1\n")
+        self.assertEqual(self.run_it("bash", REPO / "hypr/webcam-preset.sh", "studio").returncode, 1)
+        self.assertIn("Not Changed", (self.home / "notes").read_text().splitlines()[-1])
+
+    # --- tools/preflight.sh ------------------------------------------------------------------
+
+    def preflight(self):
+        out = self.run_it("bash", REPO / "tools/preflight.sh")
+        lines = out.stdout.splitlines()
+        failed = [x[6:] for x in lines if x.startswith("FAIL  ")]
+        self.assertEqual((out.returncode, out.stderr), (1 if failed else 0, ""), out.stdout)
+        return failed, [x[6:] for x in lines if x.startswith("note  ")], out.stdout
+
+    def test_preflight(self):
+        self.smoke_laptop()
+        root = self.home / "root"
+        # Only what is named here exists: the machine running this may have wl-copy or playerctl.
+        base = self.home / "base"
+        base.mkdir()
+        for name in ("bash", "sh", "sed", "grep", "awk", "cat", "tr", "head", "sort", "id", "dirname", "basename", "readlink", "ls"):
+            (base / name).symlink_to(shutil.which(name))
+        self.env.update(SMOKE_ROOT=str(root), QI_DEV=str(self.home / "dev"), PATH=f"{self.bin}:{base}")
+        self.tree({"class/power_supply/BAT0/type": "Battery", "class/power_supply/BAT0/capacity": "80",
+                   "class/power_supply/ADP1/type": "Mains", "class/thermal/thermal_zone5/type": "x86_pkg_temp"})
+        self.camera(0, "05c8:03d3")
+        for name in ("jq", "python3", "cmp", "install", "md5sum", "cargo", "make", "cc", "pkg-config", "notify-send", "pactl",
+                     "wl-copy", "wl-paste", "brightnessctl", "playerctl", "wtype", "v4l2-ctl", "wf-recorder", "slurp"):
+            self.stub(name, "exit 0\n")
+        self.stub("tlp", 'echo "TLP 1.9.1"\n')
+        self.stub("busctl", 'case "$*" in *GetDefaultDevice) echo \'o "/net/reactivated/Fprint/Device/0"\' ;;\n'
+                            '*"/Device/0 net.reactivated.Fprint.Device ListEnrolledFingers s "*) echo \'as 1 "right-index-finger"\' ;; esac\n')
+        helper = root / "usr/lib/polkit-1/polkit-agent-helper-1"
+        helper.parent.mkdir(parents=True)
+        helper.write_text("")
+        helper.chmod(0o4755)
+        (root / "etc").mkdir()
+        (root / "etc/localtime").symlink_to("../usr/share/zoneinfo/Europe/Madrid")
+        failed, notes, out = self.preflight()
+        self.assertEqual((failed, [n for n in notes if "hyprlock" not in n]), ([], []), out)
+        for text in ("Hyprland 0.57.2: the release", "battery BAT0 (80%)", "AC adapter ADP1", "backlight intel_backlight",
+                     "(HP Wide Vision)", 'enrolled: "right-index-finger"', "TLP 1.9.1: needs the *_ON_BAT",
+                     "polkit helper: setuid", "time zone Europe/Madrid", "x86_pkg_temp (thermal_zone5)"):
+            self.assertIn(text, out)
+        self.assertEqual(set((self.home / "hyprctl.log").read_text().splitlines()), {"version"})
+
+        # The same machine with everything missing.
+        self.stub("tlp", 'echo "TLP 1.11.0"\n')
+        self.stub("busctl", 'case "$*" in *GetDefaultDevice) echo \'o "/net/reactivated/Fprint/Device/0"\' ;; '
+                            '*) echo "Call failed: net.reactivated.Fprint.Error.NoEnrolledPrints" >&2; exit 1 ;; esac\n')
+        helper.chmod(0o755)
+        (root / "etc/localtime").unlink()
+        (self.bin / "wl-copy").unlink()
+        (self.bin / "playerctl").unlink()
+        (self.home / "fake/version").write_text("Hyprland 0.58.0 built from branch x at commit y (z).\n")
+        for d in ("power_supply", "backlight", "video4linux", "thermal", "powercap"):
+            shutil.rmtree(self.home / "sys/class" / d)
+        shutil.rmtree(self.home / "sys/devices/platform")
+        (self.home / "dev/video0").unlink()
+        failed, notes, out = self.preflight()
+        self.assertEqual(failed, ["Hyprland is 0.58.0, this repo is written for 0.57.2", "the desktop runs: missing wl-copy", "polkit helper"], out)
+        for text in ("no battery", "no AC adapter", "no backlight", "no camera", "no finger is enrolled", "playerctl is missing",
+                     "/etc/localtime is not a link", "no x86_pkg_temp", "no Intel RAPL", "no hp-wmi fan"):
+            self.assertEqual(len([n for n in notes if text in n]), 1, (text, out))
+        self.assertIn("TLP 1.11.0: the *_ON_BAT names", out)
+
+    # --- system/apply-root-fixes.sh, against a made-up root -----------------------------------
+
+    def root_fixes(self, tlp=True):
+        self.env["BQ_ROOT"] = str(self.home / "root")
+        self.stub("id", "echo 0\n")
+        for name in ("modprobe", "systemctl"):
+            self.stub(name, "exit 1\n")
+        if tlp:
+            self.stub("tlp", f'echo "$*" >> {self.home}/tlp.log\n')
+        return self.run_it("bash", REPO / "system/apply-root-fixes.sh")
+
+    def test_root_fixes(self):
+        etc = self.home / "root/etc"
+        d = etc / "tlp.d"
+        out = self.root_fixes(tlp=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SKIPPED: TLP is not installed", out.stdout)
+        self.assertFalse(d.exists())
+        # TLP, but no MX250: only the battery profile.
+        out = self.root_fixes()
+        self.assertIn("SKIPPED 02-mx250-runtimepm.conf: no NVIDIA card", out.stdout)
+        self.assertEqual([p.name for p in d.iterdir()], ["01-battery.conf"])
+        # The laptop: both, the old 02 saved, the PAM file replaced.
+        vendor = self.home / "root/sys/bus/pci/devices/0000:02:00.0/vendor"
+        vendor.parent.mkdir(parents=True)
+        vendor.write_text("0x10de\n")
+        (d / "02-mx250-runtimepm.conf").write_text("old\n")
+        (etc / "pam.d").mkdir()
+        shutil.copy(REPO / "system/etc/pam.d/system-auth", etc / "pam.d/system-auth")
+        old_pam = "auth sufficient pam_fprintd.so max-tries=5 timeout=15\n" + "".join(
+            f"{k} include system-auth\n" for k in ("auth", "account", "password", "session"))
+        (etc / "pam.d/polkit-1").write_text(old_pam)
+        out = self.root_fixes()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for name in ("tlp.d/01-battery.conf", "tlp.d/02-mx250-runtimepm.conf", "pam.d/polkit-1"):
+            self.assertEqual((etc / name).read_bytes(), (REPO / "system/etc" / name).read_bytes())
+        saved = {p.name: p.read_text() for p in self.home.glob("root/root/better-quickintosh-backup/*/etc/*/*")}
+        self.assertEqual(saved, {"02-mx250-runtimepm.conf": "old\n", "polkit-1": old_pam})
+        self.assertEqual(list(etc.rglob("*.bq-new")), [])
+        self.assertIn("already installed", self.root_fixes().stdout)
+
+    def test_root_fixes_keep_the_old_file_when_the_disk_is_full(self):
+        d = self.home / "root/etc/tlp.d"
+        d.mkdir(parents=True)
+        (d / "01-battery.conf").write_text("old\n")
+        # What install does on a full disk: the target is there, cut short.
+        self.stub("install", 'while [ $# -gt 1 ]; do shift; done; printf half > "$1"; exit 1\n')
+        out = self.root_fixes()
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("FAILED to write /etc/tlp.d/01-battery.conf; the old file is still in place", out.stderr)
+        self.assertEqual({p.name: p.read_text() for p in d.iterdir()}, {"01-battery.conf": "old\n"})
 
 
 class Brightness(unittest.TestCase):

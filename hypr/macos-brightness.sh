@@ -10,10 +10,13 @@ DELTA="${1:-+1}"
 TOTAL_STEPS=24
 K=2.2
 MIN_FRAC=0.01
-DEV="intel_backlight"
+. "${BASH_SOURCE[0]%/*}/find-device.sh"
+find_backlight
+BRIGHTCTL="$(command -v brightnessctl || echo /usr/bin/brightnessctl)"
 
-CUR=$(/usr/bin/brightnessctl -d "$DEV" get)
-MAX=$(/usr/bin/brightnessctl -d "$DEV" max)
+# No backlight (a desktop, a closed laptop on some firmware): nothing to do.
+CUR=$("$BRIGHTCTL" -d "$BACKLIGHT" get 2>/dev/null) || exit 0
+MAX=$("$BRIGHTCTL" -d "$BACKLIGHT" max 2>/dev/null) || exit 0
 
 NEW=$(awk -v cur="$CUR" -v max="$MAX" -v d="$DELTA" -v n="$TOTAL_STEPS" -v k="$K" -v lo="$MIN_FRAC" '
 BEGIN {
@@ -45,7 +48,7 @@ BEGIN {
     print raw
 }')
 
-/usr/bin/brightnessctl -q -d "$DEV" set "$NEW"
+"$BRIGHTCTL" -q -d "$BACKLIGHT" set "$NEW"
 
 PCT=$(awk -v c="$NEW" -v m="$MAX" 'BEGIN { if (m <= 0) print 50; else printf "%.3f", (c * 100.0) / m }')
 NOW=$(date +%s.%N)
