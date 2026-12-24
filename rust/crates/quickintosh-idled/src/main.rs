@@ -18,6 +18,15 @@
 //! fires in that state is armed again once it ends: unplugging an untouched
 //! laptop still leads to dim, lock and sleep.
 //!
+//! The script may also refuse a stage by exiting with 75 (a call, music, a suspend
+//! that logind refused). QI_IDLE_RETRY=1 in its environment says that this is
+//! understood: the stage counts as not run, and its time is counted again for as
+//! long as the user stays away.
+//!
+//! The compositor does not report "idled" while a visible window inhibits idling
+//! (Hyprland 0.57.2: get_idle_notification obeys inhibitors), so a video needs
+//! nothing here.
+//!
 //! A resume from suspend counts as activity: if nobody touches the laptop after
 //! it woke up (lid, USB, RTC), it dims, locks and sleeps once more.
 //!
@@ -26,7 +35,8 @@
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -57,6 +67,8 @@ impl Stage {
             _ => None,
         }
     }
+    const ALL: [Stage; 3] = [Stage::Dim, Stage::Lock, Stage::Sleep];
+
     fn on_idle(self) -> &'static str {
         match self {
             Stage::Dim => "dim",
@@ -199,12 +211,24 @@ impl App {
 
     /// The block is over while the user is still away: count again from now.
     fn rearm_blocked(&mut self, qh: &QueueHandle<Self>) {
-        for w in self.watches.iter_mut().filter(|w| w.phase == Phase::Blocked) {
+        self.drop_notes(|w| w.phase == Phase::Blocked);
+        self.arm(qh);
+    }
+
+    /// Forget the timers of some stages. arm() starts them again.
+    fn drop_notes(&mut self, which: impl Fn(&Watch) -> bool) {
+        for w in self.watches.iter_mut().filter(|w| which(w)) {
             if let Some(n) = w.note.take() {
                 n.destroy();
             }
+            w.phase = Phase::Waiting;
         }
-        self.arm(qh);
+    }
+
+    /// The script did not run this stage ("not now"). There is nothing to undo, and
+    /// arm() counts its time again. A user who came back meanwhile already ended it.
+    fn on_refused(&mut self, stage: Stage) {
+        self.drop_notes(|w| w.stage == stage && w.phase == Phase::Active);
     }
 }
 
@@ -227,12 +251,16 @@ fn idle_blocked_now() -> bool {
     idle_blocked(&runtime_dir(), &power)
 }
 
+/// Exit code of the script for "not now, ask again later" (EX_TEMPFAIL).
+const NOT_NOW: i32 = 75;
+
 /// Run the script and wait for it, but not forever: a hung script must not
-/// block the "wake" that turns the screen back on.
-fn run_action(script: &Path, arg: &str, max_wait: Duration) {
+/// block the "wake" that turns the screen back on. False: the script said "not now".
+fn run_action(script: &Path, arg: &str, max_wait: Duration) -> bool {
     eprintln!("quickintosh-idled: {arg}");
     let mut child = match Command::new(script)
         .arg(arg)
+        .env("QI_IDLE_RETRY", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -241,7 +269,7 @@ fn run_action(script: &Path, arg: &str, max_wait: Duration) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("quickintosh-idled: cannot run {}: {e}", script.display());
-            return;
+            return true;
         }
     };
     let (tx, rx) = channel();
@@ -249,20 +277,34 @@ fn run_action(script: &Path, arg: &str, max_wait: Duration) {
         let _ = tx.send(child.wait());
     });
     match rx.recv_timeout(max_wait) {
+        Ok(Ok(st)) if st.code() == Some(NOT_NOW) => {
+            eprintln!("quickintosh-idled: {arg} refused for now");
+            return false;
+        }
         Ok(Ok(st)) if !st.success() => eprintln!("quickintosh-idled: {arg} failed: {st}"),
         Err(RecvTimeoutError::Timeout) => {
             eprintln!("quickintosh-idled: {arg} still running after {max_wait:?}, moving on");
         }
         _ => {}
     }
+    true
 }
 
 /// One worker runs the actions strictly in order. It ends when the sender is dropped.
-fn spawn_action_worker(script: PathBuf, max_wait: Duration) -> (Sender<&'static str>, thread::JoinHandle<()>) {
+/// For every stage the script refused, `refused` gets one byte: its index in Stage::ALL.
+fn spawn_action_worker(
+    script: PathBuf,
+    max_wait: Duration,
+    mut refused: impl Write + Send + 'static,
+) -> (Sender<&'static str>, thread::JoinHandle<()>) {
     let (tx, rx) = channel::<&'static str>();
     let worker = thread::spawn(move || {
         for arg in rx {
-            run_action(&script, arg, max_wait);
+            if !run_action(&script, arg, max_wait) {
+                if let Some(i) = Stage::ALL.iter().position(|s| s.on_idle() == arg) {
+                    let _ = refused.write_all(&[i as u8]);
+                }
+            }
         }
     });
     (tx, worker)
@@ -389,15 +431,84 @@ fn suspended_secs() -> f64 {
     read(libc::CLOCK_BOOTTIME) - read(libc::CLOCK_MONOTONIC)
 }
 
+/// A timer that fires only when the wall clock jumps, as it does at every resume from
+/// suspend (poll() itself does not notice one).
+fn open_clock_jump_alarm() -> Option<OwnedFd> {
+    let fd = unsafe { libc::timerfd_create(libc::CLOCK_REALTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK) };
+    if fd < 0 {
+        return None;
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    rearm_clock_jump_alarm(&fd).then_some(fd)
+}
+
+fn rearm_clock_jump_alarm(fd: &OwnedFd) -> bool {
+    unsafe {
+        let mut n = 0u64;
+        libc::read(fd.as_raw_fd(), (&mut n as *mut u64).cast(), 8);
+        let mut spec: libc::itimerspec = std::mem::zeroed();
+        spec.it_value.tv_sec = (1i64 << 33) as libc::time_t; // the year 2242
+        let flags = libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET;
+        libc::timerfd_settime(fd.as_raw_fd(), flags, &spec, std::ptr::null_mut()) == 0
+    }
+}
+
+/// Kernel events (group 1 is open to every user): unplugging the charger sends one.
+fn open_uevent_socket() -> Option<OwnedFd> {
+    unsafe {
+        let kind = libc::SOCK_DGRAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK;
+        let fd = libc::socket(libc::AF_NETLINK, kind, libc::NETLINK_KOBJECT_UEVENT);
+        if fd < 0 {
+            return None;
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let mut addr: libc::sockaddr_nl = std::mem::zeroed();
+        addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        addr.nl_groups = 1;
+        let len = std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t;
+        let rc = libc::bind(fd.as_raw_fd(), (&addr as *const libc::sockaddr_nl).cast(), len);
+        (rc == 0).then_some(fd)
+    }
+}
+
+/// Read all pending uevents. True if a power supply changed (or events were lost).
+fn drain_power_uevents(fd: &OwnedFd) -> bool {
+    let mut buf = [0u8; 4096];
+    let mut power = false;
+    loop {
+        let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if n < 0 {
+            return power || std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOBUFS);
+        }
+        power |= buf[..n as usize].split(|&b| b == 0).any(|kv| kv == b"SUBSYSTEM=power_supply");
+    }
+}
+
+/// How long the event loop may sleep (ms, -1 for ever). While the user is active
+/// nothing is due. Once idle, a resume and the charger send events; the slow look
+/// is for Caffeine being switched off, and for events that never came.
+fn poll_timeout(idle: bool, blocked: bool, has_alarm: bool, has_uevents: bool) -> i32 {
+    match (idle, blocked) {
+        (false, _) => -1,
+        (true, false) if has_alarm => 120_000,
+        (true, true) if has_alarm && has_uevents => 60_000,
+        _ => 10_000,
+    }
+}
+
 /// Handle events until a signal (0) or a connection failure (exit code).
 fn event_loop(
     conn: &Connection,
     queue: &mut wayland_client::EventQueue<App>,
     app: &mut App,
     signal_fd: RawFd,
+    refusals: &mut UnixStream,
 ) -> i32 {
-    const IDLE_POLL_MS: i32 = 10_000;
     let qh = queue.handle();
+    let alarm = open_clock_jump_alarm();
+    // Open only while a stage is blocked: the kernel reports far more than chargers.
+    let mut uevents: Option<OwnedFd> = None;
+    let raw = |fd: &Option<OwnedFd>| fd.as_ref().map_or(-1, |f| f.as_raw_fd());
     loop {
         if let Err(e) = queue.dispatch_pending(app) {
             return connection_lost("Wayland error", &e);
@@ -405,8 +516,14 @@ fn event_loop(
         if app.slept_while_idle(suspended_secs()) {
             app.restart_after_resume(&qh);
         }
-        if app.any_blocked() && !idle_blocked_now() {
-            app.rearm_blocked(&qh);
+        if !app.any_blocked() {
+            uevents = None;
+        } else {
+            // Opened before the look at the charger, or an unplug could slip between.
+            uevents = uevents.or_else(open_uevent_socket);
+            if !idle_blocked_now() {
+                app.rearm_blocked(&qh);
+            }
         }
         if let Err(e) = conn.flush() {
             return connection_lost("Wayland flush failed", &e);
@@ -415,16 +532,32 @@ fn event_loop(
         let mut pfds = [
             libc::pollfd { fd: conn.as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: signal_fd, events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: refusals.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: raw(&alarm), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: raw(&uevents), events: libc::POLLIN, revents: 0 },
         ];
-        // No timer at all while the user is active. Once idle, look now and then
-        // whether AC / Caffeine ended or the system was suspended.
-        let timeout = if app.any_idle() { IDLE_POLL_MS } else { -1 };
-        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout) };
+        let timeout = poll_timeout(app.any_idle(), app.any_blocked(), alarm.is_some(), uevents.is_some());
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout) };
         if rc < 0 {
             continue; // EINTR: the signal pipe is readable on the next round
         }
         if pfds[1].revents & libc::POLLIN != 0 {
             return 0;
+        }
+        if let Some(a) = alarm.as_ref().filter(|_| pfds[3].revents != 0) {
+            rearm_clock_jump_alarm(a);
+        }
+        if uevents.as_ref().filter(|_| pfds[4].revents != 0).is_some_and(drain_power_uevents) {
+            // Let the driver finish updating every power_supply attribute.
+            thread::sleep(Duration::from_millis(150));
+        }
+        if pfds[2].revents & libc::POLLIN != 0 {
+            let mut buf = [0u8; 16];
+            let n = refusals.read(&mut buf).unwrap_or(0);
+            for stage in buf[..n].iter().filter_map(|&i| Stage::ALL.get(i as usize)) {
+                app.on_refused(*stage);
+            }
+            app.arm(&qh);
         }
         if pfds[0].revents != 0 {
             if let Err(e) = guard.read() {
@@ -483,7 +616,11 @@ fn main() {
     let signal_fd = install_signal_pipe();
     let action_name = action.display().to_string();
     // Longer than the script's own wait for the lock screen (2.5 s plus queries).
-    let (actions, worker) = spawn_action_worker(action, Duration::from_secs(15));
+    let (mut refusals, refused) = UnixStream::pair().unwrap_or_else(|e| {
+        eprintln!("quickintosh-idled: no socket pair: {e}");
+        exit(1)
+    });
+    let (actions, worker) = spawn_action_worker(action, Duration::from_secs(15), refused);
 
     // A previous instance that died while the screen was dimmed left this behind.
     if runtime_dir().join("mac-idle-prev-brightness").exists() {
@@ -515,7 +652,7 @@ fn main() {
             .join(", "),
     );
 
-    let code = event_loop(&conn, &mut queue, &mut app, signal_fd);
+    let code = event_loop(&conn, &mut queue, &mut app, signal_fd, &mut refusals);
 
     // Nobody will report the user's return any more: never leave the screen
     // dimmed or switched off.
@@ -665,7 +802,7 @@ mod tests {
             "[ \"$1\" = dim ] && sleep 0.3; echo \"$1\" >> '{}'",
             log.display()
         );
-        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_secs(10));
+        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_secs(10), std::io::sink());
         tx.send("dim").unwrap();
         tx.send("undim").unwrap();
         drop(tx);
@@ -680,7 +817,7 @@ mod tests {
         let log = d.join("log");
         let body = format!("[ \"$1\" = lock ] && exec sleep 5; echo \"$1\" >> '{}'", log.display());
         let started = Instant::now();
-        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_millis(1000));
+        let (tx, worker) = spawn_action_worker(script(&d, &body), Duration::from_millis(1000), std::io::sink());
         tx.send("lock").unwrap();
         tx.send("wake").unwrap();
         drop(tx);
@@ -695,5 +832,55 @@ mod tests {
         let rt = Path::new("/run/user/1000");
         assert_eq!(wayland_socket_path("wayland-1", rt), Path::new("/run/user/1000/wayland-1"));
         assert_eq!(wayland_socket_path("/x/wl", rt), Path::new("/x/wl"));
+    }
+
+    #[test]
+    fn a_refused_stage_is_counted_again_and_not_undone() {
+        let (mut app, rx) = test_app(&[Stage::Dim, Stage::Lock, Stage::Sleep]);
+        for i in 0..3 {
+            app.on_idled(i, false, 0.0);
+        }
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["dim", "lock", "sleep"]);
+        // Music plays: dimmed and locked, but not suspended.
+        app.on_refused(Stage::Sleep);
+        assert_eq!(app.watches.iter().map(|w| w.phase).collect::<Vec<_>>(), [Phase::Active, Phase::Active, Phase::Waiting]);
+        // A call refuses the dim: no "undim" may follow for it.
+        app.on_refused(Stage::Dim);
+        app.disarm_all();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["wake"]);
+        // The user is back before the answer: nothing changes.
+        app.on_refused(Stage::Lock);
+        assert!(!app.any_idle() && rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_script_can_say_not_now() {
+        let d = temp_dir("refuse");
+        let (mut ours, theirs) = UnixStream::pair().unwrap();
+        let body = "[ \"$QI_IDLE_RETRY\" = 1 ] || exit 0; case $1 in sleep|wake) exit 75 ;; lock) exit 1 ;; esac";
+        let (tx, worker) = spawn_action_worker(script(&d, body), Duration::from_secs(10), theirs);
+        for arg in ["dim", "lock", "wake", "sleep"] {
+            tx.send(arg).unwrap();
+        }
+        drop(tx);
+        worker.join().unwrap();
+        // Only "sleep": 75 from "wake" has no stage, any other code is an ordinary failure.
+        let mut got = Vec::new();
+        ours.read_to_end(&mut got).unwrap();
+        assert_eq!(got.iter().map(|&i| Stage::ALL[i as usize]).collect::<Vec<_>>(), [Stage::Sleep]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_loop_sleeps_as_long_as_events_allow() {
+        assert_eq!(poll_timeout(false, false, true, false), -1);
+        assert_eq!(poll_timeout(true, false, true, false), 120_000);
+        assert_eq!(poll_timeout(true, true, true, true), 60_000);
+        // Without the alarm or the uevents, as before.
+        assert_eq!(poll_timeout(true, false, false, false), 10_000);
+        assert_eq!(poll_timeout(true, true, true, false), 10_000);
+        let a = open_clock_jump_alarm().unwrap();
+        let mut p = libc::pollfd { fd: a.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        assert_eq!(unsafe { libc::poll(&mut p, 1, 50) }, 0, "rings without a clock jump");
     }
 }
