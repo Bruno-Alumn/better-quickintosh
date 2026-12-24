@@ -12,8 +12,8 @@ Item {
     signal closeRequested()
     onVisibleChanged: if (!visible) { closeContextMenu(); cancelPrompt() }
     // Set by the host: a prepared panel in a closed window still counts as visible.
-    property bool panelOpen: true
-    onPanelOpenChanged: if (!panelOpen) { closeContextMenu(); cancelPrompt() }
+    property bool opened: false
+    onOpenedChanged: if (!opened) { closeContextMenu(); cancelPrompt() }
     readonly property bool connectivityPanel: true
     readonly property color separatorInk: Theme.ink(root, false)
     readonly property color divider: Qt.rgba(separatorInk.r, separatorInk.g, separatorInk.b, 0.14)
@@ -53,7 +53,7 @@ Item {
 
     Timer {
         interval: 5000
-        running:  root.visible && root.panelOpen
+        running:  root.visible && root.opened
         repeat:   true
         triggeredOnStart: true
         onTriggered: {
@@ -84,7 +84,7 @@ Item {
             root._failedSSIDs[ssid] = true
             root._failedSSIDsChanged()
             // The menu and Control Center each hold a panel; only the open one asks.
-            if (!root.visible || !root.panelOpen) return
+            if (!root.visible || !root.opened) return
             _otherHeader._shown = true
             root._passwordForSSID = ssid
         }
@@ -280,7 +280,9 @@ Item {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked:    _otherHeader._shown = !_otherHeader._shown
+                        onClicked: padActivate()
+function padActivate() { _otherHeader._shown = !_otherHeader._shown }
+
                     }
                 }
 
@@ -337,7 +339,8 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 cursorShape:  Qt.PointingHandCursor
-                onClicked: {
+                onClicked: padActivate()
+function padActivate() {
                     SettingsLauncher.open("WifiPage")
                     root.closeRequested()
                 }
@@ -493,7 +496,9 @@ Item {
                 color: Theme.ink(parent, false)
                 font.pixelSize:          13
                 font.family:             "SF Pro Text"
-                renderType:              Text.NativeRendering
+                // Same glyph policy as CFText: native only at whole-pixel ratios.
+                readonly property real glyphPixelRatio: Window.window?.devicePixelRatio ?? Screen.devicePixelRatio
+                renderType:              Math.abs(glyphPixelRatio - Math.round(glyphPixelRatio)) < 0.01 ? Text.NativeRendering : Text.QtRendering
                 selectionColor:          Theme.accent
                 selectedTextColor:       Theme.onAccent
                 placeholderTextColor:    Theme.textTertiary
@@ -545,7 +550,8 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape:  Qt.PointingHandCursor
-                    onClicked: {
+                    onClicked: padActivate()
+function padActivate() {
                         if (_nr.net) {
                             const password = _pwField.text  // Hiding the prompt clears the field.
                             root._connectingSSID  = _nr.net.ssid
@@ -574,6 +580,14 @@ Item {
                     root.openContextMenu(_nr.net, pos.x, pos.y)
                     return
                 }
+                padActivate()
+            }
+            function padContext() {
+                if(!_nr.net)return
+                const p=mapToItem(root,width/2,height/2)
+                root.openContextMenu(_nr.net,p.x,p.y)
+            }
+            function padActivate() {
                 if (_nr.isActive) {
                     if (_nr.net) root._disconnectingSSID = _nr.net.ssid
                     NetworkManager.disconnectFromNetwork()

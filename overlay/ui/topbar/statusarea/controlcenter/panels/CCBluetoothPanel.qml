@@ -227,7 +227,8 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape:  Qt.PointingHandCursor
-                onClicked: {
+                onClicked: padActivate()
+function padActivate() {
                     SettingsLauncher.open("BluetoothPage")
                     root.closeRequested()
                 }
@@ -337,6 +338,14 @@ Item {
                     root.openContextMenu(_dr.modelData, pos.x, pos.y)
                     return
                 }
+                padActivate()
+            }
+            function padContext() {
+                if(!_dr.modelData)return
+                const p=mapToItem(root,width/2,height/2)
+                root.openContextMenu(_dr.modelData,p.x,p.y)
+            }
+            function padActivate() {
                 if (_dr.modelData.connected) {
                     BluetoothState.disconnectDevice(_dr.modelData)
                 } else {

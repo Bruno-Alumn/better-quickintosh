@@ -1,281 +1,256 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
+import qs.services as RenderPolicy
 import QtQuick
+import qs.tahoedock as Dock
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
+import qs.components.glass
+import qs.components
 import qs.services
-import qs.tahoedock
 import "../../tahoedock/AppIdentity.js" as AppIdentity
 
 Scope {
     id: root
 
+property bool individual:false
+    property bool fromController:false
+    Connections {
+        target: PadServices.Controllers
+        function onShowSwitcher(individual) {
+            if(root.opened)root.cancel()
+            root.individual=individual
+            root.fromController=true
+            root.step(1)
+            if(!root.opened) {root.fromController=false;root.individual=false}
+        }
+        function onLockedChanged() {if(PadServices.Controllers.locked) root.cancel()}
+    }
+    onOpenedChanged:{
+        if(!opened){fromController=false;individual=false}
+        else if(StatusMenuState.activeMenu && typeof StatusMenuState.activeMenu.closeRequested==="function") StatusMenuState.activeMenu.closeRequested()
+    }
+    readonly property var appCatalog: AppRegistry.entries
+
     property bool opened: false
-    onOpenedChanged: if (opened && StatusMenuState.activeMenu && typeof StatusMenuState.activeMenu.closeRequested === "function") StatusMenuState.activeMenu.closeRequested()
+    // The panel takes the keyboard, so it only exists once a tap became a hold.
+    property bool shown: false
     property var apps: []
     property int index: 0
     property var mru: []
-    property var appMetaCache: ({})
-    property bool prewarmed: false
-
-    Timer {
-        interval: 600
-        running: true
-        repeat: false
-        onTriggered: root.prewarmed = true
-    }
+    property string pending: ""
+    readonly property bool titled: root.apps.some(entry => entry.caption !== entry.name)
 
     function normalize(address) {
-        var a = String(address || "").toLowerCase()
-        if (a === "") return ""
-        return a.indexOf("0x") === 0 ? a : "0x" + a
+        const value = String(address || "").toLowerCase()
+        return value === "" || value.startsWith("0x") ? value : "0x" + value
     }
 
     function hyprFor(handle) {
-        var list = Hyprland.toplevels.values
-        for (var i = 0; i < list.length; i++) {
-            if (list[i].wayland === handle) return list[i]
-        }
-        return null
-    }
-
-    function metaFor(cls) {
-        var cached = root.appMetaCache[cls]
-        if (cached) return cached
-        // The Dock's catalog first: it knows web apps, Steam games and odd window classes.
-        var web = AppIdentity.webApp(cls)
-        var entry = web ? AppRegistry.entries[cls.toLowerCase()] : AppRegistry.lookup(cls)
-        var icon = DockIcons.forApp(entry)
-        if (icon === "" && web && web.browser) icon = DockIcons.forAppId(web.browser)
-        if (icon === "") icon = IconResolver.byName(cls)
-        if (icon === "") icon = IconResolver.byName(cls.toLowerCase())
-        if (icon === "") icon = IconResolver.generic()
-        var meta = {
-            name: entry && entry.name ? entry.name : web && web.name ? web.name : cls,
-            icon: icon
-        }
-        root.appMetaCache[cls] = meta
-        return meta
-    }
-
-    // Installed or removed applications: look the names and icons up again.
-    Connections {
-        target: AppRegistry
-        function onEntriesChanged() { root.appMetaCache = ({}) }
-    }
-
-    function track() {
-        var t = ToplevelManager.activeToplevel
-        if (!t) return
-        var list = [t]
-        for (var i = 0; i < root.mru.length && list.length < 80; i++) {
-            if (root.mru[i] !== t) list.push(root.mru[i])
-        }
-        root.mru = list
-        if (t.appId) root.metaFor(t.appId)
-    }
-
-    function build() {
-        var all = []
-        var vals = ToplevelManager.toplevels.values
-        for (var i = 0; i < vals.length; i++) all.push(vals[i])
-
-        var order = []
-        var active = ToplevelManager.activeToplevel
-        if (active && all.indexOf(active) >= 0) order.push(active)
-        for (var m = 0; m < root.mru.length; m++) {
-            if (all.indexOf(root.mru[m]) >= 0 && order.indexOf(root.mru[m]) < 0) order.push(root.mru[m])
-        }
-        // Windows not used since the shell started: Hyprland remembers their order.
-        var rest = []
-        for (var j = 0; j < all.length; j++) {
-            if (order.indexOf(all[j]) >= 0) continue
-            var known = root.hyprFor(all[j])
-            var place = known && known.lastIpcObject ? known.lastIpcObject.focusHistoryID : undefined
-            rest.push({ window: all[j], place: place === undefined ? 1e6 + j : Number(place) })
-        }
-        rest.sort(function(a, b) { return a.place - b.place })
-        for (var r = 0; r < rest.length; r++) order.push(rest[r].window)
-
-        var seen = {}
-        var out = []
-        for (var k = 0; k < order.length; k++) {
-            var t = order[k]
-            var cls = t.appId || ""
-            if (cls === "") continue
-            if (seen[cls] !== undefined) {
-                out[seen[cls]].count++
-                continue
-            }
-            var meta = root.metaFor(cls)
-            var h = root.hyprFor(t)
-            seen[cls] = out.length
-            out.push({
-                cls: cls,
-                name: meta.name,
-                icon: meta.icon,
-                handle: t,
-                addr: h ? root.normalize(h.address) : "",
-                ws: root.workspaceOf(h),
-                count: 1
-            })
-        }
-        return out
+        return Hyprland.toplevels.values.find(item => item.wayland === handle) || null
     }
 
     // lastIpcObject is as old as the last full refresh; `workspace` follows Hyprland's events.
-    function workspaceOf(h) {
-        if (!h) return 0
-        if (h.workspace && h.workspace.id) return h.workspace.id
-        var ipc = h.lastIpcObject || {}
-        return ipc.workspace && ipc.workspace.id ? ipc.workspace.id : 0
+    function workspaceName(native) {
+        return String(native?.workspace?.name || native?.lastIpcObject?.workspace?.name || "")
+    }
+
+    // Cmd+M and Cmd+H park windows here; WindowManager only knows its own workspaces.
+    function parked(name) {
+        return /^special:(minimized|hidden_)/.test(name) && !WindowManager.rank(name)
+    }
+
+    function hasHiddenTag(native) {
+        return Array.from(native?.lastIpcObject?.tags || []).some(tag => tag === "quickintosh-hidden" || tag === "quickintosh-hidden*")
+    }
+
+    function classOf(native) {
+        return native?.wayland?.appId || native?.lastIpcObject?.class || ""
+    }
+
+    function track() {
+        const active = ToplevelManager.activeToplevel
+        if (active) root.mru = [active].concat(root.mru.filter(item => item && item !== active)).slice(0, 80)
+    }
+
+    // One entry per window: last used first, minimized ones after the visible.
+    function build() {
+        // Windows older than this shell are only ordered by the compositor.
+        const used = handle => root.hyprFor(handle)?.lastIpcObject?.focusHistoryID ?? 999999
+        const all = Array.from(ToplevelManager.toplevels.values).sort((a, b) => used(a) - used(b))
+        const active = ToplevelManager.activeToplevel
+        const order = Array.from(new Set([active].concat(root.mru, all))).filter(item => item && all.includes(item))
+        const list = []
+        for (const handle of order) {
+            const native = root.hyprFor(handle)
+            const ipc = native?.lastIpcObject || {}
+            const game = [handle.appId, ipc.class, ipc.initialClass].find(id => /^steam_app_\d+$/i.test(id || ""))
+            const process = AppRegistry.clients[[ipc.pid, ipc.class || "", ipc.initialClass || ""].join("|")] || AppRegistry.clients[String(ipc.pid)]
+            const studio = [handle.appId, ipc.class, ipc.initialClass].find(id => Dock.DockIcons.isStudio(id))
+            const cls = game || studio || handle.appId || ipc.class || ""
+            if (cls === "") continue
+            // A web app without a desktop file is named by its address, with the icon of its browser.
+            const web = AppIdentity.webApp(cls)
+            const steam = !!game || /^steam_app_/i.test(process?.key || "")
+            const entry = (game && root.appCatalog[game.toLowerCase()]) || process || (web ? root.appCatalog[cls.toLowerCase()] : AppRegistry.lookup(cls))
+            const fallback = (steam && Dock.DockIcons.byName("steam")) || (web?.browser && Dock.DockIcons.forAppId(web.browser)) || IconResolver.generic()
+            list.push({
+                cls: cls,
+                name: studio && !game ? "Roblox Studio" : entry?.name || web?.name || cls,
+                title: handle.title || "",
+                entry: entry,
+                fallback: fallback,
+                rank: WindowManager.rank(root.workspaceName(native)) || Number(root.parked(root.workspaceName(native))),
+                handle: handle,
+                addr: root.normalize(native?.address)
+            })
+        }
+        list.sort((a, b) => a.rank && b.rank ? b.rank - a.rank : Number(!!a.rank) - Number(!!b.rank))
+        // The title only helps when the icon and name are not enough.
+        for (const item of list)
+            item.caption = item.title && list.some(other => other !== item && other.cls === item.cls) ? item.title : item.name
+        if (root.fromController && !root.individual) {
+            const seen = new Set()
+            return list.filter(window => {
+                if (seen.has(window.cls)) return false
+                seen.add(window.cls)
+                window.caption = window.name
+                return true
+            })
+        }
+        return list
     }
 
     function step(direction) {
+        const forward = direction >= 0
         if (!root.opened) {
             // Fresh tags (which windows are hidden) by the time the choice is made.
-            try { Hyprland.refreshToplevels() } catch (e) {}
-            var list = root.build()
+            Hyprland.refreshToplevels()
+            const list = root.build()
             if (list.length === 0) return
+            root.pending = ""
             root.apps = list
-            root.index = 0
-            root.prewarmed = true
+            const active = ToplevelManager.activeToplevel
+            root.index = active && list[0].handle === active ? 0 : forward ? -1 : list.length
             root.opened = true
+            if(root.fromController) root.shown=true; else revealTimer.restart()
         }
-        var n = root.apps.length
-        if (n === 0) return
-        root.index = (root.index + (direction >= 0 ? 1 : n - 1)) % n
-        idleTimer.restart()
+        const count = root.apps.length
+        root.index = (root.index + (forward ? 1 : count - 1)) % count
+        if(!root.fromController) idleTimer.restart()
     }
 
     function cancel() {
         idleTimer.stop()
+        revealTimer.stop()
         root.opened = false
-    }
-
-    property string _pendingFocusAddr: ""
-    Timer {
-        id: postCommitFocusTimer
-        interval: 35
-        repeat: false
-        onTriggered: {
-            if (!root.opened && root._pendingFocusAddr !== "") {
-                var a = root._pendingFocusAddr
-                root._pendingFocusAddr = ""
-                Hyprland.dispatch('hl.dsp.focus({ window = "address:' + a + '" })')
-                Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", window = "address:' + a + '" })')
-            }
-        }
-    }
-
-    function _hasHiddenTag(ipc) {
-        if (!ipc || !ipc.tags || !ipc.tags.length) return false
-        for (var i = 0; i < ipc.tags.length; i++) {
-            var t = String(ipc.tags[i])
-            if (t === "quickintosh-hidden" || t === "quickintosh-hidden*") return true
-        }
-        return false
+        root.shown = false
     }
 
     function commit() {
         if (!root.opened) return
-        idleTimer.stop()
-        var target = root.apps[root.index]
-        root.opened = false
+        const target = root.apps[root.index], grabbed = root.shown
+        root.cancel()
         if (!target) return
-        if (target.addr !== "") {
-            target.ws = root.workspaceOf(Hyprland.toplevels.values.find(function(h) { return root.normalize(h.address) === target.addr })) || target.ws
-            var curWs = Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 1
-            var list = Hyprland.toplevels.values
-            var restoredAnyHidden = false
-            for (var i = 0; i < list.length; i++) {
-                var h = list[i]
-                var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
-                var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
-                if (cls === target.cls && h.address && root._hasHiddenTag(ipc)) {
-                    var a = root.normalize(h.address)
-                    var wsId = root.workspaceOf(h)
-                    if (wsId < 0) {
-                        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", follow = false, window = "address:' + a + '" })')
-                        restoredAnyHidden = true
-                    }
-                    Hyprland.dispatch('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' + a + '" })')
-                }
-            }
-            if (target.ws < 0) {
-                Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + curWs + '", window = "address:' + target.addr + '" })')
-            } else if (!restoredAnyHidden && target.ws > 0 && target.ws !== curWs) {
-                Hyprland.dispatch('hl.dsp.focus({ workspace = "' + target.ws + '" })')
-            }
-            Hyprland.dispatch('hl.dsp.focus({ window = "address:' + target.addr + '" })')
-            Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", window = "address:' + target.addr + '" })')
-            root._pendingFocusAddr = target.addr
-            postCommitFocusTimer.restart()
-        } else if (target.handle) {
-            target.handle.activate()
-        }
+        if (target.addr === "") { target.handle?.activate(); return }
+        if (!grabbed) { root.activate(target.addr); return }
+        root.pending = target.addr
+        settleTimer.restart()
+        expiryTimer.restart()
     }
 
-    function _removeCurrentFromList() {
-        var next = []
-        for (var i = 0; i < root.apps.length; i++) {
-            if (i !== root.index) next.push(root.apps[i])
+    function activate(address) {
+        if (StageManagerState.selectAddress(address)) return
+        const value = JSON.stringify(address), selector = JSON.stringify("address:" + address)
+        const native = Hyprland.toplevels.values.find(item => root.normalize(item.address) === address)
+        if (root.workspaceName(native) === "special:desktop_reveal") {
+            Quickshell.execDetached(["hyprctl", "eval", "if MACOS_REVEAL and MACOS_REVEAL.is_active() then MACOS_REVEAL.exit(" + value + ") end"])
+            return
         }
+        // The plain dispatches serve a compositor still running an older policy.
+        Quickshell.execDetached(["hyprctl", "eval", root.bringBack(native, address) +
+            "local wm=hl._quickintoshWM;if wm and wm.activate then wm.activate(" + value + ") else " +
+            "hl.dispatch(hl.dsp.focus({window=" + selector + "}));" +
+            "hl.dispatch(hl.dsp.window.alter_zorder({mode=\"top\",window=" + selector + "})) end"])
+    }
+
+    // Lua that moves a minimized window, or every window of a hidden application, to this workspace.
+    function bringBack(native, address) {
+        if (!native) return ""
+        const workspace = Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id > 0 ? Hyprland.focusedWorkspace.id : 1
+        const hidden = root.hasHiddenTag(native)
+        const group = Hyprland.toplevels.values.filter(item => item !== native && hidden && root.hasHiddenTag(item) && root.classOf(item) === root.classOf(native))
+        let lua = ""
+        for (const item of group.concat([native])) {
+            const selector = JSON.stringify("address:" + (item === native ? address : root.normalize(item.address)))
+            if (root.parked(root.workspaceName(item)))
+                lua += "hl.dispatch(hl.dsp.window.move({workspace=" + workspace + ",window=" + selector + ",follow=false}));"
+            if (root.hasHiddenTag(item))
+                lua += "hl.dispatch(hl.dsp.window.tag({tag=\"-quickintosh-hidden\",window=" + selector + "}));"
+        }
+        return lua
+    }
+
+    // Quit and hide act on the whole application, like Cmd+Q and Cmd+H in the macOS switcher.
+    function windowsOf(target) {
+        const cls = target.handle?.appId || target.cls
+        return Hyprland.toplevels.values.filter(item => item.address && root.classOf(item) === cls)
+    }
+
+    function removeApplication(target) {
+        const cls = target.handle?.appId || target.cls
+        const before = root.apps.slice(0, root.index).filter(item => (item.handle?.appId || item.cls) !== cls).length
+        const next = root.apps.filter(item => (item.handle?.appId || item.cls) !== cls)
+        if (next.length === 0) { root.cancel(); return }
+        root.index = Math.min(before, next.length - 1)
         root.apps = next
-        if (next.length === 0) {
-            idleTimer.stop()
-            root.opened = false
-        } else {
-            root.index = Math.min(root.index, next.length - 1)
-            idleTimer.restart()
-        }
+        if (!root.fromController) idleTimer.restart()
     }
 
     function quitSelected() {
-        if (!root.opened) return
-        var target = root.apps[root.index]
+        const target = root.opened ? root.apps[root.index] : null
         if (!target) return
-        var list = Hyprland.toplevels.values
-        var closedAny = false
-        for (var i = 0; i < list.length; i++) {
-            var h = list[i]
-            var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
-            var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
-            if (cls === target.cls && h.address) {
-                Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + root.normalize(h.address) + '" })')
-                closedAny = true
-            }
-        }
-        if (!closedAny && target.addr !== "") {
-            Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + target.addr + '" })')
-        }
-        root._removeCurrentFromList()
+        for (const item of root.windowsOf(target))
+            Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + root.normalize(item.address) + '" })')
+        root.removeApplication(target)
     }
 
     function hideSelected() {
-        if (!root.opened) return
-        var target = root.apps[root.index]
+        const target = root.opened ? root.apps[root.index] : null
         if (!target) return
-        var list = Hyprland.toplevels.values
-        var hidAny = false
-        for (var i = 0; i < list.length; i++) {
-            var h = list[i]
-            var ipc = h && h.lastIpcObject ? h.lastIpcObject : {}
-            var cls = ipc["class"] || (h.wayland ? h.wayland.appId : "")
-            var wsId = root.workspaceOf(h)
-            if (cls === target.cls && h.address && wsId >= 0) {
-                var a = root.normalize(h.address)
-                Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + a + '" })')
-                Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:' + a + '" })')
-                hidAny = true
-            }
+        for (const item of root.windowsOf(target)) {
+            if (root.workspaceName(item).startsWith("special:")) continue
+            const selector = '"address:' + root.normalize(item.address) + '"'
+            Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = ' + selector + ' })')
+            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = ' + selector + ' })')
         }
-        if (!hidAny && target.addr !== "") {
-            Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' + target.addr + '" })')
-            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:' + target.addr + '" })')
-        }
-        root._removeCurrentFromList()
+        root.removeApplication(target)
     }
+
+    // Hyprland refuses window focus while a layer holds the keyboard exclusively,
+    // and hands it to the previous window when that layer closes. Go after that.
+    function layerClosed(namespace) {
+        if (namespace !== "quickshell:switcher" || root.pending === "") return
+        const address = root.pending
+        root.pending = ""
+        settleTimer.stop()
+        root.activate(address)
+    }
+
+    function activeChanged() {
+        root.track()
+        // Once the switch was attempted, a newer choice by the user wins.
+        if (!settleTimer.running) root.pending = ""
+    }
+
+    // Our key bindings already waited 70 ms before the first step.
+    Timer { id: revealTimer; interval: 30; onTriggered: root.shown = root.opened }
+    // The panel may close before the compositor ever mapped it: no event then.
+    Timer { id: settleTimer; interval: 150; onTriggered: if (root.pending !== "") root.activate(root.pending) }
+    Timer { id: expiryTimer; interval: 1500; onTriggered: root.pending = "" }
 
     Timer {
         id: idleTimer
@@ -285,7 +260,12 @@ Scope {
 
     Connections {
         target: ToplevelManager
-        function onActiveToplevelChanged() { root.track() }
+        function onActiveToplevelChanged() { root.activeChanged() }
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) { if (event.name === "closelayer") root.layerClosed(event.data) }
     }
 
     IpcHandler {
@@ -298,7 +278,7 @@ Scope {
 
     Component.onCompleted: {
         root.track()
-        try { Hyprland.refreshToplevels() } catch (e) {}
+        Hyprland.refreshToplevels()
     }
 
     GlobalShortcut {
@@ -331,13 +311,19 @@ Scope {
         onPressed: root.hideSelected()
     }
 
-    // Pre-warmed instant PanelWindow using native Hyprland GPU blur (zero GlassBackdrop capture delay!).
+    // The compositor reports the modifier going up, whoever has the keyboard.
+    GlobalShortcut {
+        name: "switcher-release"
+        onPressed: root.commit()
+        onReleased: root.commit()
+    }
     Loader {
-        active: root.prewarmed || root.opened
+        active: root.shown
 
         sourceComponent: PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
             id: win
-            visible: root.opened
 
             screen: {
                 var focused = Hyprland.focusedMonitor
@@ -348,28 +334,55 @@ Scope {
                 return Quickshell.screens[0]
             }
 
-            readonly property int count: Math.max(1, root.apps.length)
+            readonly property int count: root.apps.length
             readonly property real maxWidth: Math.max(240, (screen ? screen.width : 1200) - 120)
-            readonly property real cell: Math.max(1, Math.min(116, (maxWidth - 48) / count))
-            readonly property real iconSize: cell * (108 / 116)
+            readonly property real cell: Math.max(1, Math.min(116, (maxWidth - 48) / Math.max(1, count)))
+            readonly property real iconSize: cell * (108/116)
 
             WlrLayershell.namespace: "quickshell:switcher"
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
             exclusionMode: ExclusionMode.Ignore
             color: "transparent"
-            BackgroundEffect.blurRegion: Region { item: panel }
-            implicitWidth: Math.min(maxWidth, count * cell + 48)
+            implicitWidth: Math.min(maxWidth,Math.max(root.titled ? 420:0,count * cell + 48))
             implicitHeight: cell + 48
 
-            onVisibleChanged: {
-                if (visible) panel.forceActiveFocus()
-            }
+            GlassBackdrop { id: backdrop; element: "osd" }
 
             Item {
                 id: panel
+
+PadUI.ControllerScope {
+        area: "switcher"
+        scope: panel
+        priority: 90
+        active: root.opened
+        onDismissed: { root.cancel() }
+        autoSelect:false
+        handler: code=>{
+            if(code===1) root.cancel()
+            else if(code===0) root.commit()
+            else if(code===2 || code===6) {
+                const next=!root.individual
+                root.cancel()
+                PadServices.Controllers.showSwitcher(next)
+            } else if([9,10,11,12,13,14].includes(code)) root.step([9,11,13].includes(code)?-1:1)
+            return true
+        }
+    }
                 anchors.fill: parent
                 focus: true
+                opacity: 0
+                scale: 0.96
+
+                Component.onCompleted: {
+                    forceActiveFocus()
+                    opacity = 1
+                    scale = 1
+                }
+
+                Behavior on opacity { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(120); easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(140); easing.type: Easing.OutCubic } }
 
                 Keys.onPressed: function(event) {
                     if (event.key === Qt.Key_Tab) root.step(1)
@@ -385,29 +398,21 @@ Scope {
                 }
 
                 Keys.onReleased: function(event) {
-                    if (event.key === Qt.Key_Alt || event.key === Qt.Key_Meta
-                        || event.key === Qt.Key_Super_L || event.key === Qt.Key_Super_R) {
+                    if ([Qt.Key_Alt, Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R].includes(event.key)) {
+                        if(event.key===Qt.Key_Alt && (event.modifiers & Qt.MetaModifier)) return
                         root.commit()
                         event.accepted = true
                     }
                 }
 
-                // Authentic macOS Liquid Glass card backed by Hyprland's native GPU hyprglass (0ms gate!)
-                Rectangle {
+                BoxGlass {
                     anchors.fill: parent
-                    radius: 28
-                    color: Theme.isLight ? Qt.rgba(0.95, 0.96, 0.98, 0.38) : Qt.rgba(0.08, 0.09, 0.11, 0.42)
-                    border.width: 1
-                    border.color: Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.24)
-
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 1.5
-                        radius: 26.5
-                        color: "transparent"
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.09)
-                    }
+                    backdrop: backdrop
+                    radius: 30
+                    color: "#30000000"
+                    light: "#55ffffff"
+                    rimSize: 0.014
+                    rimStrength: 1.1
                 }
 
                 Row {
@@ -429,10 +434,8 @@ Scope {
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: 5
-                                radius: Math.min(24, win.cell * 0.22)
-                                color: Theme.isLight ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.22)
-                                border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.22)
+                                radius: Math.min(28,win.cell*.25)
+                                color: Theme.isLight ? "#30000000":"#3fffffff"
                                 visible: cellItem.index === root.index
                             }
 
@@ -440,21 +443,25 @@ Scope {
                                 anchors.centerIn: parent
                                 width: win.iconSize
                                 height: win.iconSize
-                                source: cellItem.modelData.icon
-                                sourceSize: Qt.size(Math.ceil(win.iconSize * (win.screen?.devicePixelRatio || 1)), Math.ceil(win.iconSize * (win.screen?.devicePixelRatio || 1)))
+                                property bool failed: false
+                                // Keep asynchronous renders and theme changes live while switching.
+                                readonly property string candidate: cellItem.modelData.icon || Dock.DockIcons.forWindow(cellItem.modelData.cls, cellItem.modelData.entry)
+                                onCandidateChanged: failed = false
+                                source: failed || !candidate ? cellItem.modelData.fallback : candidate
+                                onStatusChanged: if (status === Image.Error) failed = true
+                                mipmap: true
+                                sourceSize: Qt.size(Math.ceil(win.iconSize*(win.screen?.devicePixelRatio || 1)),Math.ceil(win.iconSize*(win.screen?.devicePixelRatio || 1)))
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
-                                cache: true
                             }
 
                             MouseArea {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 onPositionChanged: {
-                                    if (root.index !== cellItem.index) {
-                                        root.index = cellItem.index
-                                        idleTimer.restart()
-                                    }
+                                    if (root.index === cellItem.index) return
+                                    root.index = cellItem.index
+                                    if (!root.fromController) idleTimer.restart()
                                 }
                                 onClicked: {
                                     root.index = cellItem.index
@@ -466,17 +473,17 @@ Scope {
                 }
 
                 Text {
-                    id: selectedCaption; objectName: "switcher-selected-label"
-                    x: Math.max(8, Math.min(parent.width - width - 8, row.x + root.index * win.cell + (win.cell - width) / 2))
-                    y: row.y + win.cell + 3
-                    width: Math.min(parent.width - 16, Math.max(win.cell, labelMetrics.advanceWidth + 8))
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    color: Theme.textPrimary
-                    font.family: "SF Pro Text"; font.pixelSize: 13; font.weight: Font.DemiBold
-                    text: root.apps[root.index]?.name || ""
-                    textFormat: Text.PlainText
-                    TextMetrics { id: labelMetrics; font: selectedCaption.font; text: selectedCaption.text }
+                    id:selectedCaption;objectName:"switcher-selected-label"
+                    x:Math.max(8,Math.min(parent.width-width-8,row.x+root.index*win.cell+(win.cell-width)/2))
+                    y:row.y+win.cell+3
+                    width:Math.min(parent.width-16,Math.max(win.cell,labelMetrics.advanceWidth+8))
+                    horizontalAlignment:Text.AlignHCenter
+                    elide:Text.ElideRight
+                    color:Theme.textPrimary
+                    font.family:"SF Pro Text";font.pixelSize:13;font.weight:Font.DemiBold
+                    text:root.apps[root.index]?.caption || ""
+                    textFormat:Text.PlainText
+                    TextMetrics{id:labelMetrics;font:selectedCaption.font;text:selectedCaption.text}
                 }
             }
         }

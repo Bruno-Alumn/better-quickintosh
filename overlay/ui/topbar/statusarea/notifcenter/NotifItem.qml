@@ -60,13 +60,15 @@ BoxGlass{
  function sendReply(){const text=replyInput.text.trim();if(!text || !canReply)return;notification.sendInlineReply(text);replyInput.clear();replying=false;dismissAnimated()}
  NumberAnimation{id:exit;target:root;property:'departure';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{const n=root.notification;if(n)NotifService.dismissNotification(n)}}
  TapHandler{acceptedButtons:Qt.RightButton;onTapped:root.openOptions()}
- MouseArea{anchors.fill:parent;acceptedButtons:Qt.LeftButton;onClicked:{if(root.isStack){root.stackExpansionRequested();return}NotifService.activateNotification(root.notification)}}
+ MouseArea{anchors.fill:parent;acceptedButtons:Qt.LeftButton;function padContext(){root.openOptions()}
+onClicked: padActivate()
+function padActivate() {if(root.isStack){root.stackExpansionRequested();return}NotifService.activateNotification(root.notification)}}
  ColumnLayout{
   id:content;anchors{left:parent.left;right:parent.right;verticalCenter:parent.verticalCenter;leftMargin:14;rightMargin:14}
 spacing:8
   RowLayout{Layout.fillWidth:true;spacing:10
    Item{objectName:'notification-card-icon';Layout.minimumWidth:28;Layout.maximumWidth:28;Layout.preferredHeight:28;Layout.alignment:Qt.AlignVCenter
-    NotifIcon{id:appIcon;anchors.fill:parent;icon:root.notification?.appIcon || '';appName:root.app;size:28}
+    NotifIcon{id:appIcon;anchors.fill:parent;icon:LayeredIcons.notificationIcon(root.notification);appName:root.app;size:28}
     Rectangle{anchors.fill:parent;radius:8;color:Theme.themed(root) ? Theme.fillControl:'#18ffffff';visible:!appIcon.resolvedSource;Text{anchors.centerIn:parent;text:root.app.charAt(0).toUpperCase();color:Theme.ink(root, false);font.family:'SF Pro Display';font.pixelSize:15;font.weight:Font.DemiBold}}
    }
    ColumnLayout{objectName:'notification-card-text';Layout.fillWidth:true;Layout.minimumWidth:0;spacing:2
@@ -133,6 +135,6 @@ Keys.onEnterPressed:event=>{if(event.modifiers & Qt.ShiftModifier)event.accepted
   Option{text:I18n.tr('Turn Off Notifications');onTriggered:SettingsPreferences.rule(root.app,'allowed',false)}
   MenuSeparator{}
   Option{text:I18n.tr('Notification Settings');onTriggered:SettingsLauncher.open('notifications')}
-  background:BoxGlass{radius:14;color:Theme.isLight && Theme.themed(root) ? '#40ffffff':'#40202026'}
+  background:Rectangle{radius:14;color:MenuBarMetrics.submenuFill;border.color:MenuBarMetrics.submenuBorder}
  }
 }

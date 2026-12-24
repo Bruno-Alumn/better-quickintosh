@@ -1,3 +1,6 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import QtQuick.Effects
 import Quickshell
 import Quickshell.Wayland
@@ -9,7 +12,7 @@ import qs.services
 Scope {
     id: root
     property bool glassMaterial:true
-    readonly property bool glassEnabled:glassMaterial && RenderingState.options.glassEnabled && !SettingsPreferences.accessibility.reduceTransparency
+    readonly property bool glassEnabled:glassMaterial && MenuBarMetrics.blurMenus
     Connections {target:root;function onOpenedChanged(){if(root.opened)StatusMenuState.activate(root);else StatusMenuState.release(root)}}
     Component.onDestruction:StatusMenuState.release(root)
     property bool animating:false
@@ -24,6 +27,18 @@ Scope {
     Timer { interval: 800; running: RenderingState.prewarm; onTriggered: root.warmed = true }
     property alias contentComponent: loader.sourceComponent
     property int xPos: 0
+    property Item surface:null
+    property var origin:null
+    property real progress:1
+    function enter() {
+        glide.stop()
+        progress=1
+        if (origin && ShellMotion.duration(190)>0) glide.start()
+    }
+    NumberAnimation {
+        id:glide; target:root; property:"progress"; from:0; to:1
+        duration:ShellMotion.duration(190); easing.type:Easing.OutCubic
+    }
     property bool needsKeyboard: false
     onOpenedChanged: {
         if (!opened && loader.item && loader.item.hasOwnProperty("connectivityPanel"))
@@ -58,6 +73,8 @@ Scope {
         asynchronous: !root.opened
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 id: panel
                 visible: presence.present
                 mask: Region {x:0;y:32;width:panel.width;height:root.opened ? Math.max(0,panel.height-32):0}
@@ -75,7 +92,7 @@ Scope {
 
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace: root.glassMaterial ? "quickshell:statusmenu":"quickshell:traymenu"
-                BackgroundEffect.blurRegion:Region{item:root.glassEnabled ? menuContainer:null}
+                BackgroundEffect.blurRegion:Region{item:root.glassEnabled && root.opened ? menuContainer:null}
                 WlrLayershell.keyboardFocus: !root.opened ? WlrKeyboardFocus.None
                                              : root.needsKeyboard ? WlrKeyboardFocus.Exclusive
                                              : WlrKeyboardFocus.OnDemand
@@ -100,26 +117,49 @@ Scope {
 
                 Rectangle {
                     id: menuContainer
-                    x:      Math.min(Math.max(root.xPos - 20, 10), screen.width - width - 10)
-                    y:      MenuBarMetrics.panelTop
-                    width:  252
-                    height: loader.item ? loader.item.implicitHeight : 0
+
+PadUI.ControllerScope {
+        area: "popover"
+        scope: menuContainer
+        priority: 60
+        active: root.opened
+        onDismissed: { root.closeRequested() }
+        
+    }
+                    Component.onCompleted: root.surface=menuContainer
+                    readonly property real targetWidth:Math.min(screen.width-20,loader.item?.panelWidth || 252)
+                    readonly property real targetX:Math.min(Math.max(root.xPos-targetWidth/2,10),screen.width-targetWidth-10)
+                    readonly property real targetHeight:loader.item ? loader.item.implicitHeight : 0
+                    function mix(start,end){return start+(end-start)*root.progress}
+                    // A departing menu carries only its content. Follow the
+                    // live destination to avoid two offset panel outlines.
+                    readonly property var successor: !root.opened && StatusMenuState.switching &&
+                        StatusMenuState.activeMenu !== root ? StatusMenuState.activeMenu : null
+                    readonly property var follow: successor ? successor.surface : null
+                    // A Wayland surface can lag its sibling by one frame.
+                    // Stop painting the old contents once the new panel has appeared.
+                    visible: !successor || successor.progress < .32
+                    x: follow ? follow.x : root.origin ? mix(root.origin.x,targetX) : targetX
+                    y: MenuBarMetrics.panelTop
+                    width: follow ? follow.width : root.origin ? mix(root.origin.w,targetWidth) : targetWidth
+                    height: follow ? follow.height : root.origin ? mix(root.origin.h,targetHeight) : targetHeight
+                    clip: glide.running || !!successor
                     Behavior on height {
-                        enabled: root.opened && panel.entered && loader.item?.connectivityPanel === true
+                        enabled: !glide.running && root.opened && panel.entered && loader.item?.connectivityPanel === true
                         NumberAnimation { duration: ShellMotion.duration(150); easing.type: Easing.OutCubic }
                     }
                     z:      1
-                    radius:      10
-                    color:MenuBarMetrics.menuFill;border.width:1;border.color:MenuBarMetrics.menuBorder
+                    radius: 10
+                    color:successor ? "transparent" : MenuBarMetrics.menuFill;border.width:successor ? 0:1;border.color:MenuBarMetrics.menuBorder
                     // Padding and inactive rows belong to the menu; only a click outside closes it.
                     MouseArea { anchors.fill:parent; z:-1; acceptedButtons:Qt.AllButtons }
-                        RectangularShadow { visible:!root.glassEnabled; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
+                        RectangularShadow { visible:!root.glassEnabled && !menuContainer.successor; anchors.fill:parent; z:-1; radius:parent.radius; blur:22; offset.y:6; color:'#59000000' }
 
 
                     opacity:         (root.opened && panel.entered) ? 1 : 0
                     scale:1
                     transformOrigin: Item.Top
-                    Behavior on opacity { NumberAnimation { duration:ShellMotion.duration(160); easing.type:root.opened ? Easing.OutCubic:Easing.InQuad; onRunningChanged:{root.animating=running;if(!running && !root.opened)root.closingAnimation=false} } }
+                    Behavior on opacity { NumberAnimation { duration:menuContainer.successor ? ShellMotion.duration(125) : root.opened && root.origin ? 0 : ShellMotion.duration(160); easing.type:root.opened ? Easing.OutCubic:Easing.InQuad; onRunningChanged:{root.animating=running;if(!running && !root.opened)root.closingAnimation=false} } }
                     
 
                     Binding {
@@ -130,7 +170,14 @@ Scope {
                     Binding {
                         target:   loader.item
                         property: "width"
-                        value:    menuContainer.width
+                        value:    menuContainer.targetWidth
+                    }
+                    Binding {
+                        target: loader.item
+                        property: "opacity"
+                        value: menuContainer.successor ? Math.max(0,1-menuContainer.successor.progress/.32) :
+                               root.opened && root.origin ? root.progress : 1
+                        when: !!loader.item
                     }
                 }
 

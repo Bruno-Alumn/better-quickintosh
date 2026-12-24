@@ -13,6 +13,10 @@ Singleton {
     property string pickedColor:""
     property string resultText:""
     property string resultTitle:""
+    property var textHistory:[]
+    function rememberText(value){
+        if(value.length<=100000)textHistory=[value].concat(textHistory.filter(v=>v!==value)).slice(0,6)
+    }
     property var palette:[]
     property string recordFormat:"mp4"
     property bool recording:false
@@ -21,8 +25,15 @@ Singleton {
     readonly property int recordSeconds:Math.max(0,Math.floor((recordClock.date.getTime()-recordingSince)/1000))
     readonly property string recordTime:Math.floor(recordSeconds/60)+":"+String(recordSeconds%60).padStart(2,"0")
     SystemClock {id:recordClock;precision:SystemClock.Seconds;enabled:root.recording}
-    function launch(kind){opened=false;launchDelay.kind=kind;launchDelay.restart()}
-    Timer {id:launchDelay;property string kind:"region";interval:100;onTriggered:root.open(kind)}
+    function launch(kind) {
+        if (!opened) { open(kind); return }
+        // Let the editor unmap before requesting a fresh frame.
+        const session=frame.session
+        opened=false
+        Qt.callLater(() => {
+            if (!root.opened && root.frame.session===session) root.open(kind)
+        })
+    }
     property bool busy:false
     property bool workerReady:false
     property bool workerWanted:false
@@ -40,6 +51,25 @@ Singleton {
     property bool flash:false
     property string flashMonitor:""
     readonly property var options:ShellConfig.options.capture
+    signal elementSelected(var box)
+    property bool scrolling:false
+    property string scrollHint:""
+    function beginScroll(rect){
+        if(!opened || busy || !workerReady)return
+        opened=false
+        busy=true
+        send({action:"scrollStart",box:[rect.x,rect.y,rect.w,rect.h]})
+    }
+    function scrollStep(copy){
+        if(!scrolling || busy)return
+        const session=frame.session
+        scrolling=false
+        busy=true
+        if(copy)send({action:"scrollFinish",config:config()})
+        else Qt.callLater(() => {
+            if (root.enabled && root.busy && root.frame.session===session) root.send({action:"scrollNext"})
+        })
+    }
     signal captured()
     signal imagePatch(int id,string path,var box)
     signal error(string message)
@@ -51,25 +81,32 @@ Singleton {
     }
     function filename(width,height,mode){if(frame.editSelection && frame.filename)return frame.filename;const now=new Date();return options.filenameTemplate.replace('{date}',I18n.date(now,'yyyy-MM-dd')).replace('{time}',I18n.date(now,'hh-mm-ss')).replace('{datetime}',I18n.date(now,'yyyy-MM-dd_hh-mm-ss')).replace('{w}',String(Math.round(width))).replace('{h}',String(Math.round(height))).replace('{mode}',mode)}
     function config() {return {autoSave:options.autoSave,screenshotCursor:options.screenshotCursor,directory:options.directory,filenameTemplate:options.filenameTemplate,feedback:options.feedback,ocrLanguages:options.ocrLanguages,recordFormat:recordFormat,recordSystemAudio:options.recordSystemAudio,recordMic:options.recordMic,recordCursor:options.recordCursor,recordMaxSeconds:options.recordMaxSeconds,videoDirectory:options.videoDirectory}}
+    function prepare(kind) {
+        const screens=Quickshell.screens
+        send({action:"prepare",mode:kind,config:config(),
+              singleOutput:screens.length===1 ? screens[0].name : ""})
+    }
     function open(kind) {
         if(!enabled)return
         if(opened){cancel();return}
-        if(busy)return
+        if(busy || scrolling)return
+        flash=false
         quietClipboardUntil=Date.now()+1500;busy=true;resultText="";resultTitle="";palette=[];mode=kind || "region";pendingEditPath=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingMode=mode;return}
-        send({action:"prepare",mode:mode,config:config()})
+        prepare(mode)
     }
     function editFile(path){
-        if(!enabled || busy || !path)return
+        if(!enabled || busy || scrolling || !path)return
         opened=false;busy=true;mode="annotate";pendingMode=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingEditPath=path;return}
         send({action:"editImage",path:path})
     }
     function cancel() {
+        scrolling=false
         const interrupted=busy
-        pendingMode="";pendingEditPath="";pendingQueue=[];launchDelay.stop();opened=false;busy=false;frame=({})
+        pendingMode="";pendingEditPath="";pendingQueue=[];opened=false;busy=false;frame=({})
         // A synchronous worker cannot read cancel until prepare/finish returns.
         // Stop it so a late prepared event cannot remap a cancelled overlay.
         if(interrupted && !recording && worker.running){workerReady=false;if(pins.length===0)workerWanted=false;restartReady=false;restart.restart()}
@@ -91,15 +128,21 @@ Singleton {
                 const event=JSON.parse(line)
                 if(event.type==="ready"){
                     root.workerReady=true
-                    if(root.pendingMode){const nextMode=root.pendingMode;root.pendingMode="";root.send({action:"prepare",mode:nextMode,config:root.config()})}
+                    if(root.pendingMode){const nextMode=root.pendingMode;root.pendingMode="";root.prepare(nextMode)}
                     else if(root.pendingEditPath){const nextPath=root.pendingEditPath;root.pendingEditPath="";root.send({action:"editImage",path:nextPath})}
                     if(root.pendingQueue.length){const queued=root.pendingQueue;root.pendingQueue=[];for(const item of queued)root.send(item)}
+                }
+                else if(event.type==="element" && root.opened && event.session===root.frame.session)root.elementSelected(event.box)
+                else if(event.type==="scroll" && root.enabled){
+                    root.scrollHint=event.hint || I18n.tr("%1 px · Scroll down, then add").arg(event.height)
+                    root.busy=false
+                    root.scrolling=true
                 }
                 else if(event.type==="prepared"){root.frame=event;root.busy=false;root.captured();root.opened=true}
                 else if(event.type==="sample"){root.pixelHex=event.hex;root.pixelRgb=event.rgb;root.pixelX=event.x;root.pixelY=event.y}
                 else if(event.type==="mosaic")root.imagePatch(event.id,event.path,event.box)
                 else if(event.type==="pinned"){root.pins=root.pins.concat([event]);root.busy=false;root.frame=({})}
-                else if(event.type==="result"){root.resultTitle=event.title;root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
+                else if(event.type==="result"){root.resultTitle=event.title;if(event.title==="Text Capture")root.rememberText(event.text);root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
                 else if(event.type==="recording"){root.recordingSince=Date.now();root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
                 else if(event.type==="recorded"){root.recording=false;root.resultTitle="Recording saved";root.resultText=event.path;root.busy=false}
                 else if(event.type==="complete"){root.quietClipboardUntil=Date.now()+800;if(event.saved && ["copy","save","fullscreen"].includes(event.action))root.screenshotSaved(event.saved);root.busy=false;root.opened=false;root.frame=({});if(event.flash){root.flashMonitor=event.monitor;root.flash=true;flashEnd.restart()}}
@@ -107,7 +150,7 @@ Singleton {
                 else if(event.type==="error"){if(event.recording===false)root.recording=false;root.abort(event.message)}
             } catch(e) {console.warn("Capture worker event:",e)}
         }}
-        onExited:{const wasRecording=root.recording;root.workerReady=false;root.recording=false;root.busy=Boolean(root.pendingMode || root.pendingEditPath);root.opened=false;root.frame=({});if(wasRecording)root.error("Screen recording stopped unexpectedly.");if(root.enabled && root.workerWanted){root.restartReady=false;restart.restart()}}
+        onExited:{const wasRecording=root.recording;root.scrolling=false;root.workerReady=false;root.recording=false;root.busy=Boolean(root.pendingMode || root.pendingEditPath);root.opened=false;root.frame=({});if(wasRecording)root.error("Screen recording stopped unexpectedly.");if(root.enabled && root.workerWanted){root.restartReady=false;restart.restart()}}
     }
     Timer {id:restart;interval:1000;onTriggered:root.restartReady=true}
     Timer {interval:30000;running:root.busy;onTriggered:root.abort("Screenshot operation timed out. Please try again.")}
@@ -115,5 +158,5 @@ Singleton {
     function maybeReclaim(){if(!enabled && !recording && pins.length===0)workerWanted=false}
     onRecordingChanged:maybeReclaim()
     onPinsChanged:maybeReclaim()
-    onEnabledChanged:if(!enabled){restart.stop();restartReady=true;pendingMode="";pendingEditPath="";pendingQueue=[];busy=false;opened=false;frame=({});cameraOpened=false;pins=[];maybeReclaim()}
+    onEnabledChanged:if(!enabled){textHistory=[];resultTitle="";resultText="";scrolling=false;restart.stop();restartReady=true;pendingMode="";pendingEditPath="";pendingQueue=[];busy=false;opened=false;frame=({});cameraOpened=false;pins=[];maybeReclaim()}
 }

@@ -6,7 +6,6 @@ singleton CalendarState CalendarState.qml
 singleton ControlCatalog ControlCatalog.qml
 singleton DesktopFiles DesktopFiles.qml
 singleton GameMode GameMode.qml
-singleton GeneralState GeneralState.qml
 singleton I18n I18n.qml
 singleton IconResolver IconResolver.qml
 singleton InstallerLauncher InstallerLauncher.qml
@@ -36,7 +35,6 @@ singleton TasksState TasksState.qml
 singleton Theme Theme.qml
 singleton TimerState TimerState.qml
 singleton TopBarStyle TopBarStyle.qml
-singleton TranslationState TranslationState.qml
 singleton WeatherState WeatherState.qml
 singleton WidgetRegistry WidgetRegistry.qml
 singleton WidgetState WidgetState.qml
@@ -57,6 +55,7 @@ singleton AppearanceState AppearanceState.qml
 
 singleton BrightnessController BrightnessController.qml
 
+singleton Panels Panels.qml
 singleton ProfileState ProfileState.qml
 
 singleton MenuCoordinator MenuCoordinator.qml
@@ -88,6 +87,7 @@ singleton NativeGlassState NativeGlassState.qml
 singleton FocusState FocusState.qml
 
 singleton ShelfState ShelfState.qml
+singleton ShelfRuntime ShelfRuntime.qml
 
 singleton EmojiState EmojiState.qml
 
@@ -109,4 +109,29 @@ singleton MenuBarMetrics MenuBarMetrics.qml
 
 singleton MenuActions MenuActions.qml
 
+singleton AudioApps AudioApps.qml
+
+singleton AudioShareSession AudioShareSession.qml
+
+singleton WorkshopWallpapers WorkshopWallpapers.qml
+
+WallpaperEngine WallpaperEngine.qml
+
 singleton Wired Wired.qml
+singleton Hotspot Hotspot.qml
+
+singleton WorkspaceOverviewState WorkspaceOverviewState.qml
+singleton StageManagerState StageManagerState.qml
+
+singleton MacKeyboard MacKeyboard.qml
+
+singleton WindowManager WindowManager.qml
+WindowGenie WindowGenie.qml
+
+WifiJoinPolicy WifiJoinPolicy.qml
+
+ControllerTimer ControllerTimer.qml
+singleton Controllers Controllers.qml
+singleton ControllerPower ControllerPower.qml
+singleton ControllerPhotos ControllerPhotos.qml
+CompositorQuery CompositorQuery.qml

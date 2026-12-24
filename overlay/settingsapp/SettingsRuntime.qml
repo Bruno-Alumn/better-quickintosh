@@ -27,15 +27,45 @@ Scope{
  onEnabledChanged:if(enabled){if(SettingsPreferences.ready)applyDelay.restart()}else{idleStop.stop();workerRetry.stop();workerRestartReady=true;workerNeeded=false;pending=[];inFlight=0}
  Component.onCompleted:{focusController.primary=true;if(enabled && SettingsPreferences.ready)applyDelay.restart()}
  function minutes(value){const parts=String(value).split(':');return Number(parts[0])*60+Number(parts[1])}
+ Binding{target:NightShift;property:'runtimeOwner';value:root.enabled}
+ property string appliedRule:''
+ property string lastSchedule:''
+ function updateEnergy(){
+  if(!enabled || !ShellConfig.ready || ShellConfig.profileBusy || !ShellConfig.profileAvailable)return
+  const rule=ShellConfig.options.battery.lowPowerRule
+  if(!rule){appliedRule='';return}
+  const key=rule+':'+BatteryHealthState.onBattery
+  if(appliedRule===key)return
+  appliedRule=key
+  if(ShellConfig.powerProfile!==BatteryHealthState.profileFor(rule,BatteryHealthState.onBattery))
+   BatteryHealthState.setLowPowerRule(rule)
+ }
+ function updateNight(time){
+  if(!enabled || !ShellConfig.ready)return
+  const session=ShellConfig.options.session
+  // Sunset to sunrise is NightShift's own schedule.
+  if(!session.nightSchedule || session.nightShiftSchedule==='sun'){lastSchedule='';return}
+  const start=minutes(session.nightFrom),end=minutes(session.nightTo)
+  const active=NightShift.scheduledAt(time,start,end)
+  const key=[start,end,active].join(':')
+  if(lastSchedule===key)return
+  lastSchedule=key
+  if(NightShift.available)NightShift.enabled=active
+ }
+ Connections{target:BatteryHealthState;function onOnBatteryChanged(){Qt.callLater(root.updateEnergy)}}
+ Connections{target:ShellConfig.options.session
+  function onNightScheduleChanged(){root.tick()}
+  function onNightFromChanged(){root.tick()}
+  function onNightToChanged(){root.tick()}
+ }
  function tick(){
   if(!enabled || !SettingsPreferences.ready)return
   const now=new Date(),time=now.getHours()*60+now.getMinutes(),focus=SettingsPreferences.focus
+  updateEnergy()
+  updateNight(time)
   if(focus.endAt>0 && Date.now()>=focus.endAt){ShellConfig.options.session.focus=false;focus.endAt=0}
   if(SettingsPreferences.profile.autoAppearance){
-   const dawn=WeatherState.available && WeatherState.sunrise ? root.minutes(WeatherState.sunrise):420
-   const dusk=WeatherState.available && WeatherState.sunset ? root.minutes(WeatherState.sunset):1140
-   const mode=time>=dawn && time<dusk ? 'light':'dark'
-   if(ShellConfig.options.appearance.mode!==mode)Theme.setMode(mode)
+   AppearanceState.followSun(time,false)
   }
   if(SettingsPreferences.accessibility.reduceTransparency){
    if(!SettingsPreferences.session.savedAppearance){SettingsPreferences.session.savedAppearance=ShellConfig.options.appearance.mode;Theme.setMode(Theme.isLight ? 'light':'dark')}

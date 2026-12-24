@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import qs.services as RenderPolicy
 import qs.rosa.services as Rosa
 import QtQuick
@@ -221,6 +222,8 @@ Scope {
         active: false
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 screen: {
                     var focused = Hyprland.focusedMonitor
                     if (focused) {

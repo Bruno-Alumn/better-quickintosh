@@ -1,10 +1,14 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import qs.services
-import qs.components.glass
 PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
  id:window
  property bool opened:false
  property int count:0
@@ -19,13 +23,22 @@ PanelWindow {
  anchors{left:true;right:true;top:true;bottom:true}
  color:'transparent';exclusiveZone:-1
  WlrLayershell.namespace:'quickintosh:dock-confirm';WlrLayershell.layer:WlrLayer.Overlay;WlrLayershell.keyboardFocus:WlrKeyboardFocus.Exclusive
- GlassBackdrop{element:'menus'}
+ BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.blurMenus ? card:null;radius:24}
  readonly property color foreground:Theme.isLight ? '#202127':'#f7f7fa'
  MouseArea{anchors.fill:parent;onClicked:window.cancelled()}
- FocusScope{id:keys;anchors.fill:parent;focus:true;Keys.onEscapePressed:window.cancelled()
+ FocusScope{id:keys;
+PadUI.ControllerScope {
+        area: "confirmation"
+        scope: card
+        priority: 120
+        active: window.opened
+        onDismissed: { window.cancelled() }
+        
+    }
+anchors.fill:parent;focus:true;Keys.onEscapePressed:window.cancelled()
   Keys.onReturnPressed:event=>{if(!event.isAutoRepeat)window.confirmed()}
   Keys.onEnterPressed:event=>{if(!event.isAutoRepeat)window.confirmed()}
-  BoxGlass{id:card;anchors.centerIn:parent;width:390;height:258;radius:24;color:Theme.isLight ? Qt.rgba(0.96, 0.96, 0.98, 0.88) : Qt.rgba(0.13, 0.14, 0.16, 0.84)
+  Rectangle{id:card;anchors.centerIn:parent;width:390;height:258;radius:24;color:MenuBarMetrics.submenuFill;border.color:MenuBarMetrics.submenuBorder
    MouseArea{anchors.fill:parent}
    ColumnLayout{anchors.fill:parent;anchors.margins:22;spacing:12
     Image{Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:58;Layout.preferredHeight:58;source:window.iconSource;sourceSize:Qt.size(116,116)}
@@ -46,6 +59,7 @@ PanelWindow {
   color:destructive ? (mouse.containsMouse ? '#f05252':'#d83d45'):(mouse.containsMouse ? Theme.fillHover : Theme.fillControl)
   border.width:1;border.color:destructive ? Qt.rgba(1, 1, 1, 0.18) : Theme.controlRim
   Text{anchors.centerIn:parent;text:parent.label;color:parent.destructive ? 'white':window.foreground;font.family:'SF Pro Text';font.pixelSize:13;font.weight:Font.Medium;renderType:Text.NativeRendering}
-  MouseArea{id:mouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:parent.triggered()}
+  MouseArea{id:mouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;function padActivate(){parent.triggered()}
+onClicked:padActivate()}
  }
 }

@@ -2,6 +2,7 @@ import QtQuick.Window
 import QtQuick
 import "../../../island-shelf"
 import QtQuick.Layouts
+import QtQuick.Controls
 import QtQuick.VectorImage
 import QtQuick.Effects
 import Quickshell
@@ -13,8 +14,6 @@ import qs.services
 import qs.ui.topbar.statusarea.systemtray
 import qs.ui.topbar.statusarea.volume
 import qs.ui.topbar.statusarea.battery
-import qs.ui.topbar.statusarea.bluetooth
-import qs.ui.topbar.statusarea.wifi
 import qs.ui.topbar.statusarea.clock
 
 RowLayout {
@@ -39,21 +38,18 @@ RowLayout {
 
     // The panels open on the focused monitor: only the bar there lights its button.
     property bool panelsHere: true
-    Connections {
-        target: StatusMenuState
-        function onOpenedPanelsChanged() {
-            const open = StatusMenuState.openedPanels
-            if (!Object.keys(open).some(key => open[key])) return
-            const focused = Hyprland.focusedMonitor, here = root.hostWindow ? root.hostWindow.screen : null
-            root.panelsHere = !focused || !here || Quickshell.screens.length < 2 || focused.name === here.name
-        }
+    readonly property string openPanels: ["volume", "battery", "bluetooth", "wifi", "ethernet", "cc"].filter(name => Panels[name + "Opened"]).join()
+    onOpenPanelsChanged: {
+        if (!openPanels) return
+        const focused = Hyprland.focusedMonitor, here = root.hostWindow ? root.hostWindow.screen : null
+        root.panelsHere = !focused || !here || Quickshell.screens.length < 2 || focused.name === here.name
     }
 
     // An item for hardware this machine does not have says nothing. Each shows until
     // its service has answered, and Bluetooth stays once an adapter was seen: a radio
     // switched off by rfkill can take its adapter away.
     readonly property bool hasBattery: !UPower.displayDevice.ready || UPower.displayDevice.isLaptopBattery
-    readonly property bool hasWifi: NetworkManager.adapterPresent || !!Wired.wifi || NetworkManager.simulating
+    readonly property bool hasWifi: NetworkManager.wifiAvailable || !!Wired.wifi
     readonly property var btAdapter: Bluetooth.defaultAdapter
     property bool hasBluetooth: false
     onBtAdapterChanged: if (root.btAdapter) root.hasBluetooth = true
@@ -110,17 +106,49 @@ RowLayout {
             Layout.alignment: Qt.AlignVCenter
             hostWindow: root.hostWindow
         }
+        Item {
+            objectName: "menubar-target-brightness"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !StatusMenuState.brightnessOpened) {
+                    parent.toggle()
+                }
+            }
+            visible: ShellConfig.options.topbar.brightnessVisible
+            onVisibleChanged: if (!visible) StatusMenuState.brightnessOpened=false
+            implicitWidth: 17 + 2 * MenuBarMetrics.controlPadding
+            implicitHeight: MenuBarMetrics.controlHeight
+            Layout.alignment: Qt.AlignVCenter
+            Accessible.role: Accessible.Button
+            Accessible.name: I18n.tr("Display")
+            function toggle(){StatusMenuState.openBrightness(mapToItem(null,width/2,0).x)}
+            Accessible.onPressAction: toggle()
+            GalleryPngIcon {
+                anchors.centerIn: parent; iconName: "desktop_mac"; size: 17
+                foreground: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen:null,"right")
+            }
+            MouseArea {anchors.fill:parent;onClicked:parent.toggle()}
+            BarMenuHighlight {
+                active: StatusMenuState.brightnessOpened
+                height: 21
+                color: Theme.isLight ? "#31000000" : "#42ffffff"
+            }
+        }
 
         ShelfStatsReadout { Layout.alignment:Qt.AlignVCenter }
 
         Item {
             objectName:"menubar-target-volumeOpened"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !Panels.volumeOpened) {
+                    root.toggleVolume(parent.mapToItem(null,parent.width/2,0).x)
+                }
+            }
             implicitWidth:volumeIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.volumeVisible
+            visible:(ShellConfig.options.topbar.volumeVisible && (!ShellConfig.options.topbar.soundActiveOnly || AudioActivity.busy))
             MouseArea{anchors.fill:parent;onClicked:root.toggleVolume(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.volumeOpened===true}
+            BarMenuHighlight{active:root.panelsHere && Panels.volumeOpened}
         Volume {
             id: volumeIcon
             z:1;anchors.centerIn:parent
@@ -130,12 +158,17 @@ RowLayout {
 
         Item {
             objectName:"menubar-target-batteryOpened"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !Panels.batteryOpened) {
+                    root.toggleBattery(parent.mapToItem(null,parent.width/2,0).x)
+                }
+            }
             implicitWidth:batteryIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.batteryVisible && root.hasBattery
+            visible:ShellConfig.options.topbar.batteryVisible && root.hasBattery && (ShellConfig.options.topbar.batteryTextVisible || ShellConfig.options.topbar.batteryIconVisible)
             MouseArea{anchors.fill:parent;onClicked:root.toggleBattery(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.batteryOpened===true}
+            BarMenuHighlight{active:root.panelsHere && Panels.batteryOpened}
         Battery {
             id: batteryIcon
             z:1;anchors.centerIn:parent
@@ -145,12 +178,17 @@ RowLayout {
 
         Item {
             objectName:"menubar-target-bluetoothOpened"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !Panels.bluetoothOpened) {
+                    root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)
+                }
+            }
             implicitWidth:btIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:ShellConfig.options.topbar.showBluetooth && root.hasBluetooth
+            visible:ShellConfig.options.topbar.showBluetooth && root.hasBluetooth && (!ShellConfig.options.topbar.bluetoothActiveOnly || BluetoothState.devices.some(device => device.connected))
             MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleBluetooth(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.bluetoothOpened===true}
+            BarMenuHighlight{active:root.panelsHere && Panels.bluetoothOpened}
 
             Item {
                 id: btIcon
@@ -216,12 +254,17 @@ RowLayout {
 
         Item {
             objectName:"menubar-target-wifiOpened"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !Panels.wifiOpened) {
+                    root.toggleWifi(parent.mapToItem(null,parent.width/2,0).x)
+                }
+            }
             implicitWidth:wifiIcon.implicitWidth+2*MenuBarMetrics.controlPadding
             implicitHeight:MenuBarMetrics.controlHeight
             Layout.alignment:Qt.AlignVCenter
-            visible:(ShellConfig.options.topbar.showWifi && root.hasWifi) || NetworkManager.simulating
+            visible:(ShellConfig.options.topbar.showWifi && root.hasWifi && (!ShellConfig.options.topbar.wifiActiveOnly || wifiIcon.online)) || NetworkManager.simulating
             MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleWifi(parent.mapToItem(null,parent.width/2,0).x)}
-            BarMenuHighlight{active:root.panelsHere && StatusMenuState.openedPanels.wifiOpened===true}
+            BarMenuHighlight{active:root.panelsHere && Panels.wifiOpened}
 
             Item {
                 id: wifiIcon
@@ -269,13 +312,18 @@ RowLayout {
         Item {
             id: ethernetButton
             objectName: "menubar-target-ethernetOpened"
+            HoverHandler {
+                onHoveredChanged: if (hovered && StatusMenuState.switching && !Panels.ethernetOpened) {
+                    root.toggleEthernet(parent.mapToItem(null,parent.width/2,0).x)
+                }
+            }
             implicitWidth: 16 + 2 * MenuBarMetrics.controlPadding
             implicitHeight: MenuBarMetrics.controlHeight
             Layout.alignment: Qt.AlignVCenter
-            visible: ShellConfig.options.topbar.showEthernet && !!Wired.first
+            visible: (ShellConfig.options.topbar.showEthernet && (!ShellConfig.options.topbar.ethernetActiveOnly || !!Wired.first?.connected)) && !!Wired.first
             Accessible.role: Accessible.Button
             Accessible.name: "Ethernet · " + Wired.status(Wired.first)
-            BarMenuHighlight { active: root.panelsHere && StatusMenuState.openedPanels.ethernetOpened === true }
+            BarMenuHighlight { active: root.panelsHere && Panels.ethernetOpened }
             ConnectionIcon {
                 anchors.centerIn: parent
                 icon: "ethernet.png"
@@ -334,16 +382,33 @@ RowLayout {
                 cursorShape: Qt.PointingHandCursor
                 onEntered: spotlightBtn.hovered = true
                 onExited:  spotlightBtn.hovered = false
-                onClicked: root.toggleSpotlight()
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: event => {
+                    if (event.button === Qt.RightButton && ShellConfig.options.spotlight.searchOrAsk) {
+                        LauncherState.pendingAction = "ask"
+                        LauncherState.requested()
+                    } else root.toggleSpotlight()
+                }
             }
         }
 
         MouseArea {
-            id: controlCenterButton
-            objectName: "menubar-target-ccOpened"
-            width: 14 + 2 * MenuBarMetrics.controlPadding
-            height: MenuBarMetrics.controlHeight
-            BarMenuHighlight { active: root.panelsHere && StatusMenuState.openedPanels.ccOpened === true }
+            id:controlCenterButton
+            objectName:"menubar-target-ccOpened"
+            readonly property int extra:MediaCaptureState.locationShown ? 12 : 0
+            Image {
+                anchors.right:parent.right; anchors.rightMargin:MenuBarMetrics.controlPadding
+                anchors.verticalCenter:parent.verticalCenter
+                visible:MediaCaptureState.locationShown
+                source:Quickshell.shellDir+"/assets/icons/location-active.png"
+                width:9;height:9;mipmap:true
+                Accessible.name:I18n.tr("Location")
+                layer.enabled:true
+                layer.effect:MultiEffect{colorization:1;colorizationColor:root.rightTint}
+            }
+            width:extra+14 + 2 * MenuBarMetrics.controlPadding
+            height:MenuBarMetrics.controlHeight
+            BarMenuHighlight{active:root.panelsHere && Panels.ccOpened}
             Layout.alignment: Qt.AlignVCenter
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
@@ -352,6 +417,7 @@ RowLayout {
 
             Image {
                 anchors.centerIn: parent
+                anchors.horizontalCenterOffset: -controlCenterButton.extra / 2
                 width: 13.5
                 height: 13.5
                 source: Qt.url(root.appleIconsDir + "controlcenter.png")
@@ -382,7 +448,7 @@ RowLayout {
             Image {
                 anchors.centerIn:parent;width:16;height:16
                 source: Qt.resolvedUrl(Quickshell.shellDir + "/assets/icons/settings-png/assistant-menubar.png")
-                sourceSize: Qt.size(256,256); fillMode:Image.PreserveAspectFit; smooth: true; mipmap: true
+                sourceSize: Qt.size(128,128); fillMode:Image.PreserveAspectFit; smooth: true; mipmap: true
             }
 
             MouseArea {
@@ -395,8 +461,24 @@ RowLayout {
             }
         }
 
+        Row {
+            objectName:"menubar-weather"
+            visible:ShellConfig.options.topbar.weatherVisible
+            spacing:4
+            Layout.alignment:Qt.AlignVCenter
+            Image { source:Quickshell.shellDir+"/assets/icons/settings-png/weather.png";width:18;height:18;mipmap:true }
+            Text {
+                text:WeatherState.available ? Math.round(WeatherState.tempC)+"°" : "—"
+                color:TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen:null,"right")
+                font.pixelSize:13;anchors.verticalCenter:parent.verticalCenter
+            }
+            HoverHandler{id:weatherHover}
+            ToolTip.visible:weatherHover.hovered
+            ToolTip.text: WeatherState.available ? WeatherState.city+" · "+WeatherState.description:I18n.tr("Weather")
+        }
         Item {
             id: _clockWrap
+            Layout.leftMargin: aiBtn.visible && !ShellConfig.options.topbar.weatherVisible ? 4 : 0
             Layout.alignment: Qt.AlignVCenter
             visible: ShellConfig.options.topbar.clockVisible
             implicitWidth: _clock.implicitWidth

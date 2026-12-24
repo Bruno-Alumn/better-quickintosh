@@ -1,3 +1,5 @@
+import qs.startup as Startup
+import qs.components as Tahoe
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -7,6 +9,8 @@ import Quickshell.Io
 import qs.services
 import qs.rosa.services
 FloatingWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
  id:root;title:'Quickintosh Transform';visible:ShelfState.transformOpen && !IslandBus.locked;color:'transparent'
  implicitWidth:414;implicitHeight:680;minimumSize:Qt.size(380,580)
  property string operation:ShelfState.transformOperation
@@ -21,12 +25,16 @@ FloatingWindow {
  function addInputs(urls){const paths=Array.from(urls).map(u=>decodeURIComponent(String(u).replace(/^file:\/\//,'')));ShelfState.add(urls);ShelfState.transformPaths=Array.from(new Set(ShelfState.transformPaths.concat(paths)))}
  property int targetBytes:0
  property int fps:0
+ readonly property bool canTrim:video && ['compress','convert','resize','rotate'].includes(operation)
+ readonly property real trimStart:Number(startInput.text || 0)
+ readonly property real trimEnd:Number(endInput.text || 0)
+ readonly property bool validTrim:!canTrim || (startInput.acceptableInput && (!endInput.text || (endInput.acceptableInput && trimEnd>trimStart)))
  property string pageRange:''
  readonly property bool video:entries.some(e=>String(e.mime).startsWith('video/'))
  readonly property bool pdf:entries.length>0 && entries.every(e=>e.mime==='application/pdf')
  readonly property var formats:video ? ['automatic','mp4','webm','mkv','gif']:['automatic','png','jpeg','webp']
- function settings(){return {backgroundModel:backgroundModel,targetBytes:targetBytes,operation:operation,format:formats.includes(format) ? format:'automatic',quality:quality,side:largestSide,fps:fps,pages:pageRange,stripMetadata:stripMetadata,destination:destination}}
- function applyPreset(p){selectedPreset=p.name;const s=p.settings;backgroundModel=s.backgroundModel || 'u2netp';targetBytes=s.targetBytes || 0;operation=s.operation || 'compress';format=s.format || 'automatic';quality=s.quality || 72;largestSide=s.side || 0;fps=s.fps || 0;stripMetadata=s.stripMetadata!==false;destination=s.destination || 'downloads'}
+ function settings(){return {trimStart:canTrim ? trimStart:0,trimEnd:canTrim ? trimEnd:0,backgroundModel:backgroundModel,targetBytes:targetBytes,operation:operation,format:formats.includes(format) ? format:'automatic',quality:quality,side:largestSide,fps:fps,pages:pageRange,stripMetadata:stripMetadata,destination:destination}}
+ function applyPreset(p){selectedPreset=p.name;const s=p.settings;startInput.text=String(s.trimStart || 0);endInput.text=s.trimEnd ? String(s.trimEnd):'';backgroundModel=s.backgroundModel || 'u2netp';targetBytes=s.targetBytes || 0;operation=s.operation || 'compress';format=s.format || 'automatic';quality=s.quality || 72;largestSide=s.side || 0;fps=s.fps || 0;stripMetadata=s.stripMetadata!==false;destination=s.destination || 'downloads'}
 
  readonly property var operations:[{key:'compress',label:I18n.tr('Compress'),icon:'minimize-2'},{key:'convert',label:I18n.tr('Convert'),icon:'refresh-cw'},{key:'resize',label:I18n.tr('Resize'),icon:'maximize-2'},{key:'rotate',label:I18n.tr('Rotate'),icon:'rotate-cw'},{key:'metadata',label:I18n.tr('Remove metadata'),icon:'eye-off'},{key:'pdf',label:I18n.tr('Combine into PDF'),icon:'file-text'},{key:'zip',label:I18n.tr('ZIP'),icon:'package'},{key:'background',label:I18n.tr('Remove background'),icon:'background'},{key:'split',label:I18n.tr('Extract pages'),icon:'copy'},{key:'rename',label:I18n.tr('Rename'),icon:'type'}]
  readonly property var entries:ShelfState.items.filter(item=>ShelfState.transformPaths.includes(item.path))
@@ -98,7 +106,22 @@ FloatingWindow {
      }
      RowLayout{Layout.fillWidth:true;visible:!['pdf','zip','background','split','rename'].includes(root.operation)
       Text{Layout.fillWidth:true;text:I18n.tr('Remove metadata');font.family:ShelfStyle.textFamily;font.pixelSize:12;color:'white'}
-      Switch{checked:root.stripMetadata;onToggled:root.stripMetadata=checked}
+      Tahoe.TahoeSwitch{checked:root.stripMetadata;onToggled:root.stripMetadata=checked}
+     }
+     RowLayout {
+      Layout.fillWidth:true;visible:root.canTrim
+      Text{Layout.fillWidth:true;text:I18n.tr('Trim · seconds');font.family:ShelfStyle.textFamily;font.pixelSize:12;color:'white'}
+      TextField {
+       id:startInput;Layout.preferredWidth:82;text:'0';color:'white';selectByMouse:true
+       validator:DoubleValidator{bottom:0;decimals:3;locale:'C';notation:DoubleValidator.StandardNotation}
+       background:Rectangle{radius:9;color:'#18ffffff'}
+      }
+      Text{text:'–';color:'#aaffffff'}
+      TextField {
+       id:endInput;Layout.preferredWidth:82;placeholderText:I18n.tr('End');color:'white';selectByMouse:true
+       validator:DoubleValidator{bottom:0;decimals:3;locale:'C';notation:DoubleValidator.StandardNotation}
+       background:Rectangle{radius:9;color:'#18ffffff';border.color:root.validTrim ? 'transparent':'#ff6655'}
+      }
      }
      RowLayout{Layout.fillWidth:true;visible:root.video
       Text{Layout.fillWidth:true;text:I18n.tr('Frame rate');font.family:ShelfStyle.textFamily;font.pixelSize:12;color:'white'}
@@ -121,13 +144,13 @@ FloatingWindow {
     ShelfButton{icon:'notch/plus.svg';accessibleLabel:I18n.tr('Save preset');onClicked:presetName.open()}
    }
    RowLayout{Layout.fillWidth:true
-    ShelfButton{Layout.fillWidth:true;text:I18n.tr('Web ready');onClicked:{root.quality=72;root.largestSide=1920;root.format='webp'}}
+    ShelfButton{Layout.fillWidth:true;text:I18n.tr('Web ready');onClicked:{root.quality=72;root.largestSide=1920;root.format=root.video ? 'mp4':'webp'}}
     ShelfButton{Layout.fillWidth:true;text:I18n.tr('Full resolution');onClicked:{root.quality=92;root.largestSide=0;root.format='automatic'}}
    }
    }
   }
    ShelfButton{visible:ShelfState.busy;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:18;implicitWidth:76;implicitHeight:38;text:I18n.tr('Cancel');onClicked:ShelfState.cancelTransform()}
-   ShelfButton{anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:18;anchors.rightMargin:ShelfState.busy ? 104:18;implicitHeight:38;selected:true;text:ShelfState.busy ? I18n.tr('Processing…'):root.operations.find(item=>item.key===root.operation)?.label || I18n.tr('Transform');enabled:root.entries.length>0 && !ShelfState.busy
+   ShelfButton{anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:18;anchors.rightMargin:ShelfState.busy ? 104:18;implicitHeight:38;selected:true;text:ShelfState.busy ? I18n.tr('Processing…'):root.operations.find(item=>item.key===root.operation)?.label || I18n.tr('Transform');enabled:root.entries.length>0 && !ShelfState.busy && root.validTrim
     onClicked:root.operation==='rename' ? ShelfState.send({action:'renameMany',paths:ShelfState.transformPaths,pattern:root.renamePattern}):ShelfState.send(Object.assign({action:'transform',paths:ShelfState.transformPaths},root.settings()))
    }
  }
@@ -136,7 +159,7 @@ FloatingWindow {
  function savePreset(){if(!nameInput.text.trim())return;ShelfState.send({action:'savePreset',name:nameInput.text,settings:root.settings()});presetName.close()}
  Popup{id:presetName;anchors.centerIn:parent;width:300;padding:16;modal:true;focus:true
   onOpened:{nameInput.clear();nameInput.forceActiveFocus()}
-  background:Rectangle{radius:16;color:'#f0222226';border.color:ShelfStyle.outline}
+  background:Rectangle{radius:16;color:MenuBarMetrics.darkPopupFill;border.color:ShelfStyle.outline}
   contentItem:ColumnLayout{spacing:12
    TextField{id:nameInput;Layout.fillWidth:true;placeholderText:I18n.tr('Preset name');onAccepted:root.savePreset();color:'white';font.family:ShelfStyle.textFamily;background:Rectangle{radius:9;color:'#18ffffff'}}
    ShelfButton{text:I18n.tr('Save preset');enabled:nameInput.text.trim().length>0;onClicked:root.savePreset()}

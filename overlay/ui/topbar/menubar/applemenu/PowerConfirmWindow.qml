@@ -1,3 +1,6 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
@@ -75,6 +78,8 @@ Scope {
         active: presence.present
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 id: panel
                 property bool entered: false
                 Component.onCompleted: panel.entered = true
@@ -137,6 +142,15 @@ Scope {
 
                     Column {
                         id: _content
+
+PadUI.ControllerScope {
+        area: "power"
+        scope: _content
+        priority: 125
+        active: root.opened
+        onDismissed: { root.cancelled() }
+        
+    }
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
@@ -208,6 +222,8 @@ Scope {
 
                                 MouseArea {
                                     id: _cancelArea
+
+function padActivate(){root.cancelled()}
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
@@ -235,6 +251,8 @@ Scope {
 
                                 MouseArea {
                                     id: _okArea
+
+function padActivate(){root.confirmed(root.action)}
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor

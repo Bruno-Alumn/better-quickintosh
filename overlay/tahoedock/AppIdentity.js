@@ -21,6 +21,33 @@ function hasWord(whole,part) {
         if(!(letter(whole[i-1]) && letter(part[0])) && !(letter(whole[i+part.length]) && letter(part[part.length-1])))return true;
     return false;
 }
+// The program that a command line starts: "ghostty" for "env -u X ghostty --flag".
+function commandName(command) {
+    const words=String(command || '').trim().split(/\s+/);
+    for(let i=0;i<words.length;i++) {
+        const word=words[i];
+        if(!word || word==='env' || word.includes('='))continue;
+        if(word==='-u' || word==='--unset'){i++;continue}
+        if(word.startsWith('-'))continue;
+        return word.slice(word.lastIndexOf('/')+1).toLowerCase();
+    }
+    return '';
+}
+// A pinned entry stores the command that starts the application, not its identity.
+function pinnedKey(entry) {
+    if(!entry)return '';
+    const channel=discordKey(entry.cmd) || discordKey(entry.name);
+    if(channel)return channel;
+    const command=String(entry.cmd || '').trim().toLowerCase();
+    if(!command && entry.name==='Settings')return 'settings-app';
+    const own=({'__settings-app__':'settings-app','__launchpad__':'launchpad','quickintosh-finder':'org.gnome.nautilus',
+        'quickintosh-app-store':'io.github.kolunmi.bazaar'})[command];
+    if(own)return own;
+    // A theme icon named like an application says more than the program.
+    const icon=String(entry.icon || '').trim().toLowerCase();
+    if(icon.indexOf('.')>0 && !icon.includes('/'))return icon;
+    return commandName(command) || command;
+}
 function same(a,b) {
     if(!a || !b)return false;
     a=String(a).toLowerCase();b=String(b).toLowerCase();

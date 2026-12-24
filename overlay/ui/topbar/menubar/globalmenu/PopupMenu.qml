@@ -1,3 +1,6 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
@@ -195,9 +198,11 @@ Scope {
         active: true
         sourceComponent: Component {
             PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
                 id: panel
                 screen: root.hostScreen
-                BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.glassEnabled ? menuContainer:null;radius:menuContainer.radius}
+                BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.blurMenus ? menuContainer:null;radius:menuContainer.radius}
                 visible:presence.present
                 // A submenu is its own window above its parent. It must take input only
                 // on its own box, or the parent rows stop responding. The first
@@ -227,7 +232,33 @@ Scope {
                 WlrLayershell.keyboardFocus: root.opened && root.menuDepth===0 ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
 
                 FocusScope{
-                    id:menuKeyboard;anchors.fill:parent;focus:true
+                    id:menuKeyboard;
+PadUI.ControllerScope {
+        area: "menu"
+        scope: menuKeyboard
+        priority: 80+root.menuDepth
+        active: root.opened
+        onDismissed: { root.closeRequested() }
+        autoSelect:false
+        handler: code=>{
+            if(code===1 || code===13) {
+                if(root.menuDepth>0) root.backRequested()
+                else root.closeRequested()
+            } else if(code===11 || code===12 || root.keyboardIndex<0) root.nextEnabled(code===11?-1:1)
+            else if(code===0 || code===14) {
+                const item=root.items[root.keyboardIndex]
+                const row=menuItems.itemAt(root.keyboardIndex)
+                if(item && !item.disabled && !item.separator) {
+                    if(row && (item.submenu || item.nativeSubmenu)) {
+                        const p=row.mapToItem(null,row.width,0)
+                        root.openSub(root.keyboardIndex,p.x,p.y)
+                    } else if(code===0) root.trigger(item)
+                }
+            }
+            return true
+        }
+    }
+anchors.fill:parent;focus:true
                     Component.onCompleted:Qt.callLater(()=>menuKeyboard.forceActiveFocus())
                     Connections{target:root;function onOpenedChanged(){if(root.opened)Qt.callLater(()=>menuKeyboard.forceActiveFocus())}}
                     Connections{target:panel;function onVisibleChanged(){if(panel.visible){root.resetSelection();menuKeyboard.forceActiveFocus()}}}

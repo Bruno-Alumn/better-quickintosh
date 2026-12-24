@@ -1,6 +1,10 @@
+import qs.startup as Startup
+import qs as PadUI
+import qs.services as PadServices
 import qs.services as RenderPolicy
 import qs.components
 import QtQuick
+import "DockPolicy.js" as Policy
 import "AppIdentity.js" as AppIdentity
 import QtQuick.Layouts
 import QtQuick.Controls
@@ -14,48 +18,65 @@ Scope {
  id:root
  property bool nativeDockGlassAvailable:false
  property int nativeProbeAttempts:0
- Timer{id:dockNativeRetry;interval:1500;onTriggered:if(!dockNativeProbe.running)dockNativeProbe.running=true}
+ Timer{id:dockNativeRetry;interval:1500;onTriggered:if(root.requestDockGlass && !dockNativeProbe.running)dockNativeProbe.running=true}
  Connections{target:Hyprland;function onRawEvent(event){
   // The plugin only comes and goes with the config. A workspace change is one more chance to find it, not ten.
   if(event.name==='configreloaded')root.nativeProbeAttempts=0
   else if(root.nativeDockGlassAvailable || !['workspace','activespecial'].includes(event.name))return
   dockNativeRetry.restart()}}
 
- readonly property bool nativeDockGlass:nativeDockGlassAvailable && !Theme.plainSurfaces
- Process{id:dockNativeProbe;running:true;onExited:{if(!root.nativeDockGlassAvailable && ++root.nativeProbeAttempts<10)dockNativeRetry.restart()}
+ // Hyprglass compiles on first draw. Publish the region while shaders are
+ // pending, then let the native renderer take over from the QML backdrop.
+ readonly property bool requestDockGlass:!Theme.plainSurfaces && NativeGlassState.applied("dock")
+     && SettingsPreferences.inputOverrides["native-glass:dock:enabled"] !== false
+ readonly property bool nativeDockGlass:requestDockGlass && nativeDockGlassAvailable
+ function retryDockGlass(){
+  if(requestDockGlass && !nativeDockGlassAvailable){nativeProbeAttempts=0;dockNativeRetry.restart()}
+ }
+ onRequestDockGlassChanged:if(requestDockGlass)Qt.callLater(retryDockGlass)
+ Process{id:dockNativeProbe;running:root.requestDockGlass;onExited:{if(!root.nativeDockGlassAvailable && ++root.nativeProbeAttempts<10)dockNativeRetry.restart()}
  command:['hyprctl','-j','hyprglass','status'];stdout:StdioCollector{onStreamFinished:{try{const status=JSON.parse(text);root.nativeDockGlassAvailable=status.active===true && status.shaders==='ready' && status.versionCheck==='match' && status.features?.layers?.active===true}catch(_){root.nativeDockGlassAvailable=false}}}}
 
- function hiddenApp(value){return /kde.?connect|org\.quickintosh\.Finder\.FileChooser|(?:quickintosh|quickintosh)[ ._-]*quick[ ._-]*look/i.test(String(value || ''))}
+ function hiddenApp(value){return DockIcons.hiddenApp(value)}
  function blocked(key){return options.recentAppBlacklist.some(item=>String(item.key || item).toLowerCase()===String(key).toLowerCase())}
  function removeRecent(key,name,permanent){if(permanent && !blocked(key))options.recentAppBlacklist=options.recentAppBlacklist.concat([{key:key,name:name || key}]);recentApps=recentApps.filter(app=>app.key!==key);send({action:'forget',key:key})}
- function focusWindow(address){send({action:'focusWindow',address:address})}
+ function focusWindow(address,candidates){
+  if (WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(address)) {
+   WorkspaceOverviewState.showWindow(address)
+   return
+  }
+  if (StageManagerState.selectAddress(address)) return
+  for(const entry of entries)for(const w of entry.instances || [])
+   if(w.address===address && WindowManager.rank(w.wsName)){WindowManager.request(address,true);return}
+  send({action:'focusWindow',address:address,candidates:candidates || []})}
  function emptyTrash(){if(trashCount>0)Quickshell.execDetached(['pw-play','--volume','0.60',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/empty-trash.wav']);root.emptyAsked=Date.now();send({action:'empty'})}
  // When the Trash was last asked to be emptied; 0 once the worker has said that it is done.
  property double emptyAsked:0
  function requestEmptyTrash(){if(options.confirmEmptyTrash)trashConfirm=true;else emptyTrash()}
  Connections{target:DockDrag;function onStackDraggingChanged(){if(DockDrag.stackDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}function onDesktopDraggingChanged(){if(DockDrag.desktopDragging){root.revealed=true;hideDelay.stop()}else if(root.options.hoverToReveal)hideDelay.restart()}}
  required property var controller
+ readonly property var menuScreen:dock.screen
  readonly property var options:ShellConfig.options.dockAppearance
  readonly property bool activeCall:MediaCaptureState.callActive
  readonly property bool vertical:options.position!=='bottom'
- readonly property int size:Math.round(options.iconSize*options.iconScale)
+ readonly property int size:Math.round((resizeArea.resizing ? resizeArea.previewSize : options.iconSize)*options.iconScale)
  property real lensPointer:0
  property bool lensHovered:false
  property bool dragLensActive:false
  function trackDrag(area,drag){const p=area.mapToItem(dock.contentItem,drag.x,drag.y);root.lensPointer=root.vertical ? p.y:p.x;root.dragLensActive=true;root.revealed=true;hideDelay.stop()}
  function finishDragLens(){root.dragLensActive=false}
- property real lensStrength:options.magnificationEnabled && (lensHovered || dragLensActive) && !dockDragging && !stackOpen && !stackPending && !controller.menuVisible ? 1:0
+ property real lensStrength:options.magnificationEnabled && !resizeArea.resizing && (lensHovered || dragLensActive) && !dockDragging && !stackOpen && !stackPending && !controller.menuVisible ? 1:0
  Behavior on lensStrength{NumberAnimation{duration:ShellMotion.duration(135);easing.type:Easing.OutCubic}}
  readonly property var lensBase:{
   const base=[];let cursor=0
-  for(const entry of root.entries){const span=entry.kind==='separator' ? 12:root.actualSize+(root.vertical ? 12:8);base.push({center:cursor+span/2,span:span,separator:entry.kind==='separator'});cursor+=span+5}
-  return {cells:base,length:Math.max(0,cursor-5)}
+  for(const entry of root.entries){const span=entry.kind==='separator' ? 12:root.actualSize;base.push({center:cursor+span/2,span:span,separator:entry.kind==='separator'});cursor+=span+metrics.gap}
+  return {cells:base,length:Math.max(0,cursor-metrics.gap)}
  }
  readonly property var lensLayout:{
   const base=root.lensBase.cells,length=root.lensBase.length,origin=((root.vertical ? dock.height:dock.width)-length)/2
   const zooms=[];let total=0
-  for(const cell of base){const distance=Math.abs((root.lensPointer-origin)-cell.center)/(root.actualSize+13);const weight=distance<2.6 ? (1+Math.cos(Math.PI*distance/2.6))/2:0;const zoom=cell.separator ? 1:1+Math.max(0,root.options.magnification-1)*weight*root.lensStrength;zooms.push(zoom);total+=root.actualSize*(zoom-1)}
-  const allowed=Math.max(0,root.available-length-24)
+  for(const cell of base){const distance=Math.abs((root.lensPointer-origin)-cell.center)/(root.actualSize+metrics.gap);const weight=distance<2.6 ? (1+Math.cos(Math.PI*distance/2.6))/2:0;const zoom=cell.separator ? 1:1+Math.max(0,root.options.magnification-1)*weight*root.lensStrength;zooms.push(zoom);total+=root.actualSize*(zoom-1)}
+  const allowed=Math.max(0,root.available-length-2*root.metrics.padding)
   if(total>allowed && total>0){const factor=allowed/total;for(let i=0;i<zooms.length;i++)zooms[i]=1+(zooms[i]-1)*factor;total=allowed}
   const offsets=[];let extra=0
   for(let i=0;i<base.length;i++){const width=root.actualSize*(zooms[i]-1);offsets.push(extra+width/2-total/2);extra+=width}
@@ -67,6 +88,8 @@ Scope {
  LazyLoader {
   active:root.dockDragging
   PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
    id:dragWindow
    screen:dock.screen
    anchors{top:true;bottom:true;left:true;right:true}
@@ -140,17 +163,20 @@ Scope {
    shellScale:Number(Quickshell.env('QT_SCALE_FACTOR') || 1)
    // Use resting bounds: hover magnification and the hide animation must not
    // change collision detection and cause the dock to oscillate in/out.
-   dockRect:Qt.rect(root.origin.x+(root.vertical ? (options.position==='right' ? dock.width-root.thickness-8:0):(dock.width-tiles.implicitWidth-24)/2),
-                    root.origin.y+(root.vertical ? (dock.height-tiles.implicitHeight-24)/2:dock.height-root.thickness-8),
-                    root.vertical ? root.thickness+8:tiles.implicitWidth+24,
-                    root.vertical ? tiles.implicitHeight+24:root.thickness+8)
+   dockRect:Qt.rect(root.origin.x+(root.vertical ? (options.position==='right' ? dock.width-root.thickness-root.metrics.edge:0):(dock.width-tiles.implicitWidth-2*root.metrics.padding)/2),
+                    root.origin.y+(root.vertical ? (dock.height-tiles.implicitHeight-2*root.metrics.padding)/2:dock.height-root.thickness-root.metrics.edge),
+                    root.vertical ? root.thickness+root.metrics.edge:tiles.implicitWidth+2*root.metrics.padding,
+                    root.vertical ? tiles.implicitHeight+2*root.metrics.padding:root.thickness+root.metrics.edge)
   }
  }
  IpcHandler {
   target:'dock'
   function state():string {
    const r=windowWatcher.item?.dockRect
-   return JSON.stringify({automatic:options.hoverToReveal,visible:dock.shown,presented:root.displayShown,glassReady:dockGlass.captureSettled,
+   return JSON.stringify({automatic:options.hoverToReveal,visible:dock.shown,presented:root.displayShown,nativeGlass:root.nativeDockGlass,nativeAvailable:root.nativeDockGlassAvailable,
+    glassReady:dock.shown && plate.visible && (root.nativeDockGlass
+     ? dock.BackgroundEffect.blurRegion===dockBlurRegion && dockBlurRegion.width>0 && dockBlurRegion.height>0
+     : dockGlass.ready && dockGlass.captureSettled),
     obstructed:!!windowWatcher.item?.settledBlocked,monitor:dock.screen?.name,
     applications:controller.groupedClients.map(g=>({id:g.key,name:g.displayName,icon:g.iconPath,windows:g.instances.length})),
     entries:root.entries.filter(e=>e.kind==='app').map(e=>({key:e.key,name:e.name,pinned:!!e.pinned,running:!!e.running,windows:(e.instances||[]).length})),
@@ -161,11 +187,7 @@ Scope {
    const k=String(key || '').toLowerCase()
    const entry=root.entries.find(e=>e.kind==='app' && (String(e.key || '').toLowerCase()===k || String(e.name || '').toLowerCase()===k))
    if(!entry)return 'not-found'
-   const r=windowWatcher.item?.dockRect
-   const mx=r ? r.x+r.width/2 : dock.screen.width/2
-   const my=r ? r.y+35 : dock.screen.height-70
-   controller.openContextMenu(mx,Math.max(100,my),entry.name,entry.key || '',!!entry.pinned,entry.instances || [],entry.icon,'app',entry.cmd || entry.key || '')
-   controller.menuRecentKey=entry.recent ? entry.key : ''
+   root.menu(entry,root.entries.indexOf(entry))
    return 'ok'
   }
   function closeMenu():string {
@@ -183,18 +205,19 @@ Scope {
  Presence{id:dockGlassPresence;wanted:dock.shown || dockSlideX.running || dockSlideY.running;exitDuration:0}
  property bool glassPresented:false
  property int glassFrames:0
- property bool dockMotionReady:false
- onDisplayShownChanged:{dockMotionReady=false;if(displayShown)dockMotionDelay.restart();else dockMotionDelay.stop()}
- Timer{id:dockMotionDelay;interval:200;onTriggered:root.dockMotionReady=true}
  readonly property bool displayShown:dock.shown
  Connections{target:dockGlassPresence;function onPresentChanged(){if(!dockGlassPresence.present){root.glassPresented=false;root.glassFrames=0}}}
  FrameAnimation{running:dock.shown && !Theme.plainSurfaces && dockGlass.captureSettled && !root.glassPresented;onTriggered:if(++root.glassFrames>=2)root.glassPresented=true}
  property bool revealed:false
  Timer{id:revealRecovery;interval:600;repeat:true;running:root.options.hoverToReveal && root.revealed && !!windowWatcher.item?.settledBlocked && !root.stackOpen && !root.stackPending && !root.controller.menuVisible && !root.dockDragging && !DockDrag.desktopDragging && !DockDrag.stackDragging;onTriggered:if(!cursorRecovery.running)cursorRecovery.running=true}
- Process{id:cursorRecovery;command:['hyprctl','cursorpos','-j'];stdout:StdioCollector{onStreamFinished:{try{const p=JSON.parse(text),r=windowWatcher.item?.dockRect,m=GlassTracker.monitorSnapshots.find(m=>m.name===dock.screen?.name),scale=Number(Quickshell.env('QT_SCALE_FACTOR') || 1);if(!r || !m)return;const x=m.x+r.x*scale,y=m.y+r.y*scale;if(p.x<x-8 || p.x>x+r.width*scale+8 || p.y<y-8 || p.y>y+r.height*scale+8){root.lensHovered=false;root.controller.hoverActive=false;root.hoveredIndex=-1;root.hoverLabel='';root.revealed=false}}catch(_){}}}}
+ Process{id:cursorRecovery;command:['hyprctl','cursorpos','-j'];stdout:StdioCollector{onStreamFinished:{try{const p=JSON.parse(text),r=windowWatcher.item?.dockRect,m=GlassTracker.monitorSnapshots.find(m=>m.name===dock.screen?.name),scale=Number(Quickshell.env('QT_SCALE_FACTOR') || 1);if(!r || !m)return;const x=m.x+r.x*scale,y=m.y+r.y*scale;if(p.x<x-8 || p.x>x+r.width*scale+8 || p.y<y-8 || p.y>y+r.height*scale+8){root.lensHovered=false;root.hoveredIndex=-1;root.hoverLabel='';root.revealed=false}}catch(_){}}}}
 
+ // How far the magnified icon stands out of the plate: that part is still the icon.
+ readonly property real lensOverflow:Math.ceil(Math.max(0,(Math.max(1,...lensLayout.zooms)-1)*actualSize-(thickness-actualSize)/2+options.iconOverflow))
  property int hoveredIndex:-1
  property string hoverLabel:''
+ // The Dock's own default entries have translated names; everything else is named by its application.
+ function label(entry){return entry.pinned && ['Settings','Browser'].includes(entry.name) ? I18n.tr(entry.name):entry.name || ''}
  property var recentApps:[]
  property int trashCount:0
  property var files:[]
@@ -213,13 +236,36 @@ Scope {
  property var processIdentities:({})
  property var identityClients:[]
  property string identitySignature:''
+ property var minimizedWindows:[]
  function identifyClients(clients){
+  // Capture these before Dock.qml filters out utilities such as Quick Look.
+  const hidden=clients.filter(c=>WindowManager.rank(c.workspace?.name)).map(c=>({
+   address:c.address,pid:c.pid,cls:c.class || c.initialClass,title:c.title,ws:-1,wsName:c.workspace.name,
+   w:c.size?.[0],h:c.size?.[1]
+  }))
+  if(JSON.stringify(hidden)!==JSON.stringify(minimizedWindows))minimizedWindows=hidden
   const seen={}
   identityClients=clients.filter(c=>Number(c.pid)>0).map(c=>({id:controller.windowKey(c),pid:c.pid,class:c.class || c.cls,initialClass:c.initialClass})).filter(c=>!seen[c.id] && (seen[c.id]=true))
   const signature=JSON.stringify(identityClients);if(signature===identitySignature)return;identitySignature=signature
   send({action:'identities',clients:identityClients})
  }
- onProcessIdentitiesChanged:{controller._rebuildGroupedClients();const active=processIdentities[controller.activeClientKey];if(active)controller.activeAppId=active.key.toLowerCase()}
+ function ungroupedMinimized(apps){
+  if(!minimizedWindows.length)return []
+  const covered=new Set()
+  for(const app of apps)for(const w of app.instances || [])covered.add(w.address)
+  return minimizedWindows.filter(w=>!covered.has(w.address)).map(w=>({
+   kind:'app',name:w.title || w.cls,key:'minimized-'+w.address,
+   icon:appIcon(w.cls) || DockIcons.byName('preferences-system'),running:false,instances:[w]
+  }))
+ }
+ // By window, and by process while all its windows are the same application.
+ function publishIdentities(){
+  const all=Object.assign({},processIdentities),byPid={}
+  for(const c of identityClients){const found=processIdentities[c.id];if(found){if(!byPid[c.pid])byPid[c.pid]=[];byPid[c.pid].push(found)}}
+  for(const pid in byPid)if(byPid[pid].every(a=>a.key===byPid[pid][0].key))all[pid]=byPid[pid][0]
+  AppRegistry.clients=all
+ }
+ onProcessIdentitiesChanged:{publishIdentities();controller._rebuildGroupedClients();const active=processIdentities[controller.activeClientKey];if(active)controller.activeAppId=active.key.toLowerCase()}
  property bool workerReady:false
  property var stackPoint:Qt.point(0,0)
  readonly property var pinnedKeys:controller.pinnedApps.map(e=>controller.pinnedKey(e))
@@ -267,8 +313,9 @@ Scope {
  function launchApplication(entry){
   const cmd=String(entry.cmd || '').trim()
   const key=String(entry.key || '').toLowerCase()
-  const tok=controller._execToken(cmd)
-  if(cmd.indexOf('env ')===0){controller.launchDetached(cmd);return}
+  const tok=AppIdentity.commandName(cmd)
+  // For an application that is not pinned, cmd is the window class: never a command line.
+  if(cmd.indexOf('env ')===0 && cmd.toLowerCase()!==key){controller.launchDetached(cmd);return}
   if(key==='com.mitchellh.ghostty' || tok==='ghostty'){controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return}
   if(key==='org.gnome.nautilus' || cmd==='quickintosh-finder'){controller.launchDetached('quickintosh-finder');return}
   const app=DesktopEntries.heuristicLookup(entry.desktopId || entry.key || entry.cmd)
@@ -285,14 +332,14 @@ Scope {
  function launchNewWindow(cmd,key){
   const rawCmd=String(cmd || '').trim()
   const k=String(key || '').toLowerCase()
-  const tok=controller._execToken(rawCmd) || controller._execToken(k)
+  const tok=AppIdentity.commandName(rawCmd) || AppIdentity.commandName(k)
   if(k==='org.gnome.nautilus' || rawCmd==='quickintosh-finder' || tok==='nautilus'){
    controller.launchDetached('quickintosh-finder');return
   }
   if(k==='com.mitchellh.ghostty' || tok==='ghostty'){
    controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return
   }
-  if(rawCmd.indexOf('env ')===0){
+  if(rawCmd.indexOf('env ')===0 && rawCmd.toLowerCase()!==k){
    controller.launchDetached(rawCmd);return
   }
   const newWinApps=['antigravity','code','code-oss','cursor','codium','firefox','firefox-developer-edition','librewolf','zen','brave','brave-browser','chromium','google-chrome','google-chrome-stable','vivaldi','microsoft-edge','ardia']
@@ -304,23 +351,57 @@ Scope {
   const app=DesktopEntries.heuristicLookup(key || rawCmd)
   if(app)app.execute();else launchFallback(rawCmd,key)
  }
+ property var launchTimes: ({})
+ function launchOnce(entry) {
+  const key=entry.key || entry.cmd, now=Date.now()
+  if (now-(launchTimes[key] || 0)<750) return
+  launchTimes[key]=now
+  launchApplication(entry)
+ }
  function activate(entry,modifiers,tile){
   if(entry.kind==='pin'){options.hoverToReveal=!options.hoverToReveal;return}
   if(entry.kind==='trash'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack('trash','Trash',Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
   if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack(entry.path,entry.name,Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
   if(entry.kind==='file'){send({action:'recent',path:entry.path});Quickshell.execDetached(['xdg-open',entry.path]);return}
   if((modifiers & Qt.ShiftModifier) && entry.cmd && !String(entry.cmd).startsWith('__')){root.launchNewWindow(entry.cmd,entry.key);return}
-  if(entry.instances && entry.instances.length){controller.cycleWindow(entry.key,entry.instances);return}
+  if(entry.instances && entry.instances.length){
+   const desktop=DesktopEntries.heuristicLookup(entry.key || entry.cmd)
+   const mode=Policy.actionFor(options,entry.key,desktop?.id)
+   const decision=Policy.choose(mode,entry.instances,controller.focusedAddress,w=>WindowManager.rank(w))
+   if(decision.op==='new' && entry.cmd && !String(entry.cmd).startsWith('__')){root.launchNewWindow(entry.cmd,entry.key);return}
+   if(decision.op==='minimize' || decision.op==='restore'){
+    WindowManager.request(decision.target.address,decision.op==='restore')
+    return
+   }
+   if(decision.op==='focus' && mode!=='default'){focusWindow(decision.target.address);return}
+   const visible=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)
+   if(visible.length){focusWindow(visible[0].address,visible.map(w=>w.address));return}
+   const hidden=entry.instances.filter(w=>!WindowManager.rank(w.wsName))
+   const appHidden=hidden.find(w=>!w.hidden && /^0x[0-9a-f]+$/i.test(w.address) && String(w.wsName).startsWith('special:hidden_') && !controller.hiddenDestinations[w.address])
+   if(appHidden && WindowManager.macKeys){
+    Quickshell.execDetached(['hyprctl','eval','local s=hl._quickintoshMacState;if s and s.unhide then s.unhide('+JSON.stringify(appHidden.address)+') end'])
+    return
+   }
+   if(hidden.length){controller.cycleWindow(entry.key,hidden);return}
+   const latest=entry.instances.slice().sort((a,b)=>WindowManager.rank(b.wsName)-WindowManager.rank(a.wsName))[0]
+   WindowManager.request(latest.address,true);return}
   if(entry.cmd==='__launchpad__'){LauncherState.openApplications();return}
   if(entry.cmd==='__settings-app__' || (!entry.cmd && entry.name==='Settings')){SettingsLauncher.open('');return}
-  root.launchApplication(entry)
+  root.launchOnce(entry)
  }
- function menu(entry,tile){
-  if(!entry || entry.kind==='pin' || entry.kind==='separator')return
-  if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);folder=entry.path;stackTitle=entry.name;stackPoint=Qt.point(p.x+root.origin.x,p.y+root.origin.y);frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true;return}
-  const p=tile.mapToItem(dock.contentItem,tile.width/2,0)
-  controller.openContextMenu(p.x+root.origin.x,Math.max(100,p.y+root.origin.y+35),entry.name,entry.key || entry.path || '',!!entry.pinned,entry.instances || [],entry.icon,entry.kind==='trash' ? 'trash' : entry.kind==='file' || entry.kind==='stack' ? 'file' : 'app',entry.cmd || entry.key || '')
-  controller.menuRecentKey=entry.recent ? entry.key : ''
+ function menu(entry,index){
+  if(!entry || entry.kind==='pin')return
+  // Anchor to the resting icon and plate: magnification settles as the menu opens.
+  const cell=lensBase.cells[index],length=lensBase.length,span=vertical ? dock.height:dock.width
+  const along=(span-length)/2+(cell ? cell.center:length/2),edge=options.position==='left' ? plate.x+plate.width:vertical ? plate.x:plate.y
+  const anchor=Qt.point(origin.x+(vertical ? edge:along),origin.y+(vertical ? along:edge))
+  hoverLabel=''
+  if(entry.kind==='stack'){
+   folder=entry.path;stackTitle=entry.name;stackPoint=anchor;frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true
+   return
+  }
+  controller.menuEntry=entry
+  controller.openContextMenu(anchor.x,anchor.y,entry.name || 'Dock',entry.key || entry.path || '',entry.instances || [],entry.icon || '')
  }
  readonly property var entries:{
   let list=[];const groups=controller.groupedClients.filter(group=>!hiddenApp(group.key) && !hiddenApp(group.displayName))
@@ -340,23 +421,24 @@ Scope {
   }
   const recent=options.showRecentApps ? recentApps.filter(a=>!hiddenApp(a.key) && !hiddenApp(a.name) && !blocked(a.key) && !controller.pinnedApps.some(p=>controller.pinnedMatchesAppId(p,a.key)) && !groups.some(g=>same(g.key,a.key))).slice(0,options.recentAppCount) : []
   if(recent.length){list.push({kind:'separator'});for(const a of recent)list.push({kind:'app',name:a.name,key:a.key,cmd:a.key,icon:appIcon(a.key) || a.icon,running:false,instances:[],recent:true})}
+  const minimized=ungroupedMinimized(list)
   if(!options.minimizeToAppIcon){
-   const minimized=[]
-   for(const g of groups)for(const c of g.instances)if(c.wsName && (c.wsName.indexOf('special:minimized')===0 || c.wsName.indexOf('special:hidden_')===0))minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
-   if(minimized.length){list.push({kind:'separator'});list=list.concat(minimized)}
+   for(const g of groups)for(const c of g.instances)if(/^special:(minimized|hidden_)/.test(c.wsName || '') || /^(finder|shell)-minimized:/.test(c.address))minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
   }
+  if(minimized.length){list.push({kind:'separator'});list=list.concat(minimized)}
   if(controller.pinnedFiles.length || options.showDownloads || options.showRecentFiles || options.showTrash)list.push({kind:'separator'})
   for(const f of controller.pinnedFiles)list.push({kind:f.isDir ? 'stack':'file',name:f.path.split('/').pop(),path:f.path,icon:controller.fileIconPath(f),stack:!!f.isDir})
   if(options.showRecentFiles)list.push({kind:'stack',name:I18n.tr('Recent Files'),path:'recent',stack:true,icon:themeIcon('folder')})
   if(options.showDownloads)list.push({kind:'stack',name:I18n.tr('Downloads'),path:Quickshell.env('HOME')+'/Downloads',stack:true,icon:themeIcon('folder-download')})
   if(options.showTrash)list.push({kind:'trash',name:trashCount ? I18n.tr('Trash')+' · '+I18n.tr('%1 items').arg(trashCount) : I18n.tr('Trash'),icon:themeIcon(trashCount ? 'user-trash-full':'user-trash')})
-  if(options.showPinButton)list.push({kind:'pin',name:options.hoverToReveal ? I18n.tr('Keep Dock visible'):I18n.tr('Hide Dock automatically'),icon:IconResolver.byName('view-pin') || IconResolver.byName('view-restore')})
+  if(options.showPinButton)list.push({kind:'pin',name:options.hoverToReveal ? I18n.tr('Keep Dock visible'):I18n.tr('Hide Dock automatically'),icon:Qt.resolvedUrl('../layered-icons/native/'+(Theme.isLight?'light':'dark')+'/pinapp.png').toString()})
   for(const entry of list)if(entry.kind==='stack'){entry.previews=folderPreviews[entry.path] || [];entry.display=preference(entry.path,'display')}
   return list
  }
  readonly property real available:vertical ? dock.screen.height-100 : dock.screen.width-24
- readonly property real actualSize:Math.min(size,Math.max(24,(available-entries.length*7-24)/Math.max(1,entries.length)))
- readonly property real thickness:actualSize+34
+ readonly property var metrics:Policy.metrics(options,size,available,entries.length,entries.filter(e=>e.kind==='separator').length)
+ readonly property real actualSize:metrics.size
+ readonly property real thickness:metrics.thickness
  readonly property point origin:Qt.point(options.position==='right' ? dock.screen.width-dock.width : 0,vertical ? 0 : dock.screen.height-dock.height)
  Process {
   id:worker;running:true;stdinEnabled:true
@@ -408,7 +490,7 @@ Scope {
  Timer{id:stackRefresh;interval:120;onTriggered:root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
  // The worker watches the Trash; this finds what it cannot watch, such as a drive that came back.
  Timer {interval:120000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
- Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && !plateHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
+ Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
  onStackOpenChanged:if(stackOpen){hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
  Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
  // The Dock stays on one display, as on macOS, and moves when the pointer rests at the Dock's edge
@@ -433,6 +515,7 @@ Scope {
  Variants{
   model:Quickshell.screens.filter(s=>root.dockScreen && s.name!==root.dockScreen.name)
   PanelWindow{
+   Binding on visible { when: Startup.Gate.pending; value: false }
    id:otherEdge
    required property var modelData
    screen:modelData
@@ -450,12 +533,37 @@ Scope {
   }
  }
  PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
+  screen:dock.screen
+  anchors{bottom:!root.vertical;top:root.vertical;left:options.position==='left' || !root.vertical;right:options.position==='right' || !root.vertical}
+  implicitWidth:1;implicitHeight:1
+  color:"transparent"
+  mask:Region{}
+  WlrLayershell.namespace:"quickintosh:dock-inset"
+  exclusiveZone:options.hoverToReveal || controller.fullscreenActive ? 0 : root.thickness+root.metrics.edge
+ }
+ PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
   id:dock
+
+PadUI.ControllerScope {
+        area: "dock"
+        scope: tiles
+        priority: 10
+        active: dock.visible && PadServices.Controllers.desktopArea==="dock"
+        onDismissed: { PadServices.Controllers.desktopArea="" }
+        wrap:true
+    }
+  readonly property bool inOverview:WorkspaceOverviewState.opened && screen?.name === WorkspaceOverviewState.output
+  visible:!inOverview || WorkspaceOverviewState.raiseDock
   screen:root.dockScreen
   anchors{bottom:!root.vertical;top:root.vertical;left:options.position==='left' || !root.vertical;right:options.position==='right' || !root.vertical}
-  implicitHeight:root.vertical ? screen.height : root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 64:0)
-  implicitWidth:root.vertical ? root.thickness+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 252:0) : screen.width
-  exclusiveZone:options.hoverToReveal || controller.fullscreenActive ? 0 : root.thickness+8
+  implicitHeight:root.vertical ? screen.height : root.thickness+root.metrics.edge+Math.max(72,root.actualSize*options.magnification)+(root.activeCall ? 64:0)
+  // Beside the plate there is room for the widest label (280) and the call pill.
+  implicitWidth:root.vertical ? root.thickness+root.metrics.edge+Math.max(72,root.actualSize*options.magnification)+300 : screen.width
+  exclusionMode:ExclusionMode.Ignore
   color:'transparent'
   // Only the plate is glass. Icons and labels retain their original alpha.
   BackgroundEffect.blurRegion:dockBlurRegion
@@ -463,26 +571,30 @@ Scope {
    id:dockBlurRegion
    x:Math.round(plate.x+dockSlide.x)
    y:Math.round(plate.y+dockSlide.y)
-   width:plate.visible ? Math.ceil(plate.width):0
-   height:plate.visible ? Math.ceil(plate.height):0
+   width:plate.visible && root.requestDockGlass ? Math.ceil(plate.width):0
+   height:plate.visible && root.requestDockGlass ? Math.ceil(plate.height):0
   }
   function republishGlassRegion(){dock.BackgroundEffect.blurRegion=null;Qt.callLater(()=>{dock.BackgroundEffect.blurRegion=dockBlurRegion})}
   onVisibleChanged:if(visible){republishGlassRegion();root.nativeProbeAttempts=0;dockNativeRetry.restart()}
   onScreenChanged:{republishGlassRegion();root.nativeProbeAttempts=0;dockNativeRetry.restart()}
+  Connections{target:dockGlassPresence;function onPresentChanged(){if(dockGlassPresence.present){dock.republishGlassRegion();root.retryDockGlass()}}}
   Connections{target:Hyprland;function onRawEvent(event){if(event.name==='configreloaded')dock.republishGlassRegion()}}
 
-  WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:WlrLayer.Top;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
-  readonly property bool shown:root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
-  mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:0}Region{item:edge}}
-  Item{
-   id:inputRegion
-   x:root.vertical ? (options.position==='right' ? Math.max(0, plate.x - 12) : 0) : Math.min(plate.x, edge.x)
-   y:root.vertical ? Math.min(plate.y, edge.y) : Math.max(0, plate.y - 12)
-   width:root.vertical ? (options.position==='right' ? dock.width - Math.max(0, plate.x - 12) : plate.x + plate.width + 12) : Math.max(plate.width, edge.width)
-   height:root.vertical ? Math.max(plate.height, edge.height) : dock.height - Math.max(0, plate.y - 12)
-   HoverHandler{id:lensHover
-    onHoveredChanged:{root.lensHovered=hovered;controller.hoverActive=hovered || plateHover.hovered || root.hoveredIndex>=0;if(hovered){root.revealed=true;hideDelay.stop()}else{if(!plateHover.hovered && !root.stackOpen && !root.stackPending){root.hoveredIndex=-1;root.hoverLabel=''}if(!edgeHover.hovered && !plateHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
-    onPointChanged:{if(root.stackPending || root.stackOpen || root.controller.menuVisible)return;const p=inputRegion.mapToItem(dock.contentItem,point.position.x,point.position.y);root.lensPointer=root.vertical ? p.y:p.x}
+  WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:dock.inOverview ? WlrLayer.Overlay : WlrLayer.Top;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
+  readonly property bool shown:PadServices.Controllers.desktopArea==="dock" || (WindowManager.current && (WindowManager.targets[WindowManager.current.address]?.monitor===dock.screen?.name)) || dock.inOverview || resizeArea.resizing || root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
+  mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:dock.shown ? 24:0}Region{item:edge}Region{item:dock.shown && root.lensOverflow>0 ? overflowRegion:null}}
+  Item{id:overflowRegion
+   x:plate.x+(root.vertical ? (options.position==='right' ? -root.lensOverflow:plate.width/2):0);y:plate.y-(root.vertical ? 0:root.lensOverflow)
+   width:root.vertical ? plate.width/2+root.lensOverflow:plate.width;height:root.vertical ? plate.height:plate.height/2+root.lensOverflow
+  }
+  // Down to the screen edge, so that a click there still reaches the icon.
+  Item{id:inputRegion
+   x:root.vertical && options.position!=='right' ? 0:plate.x;y:plate.y
+   width:!root.vertical ? plate.width:options.position==='right' ? dock.width-plate.x:plate.x+plate.width
+   height:root.vertical ? plate.height:dock.height-plate.y
+   HoverHandler{id:lensHover;parent:plate;margin:root.lensOverflow
+    onHoveredChanged:{root.lensHovered=hovered;if(hovered){root.revealed=true;hideDelay.stop()}else{if(!root.stackOpen && !root.stackPending)root.hoveredIndex=-1;root.hoverLabel='';if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}}
+    onPointChanged:{if(root.stackPending || root.stackOpen || root.controller.menuVisible)return;const p=plate.mapToItem(dock.contentItem,point.position.x,point.position.y);root.lensPointer=root.vertical ? p.y:p.x}
    }
   }
   Item {
@@ -492,7 +604,7 @@ Scope {
    height: root.vertical ? Math.min(dock.height - 16, plate.height + edgePad * 2) : 10
    x: root.vertical ? (options.position==='right' ? dock.width - 10 : 0) : Math.max(8, Math.min(dock.width - width - 8, (dock.width - width) / 2))
    y: root.vertical ? Math.max(8, Math.min(dock.height - height - 8, (dock.height - height) / 2)) : dock.height - 10
-   HoverHandler{id:edgeHover;onHoveredChanged:{if(hovered){root.revealed=true;hideDelay.stop()}else if(!root.lensHovered && !plateHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+   HoverHandler{id:edgeHover;onHoveredChanged:{if(hovered){root.revealed=true;hideDelay.stop()}else if(!root.lensHovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
    DropArea{anchors.fill:parent;onEntered:drag=>{if(drag.hasUrls){root.revealed=true;hideDelay.stop()}}onExited:hideDelay.restart();onDropped:hideDelay.restart()}
   }
   LiquidGlassBackdrop {
@@ -504,17 +616,20 @@ Scope {
   Item {
    id:plate
    visible:dockGlassPresence.present
-   HoverHandler{id:plateHover;blocking:false
-    onHoveredChanged:{controller.hoverActive=hovered || root.lensHovered || root.hoveredIndex>=0;if(hovered){root.revealed=true;hideDelay.stop()}else if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}
-    onPointChanged:{if(root.stackPending || root.stackOpen || root.controller.menuVisible)return;const p=plate.mapToItem(dock.contentItem,point.position.x,point.position.y);root.lensPointer=root.vertical ? p.y:p.x}
+   DockResizeArea {
+    id:resizeArea
+    iconSize:root.options.iconSize
+    windowTop:root.origin.y
+    enabled:dock.shown && !root.dockDragging && !root.stackOpen && !root.stackPending && !controller.menuVisible
+    onCommitted:newSize=>root.options.iconSize=newSize
    }
-   width:root.vertical ? root.thickness : tiles.implicitWidth+24+root.lensLayout.extra
-   height:root.vertical ? tiles.implicitHeight+24+root.lensLayout.extra : root.thickness
-   x:root.vertical ? (options.position==='right' ? dock.width-width-8 : 8) : (dock.width-width)/2
-   y:root.vertical ? (dock.height-height)/2 : dock.height-height-8
-   transform:Translate{id:dockSlide;x:!root.displayShown && root.vertical ? (options.position==='right' ? plate.width+12 : -plate.width-12) : 0;y:!root.displayShown && !root.vertical ? plate.height+12 : 0;Behavior on x{NumberAnimation{id:dockSlideX;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}Behavior on y{NumberAnimation{id:dockSlideY;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}}
-   TahoeGlass{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null : dockGlass;cornerRadius:24}
-   Rectangle{anchors.fill:parent;radius:24;color:Theme.plainSurfaces ? Theme.surfaceFor('dock') : root.nativeDockGlass ? (Theme.isLight ? Qt.rgba(0.98, 0.98, 1.0, 0.42) : Qt.rgba(0.10, 0.11, 0.14, 0.24)) : (Theme.isLight ? Qt.rgba(0.98, 0.98, 1.0, 0.26) : '#10ffffff');border.width:1;border.color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.22)}
+   width:root.vertical ? root.thickness : tiles.implicitWidth+2*root.metrics.padding+root.lensLayout.extra
+   height:root.vertical ? tiles.implicitHeight+2*root.metrics.padding+root.lensLayout.extra : root.thickness
+   x:root.vertical ? (options.position==='right' ? dock.width-width-root.metrics.edge : root.metrics.edge) : (dock.width-width)/2
+   y:root.vertical ? (dock.height-height)/2 : dock.height-height-root.metrics.edge
+   transform:Translate{id:dockSlide;x:!root.displayShown && root.vertical ? (options.position==='right' ? plate.width+root.metrics.edge+4 : -plate.width-root.metrics.edge-4) : 0;y:!root.displayShown && !root.vertical ? plate.height+root.metrics.edge+4 : 0;Behavior on x{NumberAnimation{id:dockSlideX;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}Behavior on y{NumberAnimation{id:dockSlideY;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutCubic}}}
+   PrismSurface{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null : dockGlass;cornerRadius:24}
+   Rectangle{anchors.fill:parent;radius:24;color:Theme.plainSurfaces ? Theme.surfaceFor('dock') : root.nativeDockGlass ? '#08000000':'transparent';border.width:Theme.plainSurfaces ? 1 : 0;border.color:'#38ffffff'}
 
    DropArea{id:lensDrop;anchors.fill:parent;onEntered:drag=>root.trackDrag(lensDrop,drag);onPositionChanged:drag=>root.trackDrag(lensDrop,drag);onExited:root.finishDragLens();onDropped:drop=>{root.finishDragLens();if(drop.hasUrls){for(const url of drop.urls)controller.pinDroppedPath(decodeURIComponent(url.toString().replace(/^file:\/\//,'')));drop.acceptProposedAction()}}}
    ListModel{id:entryModel;dynamicRoles:true}
@@ -529,22 +644,47 @@ Scope {
     while(entryModel.count>values.length)entryModel.remove(entryModel.count-1)
    }
    Grid {
-    id:tiles;anchors.centerIn:parent;move:Transition{enabled:root.dockMotionReady;NumberAnimation{properties:'x,y';duration:RenderPolicy.ShellMotion.duration(130);easing.type:Easing.OutCubic}}
-    columns:root.vertical ? 1 : root.entries.length;spacing:5
+    id:tiles;anchors.centerIn:parent;move:Transition{enabled:dock.shown && !dockSlideX.running && !dockSlideY.running && !resizeArea.resizing;NumberAnimation{properties:'x,y';duration:RenderPolicy.ShellMotion.duration(130);easing.type:Easing.OutCubic}}
+    columns:root.vertical ? 1 : root.entries.length;spacing:root.metrics.gap
     Repeater {model:entryModel
      Item {
       id:slot;z:tile.dragging ? 100:root.hoveredIndex===slot.index ? 50:0;required property var payload;required property int index;property var modelData:payload
-      width:slot.modelData.kind!=='separator' ? tile.width : root.vertical ? root.actualSize+16 : 12
-      height:slot.modelData.kind!=='separator' ? tile.height : root.vertical ? 12 : root.actualSize+16
+      // Effective visibility follows the plate. Hidden icons still occupy their full slots.
+      readonly property bool separator:modelData.kind==='separator'
+      width:!separator ? tile.width : root.vertical ? root.actualSize+16 : 12
+      height:!separator ? tile.height : root.vertical ? 12 : root.actualSize+16
       transform:Translate{x:root.vertical ? 0:root.lensLayout.offsets[slot.index] || 0;y:root.vertical ? root.lensLayout.offsets[slot.index] || 0:0}
-      Rectangle{visible:slot.modelData.kind==='separator';anchors.centerIn:parent;width:root.vertical ? root.actualSize*.7 : 1;height:root.vertical ? 1 : root.actualSize*.7;color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.30);radius:1}
+      Rectangle{visible:slot.separator;anchors.centerIn:parent;width:root.vertical ? root.actualSize*.7 : 1;height:root.vertical ? 1 : root.actualSize*.7;color:Theme.isLight ? Qt.rgba(0,0,0,0.22):'#50ffffff';radius:1}
+      MouseArea{
+       objectName:'dock-separator-target'
+       anchors.fill:parent
+       visible:slot.separator;enabled:slot.separator && !root.dockDragging && !resizeArea.resizing
+       acceptedButtons:Qt.RightButton
+       onClicked:root.menu(slot.modelData,slot.index)
+      }
       DockTile {
-       id:tile;entry:slot.modelData;visible:entry.kind!=='separator';iconSize:root.actualSize;vertical:root.vertical;indicators:options.showIndicators;animateLaunch:options.animateOpening
+       Component.onCompleted:targetDelay.restart()
+       onWidthChanged:targetDelay.restart()
+       onHeightChanged:targetDelay.restart()
+       Timer{id:targetDelay;interval:90;onTriggered:{
+        const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2)
+        const rect={x:root.origin.x+p.x-root.actualSize/2,y:root.origin.y+p.y-root.actualSize/2,width:root.actualSize,height:root.actualSize}
+        if(root.options.position==='bottom')rect.y=Math.min(rect.y,root.origin.y+dock.height-root.actualSize-root.metrics.edge)
+        if(root.options.position==='left')rect.x=Math.max(rect.x,root.origin.x+root.metrics.edge)
+        if(root.options.position==='right')rect.x=Math.min(rect.x,root.origin.x+dock.width-root.actualSize-root.metrics.edge)
+        for(const w of slot.modelData.instances || [])WindowManager.registerTarget(w.address,rect,dock.screen?.name,root.options.position)
+       }}
+       Connections{target:root;function onEntriesChanged(){targetDelay.restart()}function onMetricsChanged(){targetDelay.restart()}}
+       Connections{target:dock;function onShownChanged(){targetDelay.restart()}}
+       id:tile;entry:slot.modelData;
+function padActivate() { activated(0) }
+       function padContext() { contextRequested() }
+gap:tiles.spacing/2;visible:!slot.separator;iconSize:root.actualSize;vertical:root.vertical;indicators:options.showIndicators;animateLaunch:options.animateOpening
        thumbnailMap:root.thumbnails;dropTarget:stackDrop.containsDrag || trashDrop.containsDrag
        zoom:root.lensLayout.zooms[slot.index] || 1
-       onHovered:on=>{if(on){root.revealed=true;hideDelay.stop()}if(root.dockDragging || root.stackOpen || root.stackPending)return;if(on){root.hoveredIndex=slot.index;root.hoverLabel=entry.name}else{if(root.hoveredIndex===slot.index){root.hoveredIndex=-1;root.hoverLabel=''}if(!root.lensHovered && !edgeHover.hovered && !plateHover.hovered && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+       onHovered:on=>{if(on){root.revealed=true;hideDelay.stop()}if(root.dockDragging || root.stackOpen || root.stackPending)return;if(on){root.hoveredIndex=slot.index;root.hoverLabel=entry.name}else{if(root.hoveredIndex===slot.index){root.hoveredIndex=-1;root.hoverLabel=''}if(!root.lensHovered && !edgeHover.hovered && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
        onActivated:modifiers=>root.activate(entry,modifiers,tile)
-       onContextRequested:root.menu(entry,tile)
+       onContextRequested:root.menu(entry,slot.index)
        onDragMoved:(delta,outside)=>root.dragItem(entry,tile,delta,outside)
        onDragFinished:(delta,outside)=>root.finishDrag(tile,outside)
       }
@@ -571,9 +711,13 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
        onDropped:drop=>{root.finishDragLens();if(drop.hasUrls && drop.urls.every(u=>String(u).startsWith('file://')) && (drop.supportedActions & Qt.MoveAction)!==0){Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/move-to-trash.wav']);root.send({action:'trash',urls:drop.urls.map(u=>u.toString())});if(drop.formats.indexOf('application/x-quickintosh-desktop')!==-1)DesktopFiles.clearSelection();drop.accept(Qt.MoveAction)}else drop.accepted=false}
       }
       Rectangle{anchors.centerIn:tile;width:root.actualSize+10;height:width;radius:12;color:'#26ffffff';border.color:'#28ffffff';border.width:1;visible:false}
-      DockTooltip{visible:root.hoverLabel!=='' && root.hoveredIndex===slot.index && !root.dockDragging && !trashDrop.containsDrag && !tile.bouncing && tile.bounce<=0.5;text:slot.modelData.name || '';position:root.options.position
-       x:root.vertical ? (root.options.position==='right' ? -width-10-tile.bounce:tile.width+10+tile.bounce):(tile.width-width)/2
-       y:root.vertical ? (tile.height-height)/2:tile.height-8-root.actualSize*tile.zoom-tile.bounce-height-12
+      DockTooltip{visible:!resizeArea.resizing && root.hoverLabel!=='' && root.hoveredIndex===slot.index && !root.dockDragging && !trashDrop.containsDrag && !tile.bouncing && tile.bounce<=0.5;text:root.label(slot.modelData);position:root.options.position;pointerX:width/2-shift
+       // Keep long names on the screen; the pointer stays over the icon.
+       readonly property real center:(dock.width-root.lensBase.length)/2+(root.lensBase.cells[slot.index]?.center || 0)+(root.lensLayout.offsets[slot.index] || 0)
+       readonly property real shift:root.vertical ? 0:Math.max(8-(center-width/2),Math.min(0,dock.width-8-center-width/2))
+       x:root.vertical ? (root.options.position==='right' ? Math.min(0,tile.width-8-root.actualSize*tile.zoom)-width-10:Math.max(tile.width,8+root.actualSize*tile.zoom)+10):(tile.width-width)/2+shift
+       // Above the icon, and clear of the plate when the icon is not magnified.
+       y:root.vertical ? (tile.height-height)/2:Math.min(tile.height-8-root.actualSize*tile.zoom,(tile.height-root.thickness)/2)-height-12
       }
      }
     }
@@ -584,14 +728,14 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
    id:callPill
    z:900
    width:236;height:50
-   x:root.vertical ? (options.position==='right' ? 12:plate.x+plate.width+12):(plate.x+(plate.width-width)/2)
+   x:root.vertical ? (options.position==='right' ? plate.x-width-12:plate.x+plate.width+root.metrics.edge+4):(plate.x+(plate.width-width)/2)
    y:root.vertical ? plate.y+(plate.height-height)/2:plate.y-height-10
    opacity:root.activeCall ? 1:0
    visible:opacity>0.001
    scale:root.activeCall ? 1:0.96
    Behavior on opacity{NumberAnimation{duration:ShellMotion.fade();easing.type:Easing.OutCubic}}
    Behavior on scale{NumberAnimation{duration:ShellMotion.spatial();easing.type:Easing.OutCubic}}
-   TahoeGlass{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null:dockGlass;cornerRadius:height/2}
+   PrismSurface{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null:dockGlass;cornerRadius:height/2}
    Rectangle{anchors.fill:parent;radius:height/2;color:Theme.isLight ? Qt.rgba(0.96, 0.96, 0.98, 0.86) : Qt.rgba(0.09, 0.10, 0.12, 0.72);border.width:1;border.color:Theme.isLight ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.24)}
    Row{
     anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:12;spacing:10

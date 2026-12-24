@@ -4,11 +4,9 @@ import QtQuick.Layouts
 import Quickshell.Hyprland
 import qs.services
 import qs.components
-Item {
+WidgetBase {
  id:root
-    property bool isSnapshot:false
-    property bool desktopWidget:false
-    readonly property bool paused:SettingsPreferences.locked || (root.desktopWidget && !!Hyprland.focusedWorkspace?.hasFullscreen)
+    readonly property bool paused: SettingsPreferences.locked || (root.desktopWidget && !!Hyprland.focusedWorkspace?.hasFullscreen)
 
     QtObject{
         id:resourceWatch
@@ -30,10 +28,6 @@ Item {
         }
     }
 
-    property var widgetData:null
- property var look:null
- property string size:'s'
- property string variant:''
  property string mode:'shortcuts'
  readonly property bool compact:width<190
  readonly property color foreground:look?.primary || Theme.textPrimary
@@ -63,7 +57,9 @@ Item {
     color:microphoneMouse.containsMouse ? Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.30):Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.16)
     opacity:ExtraControls.available('extra_microphone') ? 1:.45
     Text{anchors.centerIn:parent;text:I18n.tr(ExtraControls.microphoneMuted ? 'Unmute':'Mute');color:root.foreground;font.pixelSize:12;font.weight:Font.Medium}
-    MouseArea{id:microphoneMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;enabled:ExtraControls.available('extra_microphone');onClicked:ExtraControls.run('extra_microphone')}
+    MouseArea{id:microphoneMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;enabled:ExtraControls.available('extra_microphone');onClicked:padActivate()
+     function padActivate() { ExtraControls.run('extra_microphone') }
+    }
    }
   }
   GridLayout {
@@ -81,7 +77,9 @@ Item {
       text:tile.modelData.label;color:root.foreground;font.family:root.widgetData?.widgetFont || 'SF Pro Text';font.pixelSize:root.compact ? 9:11;font.weight:Font.Medium
       horizontalAlignment:root.compact ? Text.AlignHCenter:Text.AlignLeft;verticalAlignment:Text.AlignVCenter;wrapMode:Text.WordWrap
      }
-     MouseArea{id:shortcutMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:ExtraControls.run(tile.modelData.id)}
+     MouseArea{id:shortcutMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked: padActivate()
+function padActivate() { ExtraControls.run(tile.modelData.id) }
+}
     }
    }
   }
@@ -90,7 +88,8 @@ Item {
    Repeater{model:root.metrics.length
     ColumnLayout{required property int index;readonly property var modelData:root.metrics[index] || ({title:'',value:0,detail:''});Layout.fillWidth:true;spacing:5
      RowLayout{Layout.fillWidth:true;Text{text:modelData.title;color:root.secondary;font.pixelSize:11;Layout.fillWidth:true}Text{text:Math.round(modelData.value)+'%';color:root.foreground;font.pixelSize:root.compact ? 20:27;font.weight:Font.DemiBold}}
-     Rectangle{Layout.fillWidth:true;implicitHeight:6;radius:3;color:Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.12);Rectangle{width:parent.width*Math.max(0,Math.min(1,modelData.value/100));height:parent.height;radius:3;color:root.accent}}
+     Rectangle{Layout.fillWidth:true;implicitHeight:6;radius:3;color:Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.12);Rectangle{width:parent.width*Math.max(0,Math.min(1,modelData.value/100));height:parent.height;radius:3
+      color:root.look?.theme!=="color" ? root.accent:root.mode==="storage" ? "#65e4ee":modelData.detail ? "#ffc069":"#70f6b0"}}
      Text{visible:text.length>0;text:modelData.detail;color:root.secondary;font.pixelSize:10}
     }
    }

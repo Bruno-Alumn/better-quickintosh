@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -5,6 +6,8 @@ import qs.services
 import qs.rosa.services
 import qs.components.glass
 PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
  id:root
  // Retain this small, input-transparent surface after preparation. Unmapping
  // it destroys its QQuickWindow and forces glass/shader setup on every shake.

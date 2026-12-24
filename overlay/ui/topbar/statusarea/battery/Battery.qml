@@ -12,7 +12,7 @@ import qs.services
 // laid out in physical pixels so fractional scales (1.2x, 1.5x) stay crisp.
 Item {
     id: root
-    visible: ShellConfig.options.topbar.batteryVisible
+    visible: ShellConfig.options.topbar.batteryVisible && (showText || ShellConfig.options.topbar.batteryIconVisible)
 
     signal toggleBattery(int xPos)
 
@@ -28,6 +28,7 @@ Item {
         if (st === 1) return true
         return st !== 2 && st !== 4 && st !== 5 && st !== 6 && batPercentage < 0.995
     }
+    readonly property bool saving: ShellConfig.powerProfile === "power-saver"
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
 
@@ -146,7 +147,8 @@ Item {
             const rgba = a => "rgba(" + Math.round(fg.r * 255) + "," + Math.round(fg.g * 255) + ","
                                       + Math.round(fg.b * 255) + "," + a + ")"
             const lowColor = (!root.charging && pct <= 0.10) ? "#FF453A"
-                           : (!root.charging && pct <= 0.20) ? "#FF9F0A" : ""
+                           : (!root.charging && pct <= 0.20) ? "#FF9F0A"
+                           : (!root.charging && root.saving) ? "#FFCC00" : ""
 
             // 1. Translucent capsule (the "empty" part of the battery).
             capsulePath(ctx, W, H)
@@ -244,6 +246,7 @@ Item {
 
     onPctIntChanged: _canvas.requestPaint()
     onChargingChanged: _canvas.requestPaint()
+    onSavingChanged: _canvas.requestPaint()
     onFgColorChanged: _canvas.requestPaint()
     onShowTextChanged: _canvas.requestPaint()
     onBodyW_pxChanged: _canvas.requestPaint()

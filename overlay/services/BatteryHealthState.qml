@@ -74,35 +74,16 @@ Singleton {
         id: _writeChargeLimit
     }
 
-    // Kept in ShellConfig: Settings, where it is chosen, is a process of its own.
+    // Kept in ShellConfig: Settings, where it is chosen, is a process of its own. SettingsRuntime
+    // follows the charger.
     readonly property string lowPowerRule: ShellConfig.options.battery.lowPowerRule || "never"
     readonly property bool onBattery: UPower.onBattery
-
-    // Only the shell process follows the charger, or Settings would do it a second time.
-    onOnBatteryChanged: {
-        if (FocusState.primary && root.lowPowerRule !== "never") root._applyLowPowerRule()
+    function profileFor(rule,discharging) {
+        return rule === "always" || (rule === "only-battery" && discharging) ||
+               (rule === "only-ac" && !discharging) ? "power-saver" : "balanced"
     }
-    // The profile is forgotten at every boot. Only ever switch saving on here: a shell restart
-    // must not undo a profile picked by hand.
-    Component.onCompleted: {
-        if (FocusState.primary && root._wantsPowerSaver()) root._applyLowPowerRule()
-    }
-
     function setLowPowerRule(rule) {
-        ShellConfig.options.battery.lowPowerRule = rule
-        root._applyLowPowerRule()
-    }
-
-    function _wantsPowerSaver() {
-        switch (root.lowPowerRule) {
-            case "always":       return true
-            case "only-battery": return root.onBattery
-            case "only-ac":      return !root.onBattery
-            default:             return false
-        }
-    }
-
-    function _applyLowPowerRule() {
-        ShellConfig.setPowerProfile(root._wantsPowerSaver() ? "power-saver" : "balanced")
+        if (!["always","never","only-battery","only-ac"].includes(rule)) return
+        ShellConfig.setPowerProfile(profileFor(rule,onBattery), rule === "never" ? "" : rule)
     }
 }

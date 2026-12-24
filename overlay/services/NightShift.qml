@@ -18,6 +18,12 @@ Singleton {
     property bool available: true
     property bool _adoptingAmbient: false
 
+    // Set by SettingsRuntime. The temperature itself belongs to quickintosh-ambientd in every process.
+    property bool runtimeOwner: false
+    function scheduledAt(now,start,end) {
+        if (start===end) return false
+        return start<end ? now>=start && now<end : now>=start || now<end
+    }
     function toggle() {
         if (root.available) root.enabled = !root.enabled
     }
@@ -66,6 +72,8 @@ Singleton {
     // of the day: a restart neither repeats a switch nor misses one that fell into it. The
     // temperature itself is still the daemon's (see _sync).
     readonly property bool scheduled: ShellConfig.ready && ShellConfig.options.session.nightShiftSchedule === "sun"
+    // Only the shell process follows it. SettingsRuntime loads this service before it says so.
+    readonly property bool following: root.scheduled && FocusState.primary
     property double nextSwitch: 0
     property string _zone: ""
 
@@ -76,7 +84,7 @@ Singleton {
         return place ? SunTimes.phase(now, place.lat, place.lon) : SunTimes.clockPhase(now)
     }
     function followSun() {
-        if (!root.scheduled || !FocusState.primary) return
+        if (!root.following) return
         const now = Date.now(), sun = root._phase(now), name = sun.night ? "night" : "day"
         root.nextSwitch = sun.next
         if (ShellConfig.options.session.nightShiftPhase !== name) {
@@ -89,9 +97,8 @@ Singleton {
         sunTimer.interval = Math.max(1000, Math.min(300000, sun.next - now + 500))
         sunTimer.restart()
     }
-    onScheduledChanged: {
-        if (!FocusState.primary) return
-        if (root.scheduled) zoneProc.running = true
+    onFollowingChanged: {
+        if (root.following) zoneProc.running = true
         else {
             sunTimer.stop()
             root.nextSwitch = 0
@@ -112,7 +119,7 @@ Singleton {
 
     Component.onCompleted: {
         root._restore()
-        if (root.scheduled && FocusState.primary && !zoneProc.running) zoneProc.running = true
+        if (root.following && !zoneProc.running) zoneProc.running = true
     }
 
     Connections {
@@ -128,6 +135,9 @@ Singleton {
         target: ShellConfig.options.session
         function onNightShiftChanged() { adoptExternal.restart() }
         function onNightTemperatureChanged() { adoptExternal.restart() }
+        // One schedule at a time: the hours are followed by SettingsRuntime, the sun from here.
+        function onNightScheduleChanged() { if (ShellConfig.options.session.nightSchedule) ShellConfig.options.session.nightShiftSchedule = "off" }
+        function onNightShiftScheduleChanged() { if (ShellConfig.options.session.nightShiftSchedule === "sun") ShellConfig.options.session.nightSchedule = false }
     }
 
     Connections {

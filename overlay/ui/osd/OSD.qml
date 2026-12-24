@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import qs.services as RenderPolicy
 import QtQuick
 import QtQuick.Layouts
@@ -25,6 +26,12 @@ Scope {
 
     property bool _ready:    false
     property bool _brtReady: false
+    property bool _kbdReady: false
+
+    property string _kbdPath:     ""
+    property string _kbdMaxPath:  ""
+    property bool   _kbdFound:    false
+    property real   _lastKbdValue: -1.0
 
     property bool   _visible:      false
     property string _currentType:  ""
@@ -174,13 +181,82 @@ Scope {
         _trigger()
     }
 
+    onKbdBrtValueChanged: {
+        if (!root._kbdReady || root.blocked || root.batteryShowing) return
+        _currentType  = "kbdbrt"
+        _currentValue = root.kbdBrtValue
+        _currentLabel = I18n.tr("Luminosité clavier")
+        _currentFill  = Theme.isLight ? "#1c1c1e" : "#ffffff"
+        _currentIconL = "brightness/display-brightness-off-symbolic.svg"
+        _currentIconH = "brightness/display-brightness-symbolic.svg"
+        _currentSteps = 3
+        _trigger()
+    }
+
     function _trigger() {
         _hideTimer.restart()
         _panelLoader.active = true
         _visible = true
     }
 
+    Process {
+        id: _kbdInitProc
+        command: ["sh", "-c", "name=$(ls /sys/class/leds/ | grep -i kbd | head -1); [ -n \"$name\" ] && echo \"$name\" && [ -e \"/sys/class/leds/$name/brightness_hw_changed\" ] && echo key"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const lines = text.trim().split("\n")
+                if (lines[0] === "") return
+                const folder = "/sys/class/leds/" + lines[0]
+                root._kbdNotifies = lines[1] === "key"
+                root._kbdMaxPath  = folder + "/max_brightness"
+                root._kbdPath     = folder + "/brightness"
+                root._kbdFound    = true
+            }
+        }
+    }
+
+    property bool _kbdNotifies: false
+    property real _kbdMax: 0
+    function _readKbd() {
+        const v = parseFloat(_kbdValue.text()) / root._kbdMax
+        if (!(root._kbdMax > 0) || isNaN(v)) return
+        if (root._lastKbdValue < 0) {
+            root._lastKbdValue = v
+            root.kbdBrtValue = v
+        } else if (Math.abs(v - root._lastKbdValue) > 0.01) {
+            root._kbdReady = true
+            root._lastKbdValue = v
+            root.kbdBrtValue = v
+        }
+    }
+
+    FileView {
+        path: root._kbdMaxPath
+        printErrors: false
+        onLoaded: { root._kbdMax = parseFloat(text()) || 0; root._readKbd() }
+    }
+
+    FileView {
+        id: _kbdValue
+        path: root._kbdPath
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root._readKbd()
+    }
+
+    // Reading this file fails until the key is first used; only its changes matter.
+    // A light without it gets no HUD: that would take polling.
+    FileView {
+        path: root._kbdNotifies ? root._kbdPath.replace(/brightness$/, "brightness_hw_changed") : ""
+        preload: false
+        printErrors: false
+        watchChanges: true
+        onFileChanged: _kbdValue.reload()
+    }
+
     Component.onCompleted: {
+        _kbdInitProc.running = true
         BrightnessController.refresh()
     }
 
@@ -198,7 +274,9 @@ Scope {
         sourceComponent: Component {
             PanelWindow {
                 id: osdWin
-                visible: osdPresence.present
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
+                visible:osdPresence.present
                 screen: {
                     var focused = Hyprland.focusedMonitor
                     if (focused) {

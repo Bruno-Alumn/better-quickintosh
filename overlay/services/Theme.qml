@@ -89,30 +89,30 @@ Singleton {
     readonly property color blurSurface: root.isLight ? Qt.rgba(1, 1, 1, ShellConfig.options.appearance.blurSurfaceAlpha) : Qt.rgba(0, 0, 0, ShellConfig.options.appearance.blurSurfaceAlpha)
 
     readonly property var elementSpecs: [
-        { key: "refractionWidth",     label: I18n.tr("Réfraction"),              min: 0, max: 60,  def: 18 },
-        { key: "magnifyGlassStrength", label: I18n.tr("Grossissement"),          min: 0, max: 0.5, def: 0.1 },
-        { key: "rgbDriftStrength",    label: I18n.tr("Dispersion chromatique"),  min: 0, max: 30,  def: 12 },
-        { key: "highlightWidth",      label: I18n.tr("Largeur du reflet"),       min: 0, max: 12,  def: 3.5 },
-        { key: "highlightStrength",   label: I18n.tr("Intensité du reflet"),     min: 0, max: 1,   def: 0.1 },
-        { key: "saturation",          label: I18n.tr("Saturation"),              min: 0, max: 2.5, def: 1.33 },
+        { key: "refractionWidth",     label: I18n.tr("Réfraction"),              min: 0, max: 60,  def: 21 },
+        { key: "magnifyGlassStrength", label: I18n.tr("Grossissement"),          min: 0, max: 0.5, def: 0.09 },
+        { key: "rgbDriftStrength",    label: I18n.tr("Dispersion chromatique"),  min: 0, max: 30,  def: 10 },
+        { key: "highlightWidth",      label: I18n.tr("Largeur du reflet"),       min: 0, max: 12,  def: 4 },
+        { key: "highlightStrength",   label: I18n.tr("Intensité du reflet"),     min: 0, max: 1,   def: 0.14 },
+        { key: "saturation",          label: I18n.tr("Saturation"),              min: 0, max: 2.5, def: 1.22 },
         { key: "materialOpacity",     label: I18n.tr("Opacité du matériau"),     min: 0, max: 1,   def: 1 },
-        { key: "centerOpacity",       label: I18n.tr("Opacité du centre"),       min: 0, max: 1,   def: 0.98 },
+        { key: "centerOpacity",       label: I18n.tr("Opacité du centre"),       min: 0, max: 1,   def: 0.97 },
         { key: "blurRadius",          label: I18n.tr("Rayon de flou"),           min: 0, max: 8,   def: 1 },
         { key: "tintAlpha",           label: I18n.tr("Teinte du verre"),         min: 0, max: 0.9, def: -1 },
         { key: "surfaceAlpha",        label: I18n.tr("Opacité en flou Hyprland"), min: 0, max: 1,  def: -1 }
     ]
 
     readonly property var glassElements: [
-        { id: "*",           name: I18n.tr("Tous") },
-        { id: "dock",        name: "Dock" },
-        { id: "spotlight",   name: "Spotlight" },
-        { id: "cc",          name: I18n.tr("Centre de contrôle") },
-        { id: "notifcenter", name: "Notifications" },
-        { id: "notifpopup",  name: I18n.tr("Bannières") },
-        { id: "osd",         name: I18n.tr("OSD & Alerts") },
-        { id: "ai",          name: I18n.tr("AI Assistant") },
-        { id: "menus",       name: "Menus" },
-        { id: "power",       name: I18n.tr("Power") }
+        { id: "*", name: I18n.tr("All") },
+        { id: "dock", name: I18n.tr("Dock") },
+        { id: "spotlight", name: I18n.tr("Spotlight") },
+        { id: "cc", name: I18n.tr("Control Center") },
+        { id: "notifcenter", name: I18n.tr("Notifications") },
+        { id: "notifpopup", name: I18n.tr("Banners", "glass") },
+        { id: "osd", name: I18n.tr("OSD and alerts") },
+        { id: "ai", name: I18n.tr("AI Assistant") },
+        { id: "menus", name: I18n.tr("Menus") },
+        { id: "power", name: I18n.tr("Power") }
     ]
 
     function glassDefault(key) {
@@ -128,7 +128,31 @@ Singleton {
 
     readonly property var elementDefaults: ({ dock: { blurRadius: 0 } })
 
+    readonly property string glassSocket: Quickshell.env("XDG_RUNTIME_DIR") + "/quickintosh-glass-" + Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") + ".sock"
+    property var previewGlass: null
+    property bool sendingGlass: false
+    signal glassEdited(string element, string key, real value)
+    function receiveGlass(line) {
+        try {
+            const [element, key, value] = JSON.parse(line)
+            if (!glassElements.some(item => item.id === element)) return
+            const spec = elementSpecs.find(item => item.key === key)
+            if (!spec || typeof value !== "number" || !isFinite(value)) return
+            const next = Object.assign({}, previewGlass || {})
+            next[element] = Object.assign({}, next[element] || {}, {[key]:Math.max(spec.min, Math.min(spec.max, value))})
+            previewGlass = next
+            expireGlass.restart()
+        } catch (_) {}
+    }
+    Timer { id: expireGlass; interval: 350; onTriggered: root.previewGlass = null }
+
     function glassValue(element, key) {
+        if (root.previewGlass) {
+            const current = root.previewGlass[element]?.[key]
+            if (current !== undefined) return current
+            if (!root.glassOverridden(element, key) && root.previewGlass["*"]?.[key] !== undefined)
+                return root.previewGlass["*"][key]
+        }
         var all = ShellConfig.options.appearance.glassElements
         if (all) {
             if (element && all[element] && all[element][key] !== undefined)
@@ -153,6 +177,13 @@ Singleton {
         var all = JSON.parse(JSON.stringify(ShellConfig.options.appearance.glassElements || {}))
         if (!all[element])
             all[element] = {}
+        // A new global tint also applies to previously customized menus.
+        if (element === "*" && key === "tintAlpha" && all.menus)
+            delete all.menus.tintAlpha
+        if (root.sendingGlass) {
+            root.glassEdited(element, key, value)
+            ShellConfig.deferGlassWrite()
+        }
         all[element][key] = value
         ShellConfig.options.appearance.glassElements = all
     }
@@ -356,10 +387,7 @@ Singleton {
     }
 
     function popup(legacy) {
-        if (root.plainSurfaces) {
-            return root.surfaceFor("spotlight")
-        }
-        return root.isLight ? "#f2f6f6f8" : legacy
+        return MenuBarMetrics.submenuFill
     }
 
     function luma(c) {

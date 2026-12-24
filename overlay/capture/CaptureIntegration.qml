@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -24,6 +25,24 @@ Scope {
   description:I18n.tr("Capture the display immediately")
   onPressed:CaptureState.open('fullscreen')
  }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-annotate"
+  description:I18n.tr("Capture the display for annotation")
+  onPressed:CaptureState.open('annotate')
+ }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-lens"
+  description:I18n.tr("Select a region for Lens")
+  onPressed:CaptureState.launch('lens')
+ }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-color"
+  description:I18n.tr("Pick a screen color")
+  onPressed:CaptureState.launch('color')
+ }
  Connections {target:LauncherState;function onRequested(){if(CaptureState.opened)CaptureState.cancel()}}
  property double lastShutterAt:0
  function playShutter(){
@@ -39,6 +58,8 @@ Scope {
   } function onCaptured(){root.playShutter();root.captured()} function onFlashChanged(){if(CaptureState.flash)root.playShutter()} function onError(message){console.warn("Capture:",message);Quickshell.execDetached(['notify-send','-a','Quickintosh Capture','Screenshot',message])}}
  CameraMirror {}
  PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
   visible:CaptureState.recording
   anchors{bottom:true}
   margins.bottom:30;implicitWidth:260;implicitHeight:46;exclusiveZone:-1;color:'transparent'
@@ -48,9 +69,48 @@ Scope {
    Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:105;height:32;radius:9;color:'#FF453A';Text{anchors.centerIn:parent;text:I18n.tr('Stop recording');color:'#ffffff';font.family:'SF Pro Text';font.weight:Font.DemiBold;font.pixelSize:12}MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:CaptureState.send({action:'stopRecord'})}}
   }
  }
- CaptureWindow {id:editor;visible:CaptureState.opened && editor.frameReady}
+ PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
+  visible:CaptureState.scrolling && root.enabled && !root.locked
+  screen:Quickshell.screens.find(s=>s.name===CaptureState.frame.monitor) || Quickshell.screens[0]
+  color:"transparent"
+  implicitWidth:Math.min(screen.width,scrollTools.implicitWidth+32)
+  implicitHeight:52
+  anchors.bottom:true
+  margins.bottom:18
+  exclusionMode:ExclusionMode.Ignore
+  WlrLayershell.namespace:"quickintosh:scroll-tools"
+  WlrLayershell.layer:WlrLayer.Overlay
+  WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
+  Rectangle {
+   anchors.fill:parent;radius:26;color:"#f0202023";border.color:"#38ffffff"
+   Row {
+    id:scrollTools;anchors.centerIn:parent;spacing:7
+    Text {anchors.verticalCenter:parent.verticalCenter;text:CaptureState.scrollHint;color:"white";font.pixelSize:12}
+    Repeater {
+     model:[I18n.tr("Cancel"),I18n.tr("Add"),I18n.tr("Copy")]
+     Rectangle {
+      required property string modelData
+      required property int index
+      width:label.implicitWidth+24;height:32;radius:16
+      color:index===2 ? (mouse.containsMouse ? "#3599ff":"#007aff"):(mouse.containsMouse ? "#45ffffff":"#22ffffff")
+      Text {id:label;anchors.centerIn:parent;text:parent.modelData;color:"white";font.pixelSize:13}
+      MouseArea {
+       id:mouse;anchors.fill:parent;hoverEnabled:true
+       onClicked:if(parent.index===0)CaptureState.cancel();else CaptureState.scrollStep(parent.index===2)
+      }
+     }
+    }
+   }
+  }
+ }
+ MagnifyWindow {}
+ CaptureWindow {id:editor;visible:CaptureState.mode!=="magnify" && CaptureState.opened && editor.frameReady}
  Variants {model:CaptureState.pins;PinWindow {required property var modelData;shot:modelData}}
  PanelWindow {
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
   visible:CaptureState.flash
   screen:Quickshell.screens.find(s=>s.name===CaptureState.flashMonitor) || Quickshell.screens[0]
   anchors{top:true;bottom:true;left:true;right:true}
@@ -68,6 +128,8 @@ Scope {
   function measure():void {CaptureState.launch('measure')}
   function record():void {if(CaptureState.recording)CaptureState.send({action:'stopRecord'});else CaptureState.launch('record')}
   function recordAudio():void {if(CaptureState.recording)CaptureState.send({action:'stopRecord'});else {CaptureState.options.recordSystemAudio=true;CaptureState.launch('record')}}
+  function magnify():void {CaptureState.open("magnify")}
+  function textCapture():void {CaptureState.open("ocrReview")}
   function region():void {CaptureState.open('region')}
   function fullscreen():void {CaptureState.open('fullscreen')}
   function annotate():void {CaptureState.open('annotate')}

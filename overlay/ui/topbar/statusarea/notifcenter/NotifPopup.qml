@@ -1,3 +1,4 @@
+import qs.startup as Startup
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -31,6 +32,8 @@ Scope{
   id:bannerLoader
   active:root.warmed || root.hasPopups
   sourceComponent:PanelWindow{
+    Binding on visible { when: Startup.Gate.pending; value: false }
+
    visible:root.hasPopups;color:'transparent';exclusiveZone:-1
    function snapshot(){let result=[];for(let i=0;i<bannerRepeater.count;i++){const item=bannerRepeater.itemAt(i);if(item)result.push({progress:item.progress,leaving:item.leaving,input:item.inputActive,hovered:item.pointerInside,height:item.height})}return result}
    screen:root.displayScreen
@@ -97,7 +100,7 @@ spacing:10
 spacing:12
         Item{objectName:'notification-banner-icon';Layout.minimumWidth:38;Layout.maximumWidth:38;Layout.preferredHeight:38;Layout.alignment:Qt.AlignVCenter
          Rectangle{anchors.fill:parent;radius:10;color:Theme.fillControl;visible:!appIcon.resolvedSource;Text{anchors.centerIn:parent;text:wrap.app.charAt(0).toUpperCase() || '•';color:Theme.textPrimary;font.family:'SF Pro Display';font.pixelSize:20;font.weight:Font.DemiBold}}
-         NotifIcon{id:appIcon;anchors.fill:parent;icon:wrap.notifObj?.appIcon || '';appName:wrap.app;size:38;visible:!!resolvedSource}
+         NotifIcon{id:appIcon;anchors.fill:parent;icon:LayeredIcons.notificationIcon(wrap.notifObj);appName:wrap.app;size:38;visible:!!resolvedSource}
         }
         ColumnLayout{objectName:'notification-banner-text';Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
          Item{Layout.fillWidth:true;implicitHeight:20
