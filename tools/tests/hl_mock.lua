@@ -286,6 +286,7 @@ defineKind("window", {
     initial_title = function(w) return w.initial_title end,
     pid = function(w) return w.pid end,
     xwayland = function(w) return w.xwayland end,
+    content_type = function(w) return w.content_type end, -- "none", "photo", "video" or "game"
     pinned = function(w) return w.pinned end,
     fullscreen = function(w) return w.fullscreen end,
     fullscreen_client = function(w) return w.fullscreen_client end,
@@ -392,6 +393,89 @@ function M.add_monitor(m)
     return handle.monitor(m)
 end
 
+local function removeFrom(list, item)
+    for i, other in ipairs(list) do
+        if other == item then table.remove(list, i) return true end
+    end
+    return false
+end
+
+-- Moving a Space to another display carries its floating windows over by the difference of the
+-- two corners. Their size stays, and nothing keeps them on the screen.
+local function carryOver(ws, to)
+    local from = ws.monitor
+    ws.monitor = to
+    for _, w in ipairs(state.windows) do
+        if w.workspace == ws and w.floating then
+            w.at = { x = w.at.x - from.x + to.x, y = w.at.y - from.y + to.y }
+        end
+    end
+    emit("workspace.move_to_monitor", handle.workspace(ws), handle.monitor(to))
+end
+
+local function sortedWorkspaces()
+    local names = {}
+    for name in pairs(state.workspaces) do names[#names + 1] = name end
+    table.sort(names)
+    local out = {}
+    for i, name in ipairs(names) do out[i] = state.workspaces[name] end
+    return out
+end
+
+-- A display goes: unplugged, or switched off by a rule. With none left Hyprland makes one up.
+function M.unplug(m)
+    m = unwrap(m)
+    assert(removeFrom(state.monitors, m), "the display is not on")
+    local backup = state.monitors[1]
+    if not backup then
+        backup = { name = "FALLBACK", workspace = "FALLBACK", x = 0, y = 0, width = 1920, height = 1080 }
+        M.add_monitor(backup)
+    end
+    for _, ws in ipairs(sortedWorkspaces()) do
+        if ws.monitor == m then
+            ws.home = m.name
+            carryOver(ws, backup)
+        end
+    end
+    if state.focusedMonitor == m then state.focusedMonitor = backup end
+    emit("monitor.removed", handle.monitor(m))
+    emit("monitor.layout_changed")
+end
+
+-- It comes back, and so do the Spaces it had.
+function M.plug(m)
+    m = unwrap(m)
+    state.monitors[#state.monitors + 1] = m
+    for _, ws in ipairs(sortedWorkspaces()) do
+        if ws.home == m.name or (ws.monitor.name == "FALLBACK" and ws.name ~= "FALLBACK") then
+            ws.home = nil
+            carryOver(ws, m)
+        end
+    end
+    for i = #state.monitors, 1, -1 do
+        if state.monitors[i].name == "FALLBACK" then table.remove(state.monitors, i) end
+    end
+    if state.focusedMonitor.name == "FALLBACK" then state.focusedMonitor = m end
+    emit("monitor.added", handle.monitor(m))
+    emit("monitor.layout_changed")
+end
+
+-- hl.monitor() rules are applied with the next frame, or by a reload. Only `disabled` is modelled.
+local function applyMonitorRules()
+    for _, m in ipairs({ table.unpack(state.monitors) }) do
+        if (state.monitor_rules[m.name] or {}).disabled then
+            state.disabled[#state.disabled + 1] = m
+            M.unplug(m)
+        end
+    end
+    for _, m in ipairs({ table.unpack(state.disabled) }) do
+        if not (state.monitor_rules[m.name] or {}).disabled then
+            removeFrom(state.disabled, m)
+            M.plug(m)
+        end
+    end
+end
+
 local function raise(w)
     for i, other in ipairs(state.windows) do
         if other == w then table.remove(state.windows, i); break end
@@ -414,7 +498,7 @@ local function focus(w)
 end
 M.focus = focus
 
--- opts: class, title, at, size, workspace, floating, focus=false
+-- opts: class, title, at, size, workspace, floating, focus=false, xwayland, fullscreen, content_type
 function M.open(opts)
     state.nextAddr = state.nextAddr + 1
     local w = {
@@ -422,8 +506,9 @@ function M.open(opts)
         title = opts.title or "", initial_title = opts.title or "",
         at = opts.at or { x = 100, y = 100 }, size = opts.size or { x = 800, y = 600 },
         workspace = opts.workspace and unwrap(M.workspace(opts.workspace)) or state.focusedMonitor.active_workspace,
-        floating = opts.floating ~= false, hidden = false, mapped = true, pinned = false, xwayland = false,
-        fullscreen = 0, fullscreen_client = 0, tags = {}, pid = 1000 + state.nextAddr % 1000,
+        floating = opts.floating ~= false, hidden = false, mapped = true, pinned = false, xwayland = opts.xwayland == true,
+        content_type = opts.content_type or "none",
+        fullscreen = opts.fullscreen or 0, fullscreen_client = opts.fullscreen or 0, tags = {}, pid = 1000 + state.nextAddr % 1000,
     }
     state.windows[#state.windows + 1] = w
     emit("window.open", handle.window(w))
@@ -595,6 +680,12 @@ D["workspace.toggle_special"] = function(name)
     mon.active_special_workspace = (mon.active_special_workspace ~= ws) and ws or nil
 end
 
+D["reload_config"] = function() -- the config itself is not run again here
+    state.reloads = state.reloads + 1
+    state.monitor_rules = {}
+    applyMonitorRules()
+end
+
 D["global"] = function(name) state.globals[#state.globals + 1] = name end
 D["exec_cmd"] = function(cmd) state.commands[#state.commands + 1] = cmd end
 
@@ -621,7 +712,7 @@ D["send_shortcut"] = function(t)
 end
 
 -- Known to Hyprland, nothing to do here.
-for _, name in ipairs({ "dpms", "exec_raw", "exit", "reload_config", "submap", "pass", "send_key_state", "layout",
+for _, name in ipairs({ "dpms", "exec_raw", "exit", "submap", "pass", "send_key_state", "layout",
     "event", "force_renderer_reload", "force_idle", "no_op", "release_input_capture", "window.fullscreen",
     "window.pseudo", "window.center", "window.clear_tags", "window.toggle_swallow", "window.bring_to_top",
     "window.set_prop", "window.deny_from_group", "window.drag", "window.kill", "window.signal" }) do
@@ -884,7 +975,8 @@ end
 function M.reset()
     state = { windows = {}, focus = {}, monitors = {}, workspaces = {}, layers = {}, cursor = { x = 0, y = 0 },
         globals = {}, commands = {}, shortcuts = {}, nextAddr = 0x1000, config = {}, plugin_config = {},
-        plugin_effects = {}, env = {}, dispatched = {} }
+        plugin_effects = {}, env = {}, dispatched = {},
+        monitor_rules = {}, disabled = {}, workspace_rules = {}, reloads = 0, frame = false }
     binds, handlers, timers, gestures, problems, down, running, curves = {}, {}, {}, {}, {}, {}, {}, {}
     -- The tests read and set the state through this; `active` comes back as a window object.
     M.state = setmetatable({}, {
@@ -919,6 +1011,7 @@ function M.reset()
                             problem("hl.config: error setting '" .. full .. "': " .. err)
                         else
                             state.config[full] = v
+                            state.frame = true
                         end
                     end
                 end
@@ -947,6 +1040,9 @@ function M.reset()
         if type(t) ~= "table" then problem("hl.monitor: argument must be a table") return end
         if not isString(t.output) then problem("hl.monitor: 'output' field is required and must be a string") return end
         checkFields("hl.monitor", t, API.monitor_fields, { output = true })
+        local rule = state.monitor_rules[t.output] or {} -- merged into an earlier rule of that name
+        for k, v in pairs(t) do rule[k] = v end
+        state.monitor_rules[t.output] = rule
     end
 
     local MATCH = set(API.rule_match_props)
@@ -978,6 +1074,7 @@ function M.reset()
         if not isString(t.workspace) then problem("hl.workspace_rule: 'workspace' field is required and must be a string") return end
         if t.layout_opts ~= nil and type(t.layout_opts) ~= "table" then problem("hl.workspace_rule: field 'layout_opts' must be a table") end
         checkFields("hl.workspace_rule", t, API.workspace_rule_fields, { workspace = true, enabled = true, layout_opts = true })
+        state.workspace_rules[#state.workspace_rules + 1] = t
         return ruleHandle()
     end
 
@@ -1309,6 +1406,18 @@ function M.key(code, pressed, sym)
     emit("input.keyboard.key", code, 0, pressed and 1 or 0)
 end
 
+-- A real key press: the event, then every binding of the key's name (what it types without
+-- Shift on the layout under test, may be nil) and of its place ("code:N").
+function M.type(mods, code, sym)
+    M.key(code, true, sym)
+    local ids = { [normalize(mods .. " + code:" .. code)] = true }
+    if sym then ids[normalize(mods .. " + " .. sym)] = true end
+    for _, b in ipairs({ table.unpack(binds) }) do
+        if ids[b.id] and not b.opts.release then runAction("bind " .. b.key, b.fn) end
+    end
+    M.key(code, false, sym)
+end
+
 -- A layer surface (a panel) maps and unmaps.
 function M.open_layer(l)
     state.layers[#state.layers + 1] = l
@@ -1331,8 +1440,15 @@ function M.gesture(id)
     call(g.action, "gesture " .. id)
 end
 
+local function nextFrame()
+    local first = state.monitors[1]
+    if state.frame and first and first.name ~= "FALLBACK" then applyMonitorRules() end -- no display, no frame
+    state.frame = false
+end
+
 -- Let `ms` milliseconds pass. A one-shot timer is gone once it fired.
 function M.advance(ms)
+    nextFrame()
     for _ = 1, ms, 5 do
         for _, t in ipairs({ table.unpack(timers) }) do
             if t.enabled and not t.dead then
@@ -1341,6 +1457,7 @@ function M.advance(ms)
                     t.elapsed = 0
                     if t.type == "oneshot" then t.dead, t.enabled = true, false end
                     call(t.fn, "timer")
+                    nextFrame()
                 end
             end
         end

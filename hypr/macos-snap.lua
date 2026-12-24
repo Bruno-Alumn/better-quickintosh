@@ -89,6 +89,7 @@ local CORNER_SPAN_PX = 170
 local CANCEL_MARGIN_PX = 58
 local TOP_BAR_FALLBACK = 35
 local GAP = 10
+local TITLEBAR_PX = 56 -- tallest usual header bar (GTK 4 with two lines)
 local MIN_VISIBLE_X = 90
 local MIN_VISIBLE_BOTTOM = 36
 
@@ -341,6 +342,7 @@ local state = {
     cachedZones = nil,
     startWx = 0, startWy = 0, startWw = 0, startWh = 0,
     startCx = 0, startCy = 0,
+    grabbed = false, -- pressed on the titlebar, or with Cmd held
     origX = nil, origY = nil, -- frame origin to restore to after a snap
     candidateZone = nil,
     dwellMs = 0,
@@ -545,7 +547,9 @@ local function onWatchTick()
     local dwx = wx - state.startWx
     local dwy = wy - state.startWy
     local moved = (math.abs(dwx) >= 5) or (math.abs(dwy) >= 5)
-    local pushingTop = (wy <= state.topFloor + 2) and (dcy <= -6) and (math.abs(dwx - dcx) <= 48)
+    -- A window under the menu bar cannot follow the pointer up. Only a press on its titlebar (or
+    -- Cmd held) is a push, though: selecting text upwards in it filled the screen.
+    local pushingTop = state.grabbed and (wy <= state.topFloor + 2) and (dcy <= -6) and (math.abs(dwx - dcx) <= 48)
     local tracksCursor = (math.abs(dwx - dcx) <= 48) and (math.abs(dwy - dcy) <= 48)
     if (moved and tracksCursor) or pushingTop then
         state.dragging = true
@@ -573,6 +577,8 @@ hl.bind("mouse:272", function()
 
     local hitW = findWindowAtPoint(cx, cy)
     if not hitW or not hitW.address then return end
+    -- A fullscreen window does not move, and a game or a menu is not ours to snap.
+    if MACOS_APPS.is_fullscreen(hitW) or MACOS_APPS.is_game(hitW) or MACOS_APPS.is_popup(hitW) then return end
 
     state.pressed = true
     state.dragging = false
@@ -583,6 +589,7 @@ hl.bind("mouse:272", function()
     state.startWx, state.startWy = vecXY(hitW.at)
     state.startWw, state.startWh = vecXY(hitW.size)
     state.startCx, state.startCy = cx, cy
+    state.grabbed = cy - state.startWy <= TITLEBAR_PX or hl.is_key_down("Super_L") or hl.is_key_down("Super_R")
     state.origX, state.origY = state.startWx, state.startWy
     watchTimer:set_enabled(true)
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: drag watch start" })

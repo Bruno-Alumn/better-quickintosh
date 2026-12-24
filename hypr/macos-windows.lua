@@ -113,35 +113,12 @@ local function classOf(w)
 end
 
 local SYSTEM_MODAL_TITLES = {
-    ["Picture-in-Picture"] = true,
     ["About Quickintosh"] = true,
     ["Quickintosh Calculator"] = true,
     ["Quickintosh Transform"] = true,
     ["Quickintosh File Tray"] = true,
     ["Quickintosh Floating Player"] = true,
     ["Quickintosh Screen Sharing"] = true,
-}
-
--- Apps whose top 34 px contains interactive tabs or toolbar buttons (never hijack double-clicks there!)
-local TABBED_TITLEBAR_CLASSES = {
-    ["firefox"] = true,
-    ["brave-browser"] = true,
-    ["chromium"] = true,
-    ["org.chromium.chromium"] = true,
-    ["google-chrome"] = true,
-    ["zen"] = true,
-    ["librewolf"] = true,
-    ["antigravity"] = true,
-    ["code"] = true,
-    ["code-oss"] = true,
-    ["cursor"] = true,
-    ["obsidian"] = true,
-    ["discord"] = true,
-    ["discord-ptb"] = true,
-    ["discord-canary"] = true,
-    ["vesktop"] = true,
-    ["spotify"] = true,
-    ["ardia"] = true,
 }
 
 local function isSystemModal(w)
@@ -151,20 +128,28 @@ local function isSystemModal(w)
     if cls:match("^org[.]quickintosh[.]") then return true end
     if cls == "xdg-desktop-portal-gtk" or cls == "xdg-desktop-portal-hyprland" then return true end
     if cls == "org.gnome.Nautilus" and title:match("^Finder — ") then return true end
+    if MACOS_APPS.is_pip(w) then return true end
     if SYSTEM_MODAL_TITLES[title] or title:match("^Quickintosh Quick Look") then return true end
     return false
 end
 
+-- English and Spanish: a dialog that is not recognised gets the size of the app's main window.
+local DIALOG_TITLES = {
+    ["about"] = true, ["preferences"] = true, ["settings"] = true,
+    ["acerca de"] = true, ["preferencias"] = true, ["ajustes"] = true, ["configuración"] = true,
+}
+local DIALOG_PATTERNS = {
+    "^open ", "^save ", "^choose ", "^select ", "^confirm", "^warning", "^alert",
+    "^error", "^sign in", "^log in", "^print", "^extension:", "^page info", "^about ",
+    "^abrir ", "^guardar ", "^elegir ", "^seleccionar ", "^advertencia", "^aviso", "^alerta",
+    "^iniciar sesi", "^imprimir", "^extensión:", "^acerca de ",
+}
+
 local function isDialogTitle(title)
     if type(title) ~= "string" or title == "" then return false end
     local low = title:lower()
-    if low == "picture-in-picture" or low == "about" or low == "preferences" or low == "settings" then
-        return true
-    end
-    for _, pat in ipairs({
-        "^open ", "^save ", "^choose ", "^select ", "^confirm", "^warning", "^alert",
-        "^error", "^sign in", "^log in", "^print", "^extension:", "^page info", "^about ",
-    }) do
+    if DIALOG_TITLES[low] then return true end
+    for _, pat in ipairs(DIALOG_PATTERNS) do
         if low:match(pat) then return true end
     end
     return false
@@ -273,7 +258,8 @@ local function zoomRecord(w)
 end
 
 -- Saved positions are absolute. If one belongs to another display, carry it over to the same
--- relative place on `m` rather than letting the clamp push it against an edge.
+-- relative place on `m` rather than letting the clamp push it against an edge. If its display
+-- is not there any more, centre it on `m`.
 local function translateToMonitor(x, y, w, h, m)
     local cx, cy = x + w / 2, y + h / 2
     local function holds(mon)
@@ -286,7 +272,13 @@ local function translateToMonitor(x, y, w, h, m)
         local hit, ox, oy = holds(other)
         if hit then return x - ox + tx, y - oy + ty end
     end
-    return x, y
+    -- On a display of today, just past its edge: the clamp is right for that.
+    for _, other in ipairs(hl.get_monitors() or {}) do
+        local mx, my, mw, mh = monitorBox(other)
+        if x < mx + mw and x + w > mx and y < my + mh and y + h > my then return x, y end
+    end
+    local ax, ay, aw, ah = workArea(m)
+    return ax + math.floor((aw - math.min(w, aw)) / 2), ay + math.floor((ah - math.min(h, ah)) / 2)
 end
 
 local function hasLargerSibling(w, cls, bw, bh)
@@ -307,7 +299,7 @@ local function rememberWindow(w)
     if not w.floating or (w.fullscreen and w.fullscreen ~= 0) then return end
     if zoomRecord(w) then return end
     if MACOS_SNAP and MACOS_SNAP.is_snapped and MACOS_SNAP.is_snapped(w.address) then return end
-    if isSystemModal(w) or isDialogTitle(w.title) then return end
+    if isSystemModal(w) or isDialogTitle(w.title) or MACOS_APPS.is_popup(w) or MACOS_APPS.is_game(w) then return end
     local cls = classOf(w)
     if not cls then return end
     local bw, bh = vecXY(w.size)
@@ -347,6 +339,7 @@ local BASELINE_LAYERS = {
     ["quickshell:desktop"] = true,
     ["quickshell"] = true,
     ["quickshell:dock"] = true,
+    ["quickintosh-dock-edge"] = true, -- the strip that calls the Dock over to another display
     ["qs-notifications"] = true,
     ["quickintosh-drag-basket"] = true,
     ["quickintosh-sequoia-snap"] = true,
@@ -382,13 +375,17 @@ refreshPopupLayerState()
 hl.on("layer.opened", refreshPopupLayerState)
 
 local function pointHitsDesktopItem(cx, cy, mx, my, topH)
-    -- Prefer live icon + widget hitboxes published by DesktopLayer.qml (monitor-relative px)
+    -- Prefer live icon + widget hitboxes published by DesktopLayer.qml (monitor-relative px).
+    -- "monitor<TAB>NAME" says whose: the other displays have no icons.
     local f = HITBOXES_FILE and io.open(HITBOXES_FILE, "r")
     if f then
         local rx = cx - mx
         local ry = cy - my
         local hit = false
+        local here = hl.get_monitor_at(cx, cy)
         for line in f:lines() do
+            local owner = line:match("^monitor\t(.+)$")
+            if owner and here and here.name ~= owner then break end
             local bx, by, bw, bh = line:match("^(-?%d+)\t(-?%d+)\t(%d+)\t(%d+)$")
             if bx then
                 bx, by, bw, bh = tonumber(bx), tonumber(by), tonumber(bw), tonumber(bh)
@@ -831,11 +828,11 @@ hl.bind("mouse:272", function()
         if not curActive or curActive.address ~= hitW.address then
             hl.dispatch(hl.dsp.focus({ window = "address:" .. hitW.address }))
         end
+        if MACOS_APPS.is_fullscreen(hitW) then return end -- no titlebar, nothing to raise
         if hitW.floating then
             hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. hitW.address }))
         end
-        local cls = (classOf(hitW) or ""):lower()
-        if not TABBED_TITLEBAR_CLASSES[cls] then
+        if not MACOS_APPS.has_top_tabs(hitW) and not MACOS_APPS.is_game(hitW) then
             local ax, ay = vecXY(hitW.at)
             local aw, _ = vecXY(hitW.size)
             if hitW.floating and ax and ay and aw then
@@ -923,9 +920,7 @@ end, { release = true, non_consuming = true, transparent = true, ignore_mods = t
 hl.bind("SUPER + F3", toggleRevealDesktop, { description = "Mac: Reveal Desktop" })
 hl.bind("F11", toggleRevealDesktop, { description = "Mac: Show Desktop" })
 
-hl.unbind("SUPER + ALT + H")
-hl.bind("SUPER + ALT + H", function()
-    local active = hl.get_active_window()
+local function hideOthers(active)
     if not active or not active.address or not active.workspace then return end
     local activeClass = classOf(active)
     for _, w in ipairs(hl.get_workspace_windows(active.workspace)) do
@@ -945,7 +940,11 @@ hl.bind("SUPER + ALT + H", function()
             }))
         end
     end
-end, { description = "Mac: Hide other windows (preserves PiP & modals)" })
+end
+
+hl.unbind("SUPER + ALT + H")
+hl.bind("SUPER + ALT + H", function() hideOthers(hl.get_active_window()) end,
+    { description = "Mac: Hide other windows (preserves PiP & modals)" })
 
 hl.unbind("SUPER + ALT + W")
 hl.bind("SUPER + ALT + W", function()
@@ -963,13 +962,28 @@ end, { description = "Mac: Close all windows of active app" })
 -- ============================================================================
 -- Window Lifecycle Hooks (Auto-exit Reveal Desktop + Dialog-Safe Geometry Memory)
 -- ============================================================================
+-- A browser's floating video goes to the bottom right corner, as on macOS.
+local function placePip(w)
+    local aw, ah = vecXY(w.size)
+    if not aw or not w.floating or (w.fullscreen and w.fullscreen ~= 0) then return end
+    local mx, my, mw, mh = monitorBox(monitorOf(w))
+    hl.dispatch(hl.dsp.window.move({
+        x = mx + mw - aw - 18, y = my + mh - ah - 24, exact = true, window = "address:" .. w.address,
+    }))
+end
+
 hl.on("window.open", function(w)
     if not w or not w.address then return end
+    if MACOS_APPS.is_popup(w) then return end
+    if MACOS_APPS.is_pip(w) then placePip(w) return end
     if reveal.active and not isSystemModal(w) then
         exitRevealDesktop(w.address)
     end
     if isSystemModal(w) then return end
     if expose.active then exitExpose(w.address) end
+    -- Hyprland refuses to move or resize a window that opens fullscreen or maximized, and a game
+    -- picks its own size.
+    if (w.fullscreen and w.fullscreen ~= 0) or MACOS_APPS.is_game(w) then return end
     local cls = classOf(w)
     if not cls then return end
     local sel = "address:" .. w.address
@@ -1222,6 +1236,19 @@ MACOS_WINDOWS = {
         end
     end,
     top_remaining = topRemainingOn,
+    hide_others = hideOthers,
+    -- A zoomed window whose display changed: fill the new one. False if `w` is not zoomed.
+    refit_zoomed = function(w)
+        local z = w and w.address and zoomedPrev[w.address]
+        local aw, ah = vecXY(w and w.size)
+        if not z or not aw or math.abs(aw - z.zw) > 24 or math.abs(ah - z.zh) > 24 then return false end
+        local sel = "address:" .. w.address
+        local wx, wy, ww, wh = workArea(monitorOf(w))
+        hl.dispatch(hl.dsp.window.resize({ x = ww, y = wh, exact = true, window = sel }))
+        hl.dispatch(hl.dsp.window.move({ x = wx, y = wy, exact = true, window = sel }))
+        z.zx, z.zy, z.zw, z.zh = wx, wy, ww, wh
+        return true
+    end,
     reload_widgets = function()
         desktopWidgetBoxes = loadDesktopWidgetBoxes()
     end,

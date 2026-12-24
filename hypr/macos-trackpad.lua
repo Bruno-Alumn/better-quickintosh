@@ -88,12 +88,14 @@ hl.device({
 --   - Native GTK4 / Qt6 / Ghostty / Finder use device scroll_factor (0.65)
 hl.window_rule({
     name = "apple-scroll-chromium-electron",
-    match = { class = "(?i)^(antigravity|ardia|chromium|google-chrome|brave-browser|vivaldi.*|microsoft-edge.*|discord|vesktop|code|code-oss|cursor|obsidian|spotify|slack|electron)$" },
+    match = { class = "(?i)^(antigravity|ardia|chromium|chromium-browser|google-chrome.*|brave-browser.*|vivaldi.*|microsoft-edge.*|discord|discord-ptb|discord-canary|vesktop|code|code-oss|code-insiders|codium|vscodium|cursor|windsurf|obsidian|spotify|slack|electron"
+        -- Flatpak ids, and web apps installed from the browser (chrome-<id>-Default)
+        .. "|(chrome|brave|msedge)-.*|org[.]chromium[.]chromium|com[.]google[.]chrome|com[.]brave[.]browser|com[.]vivaldi[.]vivaldi|com[.]microsoft[.]edge|com[.]visualstudio[.]code.*|com[.]vscodium[.]codium|md[.]obsidian[.]obsidian|com[.]discordapp[.]discord|dev[.]vencord[.]vesktop|com[.]spotify[.]client|com[.]slack[.]slack)$" },
     scroll_touchpad = 0.062,
 })
 hl.window_rule({
     name = "apple-scroll-gecko",
-    match = { class = "(?i)^(firefox.*|zen.*|librewolf|floorp)$" },
+    match = { class = "(?i)^(firefox.*|org[.]mozilla[.]firefox.*|zen.*|app[.]zen_browser[.]zen|librewolf|io[.]gitlab[.]librewolf-community|floorp|one[.]ablaze[.]floorp|waterfox)$" },
     scroll_touchpad = 0.20,
 })
 

@@ -1,0 +1,205 @@
+-- Displays that come and go.
+--   1. Unplug: Hyprland moves the Spaces to another display but leaves every window the size it
+--      had, so half of one can end up out of reach. Snapped and zoomed windows are fitted to the
+--      display they are on now, the others are made to fit in it.
+--   2. Plugging the same display back in puts them where they were, unless they were moved since.
+--   3. Lid closed with another display connected: the built-in panel is switched off, so no
+--      window stays on a screen nobody sees. Without another display logind suspends as before.
+-- Runs on events only; one timer waits for a burst of them to end.
+
+local SETTLE_MS = 300
+local PANELS = { "^eDP", "^LVDS", "^DSI" }
+
+local function isPanel(name)
+    for _, pat in ipairs(PANELS) do
+        if type(name) == "string" and name:match(pat) then return true end
+    end
+    return false
+end
+
+-- Enabled displays, without the invisible one Hyprland makes up while there is none.
+local function displays()
+    local out = {}
+    for _, m in ipairs(hl.get_monitors() or {}) do
+        if m.name and m.name ~= "FALLBACK" then out[#out + 1] = m end
+    end
+    return out
+end
+
+local function geometry()
+    local out = {}
+    for _, m in ipairs(displays()) do
+        out[m.name] = table.concat({ m.x, m.y, m.width, m.height, m.scale, m.transform }, " ")
+    end
+    return out
+end
+
+local function sameFrame(w, x, y, ww, wh)
+    return math.abs(w.at.x - x) <= 2 and math.abs(w.at.y - y) <= 2
+        and math.abs(w.size.x - ww) <= 2 and math.abs(w.size.y - wh) <= 2
+end
+
+local function setFrame(w, x, y, ww, wh)
+    if sameFrame(w, x, y, ww, wh) then return end
+    local sel = "address:" .. w.address
+    hl.dispatch(hl.dsp.window.resize({ x = ww, y = wh, exact = true, window = sel }))
+    hl.dispatch(hl.dsp.window.move({ x = x, y = y, exact = true, window = sel }))
+end
+
+local known = geometry() -- display name -> geometry the windows were last fitted to
+local movedSpaces = {}   -- Spaces that changed display since then
+-- [address] = { display, x, y, w, h (relative frame there), now = relative frame since }
+local away = {}
+
+-- Fit one floating window to the display it is on.
+local function refit(w, m)
+    local z = MACOS_SNAP.compute_zones(m)
+    local snap = MACOS_SNAP.get_pre_snap(w.address)
+    local rect = snap and z[snap.zone]
+    if type(rect) == "table" then
+        setFrame(w, rect.x, rect.y, rect.w, rect.h)
+        return
+    end
+    if MACOS_WINDOWS.refit_zoomed(w) then return end
+    local ww, wh = math.min(w.size.x, z.fill.w), math.min(w.size.y, z.fill.h)
+    setFrame(w,
+        math.max(z.mx, math.min(w.at.x, z.mx + z.mw - ww)),
+        math.max(z.my + z.topBarH, math.min(w.at.y, z.my + z.mh - wh)),
+        ww, wh)
+end
+
+local function settle()
+    local current = geometry()
+    if next(current) == nil then return end -- nothing to fit to; the next display brings an event
+    local changed = {}
+    for name, geo in pairs(current) do
+        if known[name] ~= geo then changed[name] = true end
+    end
+    local moved = movedSpaces
+    known, movedSpaces = current, {}
+    if next(changed) == nil and next(moved) == nil then return end
+
+    -- Their saved frames are from the old arrangement: put them back first, then fit.
+    if MACOS_EXPOSE.is_active() then MACOS_EXPOSE.exit(nil) end
+    if MACOS_REVEAL.is_active() then MACOS_REVEAL.exit(nil) end
+
+    for _, w in ipairs(hl.get_windows()) do
+        local m, ws = w.monitor, w.workspace
+        if w.address and w.floating and m and ws and (changed[m.name] or moved[ws.name])
+            and current[m.name] and (w.fullscreen or 0) == 0 and not MACOS_APPS.is_popup(w) and not MACOS_APPS.is_game(w)
+        then
+            local a = away[w.address]
+            if a and a.display == m.name then
+                away[w.address] = nil
+                -- Hyprland carries a window over by the difference of the two corners.
+                if not a.now or sameFrame(w, m.x + a.now.x, m.y + a.now.y, a.now.w, a.now.h) then
+                    setFrame(w, m.x + a.x, m.y + a.y, a.w, a.h)
+                end
+            end
+            refit(w, m)
+            if away[w.address] then
+                away[w.address].now = { x = w.at.x - m.x, y = w.at.y - m.y, w = w.size.x, h = w.size.y }
+            end
+        end
+    end
+end
+
+-- --- the lid ---------------------------------------------------------------------------------
+
+local lidClosed = false -- what the last lid event said
+local lidSeen = false   -- a lid event arrived since this file was loaded
+local panelOff = nil    -- name of the panel this file switched off
+
+-- Switching the panel off by mistake leaves an open laptop without its screen, so every source
+-- that has an opinion must say "closed": the kernel's lid file (some firmware leaves it stale)
+-- and the last lid event (one can be missed across a suspend). The file alone decides until the
+-- first event, because a reload forgets the events.
+local function isLidClosed()
+    local file = nil
+    for _, lid in ipairs({ "LID", "LID0", "LID1", "LIDD" }) do
+        local f = io.open("/proc/acpi/button/lid/" .. lid .. "/state", "r")
+        if f then
+            local text = f:read("*a") or ""
+            f:close()
+            file = text:find("closed", 1, true) ~= nil
+            break
+        end
+    end
+    if file == nil then return lidClosed end
+    if lidSeen then return file and lidClosed end
+    return file
+end
+
+local function setPanel(name, off)
+    panelOff = off and name or nil
+    hl.monitor({ output = name, disabled = off })
+    -- Hyprland applies a changed rule with the next frame. Setting any window option, even to
+    -- what it is, asks for one.
+    local border = hl.get_config("general.border_size")
+    if border ~= nil then hl.config({ general = { border_size = border } }) end
+end
+
+local function checkLid()
+    local panel, external = nil, false
+    for _, m in ipairs(displays()) do
+        if isPanel(m.name) then panel = m.name else external = true end
+    end
+    if external and panel and isLidClosed() then
+        setPanel(panel, true)
+    elseif panelOff and not (external and isLidClosed()) then
+        setPanel(panelOff, false)
+        -- With no display left there is no next frame; a reload applies the rules at once.
+        if not external then hl.dispatch(hl.dsp.reload_config()) end
+    end
+end
+
+-- --- events ----------------------------------------------------------------------------------
+
+local pending = nil
+local function later()
+    if pending and pending:is_enabled() then
+        pending:set_timeout(SETTLE_MS)
+        return
+    end
+    pending = hl.timer(function()
+        checkLid()
+        settle()
+    end, { timeout = SETTLE_MS, type = "oneshot" })
+end
+
+hl.on("workspace.move_to_monitor", function(ws)
+    if ws and ws.name then movedSpaces[ws.name] = true end
+    later()
+end)
+
+-- The Spaces have already been carried over here, their windows still have the size they had.
+hl.on("monitor.removed", function(gone)
+    if gone and gone.name then
+        known[gone.name] = nil
+        for _, w in ipairs(hl.get_windows()) do
+            local m, ws = w.monitor, w.workspace
+            if w.address and w.floating and m and ws and movedSpaces[ws.name] and not away[w.address] then
+                away[w.address] = {
+                    display = gone.name, x = w.at.x - m.x, y = w.at.y - m.y, w = w.size.x, h = w.size.y,
+                }
+            end
+        end
+    end
+    later()
+end)
+hl.on("monitor.added", later)
+hl.on("monitor.layout_changed", later)
+
+hl.on("window.close", function(w)
+    if w and w.address then away[w.address] = nil end
+end)
+
+local bind = hl._quickintoshNativeBind or hl.bind -- not a row in the shortcut settings
+for state, closed in pairs({ on = true, off = false }) do
+    bind("switch:" .. state .. ":Lid Switch", function()
+        lidClosed, lidSeen = closed, true
+        later()
+    end, { locked = true, ignore_mods = true, description = "Mac: Lid " .. (closed and "closed" or "opened") })
+end
+
+checkLid() -- a reload forgets the rule that switched the panel off

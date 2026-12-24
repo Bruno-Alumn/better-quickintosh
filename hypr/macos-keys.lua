@@ -2,16 +2,6 @@
 -- Physical Left Alt -> Super (Cmd), Physical Win -> Alt (Option),
 -- Physical Ctrl -> Control (normal), Physical Right Alt -> AltGr (Spanish).
 local HOME = os.getenv("HOME")
-local TERMINAL_CLASSES = {
-    ["com.mitchellh.ghostty"] = true,
-    ["kitty"] = true,
-    ["Alacritty"] = true,
-    ["foot"] = true,
-    ["org.wezfurlong.wezterm"] = true,
-    ["konsole"] = true,
-    ["org.gnome.Terminal"] = true,
-}
-
 local function winClass(w)
     if not w then return "" end
     if w.class and w.class ~= "" then return w.class end
@@ -19,7 +9,7 @@ local function winClass(w)
 end
 
 local function isTerminal(w)
-    return TERMINAL_CLASSES[winClass(w)] == true
+    return MACOS_APPS.is_terminal(w)
 end
 
 local function isFinder(w)
@@ -54,7 +44,36 @@ local function shortcutTarget()
     return nil
 end
 
+-- A key name is looked up in the keyboard's active layout, and only among the characters a key
+-- types without Shift: "bracketleft" does not exist on a Spanish keyboard, "1" not on a French
+-- one, "c" not while the Russian layout is on. Then Hyprland answers "key not found" and
+-- nothing is typed. So the key that was just pressed is sent on by its number, which is the
+-- same on every layout; the name is for keys that nobody pressed (Home, Return).
+local pressedCode = nil
+hl.on("input.keyboard.key", function(keycode, _time, state)
+    if state == 1 then pressedCode = keycode end
+end)
+
+local bindKey = nil -- key of the binding that is running
+local function keyToSend(key)
+    if not bindKey or not pressedCode or key:find("code:", 1, true) or key:lower() ~= bindKey:lower() then return key end
+    -- Not the same key if the user moved this shortcut to another chord.
+    if #key == 1 then key = key:lower() end
+    if hl.is_key_down(pressedCode) and hl.is_key_down(key) then return "code:" .. pressedCode end
+    return key
+end
+
+-- Run `fn` with `key` as the key that was pressed.
+local function withKey(key, fn, ...)
+    local before = bindKey
+    bindKey = key
+    local ok, err = pcall(fn, ...)
+    bindKey = before
+    if not ok then error(err, 0) end
+end
+
 local function sendTo(target, mods, key)
+    key = keyToSend(key)
     if target == POPUP then
         hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
     elseif target and target.address then
@@ -62,20 +81,43 @@ local function sendTo(target, mods, key)
     end
 end
 
+-- Tinycast reads Mac chords itself, and a game must not see Cmd+W as "crouch and walk".
+local function takesChordAsTyped(target)
+    if target ~= POPUP then return MACOS_APPS.is_game(target) end
+    local layer = keyboardLayer()
+    return layer ~= nil and layer.namespace == TINYCAST_NS
+end
+
 -- For the binds that turn a Mac chord into the Linux one (Cmd+V -> Ctrl+V). Tinycast reads
 -- Mac chords itself (Cmd+Backspace clears, Option+Backspace deletes a word), so while it has
 -- the keyboard it gets the chord as typed. `fn` gets shortcutTarget(), never nil.
+-- So does a game.
 local function fwdBind(chord, fn, opts)
     local mods, key = chord:match("^(.*) %+ ([^+]+)$")
-    hl.bind(chord, function()
-        local layer = keyboardLayer()
-        if layer and layer.namespace == TINYCAST_NS then
-            hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
-            return
+    local function run()
+        local target = shortcutTarget()
+        if not target then return end
+        if takesChordAsTyped(target) then sendTo(target, mods, key) else fn(target) end
+    end
+    hl.bind(chord, function() withKey(key, run) end, opts)
+end
+
+-- Some keys have no name that works on every keyboard: "bracketleft" needs AltGr on a Spanish
+-- one, the digits need Shift on a French one, and the key above Tab is `masculine` here but
+-- `grave` on a US keyboard. `physicalBind` binds the key by its place (XKB code) next to the
+-- binding by name. Both can match one key press, so this one steps back when the key types a
+-- character that has its own Cmd binding. A shortcut the user moved elsewhere (`label` in
+-- shortcuts.tsv) has no second binding.
+local NAMED = { "bracketleft", "bracketright", "plus", "equal", "minus", "comma", "period", "masculine", "backslash",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" }
+local function physicalBind(mods, code, label, fn, opts)
+    if hl._quickintoshIsMoved and hl._quickintoshIsMoved(label) then return end
+    local native = hl._quickintoshNativeBind or hl.bind -- not a row of its own in the settings
+    native(mods .. " + code:" .. code, function()
+        for _, name in ipairs(NAMED) do
+            if hl.is_key_down(name) then return end
         end
-        local target = layer and POPUP or hl.get_active_window()
-        if target ~= POPUP and not (target and target.address) then return end
-        fn(target)
+        if type(fn) == "function" then fn() else hl.dispatch(fn) end
     end, opts)
 end
 
@@ -87,7 +129,7 @@ local function panelTakes(mods, key)
     local layer = keyboardLayer()
     if not layer then return false end
     if layer.namespace == TINYCAST_NS then
-        hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
+        withKey(key, sendTo, POPUP, mods, key)
     end
     return true
 end
@@ -154,14 +196,7 @@ fwdBind("SUPER + W", function(w)
         sendTo(w, "CTRL", "w")
     end
 end, { description = "Mac: Close tab or single-window utility" })
-hl.unbind("SUPER + Q")
-hl.bind("SUPER + Q", function()
-    if _G.MACOS_SWITCHER and _G.MACOS_SWITCHER.is_visual and _G.MACOS_SWITCHER.is_visual() then
-        hl.dispatch(hl.dsp.global("quickshell:switcher-quit"))
-        return
-    end
-    if panelTakes("SUPER", "Q") then return end
-    local w = hl.get_active_window()
+local function quitApp(w)
     if not w or not w.address then return end
     local cls = winClass(w)
     if cls == "" then
@@ -169,10 +204,19 @@ hl.bind("SUPER + Q", function()
         return
     end
     for _, win in ipairs(hl.get_windows()) do
-        if win.address and (winClass(win) == cls) then
+        if win.address and winClass(win) == cls then
             hl.dispatch(hl.dsp.window.close({ window = "address:" .. win.address }))
         end
     end
+end
+hl.unbind("SUPER + Q")
+hl.bind("SUPER + Q", function()
+    if _G.MACOS_SWITCHER and _G.MACOS_SWITCHER.is_visual and _G.MACOS_SWITCHER.is_visual() then
+        hl.dispatch(hl.dsp.global("quickshell:switcher-quit"))
+        return
+    end
+    if panelTakes("SUPER", "Q") then return end
+    quitApp(hl.get_active_window())
 end, { description = "Mac: Quit application (all windows)" })
 cmdBind("N", "CTRL", "n", "CTRL + SHIFT", "n", "Mac: New window")
 cmdBind("R", "CTRL", "r", false, nil, "Mac: Reload")
@@ -212,12 +256,30 @@ cmdBind("comma", "CTRL", "comma", nil, nil, "Mac: Preferences")
 -- Browser / App Back & Forward (Cmd+[ / Cmd+])
 cmdBind("bracketleft", "ALT", "left", nil, nil, "Mac: Back")
 cmdBind("bracketright", "ALT", "right", nil, nil, "Mac: Forward")
+-- The same two keys where they type something else, and Cmd+AltGr+[ ] as a Spanish keyboard
+-- prints them.
+local function historyKey(arrow)
+    return function()
+        local target = shortcutTarget()
+        if target and not takesChordAsTyped(target) then sendTo(target, "ALT", arrow) end
+    end
+end
+for _, k in ipairs({ { 34, "Mac: Back", "left" }, { 35, "Mac: Forward", "right" } }) do
+    physicalBind("SUPER", k[1], k[2], historyKey(k[3]))
+    if not (hl._quickintoshIsMoved and hl._quickintoshIsMoved(k[2])) then
+        (hl._quickintoshNativeBind or hl.bind)("SUPER + MOD5 + code:" .. k[1], historyKey(k[3]))
+    end
+end
 
 -- macOS app zoom (Spanish layout: + is 'plus', - is 'minus', 0 is '0')
 cmdBind("plus", "CTRL", "plus", nil, nil, "Mac: Zoom in")
 cmdBind("equal", "CTRL", "equal", nil, nil, "Mac: Zoom in (alt)")
 cmdBind("minus", "CTRL", "minus", nil, nil, "Mac: Zoom out")
 cmdBind("0", "CTRL", "0", nil, nil, "Mac: Reset zoom")
+physicalBind("SUPER", 19, "Mac: Reset zoom", function()
+    local target = shortcutTarget()
+    if target then sendTo(target, takesChordAsTyped(target) and "SUPER" or "CTRL", "code:19") end
+end)
 
 -- macOS Text Editing & Cursor Navigation (Option = word, Cmd = line/document)
 -- Option + Left/Right: jump by word
@@ -297,10 +359,15 @@ hl.unbind("SUPER + SHIFT + 3")
 hl.unbind("SUPER + SHIFT + 4")
 hl.unbind("SUPER + SHIFT + 5")
 hl.unbind("SUPER + SHIFT + 6")
-hl.bind("SUPER + SHIFT + 3", hl.dsp.global("quickintosh:screenshot-fullscreen"), { description = "Mac: Fullscreen screenshot" })
-hl.bind("SUPER + SHIFT + 4", hl.dsp.global("quickintosh:screenshot-region"), { description = "Mac: Region screenshot" })
-hl.bind("SUPER + SHIFT + 5", hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/bin/rice-shell action screen-toolkit"), { description = "Mac: Screen toolkit & recorder" })
-hl.bind("SUPER + SHIFT + 6", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/screen-record.sh"), { description = "Mac: Toggle VA-API screen recording" })
+for digit, shot in pairs({
+    [3] = { hl.dsp.global("quickintosh:screenshot-fullscreen"), "Mac: Fullscreen screenshot" },
+    [4] = { hl.dsp.global("quickintosh:screenshot-region"), "Mac: Region screenshot" },
+    [5] = { hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/bin/rice-shell action screen-toolkit"), "Mac: Screen toolkit & recorder" },
+    [6] = { hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/screen-record.sh"), "Mac: Toggle VA-API screen recording" },
+}) do
+    hl.bind("SUPER + SHIFT + " .. digit, shot[1], { description = shot[2] })
+    physicalBind("SUPER + SHIFT", 9 + digit, shot[2], shot[1])
+end
 hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { description = "Mac: Emoji picker" })
 
 -- Exposé thumbnails are not real window frames: restore those before reading or changing one.
@@ -764,6 +831,8 @@ end
 
 hl.bind("SUPER + masculine",         function() cycleSameApp(1) end,  { description = "Mac: Next window of active app" })
 hl.bind("SUPER + SHIFT + masculine", function() cycleSameApp(-1) end, { description = "Mac: Previous window of active app" })
+physicalBind("SUPER", 49, "Mac: Next window of active app", function() cycleSameApp(1) end)
+physicalBind("SUPER + SHIFT", 49, "Mac: Previous window of active app", function() cycleSameApp(-1) end)
 
 -- Unified native Rust background daemon (BatteryOSD dismiss + Suspend-Lock + Auto Night Shift).
 hl.exec_cmd(HOME .. "/.local/bin/quickintosh-helperd")
@@ -824,22 +893,43 @@ local function stashWindow(addr, hide)
     hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. addr }))
 end
 
--- Stash the focused window and focus the one behind it.
-local function stashActive(w, hide)
-    local nextAddr = MACOS_WINDOWS and w.workspace and MACOS_WINDOWS.top_remaining(w.workspace.name, w.address)
+-- Stash a window and, if it (or `wasActive`, a window of the same app) had the focus, focus the
+-- one behind it.
+local function stashAndFocusNext(w, hide, wasActive)
+    local nextAddr = wasActive and MACOS_WINDOWS and w.workspace and MACOS_WINDOWS.top_remaining(w.workspace.name, w.address)
     stashWindow(w.address, hide)
     if nextAddr then
         hl.dispatch(hl.dsp.focus({ window = "address:" .. nextAddr }))
     end
 end
+
+local function minimizeWindow(w)
+    if not w or not w.address then return end
+    if isStashed(w) and w.workspace.name == "special:minimized" then return end
+    local active = hl.get_active_window()
+    stashAndFocusNext(w, false, active ~= nil and active.address == w.address)
+end
+
+local function hideApp(w)
+    if not w or not w.address then return end
+    local cls = winClass(w)
+    local active = hl.get_active_window()
+    local wasActive = active ~= nil and (active.address == w.address or (cls ~= "" and winClass(active) == cls))
+    for _, win in ipairs(hl.get_windows()) do
+        if win.address and win.address ~= w.address and cls ~= "" and winClass(win) == cls
+            and not win.hidden and not win.pinned and not isStashed(win)
+        then
+            stashWindow(win.address, true)
+        end
+    end
+    if isStashed(w) and w.workspace.name == "special:minimized" then return end
+    stashAndFocusNext(w, true, wasActive) -- last, so Cmd+Option+M brings this one to the front
+end
 _G.MACOS_MINIMIZE = { push = pushMinimized }
 
 hl.bind("SUPER + M", function()
     if panelTakes("SUPER", "M") then return end
-    local w = hl.get_active_window()
-    if not w or not w.address then return end
-    if isStashed(w) and w.workspace.name == "special:minimized" then return end
-    stashActive(w, false)
+    minimizeWindow(hl.get_active_window())
 end, { description = "Mac: Minimize window" })
 
 hl.unbind("SUPER + H")
@@ -849,18 +939,24 @@ hl.bind("SUPER + H", function()
         return
     end
     if panelTakes("SUPER", "H") then return end
-    local w = hl.get_active_window()
-    if not w or not w.address then return end
-    local cls = winClass(w)
-    for _, win in ipairs(hl.get_windows()) do
-        if win.address and win.address ~= w.address and cls ~= "" and winClass(win) == cls
-            and not win.hidden and not win.pinned and not isStashed(win)
-        then
-            stashWindow(win.address, true)
-        end
-    end
-    stashActive(w, true) -- last, so Cmd+Option+M brings this one to the front
+    hideApp(hl.get_active_window())
 end, { description = "Mac: Hide application (all windows)" })
+
+-- The same actions for the app of a given window ("0x..."), for the menu bar's app menu:
+--   hyprctl eval 'if MACOS_APP and MACOS_APP.hide then MACOS_APP.hide("0x55...") end'
+local function forWindow(fn)
+    return function(addr)
+        if type(addr) ~= "string" or not addr:match("^0x%x+$") then return end
+        local w = hl.get_window("address:" .. addr)
+        if w and w.address then fn(w) end
+    end
+end
+_G.MACOS_APP = {
+    hide = forWindow(hideApp),
+    quit = forWindow(quitApp),
+    minimize = forWindow(minimizeWindow),
+    hide_others = forWindow(function(w) MACOS_WINDOWS.hide_others(w) end),
+}
 
 hl.unbind("SUPER + ALT + M")
 hl.bind("SUPER + ALT + M", function()
@@ -1008,14 +1104,20 @@ hl.bind("SUPER + SPACE", function() triggerTinycast("root") end,      { descript
 -- bound to the Spaces (hyprland.lua), so until now the Space behind the palette changed.
 for i = 1, 9 do
     hl.unbind("SUPER + " .. i)
-    hl.bind("SUPER + " .. i, function()
+    local label = "Workspace " .. i .. " (Tinycast: run row " .. i .. ")"
+    local function go(key)
         local layer = keyboardLayer()
         if layer and layer.namespace == TINYCAST_NS then
-            hl.dispatch(hl.dsp.send_shortcut({ mods = "SUPER", key = tostring(i) }))
+            withKey(key, sendTo, POPUP, "SUPER", key)
         else
             hl.dispatch(hl.dsp.focus({ workspace = i }))
         end
-    end, { description = "Workspace " .. i .. " (Tinycast: run row " .. i .. ")" })
+    end
+    hl.bind("SUPER + " .. i, function() go(tostring(i)) end, { description = label })
+    physicalBind("SUPER", 9 + i, label, function() go("code:" .. (9 + i)) end)
+    if i < 3 or i > 6 then -- 3 to 6 take screenshots
+        physicalBind("SUPER + SHIFT", 9 + i, "Move window to workspace " .. i, hl.dsp.window.move({ workspace = i }))
+    end
 end
 hl.bind("SUPER + ALT + V", function() triggerTinycast("clipboard") end, { description = "Tinycast: TailClip Clipboard History" })
 hl.bind("SUPER + ALT + N", function() triggerTinycast("notes") end,     { description = "Tinycast: Floating Markdown Notes" })
