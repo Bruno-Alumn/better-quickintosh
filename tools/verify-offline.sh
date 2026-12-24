@@ -137,7 +137,7 @@ check_lua() {
     if out="$("$lua" tools/tests/test_hl_mock.lua "$REPO" 2>&1)"; then ok "$out"; else bad "hl_mock.lua against Hyprland's rules" "$out"; return; fi
 
     # The real config, in a throwaway home, against that fake API.
-    mkdir -p "$home/.config/quickintosh" "$home/.local/state/quickintosh-arch/rice" "$home/run"
+    mkdir -p "$home/.config/quickintosh" "$home/.config/hypr" "$home/.local/state/quickintosh-arch/rice" "$home/run"
     cp -R hypr "$home/.config/quickintosh/hypr"
     echo quickintosh > "$home/.local/state/quickintosh-arch/rice/active-shell"
     if out="$(env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$home/run" "$lua" tools/tests/test_hypr.lua "$REPO" "$home" 2>&1)"; then

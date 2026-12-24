@@ -13,7 +13,7 @@ upstream's own shell. Used for the port to a new Quickintosh.
   `/work/home-skel` a home directory to start with.
 - `one.sh TREE [DRIVE]` starts `/work/TREE` in its own compositor and runs a drive script:
   `drive-panels.sh` opens every panel, `drive-input.sh` types, notifies, unplugs a monitor
-  (`TWO=1`) and locks. Screenshots are in `/tmp/run-TREE`, the log in `/tmp/TREE.log`.
+  (`TWO=1`) and locks. Screenshots are in `/work/out/run-TREE`, the log in `/work/out/TREE.log`.
 - `cmplog.py DIR` lists the warnings our shell has and upstream's does not (`new.log`,
   `newours.log`); `ipccheck.py DIR` the IPC calls of this repository that the shell lacks.
 

@@ -958,30 +958,38 @@ _G.MACOS_APP = {
     hide_others = forWindow(function(w) MACOS_WINDOWS.hide_others(w) end),
 }
 
+-- Bring a minimized window to `targetWs`, and the whole app if it was hidden. `focus = false`
+-- leaves the keyboard where it is.
+local function bringBack(win, targetWs, focus)
+    local addr = win.address
+    local sel = "address:" .. addr
+    local cls = winClass(win)
+    if cls ~= "" and hasHiddenTag(win) then
+        for _, sib in ipairs(hl.get_windows()) do
+            if sib.address and sib.address ~= addr and winClass(sib) == cls and hasHiddenTag(sib) then
+                local sibSel = "address:" .. sib.address
+                if isStashed(sib) then
+                    hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sibSel }))
+                end
+                hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sibSel }))
+            end
+        end
+    end
+    hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sel }))
+    hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sel }))
+    if focus == false then return end
+    hl.dispatch(hl.dsp.focus({ window = sel }))
+    hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
+end
+MACOS_MINIMIZE.restore = function(win, focus) bringBack(win, activeWorkspaceSelector(), focus) end
+
 hl.unbind("SUPER + ALT + M")
 hl.bind("SUPER + ALT + M", function()
     local targetWs = activeWorkspaceSelector()
     while #minimizedStack > 0 do
-        local addr = table.remove(minimizedStack)
-        local sel = "address:" .. addr
-        local win = hl.get_window(sel)
+        local win = hl.get_window("address:" .. table.remove(minimizedStack))
         if isStashed(win) then
-            local cls = winClass(win)
-            if cls ~= "" and hasHiddenTag(win) then
-                for _, sib in ipairs(hl.get_windows()) do
-                    if sib.address and sib.address ~= addr and winClass(sib) == cls and hasHiddenTag(sib) then
-                        local sibSel = "address:" .. sib.address
-                        if isStashed(sib) then
-                            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sibSel }))
-                        end
-                        hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sibSel }))
-                    end
-                end
-            end
-            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = sel }))
-            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, follow = false, window = sel }))
-            hl.dispatch(hl.dsp.focus({ window = sel }))
-            hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
+            bringBack(win, targetWs)
             return
         end
     end

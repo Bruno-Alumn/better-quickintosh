@@ -1237,6 +1237,7 @@ MACOS_WINDOWS = {
     end,
     top_remaining = topRemainingOn,
     hide_others = hideOthers,
+    toggle_zoom = toggleTitlebarZoom,
     -- A zoomed window whose display changed: fill the new one. False if `w` is not zoomed.
     refit_zoomed = function(w)
         local z = w and w.address and zoomedPrev[w.address]

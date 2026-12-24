@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 i(){ local r; r=$(ipc call "$@"); [ -n "$r" ] && echo "  $* -> ${r:0:160}"; }
 sleep 1; shot 00-desktop
 for f in controlCenter notifications spotlight launchpad clipboard emoji wallpaper widgets about session settings theme ai keepAwake dnd nightlight widgetGallery\ desktop; do i rice $f; sleep .7; shot "$(echo $f|tr ' ' _)"; i rice closePanels; sleep .3; kill -0 $P 2>/dev/null || { echo "DIED at $f"; break; }; done

@@ -631,6 +631,16 @@ D["window.pin"] = function(t)
     w.pinned = toggled(t, w.pinned)
 end
 
+D["window.fullscreen"] = function(t)
+    t = t or {}
+    local w = resolve(t.window)
+    if not w then return end
+    local before, mode = w.fullscreen, (t.mode == "maximized" or t.mode == "1") and 1 or 2
+    local off = t.action == "unset" or t.action ~= "set" and before == mode
+    w.fullscreen = off and 0 or mode
+    w.fullscreen_client = w.fullscreen
+    if before ~= w.fullscreen then emit("window.fullscreen", handle.window(w)) end
+end
 D["window.fullscreen_state"] = function(t)
     local w = resolve(t.window)
     if not w then return end
@@ -713,7 +723,7 @@ end
 
 -- Known to Hyprland, nothing to do here.
 for _, name in ipairs({ "dpms", "exec_raw", "exit", "submap", "pass", "send_key_state", "layout",
-    "event", "force_renderer_reload", "force_idle", "no_op", "release_input_capture", "window.fullscreen",
+    "event", "force_renderer_reload", "force_idle", "no_op", "release_input_capture",
     "window.pseudo", "window.center", "window.clear_tags", "window.toggle_swallow", "window.bring_to_top",
     "window.set_prop", "window.deny_from_group", "window.drag", "window.kill", "window.signal" }) do
     D[name] = D[name] or function() end
