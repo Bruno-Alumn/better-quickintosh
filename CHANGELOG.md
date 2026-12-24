@@ -4,6 +4,29 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.3.0 - 2026-12-24
+
+Automatic locking you can set, on battery and on the power adapter.
+
+### Added
+
+- Settings > Lock Screen > Automatic Locking now has the times for battery (dim,
+  lock, sleep) and for the power adapter (lock, sleep). Before, the battery times
+  were fixed, and the page said "off" while the laptop did lock after 5 minutes.
+- Locking on the power adapter also turns the display off, waits for calls, and
+  works when the shell is not running. It is still off unless you turn it on.
+  A change takes effect at once.
+
+### Changed
+
+- "Lock Automatically When Idle" is about the power adapter only. If you had it
+  on, battery now follows its own time (5 minutes unless changed).
+
+### Not tested
+
+- Not run on the laptop. The idle service was tried against a live Wayland
+  compositor with a made-up power adapter, the Settings page in Quickshell.
+
 ## 0.2.0 - 2026-12-24
 
 A deploy that breaks something repairs it by itself.

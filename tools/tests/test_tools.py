@@ -979,7 +979,7 @@ esac
         self.assertEqual(failed, ["config errors after a reload", "brightness step"], out)
         self.assertIn("attempt to call a nil value", out)
 
-    def idle(self, action, supplies, locked=0):
+    def idle(self, action, supplies, locked=0, args=()):
         self.stub("brightnessctl", f'echo "$*" >> {self.home}/bright\necho "x,backlight,1,80%,100"\n')
         self.stub("pgrep", "exit 1\n")
         helperd = self.home / ".local/bin/quickintosh-helperd"
@@ -992,7 +992,7 @@ esac
             (root / name / "type").write_text(kind)
             (root / name / "online").write_text(online)
         self.env["QI_POWER_SUPPLY_DIR"] = str(root)
-        self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", action).returncode, 0)
+        self.assertEqual(self.run_it("sh", REPO / "hypr/battery-idle-action.sh", action, *args).returncode, 0)
         log = self.home / "bright"
         return log.read_text() if log.exists() else ""
 
@@ -1002,6 +1002,14 @@ esac
 
     def test_idle_does_nothing_on_any_mains_adapter(self):
         self.assertEqual(self.idle("dim", {"ACAD": ("Mains", "1")}), "")
+
+    def test_idle_stages_for_mains_power(self):
+        # Unplugged in the last moment: not this stage's business any more.
+        self.assertEqual(self.idle("dim", {"ACAD": ("Mains", "0")}, args=["power"]), "")
+        self.assertIn("set 20%", self.idle("dim", {"ACAD": ("Mains", "1")}, args=["power"]))
+        (self.home / "bright").unlink()
+        (Path(self.env["XDG_RUNTIME_DIR"]) / "quickintosh-caffeine").touch()
+        self.assertEqual(self.idle("dim", {}, args=["power"]), "")
 
     def test_idle_sleep_waits_for_music_and_calls(self):
         """Exit 75 = ask again later, only for an idled that said it will."""

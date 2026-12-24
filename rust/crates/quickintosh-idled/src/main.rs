@@ -6,17 +6,25 @@
 //! silently disabled auto-lock; here it is a small process supervised by
 //! systemd (`quickintosh-idled.service`).
 //!
+//! The times come from Settings > Automatic Locking, which keeps them in
+//! ~/.config/quickintosh/core/settings-preferences.json under "session": batteryDim,
+//! batteryLock, batterySleep, lockAfter (on mains power, if autoLock is on) and
+//! powerSleep, in seconds, 0 for never. A change takes effect at once. Without the
+//! file, or with a broken one: dim=180, lock=300, sleep=900 on battery, and nothing
+//! on mains power.
+//!
 //! Environment:
-//!   QI_IDLE_TIMEOUTS  stage=seconds list, default "dim=180,lock=300,sleep=900"
+//!   QI_IDLE_TIMEOUTS  stage=seconds list for battery, instead of the settings
 //!   QI_IDLE_ACTION    action script, default
 //!                     $HOME/.config/quickintosh/hypr/battery-idle-action.sh
 //!
-//! The script receives: dim / undim, lock / wake, sleep. Calls never overlap, so
-//! a quick "undim" cannot overtake the "dim" it is meant to undo.
+//! The script receives: dim / undim, lock / wake, sleep, and "power" as a second
+//! argument for a stage of the mains power set. Calls never overlap, so a quick
+//! "undim" cannot overtake the "dim" it is meant to undo.
 //!
-//! The script does nothing on external power or with Caffeine on. A stage that
-//! fires in that state is armed again once it ends: unplugging an untouched
-//! laptop still leads to dim, lock and sleep.
+//! Each set of stages counts only on its own kind of power, and none with Caffeine
+//! on. A stage that fires in another state is armed again once that ends: unplugging
+//! an untouched laptop still leads to dim, lock and sleep.
 //!
 //! The script may also refuse a stage by exiting with 75 (a call, music, a suspend
 //! that logind refused). QI_IDLE_RETRY=1 in its environment says that this is
@@ -34,9 +42,11 @@
 //! SIGTERM/SIGINT, 1 on any other failure so systemd restarts it.
 
 use std::env;
+use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
@@ -67,13 +77,15 @@ impl Stage {
             _ => None,
         }
     }
-    const ALL: [Stage; 3] = [Stage::Dim, Stage::Lock, Stage::Sleep];
-
-    fn on_idle(self) -> &'static str {
-        match self {
-            Stage::Dim => "dim",
-            Stage::Lock => "lock",
-            Stage::Sleep => "sleep",
+    /// Arguments for the script, separated by a space.
+    fn on_idle(self, on: Power) -> &'static str {
+        match (self, on) {
+            (Stage::Dim, Power::Battery) => "dim",
+            (Stage::Lock, Power::Battery) => "lock",
+            (Stage::Sleep, Power::Battery) => "sleep",
+            (Stage::Dim, Power::Mains) => "dim power",
+            (Stage::Lock, Power::Mains) => "lock power",
+            (Stage::Sleep, Power::Mains) => "sleep power",
         }
     }
     fn on_resume(self) -> Option<&'static str> {
@@ -83,6 +95,105 @@ impl Stage {
             Stage::Sleep => None,
         }
     }
+}
+
+/// What a stage is for. It is held back on the other kind of power.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Power {
+    Battery,
+    Mains,
+}
+
+/// Every stage there can be. The script's refusals name one by its index.
+const ALL: [(Stage, Power); 6] = [
+    (Stage::Dim, Power::Battery),
+    (Stage::Lock, Power::Battery),
+    (Stage::Sleep, Power::Battery),
+    (Stage::Dim, Power::Mains),
+    (Stage::Lock, Power::Mains),
+    (Stage::Sleep, Power::Mains),
+];
+
+const DEFAULT_TIMEOUTS: &str = "dim=180,lock=300,sleep=900";
+/// A mistyped "1" must not lock the screen under the user's hands.
+const SHORTEST: u32 = 30;
+
+type Plan = Vec<(Stage, Power, u32)>;
+
+/// Which stages to watch. `env` is QI_IDLE_TIMEOUTS, `settings` the text of the
+/// settings file. Whatever is missing or makes no sense keeps its default: a broken
+/// file must not turn auto-lock off.
+fn plan(env: Option<&str>, settings: Option<&str>) -> Plan {
+    let json: serde_json::Value =
+        settings.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    let session = &json["session"];
+    let secs = |key: &str, default: u32| match session[key].as_f64() {
+        Some(n) if (0.0..1.0).contains(&n) => 0,
+        Some(n) if n >= 1.0 => (n.min(86_400.0) as u32).max(SHORTEST),
+        _ => default,
+    };
+    let given = env.map(parse_timeouts).filter(|t| !t.is_empty());
+    let battery = match given {
+        Some(t) => t,
+        None => parse_timeouts(DEFAULT_TIMEOUTS)
+            .into_iter()
+            .map(|(stage, default)| match stage {
+                Stage::Dim => (stage, secs("batteryDim", default)),
+                Stage::Lock => (stage, secs("batteryLock", default)),
+                Stage::Sleep => (stage, secs("batterySleep", default)),
+            })
+            .collect(),
+    };
+    let auto_lock = session["autoLock"].as_bool() == Some(true);
+    let mains = [
+        (Stage::Lock, if auto_lock { secs("lockAfter", 600) } else { 0 }),
+        (Stage::Sleep, secs("powerSleep", 0)),
+    ];
+    let on = |power| move |(stage, secs)| (stage, power, secs);
+    battery
+        .into_iter()
+        .map(on(Power::Battery))
+        .chain(mains.into_iter().map(on(Power::Mains)))
+        .filter(|&(_, _, secs)| secs > 0)
+        .collect()
+}
+
+fn describe(plan: &Plan) -> String {
+    if plan.is_empty() {
+        return "nothing".into();
+    }
+    let one = |(s, p, t): &(Stage, Power, u32)| format!("{}={t}s", s.on_idle(*p));
+    plan.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+fn settings_path() -> PathBuf {
+    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    home.join(".config/quickintosh/core/settings-preferences.json")
+}
+
+fn current_plan() -> Plan {
+    let env = env::var("QI_IDLE_TIMEOUTS").ok();
+    plan(env.as_deref(), fs::read_to_string(settings_path()).ok().as_deref())
+}
+
+/// Becomes readable when a file in `dir` is written or replaced. The directory, not the
+/// file: the settings are saved by renaming a new file over the old one.
+fn watch_dir(dir: &Path) -> Option<OwnedFd> {
+    let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+    unsafe {
+        let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
+        if fd < 0 {
+            return None;
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_ONLYDIR;
+        (libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) >= 0).then_some(fd)
+    }
+}
+
+fn drain(fd: &OwnedFd) {
+    let mut buf = [0u8; 4096];
+    while unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
 }
 
 fn parse_timeouts(spec: &str) -> Vec<(Stage, u32)> {
@@ -107,16 +218,16 @@ enum Phase {
     Waiting,
     /// The user is idle and the action ran.
     Active,
-    /// The user is idle but the action was held back (AC power / Caffeine).
+    /// The user is idle but the action was held back (other kind of power / Caffeine).
     Blocked,
 }
 
 impl Phase {
-    fn idled(stage: Stage, blocked: bool) -> (Phase, Option<&'static str>) {
+    fn idled(stage: Stage, on: Power, blocked: bool) -> (Phase, Option<&'static str>) {
         if blocked {
             (Phase::Blocked, None)
         } else {
-            (Phase::Active, Some(stage.on_idle()))
+            (Phase::Active, Some(stage.on_idle(on)))
         }
     }
 
@@ -128,11 +239,18 @@ impl Phase {
 
 struct Watch {
     stage: Stage,
+    on: Power,
     secs: u32,
     phase: Phase,
     /// `suspended_secs()` at the moment this stage went idle.
     idle_since: f64,
     note: Option<ext_idle_notification_v1::ExtIdleNotificationV1>,
+}
+
+impl Watch {
+    fn new((stage, on, secs): (Stage, Power, u32)) -> Self {
+        Watch { stage, on, secs, phase: Phase::Waiting, idle_since: 0.0, note: None }
+    }
 }
 
 struct App {
@@ -169,7 +287,7 @@ impl App {
     /// The compositor reported stage `i` idle.
     fn on_idled(&mut self, i: usize, blocked: bool, suspended_now: f64) {
         let w = &mut self.watches[i];
-        let (phase, action) = Phase::idled(w.stage, blocked);
+        let (phase, action) = Phase::idled(w.stage, w.on, blocked);
         w.phase = phase;
         w.idle_since = suspended_now;
         self.run(action);
@@ -209,10 +327,17 @@ impl App {
         self.arm(qh);
     }
 
-    /// The block is over while the user is still away: count again from now.
-    fn rearm_blocked(&mut self, qh: &QueueHandle<Self>) {
-        self.drop_notes(|w| w.phase == Phase::Blocked);
+    /// The block of some stages is over while the user is still away: count again from now.
+    fn rearm_blocked(&mut self, qh: &QueueHandle<Self>, state: PowerState) {
+        self.drop_notes(|w| w.phase == Phase::Blocked && !state.blocks(w.on));
         self.arm(qh);
+    }
+
+    /// The settings changed. What already happened is undone (the user is at the
+    /// keyboard, or was a moment ago) and every stage counts from now.
+    fn set_plan(&mut self, plan: &Plan) {
+        self.disarm_all();
+        self.watches = plan.iter().copied().map(Watch::new).collect();
     }
 
     /// Forget the timers of some stages. arm() starts them again.
@@ -227,28 +352,39 @@ impl App {
 
     /// The script did not run this stage ("not now"). There is nothing to undo, and
     /// arm() counts its time again. A user who came back meanwhile already ended it.
-    fn on_refused(&mut self, stage: Stage) {
-        self.drop_notes(|w| w.stage == stage && w.phase == Phase::Active);
+    fn on_refused(&mut self, (stage, on): (Stage, Power)) {
+        self.drop_notes(|w| w.stage == stage && w.on == on && w.phase == Phase::Active);
     }
 }
 
-/// Same rule as `on_ac` in battery-idle-action.sh.
-fn idle_blocked(runtime: &Path, power_dir: &Path) -> bool {
-    if runtime.join("quickintosh-caffeine").is_file() {
-        return true;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PowerState {
+    caffeine: bool,
+    now: Power,
+}
+
+impl PowerState {
+    fn blocks(self, on: Power) -> bool {
+        self.caffeine || self.now != on
     }
+}
+
+/// Same rule as `held_back` in battery-idle-action.sh.
+fn power_state(runtime: &Path, power_dir: &Path) -> PowerState {
+    let caffeine = runtime.join("quickintosh-caffeine").is_file();
     let is = |p: PathBuf, want: &str| fs::read_to_string(p).is_ok_and(|s| s.trim() == want);
-    fs::read_dir(power_dir).is_ok_and(|rd| {
+    let mains = fs::read_dir(power_dir).is_ok_and(|rd| {
         rd.flatten()
             .any(|e| is(e.path().join("type"), "Mains") && is(e.path().join("online"), "1"))
-    })
+    });
+    PowerState { caffeine, now: if mains { Power::Mains } else { Power::Battery } }
 }
 
-fn idle_blocked_now() -> bool {
+fn power_state_now() -> PowerState {
     let power = env::var_os("QI_POWER_SUPPLY_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/sys/class/power_supply"));
-    idle_blocked(&runtime_dir(), &power)
+    power_state(&runtime_dir(), &power)
 }
 
 /// Exit code of the script for "not now, ask again later" (EX_TEMPFAIL).
@@ -259,7 +395,7 @@ const NOT_NOW: i32 = 75;
 fn run_action(script: &Path, arg: &str, max_wait: Duration) -> bool {
     eprintln!("quickintosh-idled: {arg}");
     let mut child = match Command::new(script)
-        .arg(arg)
+        .args(arg.split(' '))
         .env("QI_IDLE_RETRY", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -291,7 +427,7 @@ fn run_action(script: &Path, arg: &str, max_wait: Duration) -> bool {
 }
 
 /// One worker runs the actions strictly in order. It ends when the sender is dropped.
-/// For every stage the script refused, `refused` gets one byte: its index in Stage::ALL.
+/// For every stage the script refused, `refused` gets one byte: its index in ALL.
 fn spawn_action_worker(
     script: PathBuf,
     max_wait: Duration,
@@ -301,7 +437,7 @@ fn spawn_action_worker(
     let worker = thread::spawn(move || {
         for arg in rx {
             if !run_action(&script, arg, max_wait) {
-                if let Some(i) = Stage::ALL.iter().position(|s| s.on_idle() == arg) {
+                if let Some(i) = ALL.iter().position(|(s, on)| s.on_idle(*on) == arg) {
                     let _ = refused.write_all(&[i as u8]);
                 }
             }
@@ -378,7 +514,8 @@ impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, Stage> for App {
         };
         match event {
             ext_idle_notification_v1::Event::Idled => {
-                state.on_idled(i, idle_blocked_now(), suspended_secs());
+                let blocked = power_state_now().blocks(state.watches[i].on);
+                state.on_idled(i, blocked, suspended_secs());
             }
             ext_idle_notification_v1::Event::Resumed => {
                 let old = std::mem::replace(&mut state.watches[i].phase, Phase::Waiting);
@@ -496,6 +633,17 @@ fn poll_timeout(idle: bool, blocked: bool, has_alarm: bool, has_uevents: bool) -
     }
 }
 
+/// Read the settings again, and start over if the times are different now.
+fn reload_plan(app: &mut App, active: &mut Plan, qh: &QueueHandle<App>) {
+    let new = current_plan();
+    if new != *active {
+        eprintln!("quickintosh-idled: now watching {}", describe(&new));
+        app.set_plan(&new);
+        app.arm(qh);
+        *active = new;
+    }
+}
+
 /// Handle events until a signal (0) or a connection failure (exit code).
 fn event_loop(
     conn: &Connection,
@@ -508,10 +656,21 @@ fn event_loop(
     let alarm = open_clock_jump_alarm();
     // Open only while a stage is blocked: the kernel reports far more than chargers.
     let mut uevents: Option<OwnedFd> = None;
+    let settings = settings_path();
+    let mut saved: Option<OwnedFd> = None;
+    let mut active = current_plan();
     let raw = |fd: &Option<OwnedFd>| fd.as_ref().map_or(-1, |f| f.as_raw_fd());
     loop {
         if let Err(e) = queue.dispatch_pending(app) {
             return connection_lost("Wayland error", &e);
+        }
+        if saved.is_none() {
+            // The directory may not be there yet. Read once more after the watch began: a
+            // change just before it would go unseen.
+            saved = settings.parent().and_then(watch_dir);
+            if saved.is_some() {
+                reload_plan(app, &mut active, &qh);
+            }
         }
         if app.slept_while_idle(suspended_secs()) {
             app.restart_after_resume(&qh);
@@ -521,9 +680,7 @@ fn event_loop(
         } else {
             // Opened before the look at the charger, or an unplug could slip between.
             uevents = uevents.or_else(open_uevent_socket);
-            if !idle_blocked_now() {
-                app.rearm_blocked(&qh);
-            }
+            app.rearm_blocked(&qh, power_state_now());
         }
         if let Err(e) = conn.flush() {
             return connection_lost("Wayland flush failed", &e);
@@ -535,6 +692,7 @@ fn event_loop(
             libc::pollfd { fd: refusals.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: raw(&alarm), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: raw(&uevents), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: raw(&saved), events: libc::POLLIN, revents: 0 },
         ];
         let timeout = poll_timeout(app.any_idle(), app.any_blocked(), alarm.is_some(), uevents.is_some());
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout) };
@@ -547,6 +705,14 @@ fn event_loop(
         if let Some(a) = alarm.as_ref().filter(|_| pfds[3].revents != 0) {
             rearm_clock_jump_alarm(a);
         }
+        if let Some(fd) = saved.as_ref().filter(|_| pfds[5].revents != 0) {
+            drain(fd);
+            if pfds[5].revents & libc::POLLIN != 0 && settings.parent().is_some_and(|d| d.is_dir()) {
+                reload_plan(app, &mut active, &qh);
+            } else {
+                saved = None;
+            }
+        }
         if uevents.as_ref().filter(|_| pfds[4].revents != 0).is_some_and(drain_power_uevents) {
             // Let the driver finish updating every power_supply attribute.
             thread::sleep(Duration::from_millis(150));
@@ -554,7 +720,7 @@ fn event_loop(
         if pfds[2].revents & libc::POLLIN != 0 {
             let mut buf = [0u8; 16];
             let n = refusals.read(&mut buf).unwrap_or(0);
-            for stage in buf[..n].iter().filter_map(|&i| Stage::ALL.get(i as usize)) {
+            for stage in buf[..n].iter().filter_map(|&i| ALL.get(i as usize)) {
                 app.on_refused(*stage);
             }
             app.arm(&qh);
@@ -600,12 +766,7 @@ fn main() {
         eprintln!("quickintosh-idled: action script {} not found", action.display());
         exit(1);
     }
-    let spec = env::var("QI_IDLE_TIMEOUTS").unwrap_or_else(|_| "dim=180,lock=300,sleep=900".into());
-    let timeouts = parse_timeouts(&spec);
-    if timeouts.is_empty() {
-        eprintln!("quickintosh-idled: no valid timeouts in {spec:?}");
-        exit(1);
-    }
+    let timeouts = current_plan();
 
     let conn = match Connection::connect_to_env() {
         Ok(c) => c,
@@ -629,10 +790,7 @@ fn main() {
 
     let mut queue = conn.new_event_queue::<App>();
     let qh = queue.handle();
-    let watches = timeouts
-        .iter()
-        .map(|&(stage, secs)| Watch { stage, secs, phase: Phase::Waiting, idle_since: 0.0, note: None })
-        .collect();
+    let watches = timeouts.iter().copied().map(Watch::new).collect();
     let mut app = App { seat: None, notifier: None, actions, watches };
     conn.display().get_registry(&qh, ());
     if let Err(e) = queue.roundtrip(&mut app) {
@@ -643,14 +801,7 @@ fn main() {
         exit(1);
     }
     app.arm(&qh);
-    eprintln!(
-        "quickintosh-idled: watching {} with {action_name}",
-        timeouts
-            .iter()
-            .map(|(s, t)| format!("{}={t}s", s.on_idle()))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
+    eprintln!("quickintosh-idled: watching {} with {action_name}", describe(&timeouts));
 
     let code = event_loop(&conn, &mut queue, &mut app, signal_fd, &mut refusals);
 
@@ -695,6 +846,55 @@ mod tests {
     }
 
     #[test]
+    fn the_plan_comes_from_the_settings() {
+        use Power::{Battery, Mains};
+        let default = vec![(Stage::Dim, Battery, 180), (Stage::Lock, Battery, 300), (Stage::Sleep, Battery, 900)];
+        // No file, a broken one, one from before these keys, and nonsense: auto-lock stays on.
+        for text in [None, Some("{"), Some(r#"{"session":{"autoLock":false,"lockAfter":600}}"#), Some("[1]"),
+                     Some(r#"{"session":{"batteryLock":"x","batteryDim":-5,"autoLock":"yes","powerSleep":null}}"#)] {
+            assert_eq!(plan(None, text), default, "{text:?}");
+        }
+        assert_eq!(plan(Some("nonsense"), None), default);
+        let text = r#"{"session":{"batteryDim":0,"batteryLock":120,"batterySleep":1e12,"autoLock":true,"lockAfter":1,"powerSleep":3600}}"#;
+        assert_eq!(plan(None, Some(text)), [(Stage::Lock, Battery, 120), (Stage::Sleep, Battery, 86400),
+                                            (Stage::Lock, Mains, SHORTEST), (Stage::Sleep, Mains, 3600)]);
+        assert_eq!(plan(Some("lock=60"), Some(text))[0], (Stage::Lock, Battery, 60));
+        let never = r#"{"session":{"batteryDim":0,"batteryLock":0,"batterySleep":0}}"#;
+        assert_eq!(describe(&plan(None, Some(never))), "nothing");
+    }
+
+    #[test]
+    fn a_new_plan_undoes_what_the_old_one_did() {
+        let (mut app, rx) = test_app(&[Stage::Dim, Stage::Lock]);
+        app.on_idled(0, false, 0.0);
+        app.set_plan(&vec![(Stage::Lock, Power::Mains, 600)]);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["dim", "undim"]);
+        assert_eq!(app.watches.iter().map(|w| (w.stage, w.on, w.secs)).collect::<Vec<_>>(), [(Stage::Lock, Power::Mains, 600)]);
+        app.on_idled(0, false, 0.0);
+        assert_eq!(rx.try_recv(), Ok("lock power"));
+    }
+
+    #[test]
+    fn a_saved_settings_file_is_noticed() {
+        let d = temp_dir("watch");
+        assert!(watch_dir(&d.join("missing")).is_none());
+        let fd = watch_dir(&d).unwrap();
+        let ready = |fd: &OwnedFd| {
+            let mut p = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            unsafe { libc::poll(&mut p, 1, 200) == 1 }
+        };
+        assert!(!ready(&fd));
+        fs::write(d.join("new"), "{}").unwrap();
+        assert!(ready(&fd));
+        drain(&fd);
+        fs::rename(d.join("new"), d.join("settings-preferences.json")).unwrap();
+        assert!(ready(&fd));
+        drain(&fd);
+        assert!(!ready(&fd));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn huge_timeouts_do_not_overflow() {
         assert_eq!(parse_timeouts("dim=4294967295"), vec![(Stage::Dim, u32::MAX)]);
         assert_eq!(u32::MAX.saturating_mul(1000), u32::MAX);
@@ -703,9 +903,10 @@ mod tests {
 
     #[test]
     fn blocked_stages_run_nothing_and_undo_nothing() {
-        assert_eq!(Phase::idled(Stage::Dim, true), (Phase::Blocked, None));
+        assert_eq!(Phase::idled(Stage::Dim, Power::Battery, true), (Phase::Blocked, None));
         assert_eq!(Phase::Blocked.undo(Stage::Dim), None);
-        assert_eq!(Phase::idled(Stage::Lock, false), (Phase::Active, Some("lock")));
+        assert_eq!(Phase::idled(Stage::Lock, Power::Battery, false), (Phase::Active, Some("lock")));
+        assert_eq!(Phase::idled(Stage::Lock, Power::Mains, false), (Phase::Active, Some("lock power")));
         assert_eq!(Phase::Active.undo(Stage::Dim), Some("undim"));
         assert_eq!(Phase::Active.undo(Stage::Lock), Some("wake"));
         assert_eq!(Phase::Active.undo(Stage::Sleep), None);
@@ -716,7 +917,7 @@ mod tests {
         let (actions, rx) = channel();
         let watches = stages
             .iter()
-            .map(|&stage| Watch { stage, secs: 60, phase: Phase::Waiting, idle_since: 0.0, note: None })
+            .map(|&stage| Watch::new((stage, Power::Battery, 60)))
             .collect();
         (App { seat: None, notifier: None, actions, watches }, rx)
     }
@@ -770,13 +971,15 @@ mod tests {
             fs::write(pw.join(name).join("type"), kind).unwrap();
             fs::write(pw.join(name).join("online"), online).unwrap();
         }
-        assert!(!idle_blocked(&rt, &pw));
+        let blocks = |rt: &Path, pw: &Path| ALL[2..4].iter().map(|s| power_state(rt, pw).blocks(s.1)).collect::<Vec<_>>();
+        // [stages for battery, stages for mains power]
+        assert_eq!(blocks(&rt, &pw), [false, true]);
         fs::write(pw.join("ACAD/online"), "1\n").unwrap();
-        assert!(idle_blocked(&rt, &pw));
+        assert_eq!(blocks(&rt, &pw), [true, false]);
         fs::write(pw.join("ACAD/online"), "0\n").unwrap();
         fs::write(rt.join("quickintosh-caffeine"), "").unwrap();
-        assert!(idle_blocked(&rt, &pw));
-        assert!(!idle_blocked(&d, &d.join("missing")));
+        assert_eq!(blocks(&rt, &pw), [true, true]);
+        assert_eq!(blocks(&d, &d.join("missing")), [false, true]);
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -842,14 +1045,16 @@ mod tests {
         }
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["dim", "lock", "sleep"]);
         // Music plays: dimmed and locked, but not suspended.
-        app.on_refused(Stage::Sleep);
+        app.on_refused((Stage::Sleep, Power::Mains));
+        assert!(app.watches.iter().all(|w| w.phase == Phase::Active), "that was another stage");
+        app.on_refused((Stage::Sleep, Power::Battery));
         assert_eq!(app.watches.iter().map(|w| w.phase).collect::<Vec<_>>(), [Phase::Active, Phase::Active, Phase::Waiting]);
         // A call refuses the dim: no "undim" may follow for it.
-        app.on_refused(Stage::Dim);
+        app.on_refused((Stage::Dim, Power::Battery));
         app.disarm_all();
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["wake"]);
         // The user is back before the answer: nothing changes.
-        app.on_refused(Stage::Lock);
+        app.on_refused((Stage::Lock, Power::Battery));
         assert!(!app.any_idle() && rx.try_recv().is_err());
     }
 
@@ -859,7 +1064,7 @@ mod tests {
         let (mut ours, theirs) = UnixStream::pair().unwrap();
         let body = "[ \"$QI_IDLE_RETRY\" = 1 ] || exit 0; case $1 in sleep|wake) exit 75 ;; lock) exit 1 ;; esac";
         let (tx, worker) = spawn_action_worker(script(&d, body), Duration::from_secs(10), theirs);
-        for arg in ["dim", "lock", "wake", "sleep"] {
+        for arg in ["dim", "lock", "wake", "sleep", "sleep power"] {
             tx.send(arg).unwrap();
         }
         drop(tx);
@@ -867,7 +1072,7 @@ mod tests {
         // Only "sleep": 75 from "wake" has no stage, any other code is an ordinary failure.
         let mut got = Vec::new();
         ours.read_to_end(&mut got).unwrap();
-        assert_eq!(got.iter().map(|&i| Stage::ALL[i as usize]).collect::<Vec<_>>(), [Stage::Sleep]);
+        assert_eq!(got.iter().map(|&i| ALL[i as usize]).collect::<Vec<_>>(), [(Stage::Sleep, Power::Battery), (Stage::Sleep, Power::Mains)]);
         let _ = fs::remove_dir_all(&d);
     }
 
