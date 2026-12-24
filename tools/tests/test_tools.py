@@ -718,6 +718,62 @@ esac
         self.assertEqual((self.home / "hyprctl.log").read_text().splitlines()[-1], "--batch reload ; configerrors")
         self.assertEqual((self.home / "errors").read_text(), "")
 
+    def test_a_shell_that_does_not_start_gets_its_old_files_back(self):
+        self.session()
+        live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
+        live.mkdir(parents=True)
+        (live / "A.qml").write_text("old")
+        # Like Quickshell: no process is left when a file does not load.
+        rice = self.home / ".local/share/quickintosh/bin/rice-shell"
+        rice.write_text(f"""#!/bin/sh
+n=$(cat {self.home}/n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {self.home}/n
+if grep -q BROKEN {live}/*; then rm -f {self.home}/pid; else echo $n > {self.home}/pid; fi
+""")
+        rice.chmod(0o755)
+        self.stub("pgrep", f'case "$*" in *--no-duplicate*) cat {self.home}/pid 2>/dev/null ;; *) exit 1 ;; esac\n')
+        self.env.update(XDG_SEAT="seat0", DEPLOY_SHELL_WAIT="3")
+        self.env.pop("SSH_CONNECTION", None)
+        out = self.deploy("overlay", {"VERSION": "1.0.0", "overlay/A.qml": "good"})
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("shell: restarted", out.stdout)
+        out = self.deploy("overlay", {"VERSION": "2.0.0", "overlay/A.qml": "BROKEN", "overlay/B.qml": "new"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("the previous files are back, and it runs", out.stderr)
+        self.assertEqual({p.name: p.read_text() for p in live.iterdir()}, {"A.qml": "good"})
+        self.assertIn("incomplete", self.rerun("version").stdout)
+        # A shell that runs but is not restarted says nothing about the new files.
+        rice.write_text("#!/bin/sh\nexit 1\n")
+        out = self.deploy("overlay", {"overlay/A.qml": "newer"})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual((live / "A.qml").read_text(), "newer")
+
+    def test_a_daemon_that_does_not_stay_up_gets_its_old_version_back(self):
+        self.session()
+        idled = self.home / ".local/bin/quickintosh-idled"
+        idled.parent.mkdir(parents=True, exist_ok=True)
+        idled.write_text("old")
+        built = self.home / "target/release"
+        built.mkdir(parents=True)
+        for name in ("quickintosh-helperd", "quickintosh-ambientd", "sequoia-snap-rs", "tinycast-rs"):
+            (built / name).write_text(name)
+            (idled.parent / name).write_text(name)
+        (built / "quickintosh-idled").write_text("BROKEN")
+        self.env["CARGO_TARGET_DIR"] = str(built.parent)
+        self.stub("cargo", "exit 0\n")
+        self.stub("systemctl", f'echo "$*" >> {self.home}/ctl\ncase "$*" in\n'
+                               f'*is-active*) ! grep -q BROKEN {idled} || ! grep -q " restart" {self.home}/ctl ;;\nesac\n')
+        files = {"rust/x": "", "rust-ambientd/x": ""}
+        out = self.deploy("rust", files)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("did NOT stay up", out.stdout)
+        self.assertIn("quickintosh-idled is back on its previous version", out.stderr)
+        self.assertEqual(idled.read_text(), "old")
+        self.assertEqual((self.home / "ctl").read_text().count(" restart"), 2)
+        (built / "quickintosh-idled").write_text("good")
+        out = self.deploy("rust", files)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(idled.read_text(), "good")
+
     def test_deploy_hypr_accepts_the_errors_the_old_config_had(self):
         live = self.session()
         (live / "a.lua").write_text("-- old\n-- ERROR: a.lua:2: unknown config key 'plugin.x'\n")

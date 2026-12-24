@@ -4,6 +4,30 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.2.0 - 2026-12-24
+
+A deploy that breaks something repairs it by itself.
+
+### Added
+
+- If the shell does not start with the new files, `deploy.sh` puts the previous
+  ones back, starts the shell again and prints Quickshell's reason. Before, it
+  left you without a menu bar and Dock. A shell that runs but is slow to answer
+  is only reported.
+- The same for a daemon that does not stay up: it goes back to its previous
+  version.
+
+### Fixed
+
+- `deploy.sh` waited for the shell only over SSH. From a terminal in the session
+  it now also checks that the shell came back.
+- `quickintosh-idled` was reported as restarted even when it crashed at once.
+
+### Not tested
+
+- Not run on the laptop. That Quickshell exits when a config does not load was
+  checked with Quickshell 0.3.1; the restart itself with stand-in programs.
+
 ## 0.1.0 - 2026-12-24
 
 The first numbered release. It holds everything up to now, and makes a deploy

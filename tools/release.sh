@@ -34,6 +34,6 @@ done
 gh run watch "$RUN" --exit-status --interval 15 >/dev/null || fail "checks failed: gh run view $RUN --log-failed"
 
 PRE=(); case "$V" in 0.*) PRE=(--prerelease) ;; esac
-git tag -a "v$V" -m "Better Quickintosh $V"
+git tag -a "v$V" -m "Better Quickintosh $V" "$SHA"   # not HEAD: it may have moved meanwhile
 git push -q origin "v$V"
 printf '%s\n' "$NOTES" | gh release create "v$V" --verify-tag --title "Better Quickintosh $V" --notes-file - ${PRE[@]+"${PRE[@]}"}
