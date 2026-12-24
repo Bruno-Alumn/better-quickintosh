@@ -26,7 +26,7 @@ Scope {
     readonly property real magScale3:    ShellConfig.options.dockAppearance.magnificationEnabled ? (1.0 + (ShellConfig.options.dockAppearance.magnification - 1.0) * 0.16) : 1.0
     readonly property int  hoverRegionH: 4
 
-    property int activeClientPid:0
+    property string activeClientKey: ""
     property string activeAppId: ""
     property string activeWindowAddress: ""
     property string _pendingFocusAddr: ""
@@ -152,9 +152,15 @@ Scope {
         return null
     }
 
+    // One process can own windows of several applications (a browser and its web apps),
+    // so an identity belongs to a process and a class. The Dock's worker echoes this key.
+    function windowKey(c) {
+        return String(c.pid) + "|" + String(c.cls || c["class"] || "") + "|" + String(c.initialClass || "")
+    }
+
     function resolveAppId(c) {
         if((c.title || c.initialTitle)==="Quickintosh Calculator")return "org.quickintosh.Calculator"
-        const process=tahoeSurface.processIdentities[String(c.pid)];if(process)return process.key
+        const process=tahoeSurface.processIdentities[dockRoot.windowKey(c)];if(process)return process.key
         var cls    = c.cls          || ""
         var icls   = c.initialClass || ""
         var ititle = c.initialTitle || ""
@@ -178,7 +184,7 @@ Scope {
     }
 
     function resolveIconForClient(c) {
-        const process=tahoeSurface.processIdentities[String(c.pid)]
+        const process=tahoeSurface.processIdentities[dockRoot.windowKey(c)]
         if(process?.icon){const resolved=DockIcons.byName(process.icon);if(resolved)return resolved}
         var clsLow  = (c.cls          || "").toLowerCase()
         var iclsLow = (c.initialClass || "").toLowerCase()
@@ -197,7 +203,11 @@ Scope {
             var ownPath = DockIcons.byName(own)
             if (ownPath !== "") return ownPath
         }
-        return resolveIcon(resolveAppId(c))
+        var id = resolveAppId(c)
+        var icon = resolveIcon(id)
+        // A web app that was never installed has no desktop file: show its browser.
+        var web = icon === "" ? AppIdentity.webApp(id) : null
+        return web && web.browser ? resolveIcon(web.browser) : icon
     }
 
     property var groupedClients: []
@@ -212,7 +222,7 @@ Scope {
             if (!groups[key]) {
                 groups[key] = {
                     key:         key,
-                    displayName: tahoeSurface.processIdentities[String(c.pid)]?.name || appId,
+                    displayName: tahoeSurface.processIdentities[dockRoot.windowKey(c)]?.name || AppIdentity.webApp(appId)?.name || appId,
                     iconPath:    resolveIconForClient(c),
                     instances:   []
                 }
@@ -245,7 +255,7 @@ Scope {
         id: _hyprClients
         command: (Quickshell.env("QUICKINTOSH_ISOLATED")==="1" ? ["/nix/store/3wb1qkzr90r0hwcss26kgl8ncp11pfnk-quickintosh-query/bin/quickintosh-query","--dock"] : []).concat(["/nix/store/vq4nai7cxppipd3qgirdnma27hxm0m8y-python3-3.14.7-env/bin/python3",Quickshell.shellDir+"/tahoedock/window_state.py","clients"])
         stdout: StdioCollector { id: _clientsOut }
-        onExited: dockRoot._parseClients(_clientsOut.text)
+        onExited: { dockRoot._parseClients(_clientsOut.text); if (dockRoot._queryAgain) dockRoot.queryWindows() }
     }
 
     Process {
@@ -340,20 +350,42 @@ Scope {
         interval: 10000
         running:  true
         repeat:   true
-        onTriggered: {
-            _hyprClients.running = true
-            _hyprActive.running  = true
-        }
+        onTriggered: dockRoot.refreshWindows()
+    }
+
+    // Normally the Dock's worker answers, without a new process. While it is away, or when it
+    // cannot reach Hyprland, the two queries run as processes of their own.
+    function refreshWindows() {
+        if (!tahoeSurface.requestWindows()) queryWindows()
+    }
+
+    property bool _queryAgain: false
+    function queryWindows() {
+        // An event during a query is newer than what the query reads: ask once more after it.
+        _queryAgain = _hyprClients.running
+        if (!_queryAgain) _hyprClients.running = true
+        _hyprActive.running = true
+    }
+
+    function applyWindows(clients, active) {
+        _parseClients(clients)
+        _parseActiveWindow(active)
     }
 
     Timer {
         id: _eventRefreshTimer
         interval: 60
         repeat:   false
-        onTriggered: {
-            _hyprClients.running = true
-            _hyprActive.running  = true
-        }
+        onTriggered: dockRoot.refreshWindows()
+    }
+
+    // Titles only matter for menus and minimized windows, and a terminal or a player can
+    // change its title many times a second.
+    Timer {
+        id: _titleRefreshTimer
+        interval: 1000
+        repeat:   false
+        onTriggered: dockRoot.refreshWindows()
     }
 
     Connections {
@@ -361,8 +393,11 @@ Scope {
         function onRawEvent(event) {
             if (["openwindow", "closewindow", "activewindow", "activewindowv2",
                  "movewindow", "movewindowv2", "workspace", "workspacev2",
-                 "activespecial", "activespecialv2", "windowtitlev2", "fullscreen", "pin"].indexOf(event.name) !== -1) {
-                _eventRefreshTimer.restart()
+                 "activespecial", "activespecialv2", "fullscreen", "pin"].indexOf(event.name) !== -1) {
+                // Not restart(): a steady stream of events would put the refresh off for good.
+                if (!_eventRefreshTimer.running) _eventRefreshTimer.start()
+            } else if (event.name === "windowtitlev2" && !_titleRefreshTimer.running) {
+                _titleRefreshTimer.start()
             }
         }
     }
@@ -382,15 +417,14 @@ Scope {
     }
 
     Component.onCompleted: {
-        _hyprClients.running = true
-        _hyprActive.running  = true
+        dockRoot.refreshWindows()
         _stateLoad.running   = true
         if (!dockRoot.pinned) _hideTimer.restart()
     }
 
     function _parseClients(json) {
         try {
-            var data   = JSON.parse(json)
+            var data   = typeof json === "string" ? JSON.parse(json) : json
             tahoeSurface.identifyClients(data)
             var result = []
             for (var i = 0; i < data.length; i++) {
@@ -424,12 +458,15 @@ Scope {
 
     function _parseActiveWindow(json) {
         try {
-            var d = JSON.parse(json)
-            dockRoot.activeClientPid=Number(d.pid) || 0
+            var d = typeof json === "string" ? JSON.parse(json) : json
+            dockRoot.activeClientKey=dockRoot.windowKey(d)
             dockRoot.activeWindowAddress=String(d.address || "").toLowerCase()
             dockRoot.activeAppId=dockRoot.resolveAppId({pid:d.pid,cls:d.class,initialClass:d.initialClass,title:d.title,initialTitle:d.initialTitle}).toLowerCase()
             var wasFullscreen = dockRoot.fullscreenActive
-            dockRoot.fullscreenActive = (d.fullscreen === 1 || d.fullscreen === 2)
+            // A fullscreen window on another display does not cover the Dock.
+            var owner = Hyprland.monitors.values.find(function(m) { return m.id === d.monitor })
+            var elsewhere = owner && tahoeSurface.dockScreen && owner.name !== tahoeSurface.dockScreen.name
+            dockRoot.fullscreenActive = !elsewhere && (d.fullscreen === 1 || d.fullscreen === 2)
             if (!wasFullscreen && dockRoot.fullscreenActive)
                 dockRoot.closeContextMenu()
             if (!dockRoot.pinned && dockRoot.fullscreenActive && !dockRoot.menuVisible)
@@ -854,14 +891,8 @@ Scope {
         active: dockRoot.menuVisible || dockRoot.submenuVisible
         sourceComponent: Component {
             PanelWindow {
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) { return sc.name === focused.name })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                // The menu's position is relative to the Dock's display.
+                screen: tahoeSurface.dockScreen
 
                 WlrLayershell.layer:         WlrLayer.Overlay
                 WlrLayershell.namespace:     "quickshell:dock-catcher"

@@ -28,7 +28,10 @@ Scope {
         Shortcut{sequence:"Escape";enabled:DesktopFiles.infoTarget!==null && WidgetState.resizingId==="";onActivated:DesktopFiles.infoTarget=null}
         mask: DesktopInputMask {output:win.screen}
 
-        screen: Quickshell.screens[0]
+        // The laptop's own panel when it is on, else the first display. The first one alone is not
+        // stable: the order changes when a display is turned off and on, and the icons would jump.
+        screen: Quickshell.screens.find(function(s) { return /^(eDP|LVDS|DSI)-/i.test(s.name) }) || Quickshell.screens[0] || null
+        onScreenChanged: hitboxSyncTimer.restart()
 
         WlrLayershell.namespace: "quickshell:desktop"
         WlrLayershell.layer:GameMode.enabled ? WlrLayer.Bottom:WidgetState.resizingId!=="" || WidgetState.galleryZone==="desktop" ? WlrLayer.Top:WlrLayer.Bottom
@@ -39,7 +42,7 @@ Scope {
 
         IdleInhibitor {
             window: win
-            enabled: KeepAwake.enabled
+            enabled: KeepAwake.enabled || KeepAwake.active === true
         }
 
         GlassBackdrop {
@@ -238,41 +241,38 @@ const skip={}
                     if (kept.length !== DesktopFiles.selection.length) DesktopFiles.selection = kept
                 }
                 stage.iconPaths = paths
-                var saved = WidgetState.iconPositions
+                var saved = Object.create(null)
+                WidgetState.iconPositions.forEach(function(entry) { if (saved[entry.name] === undefined) saved[entry.name] = entry })
                 var widgetBlocked = stage.widgetBlockedCells()
                 var taken = Object.assign({}, widgetBlocked)
-                var result = {}
+                var result = Object.create(null)
                 names.forEach(function(name) {
-                    for (var j = 0; j < saved.length; j++) {
-                        if (saved[j].name !== name) continue
-                        if (saved[j].col < 0 || saved[j].row < 0) return
-
-                        const stored = WidgetState.snapDesktopIcons
-                            ? { col: Math.min(stage.iconCols - 1, Math.round(saved[j].col)), row: Math.min(stage.iconRows - 1, Math.round(saved[j].row)) }
-                            : { col: Math.max(0, Math.min(stage.iconCols - 1, saved[j].col)), row: Math.max(0, Math.min(stage.iconRows - 1, saved[j].row)) }
-                        var key = Math.round(stored.col) + "," + Math.round(stored.row)
-                        // Never allow a saved icon position to sit underneath/on top of a widget
-                        if (widgetBlocked[key]) return
-                        if (WidgetState.snapDesktopIcons && taken[key]) return
-                        taken[key] = true
-                        result[name] = { col: stored.col, row: stored.row }
-                        return
-                    }
+                    var place = saved[name]
+                    if (!place || place.col < 0 || place.row < 0) return
+                    const stored = WidgetState.snapDesktopIcons
+                        ? { col: Math.min(stage.iconCols - 1, Math.round(place.col)), row: Math.min(stage.iconRows - 1, Math.round(place.row)) }
+                        : { col: Math.max(0, Math.min(stage.iconCols - 1, place.col)), row: Math.max(0, Math.min(stage.iconRows - 1, place.row)) }
+                    var key = Math.round(stored.col) + "," + Math.round(stored.row)
+                    // Never allow a saved icon position to sit underneath/on top of a widget
+                    if (widgetBlocked[key]) return
+                    if (WidgetState.snapDesktopIcons && taken[key]) return
+                    taken[key] = true
+                    result[name] = { col: stored.col, row: stored.row }
                 })
+                // The next free cell, column by column. Cells never become free again below.
+                var next = 0, cells = stage.iconCols * stage.iconRows, extra = 0
                 names.forEach(function(name) {
                     if (result[name]) return
-                    for (var col = 0; col < stage.iconCols && result[name] === undefined; col++) {
-                        for (var row = 0; row < stage.iconRows; row++) {
-                            var key = col + "," + row
-                            if (taken[key]) continue
-                            taken[key] = true
-                            result[name] = { col: col, row: row }
-                            break
-                        }
+                    while (next < cells && taken[Math.floor(next / stage.iconRows) + "," + next % stage.iconRows]) next++
+                    if (next < cells) {
+                        result[name] = { col: Math.floor(next / stage.iconRows), row: next % stage.iconRows }
+                        next++
+                        return
                     }
-                    if (result[name] === undefined) {
-                        result[name] = { col: 0, row: 0 }
-                    }
+                    // More files than cells: over the others, each a little aside, so that none is
+                    // completely covered. They used to lie exactly on top of each other in the corner.
+                    var shift = 0.2 * (1 + Math.floor(extra / cells) % 4), spot = extra++ % cells
+                    result[name] = { col: Math.min(stage.iconCols - 1, Math.floor(spot / stage.iconRows) + shift), row: Math.min(stage.iconRows - 1, spot % stage.iconRows + shift) }
                 })
                 stage.iconCells = result
             }
@@ -427,7 +427,8 @@ const skip={}
             }
 
             function writeDesktopHitboxes() {
-                var lines = []
+                // The boxes are relative to this display. Readers skip lines they do not know.
+                var lines = ["monitor\t" + (win.screen ? win.screen.name : "")]
                 // When widget gallery/resizing or file Get Info overlay is active, block Reveal Desktop everywhere
                 if (WidgetState.galleryZone === "desktop" || WidgetState.resizingId !== "" || DesktopFiles.infoTarget !== null) {
                     lines.push("0\t0\t" + Math.ceil(win.width || 4096) + "\t" + Math.ceil(win.height || 4096))
@@ -444,7 +445,7 @@ const skip={}
                         lines.push(Math.floor(stage.x + wr.x) + "\t" + Math.floor(stage.y + wr.y) + "\t" + Math.ceil(wr.w) + "\t" + Math.ceil(wr.h))
                     }
                 }
-                desktopHitboxesFile.setText(lines.length ? (lines.join("\n") + "\n") : "")
+                desktopHitboxesFile.setText(lines.join("\n") + "\n")
             }
 
             function publishLayout() {
@@ -481,12 +482,13 @@ const skip={}
             Connections {
                 target: DesktopFiles.model
 
-                function onCountChanged() { stage.relayout() }
-                function onModelReset() { stage.relayout() }
-                function onRowsInserted() { stage.relayout() }
-                function onRowsRemoved() { stage.relayout() }
+                // A folder that fills up reports every file: lay the icons out once for all of them.
+                function onCountChanged() { Qt.callLater(stage.relayout) }
+                function onModelReset() { Qt.callLater(stage.relayout) }
+                function onRowsInserted() { Qt.callLater(stage.relayout) }
+                function onRowsRemoved() { Qt.callLater(stage.relayout) }
                 // A rename keeps the count, so the model only reports changed rows.
-                function onDataChanged() { stage.relayout() }
+                function onDataChanged() { Qt.callLater(stage.relayout) }
             }
 
             Connections {

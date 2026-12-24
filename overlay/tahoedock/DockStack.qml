@@ -40,6 +40,7 @@ Scope {
  property var thumbnailMap:({})
  property point point:Qt.point(0,0)
  property string dockPosition:'bottom'
+ property var screen:Quickshell.screens[0] || null // the Dock's
  property string view:'automatic'
  property string sort:'modified'
  property string display:'stack'
@@ -115,7 +116,7 @@ Scope {
    Region{item:MenuBarMetrics.glassEnabled && preferences.visible ? preferences.contentItem.parent:null;radius:12}
    Region{item:MenuBarMetrics.glassEnabled ? fileActions.menuSurface:null;radius:12}
   }
-  screen:{const m=Hyprland.focusedMonitor;return Quickshell.screens.find(s=>m && s.name===m.name) || Quickshell.screens[0]}
+  screen:root.screen
   anchors{left:true;right:true;top:true;bottom:true}
   WlrLayershell.namespace:'quickintosh:dock-stack';WlrLayershell.layer:root.previewing ? WlrLayer.Top:WlrLayer.Overlay;WlrLayershell.keyboardFocus:root.opened && !root.dragging && !DockDrag.stackDragging && !DockDrag.desktopDragging && !root.dropMode && !root.previewing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
   mask:Region{item:root.opened && !root.previewing ? (root.dragging || DockDrag.stackDragging || DockDrag.desktopDragging || root.dropMode ? card:window.contentItem):null}
