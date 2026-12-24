@@ -1,9 +1,11 @@
 #!/bin/sh
-# Battery-only idle actions invoked by quickintosh-idled (ext-idle-notify-v1).
-# Never dims, blanks, locks, or sleeps when plugged into AC.
+# Idle actions invoked by quickintosh-idled (ext-idle-notify-v1): ACTION [power]
+# Without "power" the action is one for battery, and does nothing when plugged into AC. With it, it
+# is one the owner asked for on AC (Settings > Automatic Locking), and does nothing on battery.
 set -eu
 
 ACTION="${1:-}"
+FOR="${2:-battery}"
 POWER_DIR="${QI_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PREV_BRIGHT="$RUNTIME/mac-idle-prev-brightness"
@@ -14,8 +16,12 @@ BACKLIGHT=intel_backlight
 # This script locks the screen: a missing helper file must not stop it.
 if [ -r "${0%/*}/find-device.sh" ]; then . "${0%/*}/find-device.sh"; find_backlight; fi
 
-on_ac() {
+held_back() {
     [ -f "$RUNTIME/quickintosh-caffeine" ] && return 0
+    if [ "$FOR" = power ]; then ! on_ac; else on_ac; fi
+}
+
+on_ac() {
     # Any mains adapter, whatever the firmware calls it (ADP1, AC, ACAD...).
     for supply in "$POWER_DIR"/*; do
         [ "$(cat "$supply/type" 2>/dev/null || true)" = "Mains" ] || continue
@@ -115,7 +121,7 @@ restore_brightness() {
 
 case "$ACTION" in
     dim)
-        on_ac && exit 0
+        held_back && exit 0
         if may_wait && in_call; then exit 75; fi
         CUR="$("$BRIGHTCTL" -d "$BACKLIGHT" -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%')"
         case "$CUR" in ''|*[!0-9]*) exit 0 ;; esac
@@ -130,7 +136,7 @@ case "$ACTION" in
         restore_brightness
         ;;
     lock)
-        on_ac && exit 0
+        held_back && exit 0
         if may_wait && in_call; then exit 75; fi
         if ! session_locked; then
             "$HOME/.config/quickintosh/hypr/lock-screen.sh" >/dev/null 2>&1 &
@@ -152,7 +158,7 @@ case "$ACTION" in
         restore_brightness
         ;;
     sleep)
-        on_ac && exit 0
+        held_back && exit 0
         if may_wait && { in_call || music_playing; }; then exit 75; fi
         # Refused, e.g. by a program that blocks sleep during an update: try again later.
         suspend_now || [ "${QI_IDLE_RETRY:-0}" != 1 ] || exit 75

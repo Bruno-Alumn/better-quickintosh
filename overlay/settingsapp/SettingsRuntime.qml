@@ -59,12 +59,8 @@ Scope{
   onSample:value=>root.send('activity-sample',value)
  }
 
- IdleMonitor{
-  enabled:root.enabled && SettingsPreferences.ready && SettingsPreferences.session.autoLock && !root.locked && !KeepAwake.enabled
-  timeout:Math.max(60,SettingsPreferences.session.lockAfter)
-  respectInhibitors:true
-  onIsIdleChanged:if(enabled && isIdle)root.lockRequested()
- }
+ // Locking when idle is quickintosh-idled's job, on battery and on mains power: it goes on without
+ // the shell, knows about calls and turns the display off. It reads SettingsPreferences.session.
  Timer{id:idleStop;interval:3000;onTriggered:if(!root.keepWorkerAlive && root.inFlight===0 && root.pending.length===0){root.workerReady=false;root.workerNeeded=false}}
  Timer{id:workerRetry;interval:Math.min(60000,250*Math.pow(2,Math.min(8,root.workerFailures)));onTriggered:root.workerRestartReady=true}
  Process{

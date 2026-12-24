@@ -18,6 +18,9 @@ NOTES="$(awk -v v="$V" '/^## /{ on = ($2 == v); next } on' CHANGELOG.md)"
 git fetch -q --tags origin main
 git merge-base --is-ancestor origin/main HEAD || fail "origin/main has commits that are not here"
 ! git rev-parse -q --verify "refs/tags/v$V" >/dev/null || fail "v$V exists already: raise VERSION"
+# The repository is public. A fresh clone has no identity of its own, and git then takes the global one.
+! git log origin/main..HEAD --format='%ae%n%ce' | grep -qv '@users\.noreply\.github\.com$' ||
+    fail "a commit carries a private e-mail address: set user.email of this clone to the noreply one"
 VERIFY_STRICT=1 tools/verify-offline.sh || fail "the offline checks failed"
 if [ "$CHECK" = 1 ]; then echo "release: $V is ready"; exit 0; fi
 

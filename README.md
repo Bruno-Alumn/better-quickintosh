@@ -44,7 +44,9 @@ to that laptop. Many paths still assume the user `hotpe`.
   another. Open panels stay on the monitor they were opened on.
 - **Keyboards.** Shortcuts on punctuation and digit keys are bound by key
   position, so they work on any layout.
-- **Idle.** On battery the laptop dims, locks and sleeps. A call holds all
+- **Idle.** On battery the laptop dims, locks and sleeps after 3, 5 and 15
+  minutes. Settings > Lock Screen > Automatic Locking changes that, and can turn
+  on locking and sleep on the power adapter (off by default). A call holds all
   three back and music holds back sleep, except at 10 % battery or less. The
   display also stays awake while the screen is shared or recorded.
 - **Night Shift** can follow sunset and sunrise (Settings > Displays, the
@@ -170,8 +172,8 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 - **System** (`apply-root-fixes.sh`): stops loading `ec_sys` with write
   support, and stops `tlp.d/02` from overriding the battery profile.
 - **Idle lock:** moved out of the snap overlay into `quickintosh-idled`, a
-  small systemd user service (restarted if it crashes). Timeouts and the action
-  script can be overridden with `QI_IDLE_TIMEOUTS` / `QI_IDLE_ACTION`.
+  small systemd user service (restarted if it crashes). The battery times and the
+  action script can be overridden with `QI_IDLE_TIMEOUTS` / `QI_IDLE_ACTION`.
 - **Status files out of `/tmp`:** the snap preview, lock-screen Touch ID text,
   caffeine flag, fan/power/recording state and timers now live in
   `$XDG_RUNTIME_DIR` (private to the user). Before, any local account could,
@@ -198,8 +200,6 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 
 ### Known issues / not done yet
 
-- Idle dim/lock/sleep only happens on battery (by design, see
-  `battery-idle-action.sh`); on AC the screen never locks by itself.
 - Lock-screen Touch ID is a helperd watchdog around `fprintd-verify`
   (`fingerprint:enabled = false` in hyprlock). The watchdog exists because of a
   sensor timeout. Switching to hyprlock's built-in fingerprint support needs
