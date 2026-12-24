@@ -3,6 +3,7 @@
 #   make install   replace the installed copy; Hyprland loads it at the next login
 #   make test      geometry tests; needs only a C++ compiler (macOS too)
 #   make check-hooks   on the laptop: is every hooked function still called, not inlined?
+#   make check-load    does the built plugin refuse to load into another Hyprland version?
 # make predefines CXX=c++ on some systems, so ?= would not always apply.
 ifeq ($(origin CXX),default)
 CXX        := g++
@@ -39,5 +40,8 @@ test:
 check-hooks:
 	./check-hooks.sh $(HYPRLAND_BIN)
 
-.PHONY: all install test check-hooks
+check-load: all
+	CXX="$(CXX)" PKG_CONFIG="$(PKG_CONFIG)" ./check-load.sh $(BUILD)/$(NAME)
+
+.PHONY: all install test check-hooks check-load
 .DELETE_ON_ERROR:

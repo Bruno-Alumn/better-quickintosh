@@ -190,6 +190,105 @@ bq_fp_retry_delay(enum bq_fp_end why, int mismatches, int busy)
     return -1;
 }
 
+/* Why there is no Touch ID, from a line of fprintd-verify or from a D-Bus error of fprintd.
+ * Both name the error (net.reactivated.Fprint.Error.X), and names are never translated. */
+enum bq_fp_why {
+    BQ_FP_WHY_UNKNOWN,
+    BQ_FP_WHY_BUSY,
+    BQ_FP_WHY_NO_READER,
+    BQ_FP_WHY_NO_FINGER,
+    BQ_FP_WHY_STOPPED,   /* it worked, and then fprintd or the reader went away */
+};
+
+static inline enum bq_fp_why
+bq_fp_why_from_text(const char *text)
+{
+    if (!text)
+        return BQ_FP_WHY_UNKNOWN;
+    if (strstr(text, "Error.AlreadyInUse"))
+        return BQ_FP_WHY_BUSY;
+    if (strstr(text, "Error.NoSuchDevice"))
+        return BQ_FP_WHY_NO_READER;
+    if (strstr(text, "Error.NoEnrolledPrints") || strstr(text, "No fingers enrolled"))
+        return BQ_FP_WHY_NO_FINGER;
+    if (strstr(text, "verify-disconnected") || strstr(text, "verify-unknown-error"))
+        return BQ_FP_WHY_STOPPED;
+    return BQ_FP_WHY_UNKNOWN;
+}
+
+static inline const char *
+bq_fp_why_hint(enum bq_fp_why why)
+{
+    switch (why) {
+    case BQ_FP_WHY_BUSY:      return "Touch ID is in use by another program. Enter your password.";
+    case BQ_FP_WHY_NO_READER: return "No Touch ID reader found. Enter your password.";
+    case BQ_FP_WHY_NO_FINGER: return "No fingerprint is enrolled. Enter your password.";
+    case BQ_FP_WHY_STOPPED:   return "Touch ID stopped responding. Enter your password.";
+    case BQ_FP_WHY_UNKNOWN:   break;
+    }
+    return "Touch ID unavailable. Enter your password.";
+}
+
+/* ---------- Who is asking ---------- */
+
+/* Programs that only pass on what someone typed or started elsewhere. */
+static inline bool
+bq_is_go_between(const char *name)
+{
+    static const char *const names[] = {
+        "sh", "bash", "dash", "zsh", "fish", "ksh", "nu", "busybox", "env", "nohup", "setsid",
+        "timeout", "xargs", "stdbuf", "sudo", "doas", "pkexec", "systemd-run", "make",
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (strcmp(name, names[i]) == 0)
+            return true;
+    return false;
+}
+
+/* What to call a process: the file it runs (`exe`, the target of /proc/PID/exe, or NULL when
+ * it may not be read), or `comm` for scripts, where the file is only the interpreter. False
+ * if there is neither. */
+static inline bool
+bq_program_name(const char *exe, const char *comm, char *out, size_t cap)
+{
+    static const char *const interpreters[] = { "python", "perl", "ruby", "node", "gjs", "lua" };
+    const char *name = exe ? strrchr(exe, '/') : NULL;
+    name = name ? name + 1 : NULL;
+    for (size_t i = 0; name && i < sizeof interpreters / sizeof interpreters[0]; i++)
+        if (strncmp(name, interpreters[i], strlen(interpreters[i])) == 0 && comm && *comm)
+            name = NULL;
+    if (!name || !*name)
+        name = comm;
+    if (!name || !*name || cap == 0)
+        return false;
+
+    size_t n = strlen(name);
+    static const char deleted[] = " (deleted)", wrapped[] = "-wrapped";
+    if (n > sizeof deleted - 1 && strcmp(name + n - (sizeof deleted - 1), deleted) == 0)
+        n -= sizeof deleted - 1;
+    /* Nix hides the real program as ".name-wrapped". */
+    if (name[0] == '.' && n > sizeof wrapped &&
+        strncmp(name + n - (sizeof wrapped - 1), wrapped, sizeof wrapped - 1) == 0) {
+        name++;
+        n -= sizeof wrapped;
+    }
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(out, name, n);
+    out[n] = '\0';
+    return n > 0;
+}
+
+/* The parent in a line of /proc/PID/stat, "PID (NAME) STATE PPID ...", or 0. NAME may contain
+ * anything, so start after the last bracket. */
+static inline int
+bq_stat_parent(const char *stat)
+{
+    const char *p = stat ? strrchr(stat, ')') : NULL;
+    int ppid = 0;
+    return p && sscanf(p + 1, " %*c %d", &ppid) == 1 && ppid > 0 ? ppid : 0;
+}
+
 /* ---------- unix_chkpwd ---------- */
 
 enum bq_login_check { BQ_LOGIN_UNKNOWN, BQ_LOGIN_NO, BQ_LOGIN_YES };
@@ -230,6 +329,29 @@ bq_other_keyring_name(const char *text, char *out, size_t cap)
     memcpy(out, a, n);
     out[n] = '\0';
     return strcasecmp(out, "login") != 0;
+}
+
+/* If `text` was made from the format `fmt`, which has one %s, copy what replaced it into
+ * `out`. For the texts of gnome-keyring in other languages, which use other quotes. */
+static inline bool
+bq_match_format(const char *fmt, const char *text, char *out, size_t cap)
+{
+    const char *hole = fmt ? strstr(fmt, "%s") : NULL;
+    if (!hole || !text || cap == 0)
+        return false;
+    size_t before = (size_t)(hole - fmt), after = strlen(hole + 2), len = strlen(text);
+    if (len <= before + after || strncmp(text, fmt, before) != 0 ||
+        strcmp(text + len - after, hole + 2) != 0)
+        return false;
+    size_t n = len - before - after;
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)text[before + n] & 0xC0) == 0x80)
+            n--;
+    }
+    memcpy(out, text + before, n);
+    out[n] = '\0';
+    return true;
 }
 
 /* ---------- Sealed keyring passwords ---------- */

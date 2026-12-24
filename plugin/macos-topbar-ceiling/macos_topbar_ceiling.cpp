@@ -55,6 +55,17 @@ static CHyprSignalListener                                       g_windowCreateL
 static CHyprSignalListener                                       g_windowDestroyListener;
 static std::vector<std::pair<PHLWINDOWREF, CHyprSignalListener>> g_stateListeners;
 
+// The Hyprland this file was compiled for, in the format of __hyprland_api_get_hash(). Not
+// __hyprland_api_get_client_hash(): that is an inline function with a static variable, which
+// GCC makes one single object for the whole process. With other plugins loaded first it holds
+// the version of the first of them, and an outdated copy of this plugin would pass the check.
+// This one has internal linkage, so it is always our own.
+static std::string builtForHash() {
+    const auto withoutPatch = [](std::string_view v) { return std::string{v.substr(0, v.find_last_of('.'))}; };
+    return std::string{GIT_COMMIT_HASH} + "_aq_" + withoutPatch(AQUAMARINE_VERSION) + "_hu_" + withoutPatch(HYPRUTILS_VERSION) + "_hg_" + withoutPatch(HYPRGRAPHICS_VERSION) +
+        "_hc_" + withoutPatch(HYPRCURSOR_VERSION) + "_hlg_" + withoutPatch(HYPRLANG_VERSION);
+}
+
 // Start of each hooked function; CFunctionHook keeps its own copy private.
 static std::map<const CFunctionHook*, uintptr_t> g_hookSource;
 
@@ -162,6 +173,10 @@ static CBox applyCeiling(Layout::ITarget& t, const CBox& box, const Vector2D& po
     const auto w = t.window();
     if (!w || Fullscreen::controller()->isFullscreen(w, Fullscreen::FSMODE_FULLSCREEN))
         return box;
+    // X11 menus, tooltips and drag icons belong where their program puts them, next to the
+    // window they came from; Hyprland itself leaves them alone as well.
+    if (w->backend().isX11() && w->backend().traits().overrideRedirect)
+        return box;
     const auto mon = monitorAt(point, w);
     if (!mon)
         return box;
@@ -242,11 +257,9 @@ static void removeHook(CFunctionHook*& hook) {
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
 
-    const std::string HASH        = __hyprland_api_get_hash();
-    const std::string CLIENT_HASH = __hyprland_api_get_client_hash();
-    if (HASH != CLIENT_HASH) {
-        throw std::runtime_error("macos-topbar-ceiling: Hyprland ABI hash mismatch");
-    }
+    // Before anything else that calls into Hyprland. `make check-load` tests this.
+    if (__hyprland_api_get_hash() != builtForHash())
+        throw std::runtime_error("macos-topbar-ceiling: built for another Hyprland, run deploy.sh plugin");
 
     // On a throw Hyprland removes whatever this plugin already hooked.
     g_pHook = installHook("setPositionGlobal", {"CDefaultFloatingAlgorithm::setPositionGlobal("}, reinterpret_cast<void*>(&hkSetPositionGlobal));
@@ -266,7 +279,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (!missing.empty())
         HyprlandAPI::addNotification(PHANDLE, "macos-topbar-ceiling: could not hook:" + missing, CHyprColor{1.0, 0.6, 0.2, 1.0}, 8000);
 
-    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.2"};
+    return {"macos-topbar-ceiling", "Hard zero-frame macOS top-bar ceiling & universal window controls", "Quickintosh", "1.3.3"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
