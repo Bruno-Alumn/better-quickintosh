@@ -35,6 +35,7 @@ if [ "$1" != windows ]; then
     mv "$tmp/window-frames.so" "$tmp/hyprglass.so" "$RIG/"
     cp "$repo/upstream-src/modules/quickintosh/compositor/load-plugin.py" "$RIG/"
 fi
+[ "$1" != shell ] || get -S pipewire wireplumber pipewire-pulse python-dbusmock networkmanager upower bluez-utils wl-clipboard
 if [ "$1" = lock ]; then
     get -S hyprlock rust
     CARGO_TARGET_DIR="$tmp/target" cargo build -q --locked --manifest-path "$repo/rust/Cargo.toml" -p quickintosh-idled -p quickintosh-helperd

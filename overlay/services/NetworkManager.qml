@@ -56,7 +56,7 @@ Singleton {
     readonly property string emptyMessage: {
         if (!wifiEnabled) return I18n.tr("Wi-Fi désactivé")
         if (!wifiAvailable) return I18n.tr("Aucune carte Wi-Fi disponible")
-        if (scanning) return I18n.tr("Scanning…")
+        if (scanning || !_getNetworks.scanned) return I18n.tr("Scanning…")
         return I18n.tr("No networks found")
     }
     readonly property list<AccessPoint> samples: [
@@ -454,9 +454,18 @@ Singleton {
 
     Process {
         id: _getNetworks
+        // nmcli waits for a scan when the last one is old. The first answer is what NetworkManager
+        // knows already, so that a window that just opened does not say "Not connected" meanwhile.
+        property bool scanned: false
         running: true
-        command: ["nmcli", "-g", "ACTIVE,SIGNAL,FREQ,SSID,BSSID,SECURITY", "d", "w"]
+        command: ["nmcli", "-g", "ACTIVE,SIGNAL,FREQ,SSID,BSSID,SECURITY", "d", "w", "list", "--rescan", "no"]
         environment: ({ LANG: "C", LC_ALL: "C" })
+        onExited: {
+            if (command.includes("no")) {
+                command = command.slice(0, -1).concat("auto")
+                running = true
+            } else scanned = true
+        }
         stdout: StdioCollector {
             onStreamFinished: {
                 var PLACEHOLDER = "STRWHICHHOPEFULLYWONTBEUSED"

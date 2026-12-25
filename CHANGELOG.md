@@ -4,6 +4,32 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.7 - 2026-12-25
+
+### Fixed
+
+- **Mute shows as muted.** Pressing the mute key left the island as it was, green and with the
+  old volume, because of an error in Quickintosh. It now shows a crossed-out speaker in red. The
+  same goes for muting the microphone.
+- **Settings, Wi-Fi knows your network at once.** It said "Not connected" and "No networks
+  found" until a scan was over, which can take seconds. It now starts with what NetworkManager
+  already knows, and says "Scanning…" while there is nothing to show yet.
+- "Wi-Fi Settings…", "Bluetooth Settings…" and "Ethernet Settings…" at the end of their menus
+  are no longer grey, as if they could not be clicked. They now look like the ones for Sound
+  and Battery.
+
+### Added
+
+- The check on GitHub now has a stand-in for the laptop: Wi-Fi with four networks, Bluetooth
+  headphones and a mouse, a battery, and real sound with two outputs and a microphone. It
+  presses the volume and mute keys and checks the sound itself, opens the Wi-Fi, Bluetooth and
+  battery menus, and no longer lets a page of Settings off that says a service is missing.
+
+### Not tested
+
+- On the laptop itself. The unmuted and muted island was seen in the check on GitHub; the
+  microphone's was not.
+
 ## 0.7.6 - 2026-12-25
 
 ### Fixed

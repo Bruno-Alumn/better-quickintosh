@@ -106,7 +106,7 @@ Item {
         Rectangle { x:12; width:parent.width-24; height:1; color:MenuBarMetrics.menuBorder }
         Item {
             width:parent.width; height:30
-            PanelText { x:12; anchors.verticalCenter:parent.verticalCenter; gray:true; font.pixelSize:12; text:I18n.tr("Ethernet Settings…") }
+            PanelText { x:12; anchors.verticalCenter:parent.verticalCenter; font.pixelSize:12; text:I18n.tr("Ethernet Settings…") }
             MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked: padActivate()
 function padActivate() { SettingsLauncher.open("network"); root.closeRequested() } }
         }

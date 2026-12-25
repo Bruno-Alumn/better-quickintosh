@@ -215,8 +215,6 @@ Item {
             CFText {
                 text: I18n.lang === "pt_BR" ? "Ajustes de Bluetooth…" : I18n.tr("Paramètres Bluetooth…")
                 font.pixelSize: 12
-                font.weight:    Font.Medium
-                gray: true
                 anchors.left:        parent.left
                 anchors.leftMargin:  12
                 anchors.verticalCenter: parent.verticalCenter

@@ -120,18 +120,27 @@ class Hands:
         self.dev.button(button, True)
         self.dev.button(button, False)
 
-    def drag(self, x, y, x2, y2, hold=0.0):
-        """Move the window under the pointer with Cmd+drag. Returns where windows were before it is let go."""
+    def drag(self, x, y, x2, y2, to_edge=False):
+        """Move the window under the pointer with Cmd+drag; at an edge, until it shows where it will go. Returns where windows were before it is let go."""
         self.move(x, y)
         self.hold("cmd")
         self.dev.button("left", True)
         for i in range(1, 21):
             self.move(x + (x2 - x) * i / 20, y + (y2 - y) * i / 20)
-        time.sleep(hold)
+        if to_edge:
+            check("the edge shows where the window will go", preview)
         during = frames_now()
         self.dev.button("left", False)
         self.hold("cmd", False)
         return during
+
+
+def preview():
+    """Whether the edge of the display shows a place for the window that is dragged."""
+    try:
+        return '"visible":true' in open(os.environ["XDG_RUNTIME_DIR"] + "/sequoia-snap-preview.json").read()
+    except OSError:
+        return False
 
 
 def config_loads():

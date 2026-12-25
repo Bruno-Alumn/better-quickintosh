@@ -47,6 +47,7 @@ for i, c in enumerate("zxcvbnm"): KEYS[c] = 44 + i
 for i, c in enumerate("1234567890"): KEYS[c] = 2 + i
 for i in range(1, 11): KEYS[f"f{i}"] = 58 + i
 KEYS["f11"], KEYS["f12"] = 87, 88
+KEYS["mute"], KEYS["volumedown"], KEYS["volumeup"] = 113, 114, 115
 
 
 def output_size():
