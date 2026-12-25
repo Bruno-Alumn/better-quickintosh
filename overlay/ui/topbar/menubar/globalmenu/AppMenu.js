@@ -27,6 +27,22 @@ function applicationItems(own, appName, tr, lang) {
     return items
 }
 
+// The Edit menu of an app nobody knows has Copy, Paste and Select All only. Every app has the rest too.
+function withEditBasics(menus, tr) {
+    return Array.from(menus || []).map(function(menu) {
+        var items = Array.from(menu && menu.items || [])
+        function at(key) { return items.findIndex(function(item) { return item.mods === "CTRL" && item.key === key }) }
+        if (at("C") === -1) return menu
+        if (at("X") === -1) items.splice(at("C"), 0, { label: tr("Cut"), mods: "CTRL", key: "X", icon: "notch/crop.svg" })
+        if (at("Z") === -1) items = [
+            { label: tr("Undo"), mods: "CTRL", key: "Z", icon: "notch/rotate-ccw.svg" },
+            { label: tr("Redo"), mods: "CTRL SHIFT", key: "Z", icon: "notch/rotate-cw.svg" },
+            { separator: true }
+        ].concat(items)
+        return Object.assign({}, menu, { items: items })
+    })
+}
+
 // `menus` with a Window menu, placed before Help, unless the app brings its own.
 function withWindowMenu(menus, tr, lang) {
     var list = Array.from(menus || [])

@@ -823,6 +823,9 @@ test("the menu bar can hide, minimize and quit the app of any window", function(
     local b, c = mock.open({ class = "b" }), mock.open({ class = "c" })
     panel("quickshell:globalmenu")
     MACOS_APP.hide(a1.address)
+    mock.advance(100); eq(wsOf(a1), "1", "not while the menu has the keyboard: no window could get it")
+    panel("quickshell:globalmenu", 0) -- it fades out
+    mock.advance(10)
     eq(wsOf(a1), "special:minimized"); eq(wsOf(a2), "special:minimized"); eq(a2.tags[1], "quickintosh-hidden")
     eq(active(), c, "another app had the focus and keeps it")
     MACOS_APP.minimize(c.address); eq(wsOf(c), "special:minimized"); eq(active(), b); eq(#c.tags, 0)

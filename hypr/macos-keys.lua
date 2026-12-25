@@ -1025,11 +1025,23 @@ end, { description = "Mac: Hide application (all windows)" })
 
 -- The same actions for the app of a given window ("0x..."), for the menu bar's app menu:
 --   hyprctl eval 'if MACOS_APP and MACOS_APP.hide then MACOS_APP.hide("0x55...") end'
+-- The menu still has the keyboard when it asks, and Hyprland lets no window have the focus until it is
+-- gone: a hidden app kept the keyboard. So wait for that, but not forever.
 local function forWindow(fn)
     return function(addr)
         if type(addr) ~= "string" or not addr:match("^0x%x+$") then return end
-        local w = hl.get_window("address:" .. addr)
-        if w and w.address then fn(w) end
+        local function run()
+            local w = hl.get_window("address:" .. addr)
+            if w and w.address then fn(w) end
+        end
+        if not keyboardLayer() then return run() end
+        local waited, timer = 0, nil
+        timer = hl.timer(function()
+            waited = waited + 10
+            if keyboardLayer() and waited < 500 then return end
+            timer:set_enabled(false)
+            run()
+        end, { timeout = 10, type = "repeat" })
     end
 end
 _G.MACOS_APP = {

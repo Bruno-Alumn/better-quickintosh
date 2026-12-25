@@ -29,7 +29,9 @@ PadUI.ControllerScope {
     // Apps that export no menu get one by category from GlobalMenuService. A window
     // always has a Window menu too; the desktop and our own windows bring theirs.
     readonly property var menus: GlobalMenuService.desktopMode || !GlobalMenuService.appId
-        ? GlobalMenuService.menus : AppMenu.withWindowMenu(GlobalMenuService.menus, I18n.tr, I18n.lang)
+        ? GlobalMenuService.menus : AppMenu.withWindowMenu(ownMenus, I18n.tr, I18n.lang)
+    readonly property var ownMenus: GlobalMenuService.category === "fallback" && !NativeAppMenus.menus.length
+        ? AppMenu.withEditBasics(GlobalMenuService.menus, I18n.tr) : GlobalMenuService.menus
     function closeMenus(){root.openIndex=-1}
     onOpenIndexChanged:if(openIndex===-1)MenuCoordinator.release(root)
     Component.onDestruction:MenuCoordinator.release(root)
