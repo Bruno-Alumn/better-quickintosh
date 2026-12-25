@@ -1690,7 +1690,7 @@ class EnergyUsage(unittest.TestCase):
 
     def test_other_processes_only_when_very_busy(self):
         self.assertEqual(self.usage({10: 6, 22: 9}, {}), [])
-        self.assertEqual(self.usage({10: 6, 22: 80, 30: 2}, {"30": "org.example.Files"}),
+        self.assertEqual(self.usage({10: 60, 22: 80, 30: 2}, {"30": "org.example.Files"}),
                          [("python3.14", False, 80), ("org.example.Files", True, 2)])
 
     def test_no_compositor(self):
