@@ -74,6 +74,9 @@ take_back() {
             rm -rf -- "$OV.bq-old"
             awk -F '\t' '$1 != "tree" && $2 !~ /^overlay\//' "$BK/manifest" > "$BK/manifest.new"
             mv -f "$BK/manifest.new" "$BK/manifest"
+            # The tree is back; so must be what else was asked for, if this deploy changed it.
+            set -- $(printf '%s\n' "$@" | grep -vxF overlay/)
+            [ $# = 0 ] || take_back "$@" || true
             return 0
         fi ;;
     esac
@@ -185,8 +188,9 @@ overlay_fits() {
     return 1
 }
 
+OVERLAY_REFUSED=0
 deploy_overlay() {
-    overlay_fits || return 0
+    overlay_fits || { OVERLAY_REFUSED=1; return 0; }
     ( cd "$REPO/overlay" && find . -type f ! -path '*/__pycache__/*' ) | while read -r f; do
         f="${f#./}"
         s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; continue; }
@@ -196,6 +200,32 @@ deploy_overlay() {
             install -Dm644 "$s" "$OV/$f"
             echo "overlay: $f"
         fi
+    done
+}
+
+# The two programs that start the shell name the store paths of one Quickintosh, so they are made anew
+# from the installed one. The names of the backups begin with "launch/".
+deploy_launchers() {
+    local root="$HOME/.local/share/quickintosh" out="$STAGE/launch" n dst
+    [ "$OVERLAY_REFUSED" = 0 ] || return 0   # what starts the old shell files stays too
+    if [ -z "$BUNDLE" ] || [ ! -e "$BUNDLE/runtime/bin/quickintosh" ]; then
+        echo "launch: SKIPPED, no installed Quickintosh found" >&2
+        return 0
+    fi
+    mkdir -p "$out"
+    if ! python3 "$REPO/tools/make-launchers.py" "$BUNDLE" "$OV" "$out"; then
+        echo "launch: NOT installed, the installed Quickintosh starts its shell in another way" >&2
+        RC=1
+        return 0
+    fi
+    for n in quickintosh-overlay launcher.py; do
+        case "$n" in launcher.py) dst="$root/$n" ;; *) dst="$root/bin/$n" ;; esac
+        same "$out/$n" "$dst" "$out/$n" && continue
+        backup "$dst" "launch/$n"
+        # Renamed into place: every volume key runs these.
+        install -Dm755 "$out/$n" "$dst.bq-new"
+        mv -f "$dst.bq-new" "$dst"
+        echo "launch: $n"
     done
 }
 
@@ -652,7 +682,7 @@ restart_shell() {
             RC=1
             echo "shell: does NOT start" >&2
             shell_errors >&2
-            if [ "$ACTION" != rollback ] && take_back overlay/; then
+            if [ "$ACTION" != rollback ] && take_back overlay/ launch/; then
                 if start_shell; then echo "shell: the previous files are back, and it runs" >&2
                 else echo "shell: the previous files are back, but it does not run with them either" >&2; fi
             fi ;;
@@ -854,7 +884,7 @@ rollback() {
         fi
         [ "$rel" = installed ] || n=$((n + 1))
         case "$rel" in
-            overlay/*|sounds/*|apple-icons/*|menubar.d/*) shell=1 ;;
+            overlay/*|launch/*|sounds/*|apple-icons/*|menubar.d/*) shell=1 ;;
             hypr/*) HYPR_CHANGED+=("${rel#hypr/}"$'\t'"$dst") ;;
             systemd-user/*) units=1 ;;
             bin/quickintosh-helperd|bin/quickintosh-idled|bin/quickintosh-ambientd|bin/sequoia-snap-rs|bin/tinycast-rs)
@@ -873,7 +903,7 @@ rollback() {
 find_session
 
 case "$ACTION" in
-    overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell ;;
+    overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; deploy_launchers; restart_shell ;;
     hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
     sounds) deploy_sounds ;;
     rust) build_rust; install_rust; restart_changed_daemons || RC=1 ;;
@@ -885,7 +915,7 @@ case "$ACTION" in
     all)
         # Build first: a build that fails stops here, before a new shell meets old daemons.
         build_rust; build_c
-        deploy_sounds; deploy_menubar_plugins; deploy_overlay; restart_shell; deploy_units; install_rust
+        deploy_sounds; deploy_menubar_plugins; deploy_overlay; deploy_launchers; restart_shell; deploy_units; install_rust
         deploy_hypr; reload_hypr; deploy_scripts; install_c; deploy_config; restart_changed_daemons || RC=1 ;;
     history) show_history ;;
     rollback) shift; rollback "$@" ;;
