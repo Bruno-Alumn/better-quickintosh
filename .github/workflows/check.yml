@@ -41,4 +41,4 @@ jobs:
       - name: ambientd
         run: cd rust-ambientd && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
       - name: Auth dialogs
-        run: make -C c test all && xvfb-run -a make -C c test-gtk
+        run: make -C c test all && dbus-uuidgen --ensure=/etc/machine-id && dbus-run-session -- xvfb-run -a make -C c test-gtk
