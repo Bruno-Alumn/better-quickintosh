@@ -519,6 +519,137 @@ class AppMenu(unittest.TestCase):
         self.assertEqual(self.edit([{"mods": "CTRL SHIFT", "key": "C"}]), ["CTRL SHIFT C"])
 
 
+class Assistant(unittest.TestCase):
+    """The functions of AiConversation.qml and AiTools.qml, with the shell around them left out."""
+    FOLDER = REPO / "overlay/ui/topbar/statusarea/ai"
+
+    PRELUDE = """
+const I18n = {tr: s => s};
+const sent = [], shown = {rows: [], append(e) { this.rows.push(e); }, clear() { this.rows = []; }, setProperty() {}, get count() { return this.rows.length; }};
+const session = {messages: [], entries: [], chatId: "x", systemPrompt: ""};
+const AiCommands = {isSlashCommand: () => false}, AiConfig = {}, saved = [];
+const AiChats = {saveChat(m) { saved.push(JSON.stringify(m)); return "x"; }, loadChat(id, done) { done({messages: [{role: "user", content: "old"}]}); }};
+const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.cmd} : null};
+const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(JSON.stringify(m))); },
+    toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
+const toolQueue = (() => { const proc = {pendingErr: ""}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, get current() { return this.queue[0] || null; }};
+%s
+const _handleDone = %s;
+return Object.assign(root, {proc, done: _handleDone, _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, _toBase64}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
+const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
+%s
+Object.assign(root, {_settle, _save, _stop});
+toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why) => _refuse(c, why);
+const call = (id, cmd, name) => ({id, name: name || "run", args: {cmd}});
+// What the services check: each call has one result, in the message after it.
+function broken(messages) {
+    const bad = [];
+    messages.forEach((m, i) => {
+        const calls = (m.nativeToolCalls || []).map(c => c.id).sort(), next = messages[i + 1] || {};
+        if (calls.length && String(calls) !== String((next.nativeToolResults || []).map(r => r.id).sort())) bad.push(i);
+        if (m.nativeToolResults && !((messages[i - 1] || {}).nativeToolCalls || []).length) bad.push(i);
+    });
+    return bad;
+}
+const reply = (...calls) => { root._reply = "ok"; _endReply("anthropic", calls); };
+"""
+
+    def functions(self, name):
+        text = (self.FOLDER / name).read_text(encoding="utf-8")
+        return "\n".join(re.findall(r"^    function [^\n]*}$|^    function .*?^    }", text, re.S | re.M)), text
+
+    def run_js(self, script):
+        tools, text = self.functions("AiTools.qml")
+        handler = re.search(r"^        function _handleDone(.*?^        })", text, re.S | re.M).group(1)
+        talk, _ = self.functions("AiConversation.qml")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "ai.js").write_text(self.PRELUDE % (tools, "function" + handler, talk) + script, encoding="utf-8")
+            return js("ai.js", "answer", folder=Path(folder))
+
+    def test_two_calls_are_answered_together(self):
+        sent, bad = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "pwd"));
+toolQueue.approveCurrent(); toolQueue.done("one"); toolQueue.rejectCurrent();
+const answer = [sent, broken(sent[1])];""")
+        self.assertEqual((len(sent), bad), (2, []))
+        self.assertEqual([r["id"] for r in sent[1][-1]["nativeToolResults"]], ["a", "b"])
+        self.assertEqual(sent[1][-1]["nativeToolResults"][0]["content"], "one")
+
+    def test_a_blocked_call_gets_its_own_answer(self):
+        sent, bad = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "rm -rf /"), call("c", "", "unknown"));
+const early = sent.length; toolQueue.approveCurrent(); toolQueue.done("one");
+const answer = [sent.slice(early), broken(sent[sent.length - 1])];""")
+        self.assertEqual((len(sent), bad), (1, []))
+        results = {r["id"]: r["content"] for r in sent[0][-1]["nativeToolResults"]}
+        self.assertIn("rm -rf /", results["b"])
+        self.assertEqual(results["a"], "one")
+        only = self.run_js('send("hi"); reply(call("b", "rm -rf /")); const answer = [sent.length, broken(sent[1])];')
+        self.assertEqual(only, [2, []])
+
+    def test_going_on_without_an_answer(self):
+        bad, queue, late = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "pwd")); toolQueue.approveCurrent();
+send("never mind"); const n = sent.length; toolQueue.done("too late");
+const answer = [broken(sent[1]), toolQueue.queue, sent.length - n];""")
+        self.assertEqual((bad, queue, late), ([], [], 0))
+
+    def test_loading_a_conversation(self):
+        messages, entries, saved = self.run_js("""
+send("hi"); reply(call("a", "ls")); _load("y"); send("more");
+const answer = [session.messages.length, session.entries.length, broken(JSON.parse(saved[0]))];""")
+        self.assertEqual((messages, entries, saved), (2, 2, []))
+
+    def test_actions_written_as_text_still_wait(self):
+        self.assertEqual(self.run_js("""
+send("hi"); session.chatId = ""; root._reply = "```run\\nls\\n```"; _endReply("", []);
+const answer = toolQueue.queue.length;"""), 1)
+
+    def test_an_edit_keeps_the_rest_of_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "it's.txt"
+
+            def edit(old, new):
+                """Approve an edit and run its two commands as the shell does."""
+                item = json.dumps({"type": "edit", "path": str(path), "edits": [{"oldText": old, "newText": new}]})
+                begin = f"toolQueue.queue = [{item}]; toolQueue.approveCurrent(); const read = toolQueue.proc.command;"
+                read = self.run_js(begin + "const answer = read;")
+                out = subprocess.run(read, capture_output=True).stdout.decode("utf-8", "replace")
+                write = self.run_js(begin + f"toolQueue.done({json.dumps(out)}); const answer = toolQueue.proc.command === read ? null : toolQueue.proc.command;")
+                if write:
+                    subprocess.run(write, check=True, capture_output=True)
+                return bool(write)
+            path.write_text("\n\n  No such file: \u00f1\nend\n\n", encoding="utf-8")
+            self.assertTrue(edit("end", "fin"))
+            self.assertEqual(path.read_text(encoding="utf-8"), "\n\n  No such file: \u00f1\nfin\n\n")
+            path.write_bytes(b"caf\xe9 end\n")
+            self.assertFalse(edit("end", "fin"))
+            self.assertEqual(path.read_bytes(), b"caf\xe9 end\n")
+            path.unlink()
+            self.assertFalse(edit("end", "fin"))
+            self.assertFalse(path.exists())
+
+
+class RecentItems(unittest.TestCase):
+    def test_names_with_signs(self):
+        text = (SERVICES / "RecentFiles.qml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "command.js").write_text("var it = [" + re.search(r'command: \["bash", "-c",(.*?)\n        \]', text, re.S).group(1) + "][0];")
+            command = js("command.js", "it", folder=Path(folder))
+            share = Path(folder) / ".local/share"
+            share.mkdir(parents=True)
+            (share / "recently-used.xbel").write_text("".join(
+                f'<bookmark href="file:///h/{name}" added="x" modified="x" visited="2026-12-0{day}T1">\n'
+                for day, name in enumerate(("R&amp;D%20plan.pdf", "it&apos;s.txt", "a&amp;lt;b"), 1)))
+            sed = shutil.which("gsed")
+            if sys.platform == "darwin" and not sed:
+                self.skipTest("needs GNU sed")
+            if sed:
+                (Path(folder) / "sed").symlink_to(sed)
+            out = subprocess.run(["bash", "-c", command], env={"HOME": folder, "PATH": f"{folder}:/usr/bin:/bin"}, capture_output=True, text=True)
+        self.assertEqual(out.stdout.splitlines(), ["/h/a&lt;b", "/h/it's.txt", "/h/R&D plan.pdf"], out.stderr)
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

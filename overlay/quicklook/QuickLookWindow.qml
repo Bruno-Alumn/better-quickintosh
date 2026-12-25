@@ -290,6 +290,8 @@ ScrollBar.horizontal:ScrollBar{objectName:'quicklook-image-horizontal-scroll'}
  MediaPlayer{id:player;source:(QuickLookState.opened || window.contentPresented) && ['video','audio'].includes(window.kind) ? window.info.url || '':'';audioOutput:AudioOutput{id:audio;volume:.65}
 videoOutput:video
   onErrorOccurred:(code,message)=>QuickLookState.error=message
+  // A voice message in an MP4 has no first picture to wait for.
+  onMediaStatusChanged:if(window.kind==='video' && !hasVideo && (mediaStatus===MediaPlayer.LoadedMedia || mediaStatus===MediaPlayer.BufferedMedia))window.videoReadyUrl=String(window.info.url || '')
   onPlaybackStateChanged:QuickLookState.mediaPlaying=playbackState===MediaPlayer.PlayingState
   onSourceChanged:{window.videoReadyUrl='';video.clearOutput();if(source.toString()!=='')play()}
  }

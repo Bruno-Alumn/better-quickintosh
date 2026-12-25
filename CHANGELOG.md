@@ -64,6 +64,15 @@ What starts the shell comes along with an update of Quickintosh.
   Hyprland.
 - `update.sh` reports a failed health check and offers the way back; it ended without a word. `deploy.sh rollback`
   goes on past a file that was removed meanwhile. A deploy that left files out says so in its exit status.
+- The assistant goes on after an action that was approved, declined or blocked, or left without an answer; the
+  service refused every message after it. An edit keeps the blank lines and the last line end of the file, a
+  loaded conversation is no longer sent twice, and Escape closes the window while it thinks. Dictation finds
+  out the language by itself (it took everything for French) unless one is chosen.
+- Return copies a negative result in Search too.
+- A wallpaper chosen in Search is shown also when light, dark or this display had one of its own.
+- Quick Look opens for an MP4 without a picture, like a voice message. There was only its sound.
+- Recent Items opens files with "&" or an apostrophe in their name.
+- In the emoji panel, typing goes on after the arrow keys, and Up leads back to the search field.
 - `deploy.sh` runs on Linux only.
 
 ### Added

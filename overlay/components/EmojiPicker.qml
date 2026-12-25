@@ -95,7 +95,9 @@ Scope {
       // As in Spotlight (SpotlightQuery.js, heldLetter).
       Keys.onPressed:event=>{if(event.isAutoRepeat && event.text>=' ' && event.text!=='\x7f')event.accepted=true}
       Keys.onDownPressed:{grid.forceActiveFocus();grid.currentIndex=Math.max(0,grid.currentIndex)}
-      Keys.onReturnPressed:if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])
+      function chooseFirst(){if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])}
+      Keys.onReturnPressed:chooseFirst()
+      Keys.onEnterPressed:chooseFirst()
      }
      Button{
       id:toneButton;implicitWidth:30;implicitHeight:32
@@ -114,7 +116,18 @@ Scope {
      boundsBehavior:Flickable.StopAtBounds
      keyNavigationEnabled:true
      ScrollBar.vertical:ScrollBar{width:5;policy:ScrollBar.AsNeeded}
-     Keys.onReturnPressed:if(currentIndex>=0 && currentIndex<count)EmojiState.choose(EmojiState.filtered[currentIndex])
+     function chooseCurrent(){if(currentIndex>=0 && currentIndex<count)EmojiState.choose(EmojiState.filtered[currentIndex])}
+     Keys.onReturnPressed:chooseCurrent()
+     Keys.onEnterPressed:chooseCurrent()
+     // Typing goes on in the search field, and Up from the first row leads back to it.
+     Keys.onPressed:event=>{
+      if(event.key===Qt.Key_Up && currentIndex<EmojiState.columns){search.forceActiveFocus();event.accepted=true;return}
+      if(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))return
+      if(event.key===Qt.Key_Backspace)EmojiState.query=EmojiState.query.slice(0,-1)
+      else if(event.text>' ' && event.text!=='\x7f')EmojiState.query+=event.text
+      else return
+      search.forceActiveFocus();search.cursorPosition=search.text.length;event.accepted=true
+     }
      delegate:Item {
       id:cell
       required property var modelData
