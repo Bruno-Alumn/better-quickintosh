@@ -36,6 +36,7 @@ What starts the shell comes along with an update of Quickintosh.
   Cmd+Shift+B, C, D, E, W, plus and minus. Recording is on Cmd+Shift+5, emoji on Ctrl+Cmd+Space, dark mode in
   Control Center, wallpaper in Settings.
 - Cmd+D duplicates in the Finder, Cmd+Y is Quick Look, Cmd+Shift+W closes a window with all its tabs.
+- The buttons of Quick Look keep their icons. They were empty from the second time it opened.
 - The preview of window snapping waits for the desktop at login. It failed a few times, and on a slow start it
   would have given up.
 - Search lists Finder once, not also as "Files"; it is found by both names.
