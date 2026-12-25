@@ -516,8 +516,16 @@ install_c() {
 # replacing it is a decision. The Makefile refuses other headers and renames into place;
 # Hyprland loads the new file at the next login.
 deploy_plugin() {
-    local so="macos-topbar-ceiling-v3.so"
+    local so="macos-topbar-ceiling-v3.so" hypr headers
     local src="$REPO/plugin/macos-topbar-ceiling" dst="$HOME/.local/lib/quickintosh-plugins/$so"
+    # Against the installed Quickintosh's Hyprland, which has patches of its own.
+    hypr="$(readlink -e "${BUNDLE:-/none}/runtime/bin/Hyprland" || true)"
+    if [ -n "$hypr" ]; then
+        # Nix puts a small program in front of the real one.
+        export HYPRLAND_BIN="${hypr%/*}/.Hyprland-wrapped"
+        [ -e "$HYPRLAND_BIN" ] || HYPRLAND_BIN="$hypr"
+        if headers="$("$src/nix-headers.sh" "$hypr")"; then export PKG_CONFIG_PATH="$headers:${PKG_CONFIG_PATH:-}"; fi
+    fi
     make -C "$src" test
     make -C "$src" all
     # A hook on a function this Hyprland build inlined installs fine and never runs.
