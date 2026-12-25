@@ -1,0 +1,24 @@
+#!/bin/sh
+# Finder: Cmd+D and right click > Scripts > Duplicate. "a.txt" gets "a copy.txt", then "a copy 2.txt".
+# Nautilus lists what is selected in NAUTILUS_SCRIPT_SELECTED_FILE_PATHS, one path a line.
+set -u
+printf '%s' "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" | while IFS= read -r src || [ -n "$src" ]; do
+    [ -e "$src" ] || [ -L "$src" ] || continue
+    dir="${src%/*}"
+    name="${src##*/}"
+    ext=""
+    if [ ! -d "$src" ]; then
+        case "$name" in
+            ?*.tar.*) ext=".tar.${name##*.tar.}" ;;
+            ?*.*) ext=".${name##*.}" ;;
+        esac
+    fi
+    base="${name%"$ext"}"
+    dst="$dir/$base copy$ext"
+    n=2
+    while [ -e "$dst" ] || [ -L "$dst" ]; do
+        dst="$dir/$base copy $n$ext"
+        n=$((n + 1))
+    done
+    cp -a -- "$src" "$dst" || notify-send -a Finder "Could not duplicate" "$name"
+done

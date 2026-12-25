@@ -507,6 +507,27 @@ test("Cmd+Up and Cmd+Down go through folders in the Finder", function()
     eq(sent(), "ALT+Up" .. to .. "; CTRL+o" .. to, "Return would ask for a new name")
 end)
 
+test("chords of Mac apps go to the app, not to tools of the desktop", function()
+    local app = mock.open({ class = "firefox" })
+    local to = " -> address:" .. app.address
+    for _, key in ipairs({ "D", "E", "U", "period", "backslash", "SHIFT + R", "SHIFT + D", "SHIFT + M", "SHIFT + B" }) do
+        mock.press("SUPER + " .. key)
+    end
+    eq(sent(), table.concat({ "CTRL+d", "CTRL+e", "CTRL+u", "CTRL+period", "CTRL+backslash", "CTRL + SHIFT+r",
+        "CTRL + SHIFT+d", "CTRL + SHIFT+m", "CTRL + SHIFT+b" }, to .. "; ") .. to)
+    mock.state.shortcuts = {}
+    local finder = mock.open({ class = "org.gnome.Nautilus" })
+    to = " -> address:" .. finder.address
+    mock.press("SUPER + D"); mock.press("SUPER + Y")
+    eq(sent(), "CTRL + ALT+d" .. to .. "; +space" .. to)
+    mock.state.shortcuts = {}
+    mock.open({ class = "kitty" })
+    mock.press("SUPER + D"); mock.press("SUPER + SHIFT + R"); mock.press("SUPER + U")
+    eq(sent(), "", "Ctrl+D would end the shell")
+    mock.press("SUPER + SHIFT + W")
+    eq(#hl.get_windows(), 2, "Cmd+Shift+W closes the window")
+end)
+
 test("a panel takes shortcuts on an empty desktop, and one that only may take the keyboard does not", function()
     panel("quickshell:cc")
     mock.press("SUPER + A")
