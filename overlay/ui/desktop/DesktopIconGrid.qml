@@ -8,6 +8,7 @@ Item {
     id: stage
 
     required property var contextMenu
+    signal pressed() // the empty desktop or a file on it
 
     visible:!GameMode.enabled
     Connections{target:DesktopFiles;function onDesktopFocusedChanged(){if(DesktopFiles.desktopFocused)stage.forceActiveFocus()}}
@@ -51,6 +52,39 @@ Item {
         }
     }
 
+    // What was typed to find a file; a pause starts a new name.
+    property string typed: ""
+    Timer { id: typing; interval: 1000; onTriggered: stage.typed = "" }
+    function typeName(text) {
+        stage.typed += text
+        typing.restart()
+        const name = Grid.named(Object.keys(stage.iconPaths), stage.typed)
+        if (name !== null) DesktopFiles.selectOnly(stage.iconPaths[name])
+    }
+
+    function moveSelection(across, down, extend) {
+        const chosen = DesktopFiles.selection
+        const from = chosen.length ? DesktopFiles.nameOfPath(chosen[chosen.length - 1]) : ""
+        const name = Grid.neighbour(stage.iconCells, from, across, down)
+        if (name === null) return
+        const path = stage.iconPaths[name]
+        // The last one is where the next arrow starts from.
+        if (extend) DesktopFiles.selectMany(chosen.filter(other => other !== path).concat([path]))
+        else DesktopFiles.selectOnly(path)
+    }
+
+    function showInfo() {
+        for (let i = 0; i < DesktopFiles.model.count; i++) {
+            const path = DesktopFiles.model.get(i, "filePath")
+            if (path !== DesktopFiles.selection[0]) continue
+            DesktopFiles.infoTarget = {
+                kind: "icon", path: path, name: DesktopFiles.model.get(i, "fileName"), isDir: DesktopFiles.model.get(i, "fileIsDir"),
+                size: DesktopFiles.model.get(i, "fileSize"), modified: DesktopFiles.model.get(i, "fileModified")
+            }
+            return
+        }
+    }
+
     Keys.onPressed: function(event) {
         // The field passes its Return on to here, where it would start renaming the old name again.
         if(stage.renameJustEnded){event.accepted=true;return}
@@ -68,7 +102,14 @@ Item {
         if(event.modifiers===Qt.ControlModifier && event.key===Qt.Key_O && DesktopFiles.selection.length){for(const path of DesktopFiles.selection)DesktopFiles.open(path,DesktopFiles.nameOfPath(path));event.accepted=true;return}
         if(event.key===Qt.Key_F2 && DesktopFiles.selection.length===1){DesktopFiles.renaming=DesktopFiles.selection[0];event.accepted=true;return}
 
+        if(event.modifiers===Qt.AltModifier && (event.key===Qt.Key_Return || event.key===Qt.Key_Enter)){stage.showInfo();event.accepted=true;return}
+
         if(event.key===Qt.Key_Escape && WidgetState.resizingId!==""){WidgetState.resizingId="";event.accepted=true;return}
+        if(WidgetState.resizingId==="" && (event.modifiers & ~(Qt.ShiftModifier|Qt.KeypadModifier))===0){
+            const arrow={[Qt.Key_Left]:[1,0],[Qt.Key_Right]:[-1,0],[Qt.Key_Up]:[0,-1],[Qt.Key_Down]:[0,1]}[event.key]
+            if(arrow){stage.moveSelection(arrow[0],arrow[1],!!(event.modifiers & Qt.ShiftModifier));event.accepted=true;return}
+            if(event.text.length && event.text>" " && event.key!==Qt.Key_Delete && event.key!==Qt.Key_Backspace){stage.typeName(event.text);event.accepted=true;return}
+        }
         if(event.matches(StandardKey.SelectAll) && DesktopFiles.renaming==="" && !WidgetState.typing){
             const paths=[]
             for(let i=0;i<DesktopFiles.model.count;i++)paths.push(DesktopFiles.model.get(i,"filePath"))
@@ -76,6 +117,7 @@ Item {
         }
     }
     Keys.onSpacePressed: function(event) {
+        if(stage.typed!=="" && DesktopFiles.renaming==="" && !WidgetState.typing){stage.typeName(" ");event.accepted=true;return}
         if(!WidgetState.showDesktopIcons || DesktopFiles.renaming!=="" || WidgetState.typing || !DesktopFiles.selection.length){event.accepted=false;return}
         let paths=DesktopFiles.selection.slice();let index=0
         if(paths.length===1){const chosen=paths[0];paths=[];for(let i=0;i<DesktopFiles.model.count;i++)paths.push(DesktopFiles.model.get(i,"filePath"));index=Math.max(0,paths.indexOf(chosen))}
@@ -318,6 +360,7 @@ Item {
         }
         onPressed: function(mouse) {
             {WidgetState.resizingId="";DesktopFiles.desktopFocused=true;stage.forceActiveFocus()}
+            stage.pressed()
             DesktopFiles.renaming = ""
             if (mouse.button === Qt.RightButton) {
                 DesktopFiles.clearSelection()
@@ -358,6 +401,21 @@ Item {
             animate: stage.settled && !WidgetState.desktopResizing
             followX: icon.selected && !icon.dragActive && stage.groupDragging ? stage.groupDX : 0
             followY: icon.selected && !icon.dragActive && stage.groupDragging ? stage.groupDY : 0
+
+            // A click on a file that is selected already changes nothing in the selection, but the
+            // keyboard has to come here too: Cmd+C went to the window behind.
+            Item {
+                anchors.fill: parent
+                PointHandler {
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onActiveChanged: {
+                        if (!active || DesktopFiles.renaming !== "" || WidgetState.typing) return
+                        DesktopFiles.desktopFocused = true
+                        stage.forceActiveFocus()
+                        stage.pressed()
+                    }
+                }
+            }
 
             onDragMoved: function(dx, dy) {
                 stage.groupDragging = true

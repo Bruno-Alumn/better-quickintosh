@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SERVICES = REPO / "overlay/services"
@@ -16,9 +18,9 @@ PLUGINS = REPO / "config/quickintosh/menubar.d/scripts"
 HOUR = 3600000
 
 
-def js(name, expression, tz="Europe/Madrid"):
+def js(name, expression, tz="Europe/Madrid", folder=SERVICES):
     """The value of an expression evaluated after a QML library file."""
-    source = (SERVICES / name).read_text(encoding="utf-8").replace(".pragma library", "", 1)
+    source = (folder / name).read_text(encoding="utf-8").replace(".pragma library", "", 1)
     env = dict(os.environ, TZ=tz)
     if shutil.which("node"):
         command = ["node", "-e", f"{source}\nconsole.log(JSON.stringify({expression}))"]
@@ -367,6 +369,80 @@ class WifiPassword(unittest.TestCase):
             self.assertLess(part.rindex("const password = "), part.rindex('_passwordForSSID = ""'))
         for late in ("connectToNetwork(_nr.net.ssid, text)", "connectToNetwork(_nr.net.ssid, _pwField.text)"):
             self.assertNotIn(late, text)
+
+
+class DesktopKeys(unittest.TestCase):
+    """The icon that an arrow key or a typed name selects."""
+    # Columns count from the right edge.
+    CELLS = {"a": (0, 0), "b": (0, 1), "c": (0, 3), "d": (1, 0), "e": (2, 2)}
+
+    def ask(self, expression):
+        cells = {name: {"col": col, "row": row} for name, (col, row) in self.CELLS.items()}
+        return js("DesktopGrid.js", expression.replace("CELLS", json.dumps(cells)), folder=REPO / "overlay/ui/desktop")
+
+    def test_arrows(self):
+        moves = {("a", 0, 1): "b", ("b", 0, 1): "c", ("c", 0, -1): "b", ("a", 1, 0): "d", ("d", 1, 0): "e", ("d", -1, 0): "a",
+                 ("c", 1, 0): "e", ("a", 0, -1): None, ("e", 1, 0): None, ("", 0, 1): "a", ("gone", 1, 0): "a"}
+        calls = ",".join(f"neighbour(CELLS,{json.dumps(name)},{across},{down})" for name, across, down in moves)
+        self.assertEqual(self.ask(f"[{calls}]"), list(moves.values()))
+
+    def test_typed_name(self):
+        names = json.dumps(["Zoo", "\u00c1rbol.txt", "Notes.txt", "notes 2.txt"])
+        typed = {"n": "notes 2.txt", "notes.": "Notes.txt", "AR": "\u00c1rbol.txt", "b": "notes 2.txt", "zz": "Zoo"}
+        calls = ",".join(f"named({names},{json.dumps(text)})" for text in typed)
+        self.assertEqual(self.ask(f"[{calls},named([],'a')]"), list(typed.values()) + [None])
+
+
+class DesktopFiles(unittest.TestCase):
+    """overlay/desktop-files/operations.py: what is ours in it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.desk = Path(folder.name) / "Desktop"
+        self.desk.mkdir()
+        # The part of upstream's quicklook/backend.py that it takes.
+        backend = type(sys)("backend")
+        backend.local_path, backend.transfer = Path, None
+        with mock.patch.dict(sys.modules, backend=backend), mock.patch.object(sys, "path", list(sys.path)):
+            self.module = load(REPO / "overlay/desktop-files/operations.py", "desktop_operations")
+        self.ops = self.module.Operations(Path(folder.name) / "data")
+
+    def file(self, name, text="x"):
+        (self.desk / name).write_text(text, encoding="utf-8")
+        return str(self.desk / name)
+
+    def compress(self, *paths):
+        made, = self.ops.perform({"operation": "compress", "paths": list(paths)})
+        with zipfile.ZipFile(made) as archive:
+            return Path(made).name, sorted(archive.namelist())
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
+    def test_compress(self):
+        note, odd = self.file("a\u00f1o.txt"), self.file("@list")
+        self.file("a\u00f1o.txt.zip", "mine")
+        self.assertEqual(self.compress(note), ("a\u00f1o.txt 2.zip", ["a\u00f1o.txt"]))
+        self.assertEqual((self.desk / "a\u00f1o.txt.zip").read_text(), "mine")
+        name, inside = self.compress(note, odd, self.file("-v"))
+        self.assertEqual((name, [Path(n).name for n in inside]), ("Archive.zip", ["-v", "@list", "a\u00f1o.txt"]))
+        self.assertEqual(self.ops.undo_stack[-1], [{"kind": "trash", "path": str(self.desk / "Archive.zip")}])
+        self.assertEqual([p.name for p in self.desk.glob(".*")], [])
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
+    def test_compress_fails(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads everything")
+        secret = self.file("secret")
+        os.chmod(secret, 0)
+        with self.assertRaises(RuntimeError):
+            self.compress(secret)
+        self.assertEqual([p.name for p in self.desk.iterdir()], ["secret"])
+        self.assertEqual(self.ops.undo_stack, [])
+
+    def test_paste_without_files(self):
+        nothing = subprocess.CompletedProcess([], 1, b"", b"No suitable type")
+        with mock.patch.object(self.module.subprocess, "run", return_value=nothing):
+            self.assertEqual(self.ops.perform({"operation": "paste", "destination": str(self.desk)}), [])
 
 
 if __name__ == "__main__":

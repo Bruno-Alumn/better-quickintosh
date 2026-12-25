@@ -97,6 +97,38 @@ function layout(grid, names, positions, snap) {
     return cells
 }
 
+// The icon an arrow key goes to: the nearest one on that side (`across`: 1 is left, `down`: 1 is down),
+// rather in the same row or column. Without a start the first icon, in the top right corner.
+function neighbour(cells, from, across, down) {
+    const start = cells[from]
+    let best = null, least = Infinity
+    for (const name in cells) {
+        if (name === from) continue
+        const cell = cells[name]
+        let cost = cell.col * 1000 + cell.row
+        if (start) {
+            const dc = cell.col - start.col, dr = cell.row - start.row
+            const along = across ? dc * across : dr * down
+            if (along < 0.5) continue
+            cost = along + 3 * Math.abs(across ? dr : dc)
+        }
+        if (cost < least) { best = name; least = cost }
+    }
+    return best
+}
+
+function plain(text) {
+    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+}
+
+// The file whose name was typed: the first that starts with it, else the next one in the alphabet.
+function named(names, typed) {
+    const wanted = plain(typed)
+    const sorted = names.map(name => ({name: name, key: plain(name)})).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    const hit = sorted.find(entry => entry.key.startsWith(wanted)) || sorted.find(entry => entry.key > wanted) || sorted[sorted.length - 1]
+    return hit ? hit.name : null
+}
+
 // The cells that change when the icon is dropped there together with the rest of its group.
 function planDrop(grid, cells, name, centerX, centerY, group, snap) {
     if (!cells[name]) return {}

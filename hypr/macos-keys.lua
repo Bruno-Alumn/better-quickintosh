@@ -25,6 +25,9 @@ end
 -- one mapped layer in that mode means the keyboard is not the window's. A shortcut sent with
 -- no `window` reaches whatever has the keyboard.
 local POPUP = {} -- stands in for the active window while a panel has the keyboard
+-- And this one while the desktop has it: after a click on it, or when no window is open. Its layer
+-- takes keys (2, on demand) only then (DesktopLayer.qml). It is a part of the Finder.
+local DESKTOP = { class = "org.gnome.Nautilus" }
 local TINYCAST_NS = "quickintosh-tinycast"
 
 local function keyboardLayer()
@@ -36,9 +39,18 @@ local function keyboardLayer()
     return nil
 end
 
--- What a forwarded shortcut is for: POPUP, the active window, or nil.
+local function desktopHasKeyboard()
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.namespace == "quickshell:desktop" and l.mapped and l.keyboard_interactivity == 2 then return true end
+    end
+    return false
+end
+
+-- What a forwarded shortcut is for: POPUP, DESKTOP, the active window, or nil.
 local function shortcutTarget()
     if keyboardLayer() then return POPUP end
+    if desktopHasKeyboard() then return DESKTOP end
     local w = hl.get_active_window()
     if w and w.address then return w end
     return nil
@@ -74,7 +86,7 @@ end
 
 local function sendTo(target, mods, key)
     key = keyToSend(key)
-    if target == POPUP then
+    if target == POPUP or target == DESKTOP then
         hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key }))
     elseif target and target.address then
         hl.dispatch(hl.dsp.send_shortcut({ mods = mods, key = key, window = "address:" .. target.address }))
@@ -83,6 +95,7 @@ end
 
 -- Tinycast reads Mac chords itself, and a game must not see Cmd+W as "crouch and walk".
 local function takesChordAsTyped(target)
+    if target == DESKTOP then return false end
     if target ~= POPUP then return MACOS_APPS.is_game(target) end
     local layer = keyboardLayer()
     return layer ~= nil and layer.namespace == TINYCAST_NS
@@ -127,7 +140,7 @@ end
 -- the chord as typed, the shell's panels have no use for it. True if a panel took the key.
 local function panelTakes(mods, key)
     local layer = keyboardLayer()
-    if not layer then return false end
+    if not layer then return desktopHasKeyboard() end -- nor does the Finder quit or hide with its desktop
     if layer.namespace == TINYCAST_NS then
         withKey(key, sendTo, POPUP, mods, key)
     end
@@ -218,7 +231,14 @@ hl.bind("SUPER + Q", function()
     if panelTakes("SUPER", "Q") then return end
     quitApp(hl.get_active_window())
 end, { description = "Mac: Quit application (all windows)" })
-cmdBind("N", "CTRL", "n", "CTRL + SHIFT", "n", "Mac: New window")
+hl.unbind("SUPER + N")
+fwdBind("SUPER + N", function(w)
+    if w == DESKTOP then
+        hl.dispatch(hl.dsp.exec_cmd("rice-file-manager"))
+    else
+        sendTo(w, isTerminal(w) and "CTRL + SHIFT" or "CTRL", "n")
+    end
+end, { description = "Mac: New window" })
 cmdBind("R", "CTRL", "r", false, nil, "Mac: Reload")
 cmdBind("L", "CTRL", "l", nil, nil, "Mac: Focus address bar")
 cmdBind("P", "CTRL", "p", false, nil, "Mac: Print / Quick open")
@@ -327,7 +347,8 @@ fwdBind("SUPER + up", function(w)
 end, { description = "Mac: Enclosing folder (Finder) / Top of document" })
 hl.unbind("SUPER + down")
 fwdBind("SUPER + down", function(w)
-    if isFinder(w) then sendTo(w, "", "Return") else sendTo(w, "CTRL", "End") end
+    if w == DESKTOP then sendTo(w, "CTRL", "o") -- Return renames there
+    elseif isFinder(w) then sendTo(w, "", "Return") else sendTo(w, "CTRL", "End") end
 end, { description = "Mac: Open item (Finder) / Bottom of document" })
 
 -- Cmd + Shift + Up/Down: select to top/bottom of document
@@ -1139,7 +1160,7 @@ hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/m
 -- cannot tell the script (it names the window behind a panel), so it is told here.
 hl.bind("SUPER + SHIFT + V", function()
     local w = shortcutTarget()
-    local target = (w == POPUP and "panel") or (isTerminal(w) and "terminal") or "window"
+    local target = ((w == POPUP or w == DESKTOP) and "panel") or (isTerminal(w) and "terminal") or "window"
     hl.dispatch(hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh " .. target))
 end, { description = "Mac: Paste as Plain Text" })
 hl.bind("SUPER + ALT + A", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/switch-audio-output.sh"), { description = "Mac: Switch Audio Output" })

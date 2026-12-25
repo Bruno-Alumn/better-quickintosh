@@ -4,6 +4,39 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.10 - 2026-12-25
+
+The desktop works like Finder.
+
+### Fixed
+
+- **Cmd shortcuts reach the files on the desktop.** After a click on a file, Cmd+C, Cmd+V, Cmd+Z,
+  Cmd+Delete, Cmd+I and Cmd+Shift+N went to the window behind it, and Cmd+Q quit that app. Now they
+  are for the files, Cmd+Down opens them, Cmd+N opens Finder, and the window behind gets nothing.
+- **A click on a file always gives the desktop the keyboard.** It did not when the file was still
+  selected from before, or when no window had been open yet.
+- **Compress makes one zip, with a name that is free.** It made one `.tar.gz` for each file and wrote
+  over an archive that had the name already. Several files become `Archive.zip`, and Cmd+Z takes the
+  archive away.
+- **Get Info opens above the windows.** One in the middle of the display covered it.
+- After a menu of the desktop, the keyboard stays with the desktop. It went to the window behind.
+- Paste without files on the clipboard does nothing. It showed an error of `wl-paste`.
+
+### Added
+
+- The arrow keys go from file to file on the desktop, with Shift they add to the selection, and
+  typing a name selects that file.
+- The check on GitHub does all of this with the keyboard and the mouse, with a window behind.
+
+### Known
+
+- Escape while the pointer is on the card of Get Info gives the keyboard to the window behind.
+- A click on the desktop in the first moment after a window opened may not count.
+
+### Not tested
+
+- On the laptop itself.
+
 ## 0.7.9 - 2026-12-25
 
 ### Fixed
