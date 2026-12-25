@@ -23,15 +23,17 @@ get -Syyuu base-devel hyprland mesa seatd dbus grim python python-gobject gtk4 \
     gtk4-layer-shell ttf-dejavu pciutils xorg-xwayland
 if [ "$1" != windows ]; then
     # shellcheck disable=SC2046
-    get -S $(cat "$repo/tools/shell-rig/packages")
+    get -S $(cat "$repo/tools/shell-rig/packages") noto-fonts-emoji git imagemagick
     export RIG="$tmp/shell"
     "$repo/tools/shell-rig/build.sh" "$repo/upstream-src" & build=$!
-    # Upstream's own plugin, which its launcher loads: tells the shell where a window is that flies into the Dock.
+    "$repo/tools/hypr-rig/glass.sh" "$repo/upstream-src" "$tmp/hyprglass.so" & glass=$!
+    # Upstream's own plugins, which its launcher loads: the glass, and one that tells the shell where a window is that flies into the Dock.
     # shellcheck disable=SC2046
     g++ -std=c++26 -shared -fPIC -O1 $(pkg-config --cflags hyprland pixman-1 libdrm) \
         "$repo/upstream-src/modules/quickintosh/window-manager/window-frame.cpp" -o "$tmp/window-frames.so"
-    wait "$build"
-    mv "$tmp/window-frames.so" "$RIG/"
+    wait "$build"; wait "$glass"
+    mv "$tmp/window-frames.so" "$tmp/hyprglass.so" "$RIG/"
+    cp "$repo/upstream-src/modules/quickintosh/compositor/load-plugin.py" "$RIG/"
 fi
 if [ "$1" = lock ]; then
     get -S hyprlock rust

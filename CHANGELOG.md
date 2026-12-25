@@ -4,6 +4,27 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.5 - 2026-12-25
+
+### Fixed
+
+- **Text on glass stays readable over bright windows.** With the look the shell is installed
+  with (neither Light nor Dark chosen), the glass of the panels was completely clear, and their
+  white text vanished over a white window: the names of apps, the labels in Control Center.
+  The glass is now 35 % darker there. The Dock stays clear, Light and Dark are as before, and
+  an amount set in Settings, Appearance still counts.
+- The assistant's "Ask AI…" was dark grey on dark glass.
+
+### Added
+
+- The check on GitHub now draws the real glass (HyprGlass, with Quickintosh's changes) over a
+  wallpaper, and opens every panel in all three looks. It also checks that the menu bar picks
+  white text on a dark wallpaper, whatever the look.
+
+### Not tested
+
+- On the laptop itself.
+
 ## 0.7.4 - 2026-12-25
 
 ### Fixed

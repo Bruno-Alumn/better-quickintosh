@@ -77,7 +77,9 @@ if [ -n "$sig" ] && kill -0 "$hypr" 2>/dev/null; then
     [ -S "$XDG_RUNTIME_DIR/hypr/$sig/.socket2.sock" ] || { echo "Hyprland has no event socket" >&2; exit 2; }
     if [ "$1" != windows ]; then
         cp -R "$RIG/home-skel/." "$HOME/"
-        hyprctl plugin load "$RIG/window-frames.so"
+        mkdir -p "$HOME/Desktop/Projects" && touch "$HOME/Desktop/Notes.txt"
+        python3 "$RIG/load-plugin.py" quickintosh-window-frames "$RIG/window-frames.so"
+        python3 "$RIG/load-plugin.py" hyprglass "$RIG/hyprglass.so" "$RIG/newours/settingsapp/native_glass.py"
         QUICKINTOSH_PLATFORM=arch QT_QPA_PLATFORM=wayland QT_NO_XDG_DESKTOP_PORTAL=1 QML_IMPORT_PATH="$RIG/prefix/lib/qt-6/qml" \
             qs -p "$RIG/newours/shell.qml" > "$out/shell.log" 2>&1 & pids+=("$!")
     fi

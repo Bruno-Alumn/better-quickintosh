@@ -58,12 +58,49 @@ config_loads()
 check("and is still there after the reload", lambda: ipc("rice", "status") == "ready")
 time.sleep(2)
 screen = ask("monitors")[0]
+check("the glass plugin is loaded", lambda: "hyprglass" in ctl("plugins", "list"), lambda: ctl("plugins", "list"))
 W, H = screen["width"] / screen["scale"], screen["height"] / screen["scale"]
 hands = Hands(W, H)
 BAR = screen["reserved"][1]
 check("the menu bar keeps windows out", lambda: 20 < ask("monitors")[0]["reserved"][1] < 60, lambda: screen["reserved"])
 print(f"      reserved {screen['reserved']}, layers {', '.join(layers())}")
 check("nothing on an idle desktop counts as an open panel", lambda: holds("not MACOS_WINDOWS.has_popup()"), layers)
+
+
+def wallpaper():
+    """Something to see through the glass: hills under an evening sky, bright and dark, with straight edges."""
+    from PIL import Image, ImageDraw
+    w, h = 1920, 1080
+    image = Image.new("RGB", (w, h))
+    draw = ImageDraw.Draw(image)
+    for y in range(h):
+        k = y / h
+        draw.line((0, y, w, y), fill=(int(40 + 215 * k), int(90 + 90 * k), int(200 - 90 * k)))
+    draw.ellipse((1250, 120, 1650, 520), fill=(255, 236, 180))
+    draw.polygon([(0, 800), (500, 480), (980, 860), (1400, 560), (1920, 900), (1920, h), (0, h)], fill=(52, 60, 110))
+    draw.polygon([(0, 960), (700, 760), (1300, 1000), (1920, 780), (1920, h), (0, h)], fill=(24, 32, 60))
+    path = OUT / "home/Pictures/hills.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    ipc("rice", "applyBackground", "wallpaper", str(path))
+
+
+def pixel(x, y):
+    from PIL import Image
+    shot("pixel")
+    return Image.open(OUT / "pixel.png").convert("RGB").getpixel((int(x), int(y)))
+
+
+def bar_ink():
+    """The brightest and the darkest there is where the menu bar has its menus."""
+    from PIL import Image
+    shot("pixel")
+    grey = Image.open(OUT / "pixel.png").convert("L").crop((40, 4, 330, 28))
+    return grey.getextrema()
+
+
+wallpaper()
+time.sleep(2)
 shot("desktop")
 
 # --- every shortcut our config sends to the shell must be one the shell knows
@@ -78,6 +115,7 @@ check("the shell knows every shortcut it is sent", lambda: not sent - known, lam
 
 # --- panels
 IDLE = set(layers())
+STYLE = "glass"  # as installed; `theme` goes to dark from there, and then to and from light
 PANELS = ("controlCenter", "notifications", "spotlight", "launchpad", "clipboard", "emoji", "session", "ai")
 
 
@@ -89,7 +127,7 @@ def panels(where):
             continue
         time.sleep(0.8)
         check(f"{name} counts as an open panel {where}", lambda: holds("MACOS_WINDOWS.has_popup()"), layers)
-        shot(f"{name}-{where.split()[-1]}")
+        shot(f"{name}-{where.split()[-1]}-{STYLE}")
         hands.combo("esc")
         check(f"Escape closes {name} {where}", lambda: not set(layers()) - IDLE, layers)
         ipc("rice", "closePanels")
@@ -104,6 +142,11 @@ time.sleep(1)
 panels("on an empty desktop")
 over = start("rig.Over", 700, 500)
 panels("over a window")
+for STYLE in ("dark", "light"):
+    ipc("rice", "theme")
+    time.sleep(1.5)
+    panels("over a window")
+    check(f"the menu bar is white on blue ({STYLE})", lambda: bar_ink()[0] > 60 and bar_ink()[1] > 220, bar_ink)
 check("the window has the keyboard back", lambda: focused() == "rig.Over", focused)
 
 # --- windows of the shell itself. Its glass takes pictures of the windows behind it all the time.
@@ -114,6 +157,9 @@ def titled(title):
 ipc("rice", "about")
 check("About is a window", lambda: titled("About Quickintosh"), frames_now)
 time.sleep(0.8)
+shot("about-light")
+ipc("rice", "theme")
+time.sleep(1.5)
 shot("about")
 for turn in range(4):
     more = [start(f"rig.Behind{k}", 500, 400) for k in range(3)]
@@ -168,13 +214,6 @@ still("rig.One")
 hands.drag(500, 400, W - 2, H / 2, 0.6)
 check("a window dropped at the edge snaps", lambda: near(frame("rig.One"), ((W + 10) / 2, BAR + 10, W / 2 - 15), 6), lambda: frame("rig.One"))
 shot("snapped")
-
-
-def pixel(x, y):
-    from PIL import Image
-    shot("pixel")
-    return Image.open(OUT / "pixel.png").convert("RGB").getpixel((int(x), int(y)))
-
 
 before = still("rig.One")
 check("the menu bar is drawn", lambda: pixel(W * 0.3, 10) != pixel(W * 0.75, H / 2), lambda: pixel(W * 0.3, 10))
