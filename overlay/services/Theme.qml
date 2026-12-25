@@ -115,9 +115,13 @@ Singleton {
         { id: "power", name: I18n.tr("Power") }
     ]
 
+    // The look it is installed with, neither light nor dark, has white text on clear glass. Like Apple's,
+    // the glass is a little dark, or the text is gone over a bright window. The Dock has no text.
+    readonly property real clearDim: 0.35
+
     function glassDefault(key) {
         if (key === "tintAlpha")
-            return root.isLight ? ShellConfig.options.appearance.glassTintLight : (root.isDark ? ShellConfig.options.appearance.glassTintDark : 0)
+            return root.isLight ? ShellConfig.options.appearance.glassTintLight : (root.isDark ? ShellConfig.options.appearance.glassTintDark : root.clearDim)
         if (key === "surfaceAlpha")
             return ShellConfig.options.appearance.blurSurfaceAlpha
         for (var i = 0; i < root.elementSpecs.length; i++)
@@ -165,6 +169,8 @@ Singleton {
         var ed = element ? root.elementDefaults[element] : null
         if (ed && ed[key] !== undefined)
             return ed[key]
+        if (element === "dock" && key === "tintAlpha" && !root.isLight && !root.isDark)
+            return 0
         return root.glassDefault(key)
     }
 
@@ -354,7 +360,7 @@ Singleton {
     readonly property color controlTrack:   root.current.controlTrack
     readonly property color scrollbar:      root.current.scrollbar
     readonly property color shadow:         root.current.shadow
-    readonly property color glassTint:      root.isLight ? Qt.rgba(1, 1, 1, ShellConfig.options.appearance.glassTintLight) : (root.isDark ? Qt.rgba(0, 0, 0, ShellConfig.options.appearance.glassTintDark) : "transparent")
+    readonly property color glassTint:      root.isLight ? Qt.rgba(1, 1, 1, ShellConfig.options.appearance.glassTintLight) : Qt.rgba(0, 0, 0, root.isDark ? ShellConfig.options.appearance.glassTintDark : root.clearDim)
     readonly property color bar:            "transparent"
 
     function themed(item) {

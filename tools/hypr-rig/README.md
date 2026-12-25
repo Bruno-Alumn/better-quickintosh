@@ -26,6 +26,8 @@ virtual keyboard and mouse type into that session as well.
 - The session belongs to an ordinary user, `rig`: the lock of the shell refuses to work for root. OpenGL is
   drawn by the processor (llvmpipe), slowly but with glass and all other effects.
 - For `lock`, the backlight and `systemctl` are stand-ins that write down what they were asked.
+- `glass.sh` builds HyprGlass for Arch's Hyprland, which lacks one change of Quickintosh's own: the glass is not cut
+  off while workspaces slide. The pictures `PANEL-window-LOOK.png` show each panel as `glass`, `dark` and `light`.
 - `RIG_NO_PLUGIN=1` runs it without the plugin: does Hyprland itself do that?
 
 - `WAYLAND_DEBUG=client` in front of `qs` in `run.sh` puts everything the shell and Hyprland say to each other
