@@ -65,13 +65,13 @@ Text {
     }
 
     function formatName(winClass, winTitle) {
+        // Quick Look is a window of the shell's own class, which has a desktop file.
+        if (String(winTitle).startsWith("Quickintosh Quick Look")) return "Finder"
         const entry=AppRegistry.lookup(winClass);if(entry?.name)return entry.name
         const own = {'org.quickintosh.activitymonitor':'Activity Monitor','org.quickintosh.settings':'Settings','org.quickintosh.calculator':'Calculator','org.quickintosh.quicklook':'Quick Look','org.quickintosh.about':'About Quickintosh','org.quickintosh.finder':'Finder'}
         const id = String(winClass || '').toLowerCase()
         if (own[id]) return I18n.tr(own[id])
 
-        // Quick Look is a window of the shell's own class.
-        if (String(winTitle).startsWith("Quickintosh Quick Look")) return "Finder"
         if (/^(org\.)?quickshell$/i.test(String(winClass || ""))) return "Quickintosh"
         if(String(winClass).toLowerCase()==="org.quickintosh.settings")return I18n.tr("Réglages")
         if(String(winClass).toLowerCase()==="org.gnome.nautilus")return "Finder"
