@@ -101,6 +101,38 @@ still("rig.Two")
 lua(f"hl._quickintoshWM.zoom('{window('rig.Two')['address']}', false)")
 check("and small again", lambda: near(frame("rig.Two"), frames["rig.Two"]), lambda: frame("rig.Two"))
 
+# --- full screen, and an app that knows only X11
+three = start("rig.Three", 640, 420, GDK_BACKEND="x11")
+check("an X11 window", lambda: window("rig.Three")["xwayland"], lambda: window("rig.Three"))
+check("floats", lambda: window("rig.Three")["floating"])
+check("below the menu bar, whole", lambda: frame("rig.Three")[1] >= BAR and frame("rig.Three")[1] + frame("rig.Three")[3] <= H, lambda: frame("rig.Three"))
+check("it has the keyboard", lambda: focused() == "rig.Three", focused)
+for name, app in (("rig.Three", three), ("rig.Two", two)):
+    kind = "X11" if app is three else "Wayland"
+    lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{window(name)['address']}' }}))")
+    home = still(name)
+    app.send_signal(signal.SIGHUP)
+    check(f"{kind}: full screen covers the menu bar", lambda: near(frame(name), (0, 0, W, H), 1), lambda: frame(name))
+    still(name)
+    app.send_signal(signal.SIGHUP)
+    check(f"{kind}: and back where it was", lambda: near(frame(name), home), lambda: (frame(name), home))
+    still(name)
+    hands.combo("ctrl+super+left")
+    check(f"{kind}: snaps", lambda: near(frame(name), (10, BAR + 10, half, fill[3])), lambda: frame(name))
+    hands.combo("cmd+m")
+    check(f"{kind}: Cmd+M minimizes", lambda: space(name) == "special:minimized", lambda: space(name))
+    lua(f"hl._quickintoshWM.activate('{window(name)['address']}')")
+    check(f"{kind}: and it comes back in its place", lambda: space(name) == "1" and near(frame(name), (10, BAR + 10, half, fill[3])),
+          lambda: (space(name), frame(name)))
+    app.send_signal(signal.SIGUSR1)
+    check(f"{kind}: it can minimize itself", lambda: space(name) == "special:minimized", lambda: space(name))
+    lua(f"hl._quickintoshWM.restore('{window(name)['address']}')")
+    check(f"{kind}: and comes back with the keyboard", lambda: focused() == name, focused)
+hands.combo("cmd+tab")
+check("Cmd+Tab goes from Wayland to X11", lambda: focused() == "rig.Three", focused)
+hands.combo("cmd+q")
+check("Cmd+Q quits an X11 app", lambda: window("rig.Three") is None)
+
 for turn in range(3):
     more = [start(f"rig.More{k}", 300 + 40 * k, 240) for k in range(4)]
     for p in more:

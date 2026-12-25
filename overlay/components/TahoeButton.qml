@@ -9,9 +9,13 @@ Button{
  function linearChannel(value) {
   return value <= 0.04045 ? value/12.92 : Math.pow((value+0.055)/1.055,2.4)
  }
- readonly property color actionFill: down ? Qt.darker(Theme.accent,1.16)
+ readonly property color neutral: Theme.isLight ? '#30000000':'#40ffffff'
+ readonly property color actionFill: !enabled ? neutral : down ? Qt.darker(Theme.accent,1.16)
      : hovered ? Qt.lighter(Theme.accent,1.08) : Theme.accent
+ // On an accent, the ink of the theme (white, as on a Mac). With Increase Contrast, whichever reads best.
  readonly property color accentInk: {
+  if (!enabled) return Theme.textPrimary
+  if (!SettingsPreferences.accessibility.increaseContrast) return Theme.onAccent
   const c = capsule ? actionFill : Theme.accent
   const luminance = 0.2126*linearChannel(c.r)+0.7152*linearChannel(c.g)+0.0722*linearChannel(c.b)
   return luminance > 0.179 ? 'black' : 'white'
@@ -31,13 +35,13 @@ Button{
  readonly property int motionDuration:SettingsPreferences.accessibility.reduceMotion ? 0:110
  implicitHeight:capsule ? 26:32;implicitWidth:Math.max(64,label.implicitWidth+24)
  padding:capsule ? 4:7;leftPadding:12;rightPadding:12;font.family:'SF Pro Text';font.pixelSize:12
- opacity:enabled ? 1:.4
+ opacity:enabled ? 1:.7
  background:Item {
   scale:control.confirmationScale;transformOrigin:Item.Center
   Rectangle {
    anchors.fill:parent;visible:!control.settingsMaterial
    radius:control.capsule ? height/2:9
-   color:control.capsule ? control.actionFill : control.highlighted || control.checked ? (control.down ? Qt.darker(Theme.accent,1.12):Theme.accent):control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
+   color:control.capsule ? control.actionFill : control.highlighted || control.checked ? (!control.enabled ? control.neutral:control.down ? Qt.darker(Theme.accent,1.12):Theme.accent):control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
    border.width:control.capsule ? (control.visualFocus ? 2:SettingsPreferences.accessibility.increaseContrast ? 1:0):1
    border.color:control.capsule ? control.accentInk:Theme.isLight ? '#20000000':'#28ffffff'
   }
@@ -46,7 +50,7 @@ Button{
    sourceComponent:BoxGlass {
    anchors.fill:parent
    radius:height/2
-   color:control.highlighted || control.checked ? control.down ? Qt.darker(Theme.accent,1.12):Theme.accent:Theme.isLight ? '#b8ffffff':'#354b4c52'
+   color:control.highlighted || control.checked ? !control.enabled ? control.neutral:control.down ? Qt.darker(Theme.accent,1.12):Theme.accent:Theme.isLight ? '#b8ffffff':'#354b4c52'
    light:Theme.isLight ? '#aaffffff':'#65ffffff';rimStrength:control.down ? .35:.65
    Rectangle {
     anchors.fill:parent;radius:height/2
@@ -64,6 +68,6 @@ Button{
  contentItem:Item{
  scale:control.confirmationScale;transformOrigin:Item.Center
  Image{anchors.centerIn:parent;width:18;height:18;visible:control.navigationDirection!==0;source:Quickshell.shellDir+'/assets/icons/chevron-'+(control.navigationDirection<0 ? 'left':'right')+'-bold.svg';sourceSize:Qt.size(36,36);fillMode:Image.PreserveAspectFit;smooth:true;layer.enabled:visible;layer.effect:MultiEffect{colorization:1;colorizationColor:Theme.textPrimary}}
- Text{id:label;anchors.fill:parent;visible:control.navigationDirection===0;text:I18n.tr(control.text);font:control.font;color:control.capsule || ((control.highlighted || control.checked) && !control.settingsMaterial) ? control.accentInk : control.highlighted || control.checked ? Theme.onAccent:Theme.textPrimary;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}
+ Text{id:label;anchors.fill:parent;visible:control.navigationDirection===0;text:I18n.tr(control.text);font:control.font;color:control.capsule || ((control.highlighted || control.checked) && !control.settingsMaterial) ? control.accentInk : (control.highlighted || control.checked) && control.enabled ? Theme.onAccent:Theme.textPrimary;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}
  }
 }

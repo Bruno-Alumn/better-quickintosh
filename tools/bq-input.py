@@ -23,6 +23,7 @@ Key names follow the physical (US) keyboard: `cmd` is the left Alt key, which th
 to Command, and `masculine` (or `grave`) is the key above Tab, used by Cmd+`.
 
 Env: BQ_W / BQ_H = logical output size (default: the focused monitor of `hyprctl monitors`).
+BQ_UINPUT = another path of the uinput device.
 """
 import fcntl, json, os, struct, subprocess, sys, time
 
@@ -69,7 +70,7 @@ def logical_size(mons):
 class Dev:
     def __init__(self):
         self.w, self.h = output_size()  # before creating the device: this can fail
-        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        self.fd = os.open(os.environ.get("BQ_UINPUT", "/dev/uinput"), os.O_WRONLY | os.O_NONBLOCK)
         for ev in (EV_KEY, EV_REL, EV_ABS, EV_SYN):
             fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
         for code in set(KEYS.values()) | set(BTN.values()):
