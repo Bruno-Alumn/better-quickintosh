@@ -124,10 +124,12 @@ Singleton {
         "exec nmcli connection down \"$LK_SSID\""
 
     readonly property string _freshScript:
-        // The saved profile goes when the new password has worked, not before. "n" is the name of the new one.
-        "old=$(" + _findScript + "); n=\"$LK_SSID (new $$)\"; " +
-        "drop() { nmcli connection delete id \"$n\" >/dev/null 2>&1; }; " +
-        "nmcli -e no -g NAME connection show | while IFS= read -r c; do case \"$c\" in \"$LK_SSID (new \"*) nmcli connection delete id \"$c\" >/dev/null 2>&1 ;; esac; done; " + // of an attempt that was killed
+        // The saved profile goes when the new password has worked, not before. "n" names the new one meanwhile:
+        // under the name of the network, nmcli would write the password into the saved one.
+        // First what an attempt left that was killed.
+        "nmcli -e no -g NAME connection show | while IFS= read -r c; do case \"$c\" in \"$LK_SSID (new \"*) nmcli connection delete id \"$c\" >/dev/null 2>&1 ;; esac; done; " +
+        "old=\" $(echo $(" + _findScript + ")) \"; n=\"$LK_SSID (new $$)\"; " +
+        "drop() { for u in $(" + _findScript + "); do case \"$old\" in *\" $u \"*) ;; *) nmcli connection delete uuid \"$u\" >/dev/null 2>&1 ;; esac; done; }; " +
         "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM HUP INT; " +
         "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" & p=$!; wait \"$p\"; rc=$?; " +
         "if [ \"$rc\" != 0 ]; then drop; exit \"$rc\"; fi; " +
