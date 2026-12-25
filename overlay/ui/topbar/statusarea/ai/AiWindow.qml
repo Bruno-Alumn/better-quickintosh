@@ -496,7 +496,7 @@ Scope {
                                     background:          null
                                     font.pixelSize:      13
                                     renderType:          Text.NativeRendering
-                                    enabled:             !conversation.loading
+                                    readOnly:            conversation.loading // disabled, it would not hear Escape
                                     focus:               true
                                     wrapMode:            TextArea.Wrap
                                     padding:             0

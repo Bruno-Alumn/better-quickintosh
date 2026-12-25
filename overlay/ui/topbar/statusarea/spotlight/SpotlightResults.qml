@@ -56,7 +56,7 @@ ListView {
             } else if (data.isWallpaper) {
                 root.itemClicked(data)
             } else if (data.isCalc) {
-                Quickshell.execDetached(["wl-copy",String(data.value)])
+                Quickshell.execDetached(["wl-copy","--",String(data.value)])
                 root.itemClicked(data)
             } else if (data.isWeb) {
                 Quickshell.execDetached(["xdg-open", "https://search.brave.com/search?q=" + encodeURIComponent(data.query)])
