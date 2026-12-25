@@ -39,6 +39,10 @@ Singleton {
     property bool workerWanted:false
     property bool restartReady:true
     property string mode:"region"
+    // The shortcuts of a Mac: "save" makes a file and "copy" does not, whatever is set for the screenshot
+    // menu, and an area is taken as soon as the mouse is let go.
+    property string keep:""
+    readonly property bool instant:keep!=="" && mode==="region"
     property string pendingMode:""
     property string pendingEditPath:""
     property var pendingQueue:[]
@@ -80,25 +84,25 @@ Singleton {
         pendingQueue=pendingQueue.concat([data])
     }
     function filename(width,height,mode){if(frame.editSelection && frame.filename)return frame.filename;const now=new Date();return options.filenameTemplate.replace('{date}',I18n.date(now,'yyyy-MM-dd')).replace('{time}',I18n.date(now,'hh-mm-ss')).replace('{datetime}',I18n.date(now,'yyyy-MM-dd_hh-mm-ss')).replace('{w}',String(Math.round(width))).replace('{h}',String(Math.round(height))).replace('{mode}',mode)}
-    function config() {return {autoSave:options.autoSave,screenshotCursor:options.screenshotCursor,directory:options.directory,filenameTemplate:options.filenameTemplate,feedback:options.feedback,ocrLanguages:options.ocrLanguages,recordFormat:recordFormat,recordSystemAudio:options.recordSystemAudio,recordMic:options.recordMic,recordCursor:options.recordCursor,recordMaxSeconds:options.recordMaxSeconds,videoDirectory:options.videoDirectory}}
+    function config() {return {autoSave:keep ? keep==="save" : options.autoSave,screenshotCursor:options.screenshotCursor,directory:options.directory,filenameTemplate:options.filenameTemplate,feedback:options.feedback,ocrLanguages:options.ocrLanguages,recordFormat:recordFormat,recordSystemAudio:options.recordSystemAudio,recordMic:options.recordMic,recordCursor:options.recordCursor,recordMaxSeconds:options.recordMaxSeconds,videoDirectory:options.videoDirectory}}
     function prepare(kind) {
         const screens=Quickshell.screens
         send({action:"prepare",mode:kind,config:config(),
               singleOutput:screens.length===1 ? screens[0].name : ""})
     }
-    function open(kind) {
+    function open(kind,keeping) {
         if(!enabled)return
         if(opened){cancel();return}
         if(busy || scrolling)return
         flash=false
-        quietClipboardUntil=Date.now()+1500;busy=true;resultText="";resultTitle="";palette=[];mode=kind || "region";pendingEditPath=""
+        quietClipboardUntil=Date.now()+1500;busy=true;resultText="";resultTitle="";palette=[];mode=kind || "region";keep=keeping || "";pendingEditPath=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingMode=mode;return}
         prepare(mode)
     }
     function editFile(path){
         if(!enabled || busy || scrolling || !path)return
-        opened=false;busy=true;mode="annotate";pendingMode=""
+        opened=false;busy=true;mode="annotate";keep="";pendingMode=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingEditPath=path;return}
         send({action:"editImage",path:path})

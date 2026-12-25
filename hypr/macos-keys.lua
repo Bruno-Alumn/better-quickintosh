@@ -424,20 +424,27 @@ fwdBind("SUPER + BackSpace", function(w)
     end
 end, { description = "Mac: Move to Trash (Finder) / Delete to line start" })
 
--- macOS Screenshots (Cmd+Shift+3 / 4 / 5), VA-API Screen Recorder (Cmd+Shift+6) & Emoji Picker (Ctrl+Cmd+Space)
+-- macOS Screenshots (Cmd+Shift+3 / 4 / 5; with Ctrl, 3 and 4 only copy), VA-API Screen Recorder (Cmd+Shift+6) & Emoji Picker (Ctrl+Cmd+Space)
 -- Shutter audio fires at the exact moment of capture inside CaptureIntegration.qml for all capture modes.
 hl.unbind("SUPER + SHIFT + 3")
 hl.unbind("SUPER + SHIFT + 4")
 hl.unbind("SUPER + SHIFT + 5")
 hl.unbind("SUPER + SHIFT + 6")
 for digit, shot in pairs({
-    [3] = { hl.dsp.global("quickintosh:screenshot-fullscreen"), "Mac: Fullscreen screenshot" },
-    [4] = { hl.dsp.global("quickintosh:screenshot-region"), "Mac: Region screenshot" },
-    [5] = { hl.dsp.exec_cmd(HOME .. "/.local/share/quickintosh/bin/rice-shell action screen-toolkit"), "Mac: Screen toolkit & recorder" },
+    [3] = { hl.dsp.global("quickintosh:screenshot-save"), "Mac: Fullscreen screenshot" },
+    [4] = { hl.dsp.global("quickintosh:screenshot-save-area"), "Mac: Region screenshot" },
+    [5] = { hl.dsp.global("quickintosh:screenshot-region"), "Mac: Screen toolkit & recorder" },
     [6] = { hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/screen-record.sh"), "Mac: Toggle VA-API screen recording" },
 }) do
     hl.bind("SUPER + SHIFT + " .. digit, shot[1], { description = shot[2] })
     physicalBind("SUPER + SHIFT", 9 + digit, shot[2], shot[1])
+end
+for digit, shot in pairs({
+    [3] = { hl.dsp.global("quickintosh:screenshot-copy"), "Mac: Copy fullscreen screenshot" },
+    [4] = { hl.dsp.global("quickintosh:screenshot-copy-area"), "Mac: Copy region screenshot" },
+}) do
+    hl.bind("SUPER + CTRL + SHIFT + " .. digit, shot[1], { description = shot[2] })
+    physicalBind("SUPER + CTRL + SHIFT", 9 + digit, shot[2], shot[1])
 end
 hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { description = "Mac: Emoji picker" })
 

@@ -1897,7 +1897,7 @@ impl Engine {
                 "nightshift" => Some((QUICKINTOSH, &["ipc", "call", "rice", "nightlight"])),
                 "dnd" => Some((QUICKINTOSH, &["ipc", "call", "rice", "dnd"])),
                 "darkmode" => Some((QUICKINTOSH, &["ipc", "call", "rice", "theme"])),
-                "screenshot_full" => Some((QUICKINTOSH, &["ipc", "call", "capture", "fullscreen"])),
+                "screenshot_full" => Some((QUICKINTOSH, &["ipc", "call", "capture", "save"])),
                 "screenshot_region" => Some((RICE_SHELL, &["action", "screenshot-region"])),
                 "colorpicker" => Some((QUICKINTOSH, &["ipc", "call", "capture", "colorPicker"])),
                 "emoji" => Some((QUICKINTOSH, &["ipc", "call", "rice", "emoji"])),
