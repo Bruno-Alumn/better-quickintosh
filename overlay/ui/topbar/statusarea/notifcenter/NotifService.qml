@@ -404,12 +404,17 @@ Singleton {
             .replace(/&apos;|&#0*39;|&#x27;/gi, "'").replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&')
     }
     property var hooked: ({})
+    // A banner that is still there takes the new text and stays its full time.
+    signal popupRenewed(var notification)
+    property bool renewalTaken: false
     // The app put a new text into a notification it has already sent, as chats do: that is news.
     // Not so a progress bar, which does it all the time.
     function renewed(notification) {
         if (!root.hooked[notification.id] || (notification.hints || {})['value'] !== undefined) return
-        for (let i = 0; i < _popupModel.count; i++)
-            if (_popupModel.get(i).notifObj === notification) { root.restartGroupTimer(); return }
+        root.renewalTaken = false
+        root.popupRenewed(notification)
+        if (root.renewalTaken) return
+        root.removePopup(notification, true) // it was already leaving
         root.pushPopup(notification, true)
     }
     function pushPopup(notification, news) {

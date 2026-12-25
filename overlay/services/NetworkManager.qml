@@ -106,7 +106,7 @@ Singleton {
     readonly property string _findScript:
         "nmcli -t -f UUID,TYPE connection show | while IFS=: read -r u t; do " +
         "[ \"$t\" = 802-11-wireless ] || continue; " +
-        "s=$(nmcli -g 802-11-wireless.ssid connection show uuid \"$u\" 2>/dev/null); " +
+        "s=$(nmcli -e no -g 802-11-wireless.ssid connection show uuid \"$u\" 2>/dev/null); " +
         "[ \"$s\" = \"$LK_SSID\" ] && echo \"$u\"; done"
 
     readonly property string _deleteScript:
@@ -125,9 +125,10 @@ Singleton {
 
     readonly property string _freshScript:
         // The saved profile goes when the new password has worked, not before. "n" is the name of the new one.
-        "old=$(" + _findScript + "); n=\"$LK_SSID ($$)\"; " +
+        "old=$(" + _findScript + "); n=\"$LK_SSID (new $$)\"; " +
         "drop() { nmcli connection delete id \"$n\" >/dev/null 2>&1; }; " +
-        "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM; " +
+        "nmcli -e no -g NAME connection show | while IFS= read -r c; do case \"$c\" in \"$LK_SSID (new \"*) nmcli connection delete id \"$c\" >/dev/null 2>&1 ;; esac; done; " + // of an attempt that was killed
+        "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM HUP INT; " +
         "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" & p=$!; wait \"$p\"; rc=$?; " +
         "if [ \"$rc\" != 0 ]; then drop; exit \"$rc\"; fi; " +
         "for u in $old; do nmcli connection delete uuid \"$u\" >/dev/null 2>&1; done; " +

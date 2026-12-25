@@ -235,7 +235,7 @@ local function chordId(chord)
 end
 -- A chord given to a shortcut of ours is that one's alone, whatever has it by default. Not so for the
 -- shortcuts of this file: a list from before our modules has some of them on chords that ours took over.
-local owners = {}
+local owners, refused, seen = {}, {}, {}
 for label, chord in pairs(shortcutOverrides) do
     if label:find("^Mac: ") or label:find("^Tinycast") then owners[chordId(chord)] = label end
 end
@@ -250,6 +250,15 @@ hl.unbind = function(chord, ...)
     return nativeUnbind(chord, ...)
 end
 local function bindMovedAgain()
+    -- The owner is not there any more (a shortcut that was renamed or left out): the chord is free.
+    for i = #refused, 1, -1 do
+        local b = refused[i]
+        local id = chordId(b[1])
+        if not seen[owners[id]] and not boundChords[id] then
+            boundChords[id] = true
+            nativeBind(b[1], b[2], b[3])
+        end
+    end
     for _, b in ipairs(moved) do
         if not boundChords[chordId(b[1])] then
             boundChords[chordId(b[1])] = true
@@ -263,10 +272,14 @@ local function configurableBind(key, dispatcher, options)
     local editable = label and not options.mouse and not options.release and not key:find("mouse:",1,true)
         and label ~= "Action Ring" and label ~= "Action Ring release"
     if editable then shortcutDefaults[label] = key end
+    if label then seen[label] = true end
     local chord = editable and shortcutOverrides[label] or key
     if chord == "" then return end -- only listed in Settings, until the user gives it a chord
     local owner = not key:find("mouse:", 1, true) and owners[chordId(chord)]
-    if owner and owner ~= label then return end
+    if owner and owner ~= label then
+        refused[#refused + 1] = { chord, dispatcher, options }
+        return
+    end
     if chord ~= key then moved[#moved + 1] = { chord, dispatcher, options } end
     boundChords[chordId(chord)] = true
     return nativeBind(chord, dispatcher, options)

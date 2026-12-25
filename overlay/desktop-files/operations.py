@@ -138,8 +138,11 @@ class Operations:
   return paths
 
 # What the desktop selects afterwards. A file in a folder cannot be seen there, but Delete would take it.
-def shown(operation,paths):
- return [p for p in paths if Path(p).parent==Path.home()/'Desktop'] if operation in ['transfer','undo','redo'] else paths
+def shown(request,paths):
+ op=request['operation']
+ if op=='transfer' and not request.get('token'):return [] # into a folder
+ # The destination of these two is the desktop, wherever that is.
+ return [p for p in paths if Path(p).parent==Path(request.get('destination',''))] if op in ['undo','redo'] else paths
 
 def main():
  ops=Operations()
@@ -147,7 +150,7 @@ def main():
   request={}
   try:
    request=json.loads(line);paths=ops.perform(request)
-   reply={'ok':True,'paths':shown(request['operation'],paths),'operation':request['operation'],'token':request.get('token',0),'changes':ops.changes}
+   reply={'ok':True,'paths':shown(request,paths),'operation':request['operation'],'token':request.get('token',0),'changes':ops.changes}
   except Exception as e:reply={'ok':False,'message':str(e),'token':request.get('token',0)}
   print(json.dumps(reply),flush=True)
 if __name__=='__main__':main()

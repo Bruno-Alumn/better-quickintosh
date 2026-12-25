@@ -605,6 +605,10 @@ test("tabs, comment and find previous reach the app", function()
     eq(sent(), "CTRL + SHIFT+v" .. to, "a browser pastes plain text itself")
     mock.state.shortcuts = {}
     mock.press("SUPER + ALT + S"); eq(wsOf(app), "1", "Cmd+Option+S must not take the window away")
+    local term = mock.open({ class = "com.mitchellh.ghostty" })
+    mock.state.shortcuts = {}
+    mock.press("SUPER + ALT + left"); mock.press("SUPER + SHIFT + bracketright")
+    eq(sent(), "CTRL + SHIFT+Tab -> address:" .. term.address .. "; CTRL+Tab -> address:" .. term.address)
 end)
 
 test("a panel takes shortcuts on an empty desktop, and one that only may take the keyboard does not", function()
@@ -791,6 +795,21 @@ test("a shortcut the user moved is not left behind on the old key", function()
         mock.state.shortcuts = {}
         mock.press("SUPER + Y")
         eq(sent(), "ALT+left -> address:" .. app.address, "Back moved to Y, which has a default of its own")
+    end)
+    os.remove(dir .. "/shortcuts.tsv")
+    if not ok then error(err, 0) end
+end)
+
+test("a chord given to a shortcut that is gone is free again", function()
+    local dir = home .. "/.config/quickintosh/core"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local f = assert(io.open(dir .. "/shortcuts.tsv", "w"))
+    f:write("Mac: Of an older version\tSUPER + Y\n"); f:close()
+    local ok, err = pcall(function()
+        boot()
+        local app = mock.open({ class = "firefox" })
+        mock.press("SUPER + Y")
+        eq(sent(), "CTRL+y -> address:" .. app.address)
     end)
     os.remove(dir .. "/shortcuts.tsv")
     if not ok then error(err, 0) end

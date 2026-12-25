@@ -380,7 +380,9 @@ class WifiRetypedPassword(unittest.TestCase):
 cd "$PROFILES" || exit 9
 case "$*" in
 "-t -f UUID,TYPE connection show") for p in *; do [ -f "$p" ] && echo "$p:802-11-wireless"; done ;;
-"-g 802-11-wireless.ssid connection show uuid "*) echo "Home: 5G" ;;
+"-e no -g 802-11-wireless.ssid connection show uuid "*) echo "Home: 5G" ;;
+"-g 802-11-wireless.ssid "*) echo "Home\\: 5G" ;;
+"-e no -g NAME connection show") cat * 2>/dev/null; exit 0 ;;
 "connection delete uuid "*) rm "$4" ;;
 "connection delete id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && rm "$p"; done; exit 0 ;;
 "connection modify id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && echo "$6" > "$p"; done; exit 0 ;;
@@ -418,6 +420,12 @@ esac
     def test_the_right_one_replaces_it(self):
         (self.profiles / "old").write_text("Home: 5G")
         self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_what_a_killed_attempt_left(self):
+        (self.profiles / "old").write_text("Home: 5G\n")
+        (self.profiles / "left").write_text("Home: 5G (new 123)\n")
+        (self.profiles / "other").write_text("Home: 5G (2)\n")
+        self.assertEqual(sorted(self.connect("wrong")[2]), ["old", "other"])
 
     def test_a_new_network(self):
         self.assertEqual(self.connect("wrong")[2], {})
@@ -730,10 +738,11 @@ class DesktopFiles(unittest.TestCase):
         self.assertEqual(self.names(self.desk / "Folder"), ["note.txt"])
 
     def test_the_desktop_selects_only_what_is_on_it(self):
-        with mock.patch.object(Path, "home", return_value=self.desk.parent):
-            here, inside = str(self.desk / "a"), str(self.desk / "Folder/b")
-            for operation in ("transfer", "undo", "redo"):
-                self.assertEqual(self.module.shown(operation, [here, inside]), [here])
+        here, inside = str(self.desk / "a"), str(self.desk / "Folder/b")
+        for operation in ("undo", "redo"):
+            self.assertEqual(self.module.shown({"operation": operation, "destination": str(self.desk)}, [here, inside]), [here])
+        self.assertEqual(self.module.shown({"operation": "transfer", "destination": str(self.desk / "Folder")}, [inside]), [])
+        self.assertEqual(self.module.shown({"operation": "transfer", "destination": str(self.desk), "token": 3}, [here]), [here])
 
     def test_a_step_that_cannot_be_undone_does_not_block_the_others(self):
         for name in ("one", "two", "three"):
@@ -775,6 +784,28 @@ class DesktopFiles(unittest.TestCase):
         self.assertEqual((self.names(self.desk / "Folder"), self.names()), ([], ["Folder", "Tree", "big"]))
         self.backend.transfer([str(self.desk / "Tree"), big], str(self.desk / "Folder"))
         self.assertEqual(self.names(self.desk / "Folder/Tree"), ["inside"])
+
+    def test_a_full_disk_noticed_at_the_end(self):
+        """A small file is written when it is closed."""
+        (self.desk / "Folder").mkdir()
+        note = self.file("note", "x" * 5000)
+        script = ("import resource, signal, sys; sys.path.insert(0, sys.argv[1]); import backend; signal.signal(signal.SIGXFSZ, signal.SIG_IGN);"
+                  "resource.setrlimit(resource.RLIMIT_FSIZE, (1000, 1000)); backend.transfer([sys.argv[2]], sys.argv[3])")
+        done = subprocess.run([sys.executable, "-B", "-c", script, str(REPO / "overlay/quicklook"), note, str(self.desk / "Folder")], capture_output=True, text=True)
+        self.assertIn("File too large", done.stderr)
+        self.assertEqual(self.names(self.desk / "Folder"), [])
+
+    def test_a_folder_with_something_that_cannot_be_copied(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        os.mkfifo(self.desk / "Tree/pipe")
+        with self.assertRaises(shutil.Error):
+            self.backend.transfer([str(self.desk / "Tree")], str(self.desk / "Folder"))
+        self.assertEqual(self.names(self.desk / "Folder/Tree"), ["inside"])
+        with self.assertRaises(shutil.Error):  # nor may a move leave two
+            self.backend.copy_path(self.desk / "Tree", self.desk / "Copy", whole=True)
+        self.assertEqual(self.names(), ["Folder", "Tree"])
 
     def test_between_drives(self):
         def other_drive(_a, _b):

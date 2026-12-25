@@ -322,7 +322,7 @@ hl.bind("SUPER + SHIFT + G", function()
     local w = shortcutTarget()
     if not w or takesChordAsTyped(w) then return sendTo(w, "SUPER + SHIFT", "g") end
     if isFinder(w) then sendTo(w, "CTRL", "l") elseif not isTerminal(w) then sendTo(w, "CTRL + SHIFT", "g") end
-end, { description = "Mac: Go to Folder (Finder) / Find Previous" })
+end, { description = "Mac: Go to Folder in Finder" }) -- a chord from Settings is kept under this name
 cmdBind("comma", "CTRL", "comma", nil, nil, "Mac: Preferences")
 
 -- Browser / App Back & Forward (Cmd+[ / Cmd+])
@@ -596,7 +596,8 @@ end
 -- The tab to the left and to the right, on both pairs of keys Mac browsers have for it.
 local function tabKey(key)
     return function(w)
-        if isTerminal(w) then sendTo(w, "CTRL + SHIFT", key == "Prior" and "bracketleft" or "bracketright")
+        -- Not the brackets: a Spanish keyboard has no key of that name.
+        if isTerminal(w) then sendTo(w, key == "Prior" and "CTRL + SHIFT" or "CTRL", "Tab")
         else sendTo(w, "CTRL", key) end
     end
 end
