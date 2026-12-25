@@ -3,10 +3,12 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -371,6 +373,67 @@ class WifiPassword(unittest.TestCase):
             self.assertNotIn(late, text)
 
 
+class WifiRetypedPassword(unittest.TestCase):
+    """The script of NetworkManager.qml for a typed password, against an nmcli whose profiles are files."""
+
+    NMCLI = r'''#!/bin/sh
+cd "$PROFILES" || exit 9
+case "$*" in
+"-t -f UUID,TYPE connection show") for p in *; do [ -f "$p" ] && echo "$p:802-11-wireless"; done ;;
+"-g 802-11-wireless.ssid connection show uuid "*) echo "Home: 5G" ;;
+"connection delete uuid "*) rm "$4" ;;
+"connection delete id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && rm "$p"; done; exit 0 ;;
+"connection modify id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && echo "$6" > "$p"; done; exit 0 ;;
+"--wait 25 device wifi connect "*) echo "${10}" > new; [ -n "$SLOW" ] && exec sleep 20; [ "$8" = right ] || { echo "Error: Secrets were required" >&2; exit 4; } ;;
+*) echo "unknown: $*" >&2; exit 8 ;;
+esac
+'''
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profiles, tools = Path(tmp.name) / "profiles", Path(tmp.name) / "bin"
+        self.profiles.mkdir()
+        tools.mkdir()
+        (tools / "nmcli").write_text(self.NMCLI)
+        (tools / "nmcli").chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{tools}:/usr/bin:/bin", PROFILES=str(self.profiles), LK_SSID="Home: 5G")
+        source = (SERVICES / "NetworkManager.qml").read_text(encoding="utf-8")
+        lines = "".join(re.findall(r"readonly property string (_\w+Script:.*?)\n\n", source, re.S)[i].replace(":", " =", 1).join(("var ", ";\n"))
+                        for i in range(5))
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "scripts.js").write_text(lines, encoding="utf-8")
+            self.script = js("scripts.js", "_freshScript", folder=Path(folder))
+
+    def connect(self, password):
+        done = subprocess.run(["sh", "-c", self.script], env=dict(self.env, LK_PW=password), capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stderr, {p.name: p.read_text().strip() for p in self.profiles.iterdir()}
+
+    def test_a_wrong_one_keeps_the_saved_profile(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        code, said, left = self.connect("wrong")
+        self.assertEqual((code, left), (4, {"old": "Home: 5G"}))
+        self.assertIn("Secrets were required", said)
+
+    def test_the_right_one_replaces_it(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_a_new_network(self):
+        self.assertEqual(self.connect("wrong")[2], {})
+        self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_stopped_halfway(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        running = subprocess.Popen(["sh", "-c", self.script], env=dict(self.env, LK_PW="right", SLOW="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until = time.monotonic() + 10
+        while not (self.profiles / "new").exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        running.terminate()
+        self.assertEqual(running.wait(10), 143)
+        self.assertEqual([p.name for p in self.profiles.iterdir()], ["old"])
+
+
 class EmojiPaste(unittest.TestCase):
     """overlay/emoji/paste.py with a clipboard that is a folder: `types` and `data`."""
 
@@ -486,10 +549,8 @@ class DesktopFiles(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.desk = Path(folder.name) / "Desktop"
         self.desk.mkdir()
-        # The part of upstream's quicklook/backend.py that it takes.
-        backend = type(sys)("backend")
-        backend.local_path, backend.transfer = Path, None
-        with mock.patch.dict(sys.modules, backend=backend), mock.patch.object(sys, "path", list(sys.path)):
+        self.backend = load(REPO / "overlay/quicklook/backend.py", "quicklook_backend")
+        with mock.patch.dict(sys.modules, backend=self.backend), mock.patch.object(sys, "path", list(sys.path)):
             self.module = load(REPO / "overlay/desktop-files/operations.py", "desktop_operations")
         self.ops = self.module.Operations(Path(folder.name) / "data")
 
@@ -523,6 +584,82 @@ class DesktopFiles(unittest.TestCase):
             self.compress(secret)
         self.assertEqual([p.name for p in self.desk.iterdir()], ["secret"])
         self.assertEqual(self.ops.undo_stack, [])
+
+    def names(self, folder=None):
+        return sorted(p.name for p in (folder or self.desk).iterdir())
+
+    def test_a_drop_on_a_folder_can_be_undone(self):
+        (self.desk / "Folder").mkdir()
+        note = self.file("note.txt")
+        made = self.ops.perform({"operation": "transfer", "paths": [Path(note).as_uri()], "destination": str(self.desk / "Folder"), "mode": "move"})
+        self.assertEqual((made, self.names()), ([str(self.desk / "Folder/note.txt")], ["Folder"]))
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [note])
+        self.assertEqual(self.names(), ["Folder", "note.txt"])
+        self.ops.perform({"operation": "redo"})
+        self.assertEqual(self.names(self.desk / "Folder"), ["note.txt"])
+
+    def test_the_desktop_selects_only_what_is_on_it(self):
+        with mock.patch.object(Path, "home", return_value=self.desk.parent):
+            here, inside = str(self.desk / "a"), str(self.desk / "Folder/b")
+            for operation in ("transfer", "undo", "redo"):
+                self.assertEqual(self.module.shown(operation, [here, inside]), [here])
+
+    def test_a_step_that_cannot_be_undone_does_not_block_the_others(self):
+        for name in ("one", "two", "three"):
+            self.ops.perform({"operation": "rename", "paths": [self.file(name)], "name": name.upper() + "!"})
+        (self.desk / "THREE!").unlink()
+        self.file("two", "another")
+        with self.assertRaises(FileNotFoundError):
+            self.ops.perform({"operation": "undo"})
+        with self.assertRaises(FileExistsError):
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual((self.desk / "two").read_text(), "another")
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [str(self.desk / "one")])
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [])
+
+    def test_the_rest_of_a_group_is_undone(self):
+        files = [self.file(n) for n in ("a", "b", "c")]
+        (self.desk / "Folder").mkdir()
+        self.ops.perform({"operation": "transfer", "paths": files, "destination": str(self.desk / "Folder"), "mode": "move"})
+        (self.desk / "Folder/b").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual(self.names(), ["Folder", "a", "c"])
+        self.assertEqual(self.ops.undo_stack, [])
+
+    def test_a_full_disk_leaves_no_half_file(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        big = self.file("big")
+
+        def full(_in, out, *_):
+            out.write(b"half")
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(self.backend.shutil, "copyfileobj", full), self.assertRaises(OSError):
+            self.backend.transfer([big], str(self.desk / "Folder"))
+        with mock.patch.object(self.backend.shutil, "copy2", side_effect=OSError(28, "full")), \
+                mock.patch.object(self.backend.shutil, "copytree", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.backend.transfer([str(self.desk / "Tree")], str(self.desk / "Folder"))
+        self.assertEqual((self.names(self.desk / "Folder"), self.names()), ([], ["Folder", "Tree", "big"]))
+        self.backend.transfer([str(self.desk / "Tree"), big], str(self.desk / "Folder"))
+        self.assertEqual(self.names(self.desk / "Folder/Tree"), ["inside"])
+
+    def test_between_drives(self):
+        def other_drive(_a, _b):
+            raise OSError(self.backend.errno.EXDEV, "Invalid cross-device link")
+        (self.desk / "Drive").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        note = self.file("note")
+        with mock.patch.object(self.backend.os, "rename", other_drive):
+            self.ops.perform({"operation": "transfer", "paths": [note, str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
+            self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
+            with mock.patch.object(self.backend.shutil, "copyfileobj", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+                self.backend.move_path(self.desk / "Drive/note", self.desk / "note")
+            self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual((self.names(), self.names(self.desk / "Tree")), (["Drive", "Tree", "note"], ["inside"]))
 
     def test_paste_without_files(self):
         nothing = subprocess.CompletedProcess([], 1, b"", b"No suitable type")

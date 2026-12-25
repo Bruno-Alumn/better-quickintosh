@@ -416,7 +416,7 @@ ShellRoot {
                 session: Panels.appleMenuOpened, bar: appRoot.riceBarVisible,
                 dock: ShellConfig.options.dockAppearance.enable,
                 theme: ShellConfig.options.appearance.mode, widgets: WidgetState.galleryZone,
-                dnd: NotifService.dndEnabled, ai: Panels.aiOpened,
+                dnd: NotifService.dndEnabled, unread: NotifService.unreadCount, ai: Panels.aiOpened,
                 gameMode: GameMode.enabled, keepAwake: KeepAwake.enabled,
                 nightlight: NightShift.enabled, locked: lockScreen.locked })
         }

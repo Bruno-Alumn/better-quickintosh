@@ -40,6 +40,31 @@ What starts the shell comes along with an update of Quickintosh.
 - The preview of window snapping waits for the desktop at login. It failed a few times, and on a slow start it
   would have given up.
 - Search lists Finder once, not also as "Files"; it is found by both names.
+- After the configuration is read again, windows are still known as snapped, zoomed or picture-in-picture, and
+  shortcuts that were moved in Settings still work. Picture-in-picture gives a snapped window its place back.
+- Cmd+Shift+[ and ], and Cmd+Option+Left and Right, change tabs. Cmd+Shift+G finds the previous match, Cmd+J and
+  Cmd+Slash reach the app, and Cmd+Shift+V pastes without formatting in browsers.
+- A chat that puts its next message into the notification it has already sent gets a banner and a sound again.
+  Only the first message had them.
+- A notification that a Focus lets through is heard, not only seen.
+- Sound that is off stays off when headphones connect or a program changes the volume.
+- A wrong Wi-Fi password no longer deletes the network that was saved.
+- Undo on the desktop knows about files dropped on a folder, or dragged from it to the Trash of the Dock. It undid something older.
+  A step that cannot be undone, because the file is gone, no longer blocks the ones before it.
+- A copy that fails, on a full disk for example, leaves no half file behind.
+- A folder that fans out of the Dock opens the file that was clicked, also after its files changed.
+- "Until this evening" set after 20:00 lasts until the next evening. It lasted a minute. And the end of a Focus
+  that was switched off earlier does not end the next one.
+- The clock is right at once after sleep.
+- Search: "100 Mb to MB" is bits to bytes, "2,5 * 4" is 10, a file with the exact name is found among many
+  that contain it, and the clipboard history stays when TailClip does not answer for a moment.
+- Automatic brightness does not take the dimmed screen of a laptop left alone for a choice, and keeps a very low
+  level over a restart.
+- Dimming, locking and sleep when idle start with the first login. The service gave up when it was faster than
+  Hyprland.
+- `update.sh` reports a failed health check and offers the way back; it ended without a word. `deploy.sh rollback`
+  goes on past a file that was removed meanwhile. A deploy that left files out says so in its exit status.
+- `deploy.sh` runs on Linux only.
 
 ### Added
 

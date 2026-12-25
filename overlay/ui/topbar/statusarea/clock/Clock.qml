@@ -10,9 +10,8 @@ Item {
 
     SystemClock {
         id: clock
-        precision: String(ShellConfig.options.topbar.clockFormat).indexOf("s") !== -1
-            ? SystemClock.Seconds
-            : SystemClock.Minutes
+        // By the minute, it would show the old time for up to a minute after sleep.
+        precision: SystemClock.Seconds
     }
 
     Text {

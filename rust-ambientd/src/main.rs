@@ -89,6 +89,8 @@ struct Config {
     /// Seconds between samples; 0: none by itself, only when asked to (after an unlock).
     interval_secs: u64,
     user_bias: f64,
+    /// Lowest automatic level, see MIN_AUTO_PCT: a user who chose less keeps it.
+    floor_pct: i32,
 }
 
 impl Default for Config {
@@ -100,6 +102,7 @@ impl Default for Config {
             night_temperature: 4000,
             interval_secs: 180,
             user_bias: 0.0,
+            floor_pct: MIN_AUTO_PCT,
         }
     }
 }
@@ -124,8 +127,6 @@ struct LiveState {
     last_auto_brightness: Option<i32>,
     /// Automatic level of the last adjustment before the user's bias was added.
     last_base_pct: Option<f64>,
-    /// Lowest automatic level, see MIN_AUTO_PCT.
-    floor_pct: i32,
     true_tone_k: i32,
     /// When the camera last measured the room's colour.
     last_good: Option<Instant>,
@@ -162,7 +163,6 @@ impl LiveState {
             last_sample_epoch: 0,
             last_auto_brightness: None,
             last_base_pct: None,
-            floor_pct: MIN_AUTO_PCT,
             true_tone_k: 5800,
             last_good: None,
             last_light: None,
@@ -392,6 +392,9 @@ fn merge_config(mut cfg: Config, text: &str) -> Config {
     if let Some(v) = parse_json_f64(text, "userBias") {
         cfg.user_bias = v.clamp(-MAX_BIAS, MAX_BIAS);
     }
+    if let Some(v) = parse_json_f64(text, "floorPct") {
+        cfg.floor_pct = (v.round() as i32).clamp(1, MIN_AUTO_PCT);
+    }
     cfg
 }
 
@@ -415,13 +418,14 @@ fn save_config(cfg: &Config) {
         let _ = fs::create_dir_all(parent);
     }
     let body = format!(
-        "{{\n  \"trueTone\": {},\n  \"autoBrightness\": {},\n  \"nightShift\": {},\n  \"nightTemperature\": {},\n  \"intervalSecs\": {},\n  \"userBias\": {:.1}\n}}\n",
+        "{{\n  \"trueTone\": {},\n  \"autoBrightness\": {},\n  \"nightShift\": {},\n  \"nightTemperature\": {},\n  \"intervalSecs\": {},\n  \"userBias\": {:.1},\n  \"floorPct\": {}\n}}\n",
         cfg.true_tone,
         cfg.auto_brightness,
         cfg.night_shift,
         cfg.night_temperature,
         cfg.interval_secs,
-        cfg.user_bias
+        cfg.user_bias,
+        cfg.floor_pct
     );
     // Write in-place to preserve inode for Quickshell FileView watchChanges.
     let _ = fs::write(&path, body);
@@ -1359,6 +1363,11 @@ fn idle_dimmed() -> bool {
     runtime_dir().join("mac-idle-prev-brightness").exists()
 }
 
+/// Is a level that is not ours one the user chose? "Adapt Now" can come while the screen is dimmed.
+fn should_learn(auto_brightness: bool, screen_off: bool, dimmed: bool) -> bool {
+    auto_brightness && !screen_off && !dimmed
+}
+
 /// Returns false when the cycle was skipped and should be retried soon.
 fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> bool {
     // Skip webcam probe if screen is locked or monitor off (unless user explicitly clicked Adapt Now)
@@ -1372,13 +1381,13 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
 
     // The user changed the brightness since our last adjustment: remember by how
     // much their level differs from the automatic one, and keep it.
-    if cfg.auto_brightness && !screen_off_by_user {
+    if should_learn(cfg.auto_brightness, screen_off_by_user, idle_dimmed()) {
         if let (Some(last_auto), Some(base), Some((cur_pct, _, _))) =
             (st.last_auto_brightness, st.last_base_pct, read_backlight_pct())
         {
             if (cur_pct - last_auto).abs() >= 3 {
                 cfg.user_bias = learn_bias(cur_pct, base);
-                st.floor_pct = learned_floor(cur_pct);
+                cfg.floor_pct = learned_floor(cur_pct);
                 save_config(cfg);
             }
         }
@@ -1421,7 +1430,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
             }
             let (base_pct, lux_est) = auto_brightness_base_pct(reading.mean_y, reading.p90_y);
             st.note_light(Light { base_pct, true_tone_k: measured_k, sensor_state: reading.sensor_state });
-            let brt_pct = biased_pct(base_pct, cfg.user_bias, st.floor_pct);
+            let brt_pct = biased_pct(base_pct, cfg.user_bias, cfg.floor_pct);
             st.ambient_lux = if reading.sensor_state == "ok" { lux_est } else { 0 };
             st.lighting_label = describe_lighting(reading.cct_k, eff_l, reading.sensor_state);
 
@@ -1436,7 +1445,7 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
             let untouched = read_backlight_pct().map(|v| v.1) == raw_before && !idle_dimmed();
             if cfg.auto_brightness && reading.sensor_state == "ok" && !screen_off_by_user && untouched {
                 st.target_brightness = brt_pct;
-                if let Some(actual) = animate_brightness_to(brt_pct, st.floor_pct) {
+                if let Some(actual) = animate_brightness_to(brt_pct, cfg.floor_pct) {
                     st.last_auto_brightness = Some(actual);
                     st.last_base_pct = Some(base_pct);
                 }
@@ -1621,7 +1630,7 @@ fn handle_command(cmd: &str, cfg: &mut Config, st: &mut LiveState, sampled: &mut
             if cfg.auto_brightness {
                 cfg.user_bias = 0.0;
                 st.last_auto_brightness = None;
-                st.floor_pct = MIN_AUTO_PCT;
+                cfg.floor_pct = MIN_AUTO_PCT;
             }
             save_config(cfg);
             cfg.auto_brightness
@@ -1845,13 +1854,14 @@ mod tests {
             night_temperature: 3300,
             interval_secs: 600,
             user_bias: 12.0,
+            floor_pct: 5,
         };
         assert_eq!(merge_config(cur.clone(), ""), cur);
         let got = merge_config(cur.clone(), "{\n  \"trueTone\": true,\n  \"autoBri");
         assert_eq!(got, Config { true_tone: true, ..cur.clone() });
-        let wild = r#"{"nightTemperature": 99999, "intervalSecs": 1, "userBias": -500}"#;
+        let wild = r#"{"nightTemperature": 99999, "intervalSecs": 1, "userBias": -500, "floorPct": 0}"#;
         let got = merge_config(cur, wild);
-        assert_eq!((got.night_temperature, got.interval_secs, got.user_bias), (6000, 30, -MAX_BIAS));
+        assert_eq!((got.night_temperature, got.interval_secs, got.user_bias, got.floor_pct), (6000, 30, -MAX_BIAS, 1));
     }
 
     #[test]
@@ -1862,6 +1872,14 @@ mod tests {
         }
         assert_eq!(biased_pct(10.0, -50.0, MIN_AUTO_PCT), 12);
         assert_eq!(biased_pct(95.0, 50.0, MIN_AUTO_PCT), 100);
+    }
+
+    #[test]
+    fn only_the_users_own_level_is_learned() {
+        assert!(should_learn(true, false, false));
+        assert!(!should_learn(true, false, true), "the idle dim");
+        assert!(!should_learn(true, true, false), "a dark panel");
+        assert!(!should_learn(false, false, false));
     }
 
     #[test]

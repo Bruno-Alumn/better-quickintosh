@@ -32,6 +32,12 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/src/bq-target}"
 # rustup's cargo is not on the PATH of a command run over SSH.
 [ ! -d "$HOME/.cargo/bin" ] || PATH="$PATH:$HOME/.cargo/bin"
 
+# Without an argument it installs everything: not into the Mac this is written on.
+case "$ACTION" in
+    history|version|check|preflight) ;;
+    *) [ "$(uname)" = Linux ] || { echo "deploy.sh: run this on the laptop" >&2; exit 2; } ;;
+esac
+
 RC=0   # exit status: a step that failed without making the later steps pointless sets it to 1
 
 # backup FILE NAME: keep FILE as $BK/NAME before it is replaced, and note it for `rollback`:

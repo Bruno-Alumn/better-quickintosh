@@ -79,7 +79,8 @@ ScrollView{
   if(key==='cursor:inactive_timeout')return Number(value)===0 ? I18n.tr('Never'):value+' s'
   return String(value)
  }
- function focusDurationSelection(){const date=new Date();date.setHours(20,0,0,0);return SettingsPreferences.focus.endAt<=0 ? 0:Math.abs(SettingsPreferences.focus.endAt-date.getTime())<1000 ? 2:1}
+ function nextEvening(){const date=new Date();if(date.getHours()>=20)date.setDate(date.getDate()+1);date.setHours(20,0,0,0);return date.getTime()}
+ function focusDurationSelection(){return SettingsPreferences.focus.endAt<=0 ? 0:Math.abs(SettingsPreferences.focus.endAt-nextEvening())<1000 ? 2:1}
  function input(label,key,kind,extra){const value=SettingsPreferences.inputOverrides[key]===undefined ? stateData.input?.values?.[key]:SettingsPreferences.inputOverrides[key];return row(label,kind,Object.assign({action:'input',key:key,number:Number.isFinite(Number(value)) ? Number(value):0,checked:!!value,value:inputLabel(key,value),available:value!==undefined},extra || {}))}
  function permissionSelection(){if(pageId!=='app-permissions')return;const id=selectedPermissionApp || stateData.privacy?.flatpaks?.[0]?.id;if(id && stateData.permissions?.app!==id)SettingsState.query('permissions',false,{app:id})}
  property var remote: ({})
@@ -441,7 +442,7 @@ ScrollView{
   }else if(pageId==='appearance'){
    result.push(card('Appearance',[
     choice('Appearance',['Light','Dark','Automatic'],SettingsPreferences.profile.autoAppearance ? 2:Theme.isLight ? 0:1,'appearance'),
-    choice('Liquid Glass',[I18n.tr('Clear','material'),'Tinted','Transparent'],Theme.glassValue('*','tintAlpha')>.45 ? 1:0,'glass-look'),
+    choice('Liquid Glass',[I18n.tr('Clear','material'),'Tinted'],Theme.glassValue('*','tintAlpha')>.45 ? 1:0,'glass-look'),
     choice('Accent Color',['Wallpaper','Custom'],ShellConfig.options.appearance.accentMode==='auto' ? 0:1,'accent-source'),
     choice('Icon & Widget Style',['Automatic','Full Color',I18n.tr('Clear','style'),'Tinted','Transparent'],['auto','color','clear','tinted','transparent'].indexOf(WidgetState.widgetStyle),'widget-style'),
     pref('Show Network on Lock Screen','profile','showLockNetwork','switch'),
@@ -520,7 +521,7 @@ ScrollView{
   if(name==='focus-profile-day'){const days=(FocusState.profile.days || []).filter(day=>day!==row.target);if(value)days.push(row.target);FocusState.edit('days',days.sort());return}
   if(name==='focus-day'){const days=SettingsPreferences.focus.days.filter(day=>day!==row.target);if(value)days.push(row.target);SettingsPreferences.focus.days=days.sort();return}
   if(name==='dnd'){ShellConfig.options.session.focus=value;if(!value)SettingsPreferences.focus.endAt=0;return}
-  if(name==='focus-duration'){const date=new Date();if(value===2)date.setHours(20,0,0,0);SettingsPreferences.focus.endAt=value===0 ? 0:value===1 ? Date.now()+3600000:Math.max(Date.now()+60000,date.getTime());return}
+  if(name==='focus-duration'){SettingsPreferences.focus.endAt=value===0 ? 0:value===1 ? Date.now()+3600000:nextEvening();return}
   if(name==='usage-clear'){confirmAction='usage-clear';confirmText='Clear the locally recorded app activity?';confirmation.present();return}
   if(name==='default-app'){const app=handlers(row.mime)[value];if(app)SettingsState.change('default-app',{mime:row.mime,app:app.id});return}
   if(name==='keyboard-profile'){SettingsState.change('keyboard-profile',{profile:value===1 ? 'legacy':'macos'});return}
