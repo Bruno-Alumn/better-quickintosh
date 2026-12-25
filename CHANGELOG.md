@@ -13,6 +13,8 @@ What starts the shell comes along with an update of Quickintosh.
 - **After an update of Quickintosh, the shell would have started without anything of this project, or with
   parts of the old Quickintosh.** The two programs that start it were made by hand on the laptop and never
   deployed. `deploy.sh` now makes them from the installed Quickintosh.
+- `deploy.sh plugin` finds the headers of the installed Quickintosh's Hyprland by itself, and its checks look
+  at that Hyprland. Before, it stopped on the laptop.
 - The unit of the screen sharing portal is Quickintosh's own again; ours was an old copy of it.
 
 ### Added
