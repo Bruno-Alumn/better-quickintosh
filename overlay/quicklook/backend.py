@@ -114,16 +114,23 @@ def transfer_trash(value,dest,action):
  else:source.copy(Gio.File.new_for_path(str(target)),Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,None,None,None)
  return str(target)
 
-# What was copied halfway (full disk, unreadable file) does not stay behind looking like the real thing.
-def copy_path(source,target):
+# What was copied halfway (a full disk) does not stay behind looking like the real thing.
+# A folder in which only some file cannot be read keeps the others, unless it is `whole` or nothing.
+def copy_path(source,target,whole=False):
  if source.is_dir():
   target.mkdir()
   try:shutil.copytree(source,target,symlinks=True,dirs_exist_ok=True)
-  except BaseException:shutil.rmtree(target,ignore_errors=True);raise
+  except BaseException as e:
+   full=any(os.strerror(n) in str(e) for n in (errno.ENOSPC,errno.EDQUOT))
+   if whole or full or not isinstance(e,shutil.Error):shutil.rmtree(target,ignore_errors=True)
+   raise
   return
- # Exclusive creation prevents a race from overwriting an existing file.
- with source.open('rb') as inp,target.open('xb') as out:
-  try:shutil.copyfileobj(inp,out)
+ with source.open('rb') as inp:
+  # Exclusive creation prevents a race from overwriting an existing file.
+  out=target.open('xb')
+  # The last bytes are written when it is closed.
+  try:
+   with out:shutil.copyfileobj(inp,out)
   except BaseException:target.unlink(missing_ok=True);raise
  shutil.copystat(source,target,follow_symlinks=False)
 
@@ -133,7 +140,7 @@ def move_path(source,target):
  except OSError as e:
   if e.errno!=errno.EXDEV:raise
   if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return
-  copy_path(source,target)
+  copy_path(source,target,whole=True)
   if source.is_dir():shutil.rmtree(source)
   else:source.unlink()
 

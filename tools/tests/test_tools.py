@@ -1530,7 +1530,7 @@ esac
         state = self.home / ".local/state/better-quickintosh"
         for name, body in {
             "preflight.sh": f"[ ! -e {self.home}/lacks ] || {{ echo 'FAIL  no cargo'; exit 1; }}\n",
-            "smoke-live.sh": f"cat {self.home}/ill 2>/dev/null\n[ ! -s {self.home}/ill ]\n",
+            "smoke-live.sh": f"[ ! -e {self.home}/dies ] || exit 127\ncat {self.home}/ill 2>/dev/null\necho '1 passed, 0 failed, 0 skipped'\n[ ! -s {self.home}/ill ]\n",
             "deploy.sh": f"echo deploy >> {self.home}/log\n[ ! -e {self.home}/worse ] || echo 'FAIL  helperd pid 12' >> {self.home}/ill\n"
                          f"mkdir -p {state}\n"
                          f"printf 'all\\t%s\\t%s\\n' $(cat VERSION) $(git describe --always --exclude '*') > {state}/installed\n",
@@ -1592,6 +1592,13 @@ esac
         self.assertIn("    helperd pid N\n", out.stderr)
         self.assertNotIn("fan at", out.stderr)
         self.assertIn("deploy.sh rollback", out.stderr)
+        # A health check that dies says nothing, which is not a good sign.
+        (self.home / "worse").unlink()
+        (self.home / "dies").touch()
+        release("0.11.1")
+        out = update()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("did not finish", out.stderr)
         # A checkout with its own history is left alone.
         self.git(here, "commit", "-q", "--allow-empty", "-m", "mine")
         release("0.12.0")

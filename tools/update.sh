@@ -71,7 +71,10 @@ fi
 
 # The complaints of the health check, without the numbers in them.
 # It exits 1 when it has any, which must not end this script.
-complaints() { { tools/smoke-live.sh 2>/dev/null || true; } | sed -n 's/^FAIL  //p' | sed 's/[0-9][0-9]*/N/g' | sort -u; }
+complaints() {
+    tools/smoke-live.sh > "$TMP/health" 2>/dev/null || true
+    sed -n 's/^FAIL  //p' "$TMP/health" | sed 's/[0-9][0-9]*/N/g' | sort -u
+}
 complaints > "$TMP/before"
 say "installing $VERSION"
 RC=0
@@ -84,6 +87,7 @@ awk -v v="$VERSION" '/^## /{ on = ($2 == v); next } on' CHANGELOG.md
 if ! git diff --quiet "$FROM" HEAD -- plugin; then say "the Hyprland plugin changed too: tools/deploy.sh plugin, then log out and in"; fi
 if ! git diff --quiet "$FROM" HEAD -- system; then say "files for /etc changed too: sudo system/apply-root-fixes.sh"; fi
 comm -13 "$TMP/before" "$TMP/after" > "$TMP/new"
+grep -q '^[0-9]* passed, ' "$TMP/health" || echo "the health check itself did not finish" >> "$TMP/new"
 if [ -s "$TMP/new" ]; then
     say "the health check found problems that were not there before:" >&2
     sed 's/^/    /' "$TMP/new" >&2
