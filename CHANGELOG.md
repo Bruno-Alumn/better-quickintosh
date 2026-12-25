@@ -16,6 +16,7 @@ What starts the shell comes along with an update of Quickintosh.
 - `deploy.sh plugin` finds the headers of the installed Quickintosh's Hyprland by itself, and its checks look
   at that Hyprland. Before, it stopped on the laptop.
 - The unit of the screen sharing portal is Quickintosh's own again; ours was an old copy of it.
+- The tick in the tools of Cmd+Shift+5 can be seen on a light accent colour; it was white on it.
 
 ### Added
 
