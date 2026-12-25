@@ -1659,6 +1659,45 @@ esac
         self.assertEqual({p.name: p.read_text() for p in d.iterdir()}, {"01-battery.conf": "old\n"})
 
 
+class EnergyUsage(unittest.TestCase):
+    """overlay/tools/energy-usage/sample-processes.py: the battery menu lists apps, not processes."""
+
+    def setUp(self):
+        self.tool = load(REPO / "overlay/tools/energy-usage/sample-processes.py")
+        self.proc = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.proc)
+
+    def process(self, pid, parent, name, ticks):
+        (self.proc / str(pid)).mkdir(exist_ok=True)
+        fields = ["S", str(parent)] + ["0"] * 9 + [str(ticks), "0"] + ["0"] * 6 + ["7", "0", "100"]
+        (self.proc / str(pid) / "stat").write_text(f"{pid} ({name}) " + " ".join(fields))
+
+    def usage(self, busy, apps):
+        """The ranking after one second in which each process took so many percent of a CPU."""
+        shell = {10: (1, "quickshell"), 20: (10, "editor"), 21: (20, "bash"), 22: (21, "python3.14"), 30: (10, "files")}
+        for pid, (parent, name) in shell.items():
+            self.process(pid, parent, name, 0)
+        before = self.tool.snapshot(str(self.proc), apps)
+        for pid, (parent, name) in shell.items():
+            self.process(pid, parent, name, busy.get(pid, 0) * self.tool.TICKS // 100)
+        rows = self.tool.rank(before, self.tool.snapshot(str(self.proc), apps), 1)
+        return [(row["name"], row["app"], round(row["cpu"])) for row in rows]
+
+    def test_what_an_app_started_counts_for_it(self):
+        apps = {"20": "org.example.Editor", "30": "org.example.Files"}
+        self.assertEqual(self.usage({20: 2, 21: 1, 22: 5, 30: 3}, apps),
+                         [("org.example.Editor", True, 8), ("org.example.Files", True, 3)])
+
+    def test_other_processes_only_when_very_busy(self):
+        self.assertEqual(self.usage({10: 6, 22: 9}, {}), [])
+        self.assertEqual(self.usage({10: 6, 22: 80, 30: 2}, {"30": "org.example.Files"}),
+                         [("python3.14", False, 80), ("org.example.Files", True, 2)])
+
+    def test_no_compositor(self):
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.proc), "HYPRLAND_INSTANCE_SIGNATURE": "x"}):
+            self.assertEqual(self.tool.windows(), {})
+
+
 class Brightness(unittest.TestCase):
     """overlay/tools/brightness.py: a polled read inside the cache window must not write the
     file back. quickintosh-helperd publishes key presses without the lock, and a rewrite of the

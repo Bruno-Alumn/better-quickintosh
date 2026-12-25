@@ -585,8 +585,11 @@ Singleton {
                 if (!root.energyVisible) return
                 const top = JSON.parse(line)
                 for (const item of top) {
-                    const prior = root.topConsumers.find(row => row.name === item.name)
-                    item.icon = prior ? prior.icon : IconResolver.byName(item.name)
+                    const prior = root.topConsumers.find(row => row.id === item.name)
+                    const entry = item.app && !prior ? DesktopEntries.heuristicLookup(item.name) : null
+                    item.id = item.name
+                    item.icon = prior ? prior.icon : entry ? IconResolver.forApp(entry) : IconResolver.byName(item.name)
+                    item.name = prior ? prior.name : entry?.name || item.name
                 }
                 root.topConsumers = top
                 root.hasCollectedOnce = true

@@ -7,6 +7,14 @@ pgrep -x sequoia-snap-rs >/dev/null 2>&1 && exit 0
 LOG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sequoia-snap-rs.log"
 # Keep one previous log instead of appending for the whole session.
 [ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 262144 ] && mv -f "$LOG" "$LOG.old"
+# At login Hyprland reads its configuration before it takes clients: wait for its socket, up to a minute.
+waited=0
+until [ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WAYLAND_DISPLAY" ]; do
+    [ "$waited" -ge 300 ] && break
+    pgrep -x sequoia-snap-rs >/dev/null 2>&1 && exit 0
+    waited=$((waited + 1))
+    sleep 0.2
+done
 tries=0
 while [ "$tries" -lt 5 ]; do
     started=$(date +%s)

@@ -26,6 +26,10 @@ What starts the shell comes along with an update of Quickintosh.
 - Escape leaves Mission Control.
 - The sound sliders of Control Center are at zero while the sound is off, and moving one turns the sound on.
   They showed the old volume.
+- The battery menu lists the apps that use energy, with their name and icon and with all the processes they
+  started. It listed single processes, like "python3.14". Another process comes up only when it is very busy.
+- The preview of window snapping waits for the desktop at login. It failed a few times, and on a slow start it
+  would have given up.
 - Search lists Finder once, not also as "Files"; it is found by both names.
 
 ### Added
