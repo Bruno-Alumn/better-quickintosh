@@ -223,6 +223,40 @@ end
 local nativeBind = hl._quickintoshNativeBind or hl.bind
 hl._quickintoshNativeBind = nativeBind
 local shortcutDefaults = {}
+-- macos-keys.lua takes the default chords of this file away. A chord the user gave to one of these
+-- shortcuts must not go with them: "Spotlight" on Cmd+Space was bound here, unbound there, and did nothing.
+local moved, boundChords = {}, {}
+local function chordId(chord)
+    local parts = {}
+    for part in chord:gmatch("[^+%s]+") do parts[#parts + 1] = part:upper() end
+    local key = table.remove(parts) or ""
+    table.sort(parts)
+    return table.concat(parts, "+") .. "+" .. key
+end
+-- A chord given to a shortcut of ours is that one's alone, whatever has it by default. Not so for the
+-- shortcuts of this file: a list from before our modules has some of them on chords that ours took over.
+local owners = {}
+for label, chord in pairs(shortcutOverrides) do
+    if label:find("^Mac: ") or label:find("^Tinycast") then owners[chordId(chord)] = label end
+end
+local nativeUnbind = hl._quickintoshNativeUnbind or hl.unbind
+hl._quickintoshNativeUnbind = nativeUnbind
+hl.unbind = function(chord, ...)
+    if type(chord) == "string" then
+        local id = chordId(chord)
+        if owners[id] and boundChords[id] then return end
+        boundChords[id] = nil
+    end
+    return nativeUnbind(chord, ...)
+end
+local function bindMovedAgain()
+    for _, b in ipairs(moved) do
+        if not boundChords[chordId(b[1])] then
+            boundChords[chordId(b[1])] = true
+            nativeBind(b[1], b[2], b[3])
+        end
+    end
+end
 local function configurableBind(key, dispatcher, options)
     options = options or {}
     local label = options.description
@@ -231,6 +265,10 @@ local function configurableBind(key, dispatcher, options)
     if editable then shortcutDefaults[label] = key end
     local chord = editable and shortcutOverrides[label] or key
     if chord == "" then return end -- only listed in Settings, until the user gives it a chord
+    local owner = not key:find("mouse:", 1, true) and owners[chordId(chord)]
+    if owner and owner ~= label then return end
+    if chord ~= key then moved[#moved + 1] = { chord, dispatcher, options } end
+    boundChords[chordId(chord)] = true
     return nativeBind(chord, dispatcher, options)
 end
 hl.bind = configurableBind
@@ -1108,6 +1146,7 @@ dofile(HOME .. "/.config/quickintosh/hypr/macos-shell-bridge.lua")
 
 -- Displays that come and go, and the lid.
 dofile(HOME .. "/.config/quickintosh/hypr/macos-displays.lua")
+bindMovedAgain()
 
 -- Dock "Options -> Open at Login". Since Quickintosh 2026-12-23 the Dock opens them itself and leaves
 -- this file as it was: loading it too would bring back apps that were taken off the list.
