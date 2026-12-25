@@ -255,3 +255,10 @@ function appCategories() {
         "Graphisme", "Audio", I18n.tr("Vidéo"), "Jeux", I18n.tr("Éducation"), "Science",
         I18n.tr("Système"), "Utilitaires", I18n.tr("Accessibilité"), I18n.tr("Autres")]
 }
+
+// A letter that repeats because its key is held, which searches for nothing, as on a Mac. It is mostly not even
+// held: while the first answers are drawn, the shell reads that the key was let go too late, and "blue"
+// became "blllue". Keys that change or move through the text go on repeating.
+function heldLetter(event) {
+    return event.isAutoRepeat && event.text !== "" && event.text >= " " && event.text !== "\x7f"
+}

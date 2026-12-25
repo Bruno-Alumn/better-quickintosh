@@ -4,6 +4,31 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.13 - 2026-12-25
+
+Emoji go into the text, and nothing else happens to it.
+
+### Fixed
+
+- **Cmd+Q in the emoji picker does not quit the app behind it.** The shortcuts did not know that the
+  picker had the keyboard, so Cmd+Q, Cmd+W and Cmd+A were for the window.
+- **Letters typed right after Cmd+Ctrl+Space search for the emoji.** They went into the text.
+- **What was copied is still there after an emoji.** The emoji is pasted, and a second later the
+  clipboard is what it was: text, a picture or files. Formatted text comes back without its format. A
+  password from a password manager does not come back, because it would end up in the history.
+
+- **Fast typing in Spotlight no longer repeats a letter.** While the first answers were drawn, a key
+  that was let go could count as held: "blue" became "blllllue", and Return opened nothing. A held
+  letter does not repeat now in Spotlight, the clipboard history and the emoji search.
+
+### Added
+
+- The check on GitHub writes text with emoji and with the clipboard history.
+
+### Not tested
+
+- On the laptop itself.
+
 ## 0.7.12 - 2026-12-25
 
 Screenshots as on a Mac.

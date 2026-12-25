@@ -25,7 +25,8 @@ Scope {
   exclusionMode:ExclusionMode.Ignore
   WlrLayershell.layer:WlrLayer.Overlay
   WlrLayershell.namespace:'quickintosh-emoji-picker'
-  WlrLayershell.keyboardFocus:EmojiState.opened ? WlrKeyboardFocus.OnDemand:WlrKeyboardFocus.None
+  // Exclusive, or the shortcuts (macos-keys.lua) take the keys for the window behind: Cmd+Q quit that.
+  WlrLayershell.keyboardFocus:EmojiState.opened ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
   mask:EmojiState.opened ? null:emptyMask
   Region{id:emptyMask}
   property real progress:EmojiState.opened ? 1:0
@@ -91,6 +92,8 @@ Scope {
       Accessible.name:I18n.tr('Search emojis')
       background:Rectangle{radius:17;color:win.wash(.1);border.width:search.activeFocus ? 2:0;border.color:Qt.rgba(Theme.accent.r,Theme.accent.g,Theme.accent.b,.65)}
       Image{anchors{left:parent.left;leftMargin:10;verticalCenter:parent.verticalCenter}width:15;height:15;source:Quickshell.shellDir+'/assets/icons/search.svg';sourceSize:Qt.size(30,30);layer.enabled:true;layer.effect:MultiEffect{colorization:1;colorizationColor:win.inkQuiet}}
+      // As in Spotlight (SpotlightQuery.js, heldLetter).
+      Keys.onPressed:event=>{if(event.isAutoRepeat && event.text>=' ' && event.text!=='\x7f')event.accepted=true}
       Keys.onDownPressed:{grid.forceActiveFocus();grid.currentIndex=Math.max(0,grid.currentIndex)}
       Keys.onReturnPressed:if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])
      }

@@ -180,7 +180,7 @@ end
 if hl.get_current_submap() == TYPE_AHEAD then hl.timer(letGo, { timeout = 1, type = "oneshot" }) end
 
 -- `namespace`: the layer that opens. To be called before what opens it.
-local function holdKeysFor(namespace)
+local function holdKeysFor(namespace, atMost)
     if held then return end
     local layer = keyboardLayer()
     if layer and layer.namespace == namespace then return end -- the shortcut closes it
@@ -190,7 +190,7 @@ local function holdKeysFor(namespace)
     timer = hl.timer(function()
         waited = waited + 10
         local now = keyboardLayer()
-        if not (now and now.namespace == namespace) and waited < TYPE_AHEAD_MS then return end
+        if not (now and now.namespace == namespace) and waited < (atMost or TYPE_AHEAD_MS) then return end
         timer:set_enabled(false)
         letGo()
     end, { timeout = 10, type = "repeat" })
@@ -446,7 +446,10 @@ for digit, shot in pairs({
     hl.bind("SUPER + CTRL + SHIFT + " .. digit, shot[1], { description = shot[2] })
     physicalBind("SUPER + CTRL + SHIFT", 9 + digit, shot[2], shot[1])
 end
-hl.bind("SUPER + CTRL + SPACE", hl.dsp.global("quickintosh:emoji"), { description = "Mac: Emoji picker" })
+hl.bind("SUPER + CTRL + SPACE", function()
+    holdKeysFor("quickintosh-emoji-picker", 2000) -- it looks for the text cursor first, which takes a while
+    hl.dispatch(hl.dsp.global("quickintosh:emoji"))
+end, { description = "Mac: Emoji picker" })
 
 -- Exposé thumbnails are not real window frames: restore those before reading or changing one.
 local function leaveExpose()
