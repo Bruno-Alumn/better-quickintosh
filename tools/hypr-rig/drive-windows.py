@@ -77,7 +77,7 @@ check("and moved with the pointer", lambda: near(during[:1], (220,), 12), lambda
 still("rig.One")
 lua(f"hl.dispatch(hl.dsp.window.move({{ x = 200, y = 200, exact = true, window = 'address:{address}' }}))")
 still("rig.One")
-hands.drag(400, 300, 2, H / 2, 0.6)
+hands.drag(400, 300, 2, H / 2, to_edge=True)
 check("dropped at the left edge it fills that half", lambda: near(frame("rig.One"), (10, BAR + 10, half, fill[3])), lambda: frame("rig.One"))
 shot("edge")
 

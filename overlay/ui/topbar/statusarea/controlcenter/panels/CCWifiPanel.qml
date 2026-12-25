@@ -330,7 +330,6 @@ function padActivate() { _otherHeader._shown = !_otherHeader._shown }
             CFText {
                 text:           I18n.tr("Paramètres Wi-Fi…")
                 font.pixelSize: 12
-                gray:           true
                 anchors.left:           parent.left
                 anchors.leftMargin:     12
                 anchors.verticalCenter: parent.verticalCenter

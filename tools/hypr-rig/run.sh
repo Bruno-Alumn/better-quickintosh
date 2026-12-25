@@ -77,6 +77,17 @@ if [ -n "$sig" ] && kill -0 "$hypr" 2>/dev/null; then
     [ -S "$XDG_RUNTIME_DIR/hypr/$sig/.socket2.sock" ] || { echo "Hyprland has no event socket" >&2; exit 2; }
     if [ "$1" != windows ]; then
         cp -R "$RIG/home-skel/." "$HOME/"
+        if [ "$1" = shell ]; then
+            # The command of Quickintosh, which Settings asks about the shell.
+            printf '#!/bin/sh\nexec qs -p "%s/newours/shell.qml" "$@"\n' "$RIG" > "$out/quickintosh"
+            chmod +x "$out/quickintosh"
+            export QUICKINTOSH_CLI="$out/quickintosh"
+            # Its own bus: nothing here may reach the services of the host.
+            export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system"
+            python3 "$here/machine.py" > "$out/machine.out" 2> "$out/machine.err" & pids+=("$!")
+            for ((k = 0; k < 150; k++)); do grep -qs ready "$out/machine.out" && break; sleep .1; done
+            grep -qs ready "$out/machine.out" || { tail -n 20 "$out/machine.err" >&2; exit 2; }
+        fi
         mkdir -p "$HOME/Desktop/Projects" && touch "$HOME/Desktop/Notes.txt"
         python3 "$RIG/load-plugin.py" quickintosh-window-frames "$RIG/window-frames.so"
         python3 "$RIG/load-plugin.py" hyprglass "$RIG/hyprglass.so" "$RIG/newours/settingsapp/native_glass.py"

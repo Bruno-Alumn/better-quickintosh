@@ -136,8 +136,8 @@ def panels(where):
 
 
 # Where they are from the right end of the menu bar, and the menus of the desktop and the Dock.
-MENUS = {"audio": (-382, 16), "display": (-350, 16), "clipboard-menu": (-317, 16), "volume": (-283, 16), "battery": (-245, 16),
-         "clock": (-70, 16)}
+MENUS = {"audio": (-440, 16), "display": (-408, 16), "clipboard-menu": (-375, 16), "volume": (-341, 16), "battery": (-303, 16),
+         "bluetooth": (-271, 16), "wifi": (-239, 16), "clock": (-70, 16)}
 
 
 def menus():
@@ -176,6 +176,27 @@ for STYLE in ("dark", "light"):
     menus()
     check(f"the menu bar is white on blue ({STYLE})", lambda: bar_ink()[0] > 60 and bar_ink()[1] > 220, bar_ink)
 check("the window has the keyboard back", lambda: focused() == "rig.Over", focused)
+
+# --- sound: the keys, down to PipeWire
+def volume():
+    said = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], capture_output=True, text=True, timeout=10).stdout.split()
+    return round(float(said[1]) * 100) if len(said) > 1 else -1, "[MUTED]" in said
+
+
+subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"], timeout=10)
+check("there is sound", lambda: volume() == (50, False), volume)
+hands.combo("volumeup")
+time.sleep(0.4)
+shot("volume-key")
+check("the volume key makes it louder", lambda: volume() == (55, False), volume)
+hands.combo("volumedown")
+check("the other one quieter", lambda: volume() == (50, False), volume)
+hands.combo("mute")
+check("and mute mutes", lambda: volume() == (50, True), volume)
+time.sleep(0.4)
+shot("mute-key")
+hands.combo("mute")
+check("and gives the sound back", lambda: volume() == (50, False), volume)
 
 # --- windows of the shell itself. Its glass takes pictures of the windows behind it all the time.
 def titled(title):
@@ -239,7 +260,7 @@ sel = f"window = 'address:{address}'"
 lua(f"hl.dispatch(hl.dsp.window.resize({{ x = 500, y = 360, exact = true, {sel} }}))")
 lua(f"hl.dispatch(hl.dsp.window.move({{ x = 300, y = 300, exact = true, {sel} }}))")
 still("rig.One")
-hands.drag(500, 400, W - 2, H / 2, 0.6)
+hands.drag(500, 400, W - 2, H / 2, to_edge=True)
 check("a window dropped at the edge snaps", lambda: near(frame("rig.One"), ((W + 10) / 2, BAR + 10, W / 2 - 15), 6), lambda: frame("rig.One"))
 shot("snapped")
 
@@ -275,7 +296,7 @@ for page in pages:
     def loaded():
         now.update(state("settingsWindow", settings))
         return now.get("loaded") and not now.get("error")
-    if not wait(loaded, 6) and not (now.get("loaded") and "unavailable" in now.get("error", "")):  # no NetworkManager, no sound here
+    if not wait(loaded, 6):
         check(f"Settings: {page}", lambda: False, lambda: {k: v for k, v in now.items() if k != "pages"})
     time.sleep(0.5)
     shot(f"settings-{page}")
