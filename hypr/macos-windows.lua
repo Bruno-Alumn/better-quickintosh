@@ -337,6 +337,7 @@ end
 local BASELINE_LAYERS = {
     ["quickshell:wallpaper"] = true,
     ["quickshell:desktop"] = true,
+    ["quickshell:desktop-info"] = true, -- Get Info: a click on a window closes it
     ["quickshell"] = true,
     ["quickshell:dock"] = true,
     ["quickintosh-dock-edge"] = true, -- the strip that calls the Dock over to another display

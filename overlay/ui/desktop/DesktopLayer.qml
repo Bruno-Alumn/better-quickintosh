@@ -25,12 +25,29 @@ Scope {
     Component.onCompleted:{KeepAwake.claimOwner(root);ShelfState.claimStatistics(root)}
     Component.onDestruction:{KeepAwake.releaseOwner(root);ShelfState.releaseStatistics(root)}
 
+    // Get Info. On the desktop itself a window in the middle of the display was over it.
+    // The keyboard stays with the desktop, where Escape and any click close it. Only the card takes the
+    // pointer: when a layer under the pointer goes away, Hyprland gives the keyboard to the window behind.
+    PanelWindow {
+        visible: DesktopFiles.infoTarget !== null
+        screen: Grid.homeScreen(Quickshell.screens)
+        WlrLayershell.namespace: "quickshell:desktop-info"
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        anchors { top: true; right: true; bottom: true; left: true }
+        mask: Region { item: info.children[1] } // its Rectangle
+        DesktopInfoCard { id: info }
+    }
+
     PanelWindow {
     visible: !Startup.Gate.pending
 
         id: win
         Shortcut{sequence:"Escape";context:Qt.ApplicationShortcut;enabled:WidgetState.resizingId!=="";onActivated:WidgetState.resizingId=""}
         Shortcut{sequence:"Escape";enabled:DesktopFiles.infoTarget!==null && WidgetState.resizingId==="";onActivated:DesktopFiles.infoTarget=null}
+        Shortcut{sequence:"Escape";enabled:menu.visible;onActivated:menu.close()}
         mask: DesktopInputMask {output:win.screen}
 
         screen: Grid.homeScreen(Quickshell.screens)
@@ -38,16 +55,22 @@ Scope {
 
         WlrLayershell.namespace: "quickshell:desktop"
         WlrLayershell.layer:GameMode.enabled ? WlrLayer.Bottom:WidgetState.resizingId!=="" || WidgetState.galleryZone==="desktop" ? WlrLayer.Top:WlrLayer.Bottom
-        WlrLayershell.keyboardFocus:GameMode.enabled ? WlrKeyboardFocus.None: QuickLookState.returnToDesktop || WidgetState.resizingId!=="" ? WlrKeyboardFocus.Exclusive : DesktopFiles.renaming !== "" || WidgetState.typing || taking.running ? WlrKeyboardFocus.Exclusive : DesktopFiles.desktopFocused ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus:GameMode.enabled ? WlrKeyboardFocus.None: QuickLookState.returnToDesktop || WidgetState.resizingId!=="" ? WlrKeyboardFocus.Exclusive : DesktopFiles.renaming !== "" || WidgetState.typing || taking.running || menu.visible ? WlrKeyboardFocus.Exclusive : DesktopFiles.desktopFocused ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         // Hyprland gives the keyboard to whatever takes it under the pointer. The desktop only does once
         // it was clicked: the pointer on its way over the wallpaper took it from the window being typed
         // in, and Delete then put the selected files in the Trash. From None it has to be taken.
+        // When its menu goes away, which has the keyboard, Hyprland focuses the window behind. Not while
+        // another layer has the keyboard for itself: this one, as long as the menu is open.
         Timer { id: taking; interval: 120 }
+        Connections {
+            target: menu
+            function onVisibleChanged() { if (!menu.visible && DesktopFiles.desktopFocused) taking.restart() }
+        }
         Connections {
             target: DesktopFiles
             function onDesktopFocusedChanged() {
-                if (DesktopFiles.desktopFocused && Hyprland.activeToplevel) taking.restart()
-                else taking.stop()
+                if (!DesktopFiles.desktopFocused) { taking.stop(); DesktopFiles.infoTarget = null }
+                else if (Hyprland.activeToplevel) taking.restart()
             }
         }
         exclusionMode: ExclusionMode.Ignore
@@ -110,6 +133,8 @@ Scope {
         DesktopIconGrid {
             id: stage
             contextMenu: menu
+            // Also without a window: the keyboard was nobody's after a click on the desktop.
+            onPressed: { taking.restart(); DesktopFiles.infoTarget = null }
             anchors.fill: parent
             anchors.topMargin: WidgetState.desktopOffsetY
             anchors.leftMargin: WidgetState.desktopOffsetX
@@ -213,8 +238,6 @@ Scope {
             }
         }
 
-        DesktopInfoCard {}
-
         WidgetContextMenu {
             id: menu
 
@@ -234,6 +257,8 @@ Scope {
                         WidgetState.applyAction("desktop",id,action)
                     })
                 }
+                // DesktopFiles' own makes one archive per file, over one that has the name already.
+                else if (action === "compress") DesktopFiles.fileCommand("compress", DesktopFiles.targetsOf(menu.target))
                 else DesktopFiles.handle(action, menu.target)
             }
         }
