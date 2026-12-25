@@ -170,8 +170,10 @@ check_processes() {
     local d shell
     if [ ! -d "$PROC" ]; then skip "processes (no $PROC)"; return; fi
     TABLE="$(process_table)"
-    shell="$(pids_of quickshell "$OV")"
-    [ -n "$shell" ] || shell="$(pids_of .quickshell-wrapped "$OV")"
+    # Settings is a Quickshell of its own ($OV/settings.qml), and `ipc` only asks the shell.
+    TABLE="$(printf '%s\n' "$TABLE" | grep -vF " $OV ipc ")"
+    shell="$(pids_of quickshell " $OV ")"
+    [ -n "$shell" ] || shell="$(pids_of .quickshell-wrapped " $OV ")"
     once "Quickshell" "$shell" session
     for d in quickintosh-helperd quickintosh-ambientd sequoia-snap-rs tinycast-rs; do
         once "$d" "$(pids_of "$d")" session
