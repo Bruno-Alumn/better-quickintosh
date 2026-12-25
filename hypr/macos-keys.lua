@@ -146,6 +146,7 @@ local function panelTakes(mods, key)
     end
     return true
 end
+_G.PANEL_TAKES = panelTakes -- macos-windows.lua
 
 -- What is typed right after the shortcut of a search panel is meant for the panel, but until its layer
 -- is there Hyprland gives it to the window behind: "blue" searched for "ue", and wrote "bl" in the
@@ -319,8 +320,9 @@ hl.bind("SUPER + SHIFT + period", function()
 end, { description = "Mac: Toggle hidden files in Finder" })
 hl.bind("SUPER + SHIFT + G", function()
     local w = shortcutTarget()
-    if isFinder(w) then sendTo(w, "CTRL", "l") end
-end, { description = "Mac: Go to Folder in Finder" })
+    if not w or takesChordAsTyped(w) then return sendTo(w, "SUPER + SHIFT", "g") end
+    if isFinder(w) then sendTo(w, "CTRL", "l") elseif not isTerminal(w) then sendTo(w, "CTRL + SHIFT", "g") end
+end, { description = "Mac: Go to Folder (Finder) / Find Previous" })
 cmdBind("comma", "CTRL", "comma", nil, nil, "Mac: Preferences")
 
 -- Browser / App Back & Forward (Cmd+[ / Cmd+])
@@ -591,6 +593,30 @@ for key, desc in pairs({
         sendTo(w, key == "minus" and "CTRL" or "CTRL + SHIFT", #key == 1 and key:lower() or key)
     end, { description = "Mac: " .. desc })
 end
+-- The tab to the left and to the right, on both pairs of keys Mac browsers have for it.
+local function tabKey(key)
+    return function(w)
+        if isTerminal(w) then sendTo(w, "CTRL + SHIFT", key == "Prior" and "bracketleft" or "bracketright")
+        else sendTo(w, "CTRL", key) end
+    end
+end
+for _, t in ipairs({ { "left", "bracketleft", 34, "Prior", "Mac: Previous tab" }, { "right", "bracketright", 35, "Next", "Mac: Next tab" } }) do
+    hl.unbind("SUPER + ALT + " .. t[1])
+    fwdBind("SUPER + ALT + " .. t[1], tabKey(t[4]), { repeating = true, description = t[5] })
+    hl.unbind("SUPER + SHIFT + " .. t[2])
+    fwdBind("SUPER + SHIFT + " .. t[2], tabKey(t[4]), { repeating = true, description = t[5] .. " (brackets)" })
+    physicalBind("SUPER + SHIFT", t[3], t[5] .. " (brackets)", function()
+        local w = shortcutTarget()
+        if w and not takesChordAsTyped(w) then tabKey(t[4])(w) end
+    end, { repeating = true })
+end
+cmdBind("J", "CTRL", "j", false, nil, "Mac: Downloads / Panel")
+hl.unbind("SUPER + slash")
+cmdBind("slash", "CTRL", "slash", false, nil, "Mac: Comment")
+hl.unbind("SUPER + ALT + S")
+fwdBind("SUPER + ALT + S", function(w)
+    if isFinder(w) then sendTo(w, "", "F9") else sendTo(w, "CTRL + ALT", "s") end
+end, { description = "Mac: Show or hide the sidebar (Finder)" })
 hl.unbind("SUPER + SHIFT + W")
 hl.bind("SUPER + SHIFT + W", function()
     local w = shortcutTarget()
@@ -1174,7 +1200,7 @@ end
 _G.TRIGGER_TINYCAST = triggerTinycast
 
 -- macOS Floating Picture-in-Picture (Cmd+Option+P): pin & float active window in bottom-right corner across all workspaces
-local pipSaved = {}
+local pipSaved = MACOS_APPS.kept("pip")
 local function togglePictureInPicture()
     leaveExpose()
     local w = hl.get_active_window()
@@ -1195,6 +1221,9 @@ local function togglePictureInPicture()
         if saved.tiled then
             hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))
         end
+        -- It was snapped: it is again, and dragging it away gives it its own size.
+        MACOS_SNAP.set_pre_snap(w.address, saved.snapZone
+            and { x = saved.snapX, y = saved.snapY, w = saved.snapW, h = saved.snapH, zone = saved.snapZone } or nil)
         return
     end
     -- Fullscreen off first, so the saved frame is the one to come back to.
@@ -1206,6 +1235,13 @@ local function togglePictureInPicture()
     local aw = w.size and (w.size.x or w.size[1]) or 900
     local ah = w.size and (w.size.y or w.size[2]) or 600
     pipSaved[w.address] = { x = ax, y = ay, w = aw, h = ah, tiled = not w.floating }
+    local snap = MACOS_SNAP.get_pre_snap(w.address)
+    if snap then
+        -- Not snapped while it is small: the first drag would blow it up.
+        local p = pipSaved[w.address]
+        p.snapX, p.snapY, p.snapW, p.snapH, p.snapZone = snap.x, snap.y, snap.w, snap.h, snap.zone or "left"
+        MACOS_SNAP.clear_snap(w.address)
+    end
     if not w.floating then
         hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
     end
@@ -1268,6 +1304,8 @@ hl.bind("SUPER + CTRL + D", hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/m
 -- cannot tell the script (it names the window behind a panel), so it is told here.
 hl.bind("SUPER + SHIFT + V", function()
     local w = shortcutTarget()
+    -- Browsers and Electron apps paste plain text themselves, and the clipboard keeps its formatting.
+    if w and w.address and MACOS_APPS.pastes_plain(w) then return sendTo(w, "CTRL + SHIFT", "v") end
     local target = ((w == POPUP or w == DESKTOP) and "panel") or (isTerminal(w) and "terminal") or "window"
     hl.dispatch(hl.dsp.exec_cmd(HOME .. "/.config/quickintosh/hypr/paste-plain-text.sh " .. target))
 end, { description = "Mac: Paste as Plain Text" })

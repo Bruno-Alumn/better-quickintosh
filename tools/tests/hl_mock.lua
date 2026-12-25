@@ -985,8 +985,9 @@ local function ruleHandle()
     return rule
 end
 
-function M.reset()
-    state = { windows = {}, focus = {}, monitors = {}, workspaces = {}, layers = {}, cursor = { x = 0, y = 0 },
+-- `reload`: Lua starts anew, windows and displays stay.
+function M.reset(reload)
+    state = reload and state or { windows = {}, focus = {}, monitors = {}, workspaces = {}, layers = {}, cursor = { x = 0, y = 0 },
         globals = {}, commands = {}, shortcuts = {}, nextAddr = 0x1000, config = {}, plugin_config = {},
         plugin_effects = {}, env = {}, dispatched = {},
         monitor_rules = {}, disabled = {}, workspace_rules = {}, reloads = 0, frame = false, submap = "" }

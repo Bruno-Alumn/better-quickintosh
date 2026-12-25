@@ -49,6 +49,12 @@ local function classOf(w)
     return type(c) == "string" and c:lower() or ""
 end
 
+-- Those of them that are editors: Ctrl+Shift+V is something else there (a preview).
+local EDITORS = set([[
+    antigravity code code-oss code-insiders vscodium codium cursor windsurf
+    com.visualstudio.code com.visualstudio.code-oss com.vscodium.codium spotify com.spotify.client
+]])
+
 local function isTerminal(w) return TERMINALS[classOf(w)] == true end
 local function hasTopTabs(w) return TOP_TABS[classOf(w)] == true end
 
@@ -88,9 +94,56 @@ local function isPip(w)
     return type(title) == "string" and PIP_TITLES[title:lower()] == true
 end
 
+-- What the modules know about windows (the frame before a snap, a zoom, picture-in-picture) lives in
+-- Lua, and a reload of the configuration, which every change of a shortcut in Settings is, starts Lua
+-- anew: a snapped window then counted as one of that size, and its app opened at half a screen ever
+-- after. MACOS_APPS.kept(NAME) is a table by window address that survives a reload.
+local KEPT_FILE = (os.getenv("XDG_RUNTIME_DIR") or "") .. "/quickintosh-windows-"
+    .. (os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or "none") .. ".tsv"
+local kept, saved = {}, {}
+do
+    local f = io.open(KEPT_FILE, "r")
+    if f then
+        local open = {}
+        local ok, windows = pcall(hl.get_windows)
+        for _, w in ipairs(ok and type(windows) == "table" and windows or {}) do
+            if w.address then open[w.address] = true end
+        end
+        for line in f:lines() do
+            local name, addr, key, kind, value = line:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t(%a)\t([^\t]*)$")
+            if name and open[addr] then
+                saved[name] = saved[name] or {}
+                saved[name][addr] = saved[name][addr] or {}
+                if kind == "n" then value = tonumber(value) elseif kind == "b" then value = value == "true" end
+                saved[name][addr][key] = value
+            end
+        end
+        f:close()
+        os.remove(KEPT_FILE) -- true only for the moment of the reload
+    end
+end
+local function keptTable(name)
+    kept[name] = saved[name] or {}
+    return kept[name]
+end
+hl.on("config.unload", function()
+    local f = io.open(KEPT_FILE, "w")
+    if not f then return end
+    for name, windows in pairs(kept) do
+        for addr, record in pairs(windows) do
+            for key, value in pairs(record) do
+                f:write(table.concat({ name, addr, key, type(value):sub(1, 1), tostring(value) }, "\t"), "\n")
+            end
+        end
+    end
+    f:close()
+end)
+
 MACOS_APPS = {
     class = classOf,
+    kept = keptTable,
     is_terminal = isTerminal,
+    pastes_plain = function(w) return TOP_TABS[classOf(w)] == true and not EDITORS[classOf(w)] end,
     has_top_tabs = hasTopTabs,
     is_game = isGame,
     is_fullscreen = isFullscreen,

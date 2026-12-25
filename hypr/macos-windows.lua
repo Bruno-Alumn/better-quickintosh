@@ -238,7 +238,7 @@ end
 
 local geomMap = loadGeometry()
 local restoring = {}
-local zoomedPrev = {} -- [addr] = { x, y, w, h, zx, zy, zw, zh } (frame before / after zoom)
+local zoomedPrev = MACOS_APPS.kept("zoomed") -- [addr] = { x, y, w, h, zx, zy, zw, zh } (frame before / after zoom)
 local lastFocused = hl.get_active_window and hl.get_active_window() or nil
 
 -- Zoom record of a window, dropped once the user moved or resized the zoomed window: from
@@ -964,11 +964,15 @@ local function hideOthers(active)
 end
 
 hl.unbind("SUPER + ALT + H")
-hl.bind("SUPER + ALT + H", function() hideOthers(hl.get_active_window()) end,
+hl.bind("SUPER + ALT + H", function()
+    if PANEL_TAKES and PANEL_TAKES("SUPER + ALT", "H") then return end -- macos-keys.lua
+    hideOthers(hl.get_active_window())
+end,
     { description = "Mac: Hide other windows (preserves PiP & modals)" })
 
 hl.unbind("SUPER + ALT + W")
 hl.bind("SUPER + ALT + W", function()
+    if PANEL_TAKES and PANEL_TAKES("SUPER + ALT", "W") then return end
     local active = hl.get_active_window()
     if not active or not active.address then return end
     local activeClass = classOf(active)
