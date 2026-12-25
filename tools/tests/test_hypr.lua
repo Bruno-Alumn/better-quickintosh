@@ -105,7 +105,11 @@ test("every binding, gesture and event handler runs without a rejected call", fu
     local steps = {}
     for _, b in ipairs(mock.binds) do
         local id, release = b.id, b.opts.release and true or nil
-        steps[#steps + 1] = { name = "bind " .. b.key .. (release and " (release)" or ""), run = function() mock.press(id, release) end }
+        steps[#steps + 1] = { name = "bind " .. b.key .. (release and " (release)" or ""), run = function()
+            mock.state.submap = b.submap
+            mock.press(id, release)
+            if b.submap ~= "" then mock.state.submap = "" end
+        end }
     end
     for id, g in pairs(mock.gestures) do
         if type(g.action) == "function" then
@@ -536,6 +540,33 @@ test("Cmd+Q, Cmd+M and Cmd+H leave the app behind a panel alone", function()
     mock.press("SUPER + Q")
     mock.advance(1000)
     eq(#hl.get_windows(), 0, "Cmd+Q quits the app in front")
+end)
+
+test("what is typed while Spotlight opens goes to Spotlight", function()
+    mock.open({ class = "firefox" })
+    mock.press("SUPER + ALT + SPACE")
+    eq(mock.state.globals[#mock.state.globals], "quickintosh:spotlight")
+    mock.type("", 56, "b")
+    mock.key(50, true); mock.type("SHIFT", 46, "l"); mock.key(50, false)
+    mock.advance(50)
+    eq(sent(), "", "held until it is there")
+    panel("quickshell:spotlight")
+    mock.advance(20)
+    eq(sent(), "+code:56 -> keyboard; SHIFT+code:46 -> keyboard")
+    eq(hl.get_current_submap(), "")
+    -- Pressed again, the shortcut closes it.
+    mock.state.shortcuts = {}
+    mock.press("SUPER + ALT + SPACE")
+    eq(hl.get_current_submap(), "", "nothing to wait for")
+end)
+
+test("keys are not held for longer than a moment, if Tinycast does not come", function()
+    mock.open({ class = "firefox" })
+    mock.press("SUPER + SPACE")
+    mock.type("", 56, "b")
+    mock.advance(600); eq(sent(), "")
+    mock.advance(200); eq(sent(), "+code:56 -> keyboard"); eq(hl.get_current_submap(), "")
+    mock.type("", 56, "b"); mock.advance(100); eq(sent(), "+code:56 -> keyboard", "the window gets the keys itself again")
 end)
 
 test("Cmd shortcuts are for the files on the desktop while it has the keyboard", function()

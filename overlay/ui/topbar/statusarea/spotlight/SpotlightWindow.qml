@@ -29,8 +29,16 @@ Scope {
         function onRequested() {
             if(LauncherState.pendingAction==='emoji'){LauncherState.pendingAction='';root.closeRequested();EmojiState.toggle();return}
             if (!root.opened) root.openRequested()
+            // Asked again for what it shows: the shortcut closes it, as on a Mac.
+            else if (root.shows(LauncherState.pendingAction)) { LauncherState.pendingAction = ""; spotlightLoader.item.closeGracefully() }
             else {if(spotlightLoader.item)spotlightLoader.item.reopen();root.applyPending()}
         }
+    }
+
+    function shows(action) {
+        const win = spotlightLoader.item
+        if (!win || win.closing || root.askMode || !["spotlight", "applications", "files", "actions", "clipboard"].includes(action)) return false
+        return win.selectedAction === (action === "spotlight" ? "" : action)
     }
 
     Timer{id:appsWarmup;interval:250;onTriggered:{if(!root.opened && spotlightLoader.item)spotlightLoader.item.prepareApps()}}

@@ -147,6 +147,56 @@ local function panelTakes(mods, key)
     return true
 end
 
+-- What is typed right after the shortcut of a search panel is meant for the panel, but until its layer
+-- is there Hyprland gives it to the window behind: "blue" searched for "ue", and wrote "bl" in the
+-- letter being written. So the keys are held in a submap of their own, which takes every key, and sent
+-- on when the panel has the keyboard. If it does not come, the window gets them after all.
+local TYPE_AHEAD, TYPE_AHEAD_MS = "quickintosh-type-ahead", 700
+local held = nil -- the keys while they are held
+hl.define_submap(TYPE_AHEAD, function()
+    (hl._quickintoshNativeBind or hl.bind)("catchall", function() end, { ignore_mods = true })
+end)
+local function isDown(...)
+    for _, code in ipairs({ ... }) do
+        if hl.is_key_down(code) then return true end
+    end
+    return false
+end
+local MODIFIER_KEYS = { [37] = true, [50] = true, [62] = true, [64] = true, [66] = true, [105] = true, [108] = true, [133] = true, [134] = true }
+hl.on("input.keyboard.key", function(keycode, _time, state)
+    if not held or state ~= 1 or MODIFIER_KEYS[keycode] or isDown(37, 64, 105, 133, 134) then return end
+    local mods = {}
+    if isDown(50, 62) then mods[#mods + 1] = "SHIFT" end
+    if isDown(108) then mods[#mods + 1] = "MOD5" end -- AltGr
+    held[#held + 1] = { mods = table.concat(mods, " + "), key = "code:" .. keycode }
+end)
+local function letGo()
+    local keys = held
+    held = nil
+    hl.dispatch(hl.dsp.submap("reset"))
+    for _, k in ipairs(keys or {}) do hl.dispatch(hl.dsp.send_shortcut(k)) end
+end
+-- A reload of this file while keys are held forgets that they are.
+if hl.get_current_submap() == TYPE_AHEAD then hl.timer(letGo, { timeout = 1, type = "oneshot" }) end
+
+-- `namespace`: the layer that opens. To be called before what opens it.
+local function holdKeysFor(namespace)
+    if held then return end
+    local layer = keyboardLayer()
+    if layer and layer.namespace == namespace then return end -- the shortcut closes it
+    held = {}
+    hl.dispatch(hl.dsp.submap(TYPE_AHEAD))
+    local waited, timer = 0, nil
+    timer = hl.timer(function()
+        waited = waited + 10
+        local now = keyboardLayer()
+        if not (now and now.namespace == namespace) and waited < TYPE_AHEAD_MS then return end
+        timer:set_enabled(false)
+        letGo()
+    end, { timeout = 10, type = "repeat" })
+end
+_G.HOLD_KEYS_FOR = holdKeysFor
+
 local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts)
     local bindOpts = { description = desc }
     if opts then
@@ -1053,6 +1103,7 @@ local xdgRuntime = os.getenv("XDG_RUNTIME_DIR") or ""
 local tinycastIpcPath = xdgRuntime .. "/quickintosh-ipc/tinycast-cmd.json"
 
 local function triggerTinycast(mode)
+    holdKeysFor(TINYCAST_NS)
     tinycastSeq = tinycastSeq + 1
     local payload = string.format('{"seq":%d,"action":"toggle","mode":"%s"}\n', tinycastSeq, mode)
     local f = io.open(tinycastIpcPath, "w")

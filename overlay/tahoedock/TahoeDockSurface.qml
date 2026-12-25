@@ -374,6 +374,13 @@ Scope {
     return
    }
    if(decision.op==='focus' && mode!=='default'){focusWindow(decision.target.address);return}
+   bring(entry);return}
+  if(entry.cmd==='__launchpad__'){LauncherState.openApplications();return}
+  if(entry.cmd==='__settings-app__' || (!entry.cmd && entry.name==='Settings')){SettingsLauncher.open('');return}
+  root.launchOnce(entry)
+ }
+ // Its last used window to the front, from the Dock or another Space if need be.
+ function bring(entry){
    const visible=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)
    if(visible.length){focusWindow(visible[0].address,visible.map(w=>w.address));return}
    const hidden=entry.instances.filter(w=>!WindowManager.rank(w.wsName))
@@ -384,11 +391,21 @@ Scope {
    }
    if(hidden.length){controller.cycleWindow(entry.key,hidden);return}
    const latest=entry.instances.slice().sort((a,b)=>WindowManager.rank(b.wsName)-WindowManager.rank(a.wsName))[0]
-   WindowManager.request(latest.address,true);return}
-  if(entry.cmd==='__launchpad__'){LauncherState.openApplications();return}
-  if(entry.cmd==='__settings-app__' || (!entry.cmd && entry.name==='Settings')){SettingsLauncher.open('');return}
-  root.launchOnce(entry)
+   WindowManager.request(latest.address,true)
  }
+ // For Spotlight (RunningApps.qml), with the application's desktop entry.
+ function raiseRunning(desktop){
+  const own=String(desktop.startupClass || '').toLowerCase()
+  const entry=root.entries.find(e=>e.kind==='app' && e.instances && e.instances.length &&
+   (own!=='' && String(e.key || '').toLowerCase()===own || DesktopEntries.heuristicLookup(e.key || e.cmd)?.id===desktop.id))
+  if(!entry)return false
+  raising.entry=entry
+  raising.restart()
+  return true
+ }
+ // Not at once: the panel that asks has the keyboard until it closes, and Hyprland gives it to no window.
+ Timer{id:raising;interval:60;property var entry:null;onTriggered:{root.bring(entry);entry=null}}
+ Component.onDestruction:if(RunningApps.dock===root)RunningApps.dock=null
  function menu(entry,index){
   if(!entry || entry.kind==='pin')return
   // Anchor to the resting icon and plate: magnification settles as the menu opens.
@@ -508,7 +525,7 @@ Scope {
   if(dockDragging || stackOpen || stackPending || controller.menuVisible)return
   dockMonitor=name;spareMonitor='';revealed=true;if(options.hoverToReveal)hideDelay.restart()
  }
- Component.onCompleted:settleMonitor()
+ Component.onCompleted:{settleMonitor();RunningApps.dock=root}
  onDockScreenChanged:controller.refreshWindows()
  Connections{target:Quickshell;function onScreensChanged(){root.settleMonitor()}}
  Connections{target:Hyprland;function onFocusedMonitorChanged(){root.settleMonitor()}}

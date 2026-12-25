@@ -322,7 +322,10 @@ hl.bind(m .. " + E", hl.dsp.exec_cmd("rice-file-manager"), { description = "Rice
 -- 4. Active desktop shell (capabilities are reloaded on each explicit switch)
 if shellActions["switcher-next"] then
     -- Cmd+Space is Tinycast's, and Cmd+P prints (macos-keys.lua).
-    configurableBind(m .. " + ALT + SPACE", hl.dsp.global("quickintosh:spotlight"), { description = "Spotlight" })
+    configurableBind(m .. " + ALT + SPACE", function()
+        if HOLD_KEYS_FOR then HOLD_KEYS_FOR("quickshell:spotlight") end -- macos-keys.lua
+        hl.dispatch(hl.dsp.global("quickintosh:spotlight"))
+    end, { description = "Spotlight" })
     configurableBind("ALT + P", hl.dsp.global("quickintosh:launchpad"), { description = "Launchpad" })
     configurableBind("", hl.dsp.global("quickintosh:stage-manager"), { description = "Stage Manager" })
     configurableBind("", hl.dsp.global("quickintosh:gaming"), { description = "Gaming Mode" })
