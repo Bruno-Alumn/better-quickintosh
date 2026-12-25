@@ -594,8 +594,10 @@ MACOS_REVEAL = {
 -- ============================================================================
 -- Native macOS Mission Control / Exposé (3-finger swipe up or Ctrl+Up)
 -- ============================================================================
+local exposeEscape -- the Escape key, taken from the apps only while Exposé is open
 exitExpose = function(focusAddr)
     if not expose.active then return false end
+    if exposeEscape then exposeEscape:set_enabled(false) end
     local saved = expose.saved
     local order = expose.order
     expose.active = false
@@ -735,6 +737,7 @@ local function enterExpose(onlyAddrs)
         hl.dispatch(hl.dsp.window.move({ x = tx, y = ty, exact = true, window = sel }))
         restoring[w.address] = nil
     end
+    if exposeEscape then exposeEscape:set_enabled(true) end
     return true
 end
 
@@ -769,6 +772,8 @@ hl.on("workspace.active", function(ws)
 end)
 
 hl.bind("CTRL + up", toggleExpose, { description = "Mac: Mission Control (Exposé)" })
+exposeEscape = hl.bind("Escape", function() exitExpose(nil) end)
+if exposeEscape then exposeEscape:set_enabled(false) else hl.unbind("Escape") end
 
 -- ============================================================================
 -- macOS Double-Click Titlebar -> Zoom / Restore Exact Geometry (Non-Tabbed Apps)

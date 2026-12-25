@@ -765,6 +765,7 @@ impl Engine {
             }
         }
         let mut list: Vec<AppEntry> = seen.into_values().collect();
+        one_finder(&mut list);
         // The id decides between two of the same name: the order must not change by itself.
         list.sort_by_cached_key(|a| (fold(&a.name), a.id.clone()));
         self.apps = list;
@@ -796,7 +797,7 @@ impl Engine {
         let p = config_dir().join("favorites.json");
         let mut favs: Vec<String> = read_json_for_update(&p);
         let before = favs.len();
-        favs.retain(|x| *x != app.name && *x != app.raw_name);
+        favs.retain(|x| *x != app.name && *x != app.raw_name && !app.aliases.contains(x));
         let pinned = favs.len() == before;
         if pinned {
             // The name that stays the same when the language changes.
@@ -1161,7 +1162,7 @@ impl Engine {
         let calc = try_calculate(qs);
         let fav_vec: Vec<String> = read_json(&config_dir().join("favorites.json")).unwrap_or_default();
         let favs: HashSet<String> = fav_vec.into_iter().collect();
-        let pinned = |app: &AppEntry| favs.contains(&app.name) || favs.contains(&app.raw_name);
+        let pinned = |app: &AppEntry| [&app.name, &app.raw_name].into_iter().chain(&app.aliases).any(|n| favs.contains(n));
         let now = Utc::now().timestamp();
         let running_classes: HashSet<String> = self
             .clients
@@ -2815,6 +2816,21 @@ hl.dispatch(hl.dsp.window.move({{ x = tx, y = ty, exact = true, window = sel }})
 "#,
         mode_json = serde_json::to_string(mode).unwrap_or_else(|_| "\"center\"".into())
     )
+}
+
+/// Finder is GNOME Files under another name: one app in the list, found by both names.
+fn one_finder(apps: &mut Vec<AppEntry>) {
+    if !apps.iter().any(|a| a.raw_name == "Finder") {
+        return;
+    }
+    let Some(at) = apps.iter().position(|a| a.id.eq_ignore_ascii_case("app:org.gnome.Nautilus")) else { return };
+    let files = apps.remove(at);
+    if let Some(finder) = apps.iter_mut().find(|a| a.raw_name == "Finder") {
+        finder.aliases.extend([files.name, files.raw_name]);
+        finder.aliases.extend(files.aliases);
+        finder.hints.extend(files.hints);
+        finder.actions.extend(files.actions);
+    }
 }
 
 /// Programs without which the session ends or breaks.
@@ -5118,6 +5134,20 @@ mod tests {
         assert_eq!(list("node"), [(false, 22, 50), (false, 50, 9)]);
         assert_eq!(list("quick"), []);
         assert_eq!(force_quit_list(&procs, &[], "").len(), 0);
+    }
+
+    #[test]
+    fn finder_and_files_are_one_app() {
+        let app = |id: &str, name: &str| AppEntry { id: id.into(), name: name.into(), raw_name: name.into(), ..Default::default() };
+        let mut files = app("app:org.gnome.Nautilus", "Archivos");
+        files.raw_name = "Files".into();
+        let mut apps = vec![files.clone(), app("app:firefox", "Firefox")];
+        one_finder(&mut apps);
+        assert_eq!(apps.len(), 2, "without Finder, Files stays");
+        apps.push(app("app:finder", "Finder"));
+        one_finder(&mut apps);
+        assert_eq!(apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Firefox", "Finder"]);
+        assert_eq!(apps[1].aliases, ["Archivos", "Files"]);
     }
 
     #[test]

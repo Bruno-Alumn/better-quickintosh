@@ -1242,6 +1242,11 @@ function M.reset()
         if opts.mouse and (opts.repeating or release or opts.locked) then problem("hl.bind(\"" .. key .. "\"): mouse is exclusive") return nil end
         if tostring(key) == "catchall" and not defining then problem("hl.bind: catchall keybinds are only allowed in submaps") return nil end
         local bind = { key = key, id = normalize(key), displayKey = displayKey(key), fn = fn, opts = opts, enabled = true, submap = defining or "" }
+        function bind.set_enabled(b, v)
+            if type(v) ~= "boolean" then error("bad argument #2 to 'set_enabled' (boolean expected, got " .. type(v) .. ")", 2) end
+            b.enabled = v
+        end
+        function bind.is_enabled(b) return b.enabled end
         binds[#binds + 1] = bind
         return bind
     end
@@ -1414,7 +1419,7 @@ end
 function M.press(key, release)
     local id, n = normalize(key), 0
     for _, b in ipairs({ table.unpack(binds) }) do
-        if b.id == id and b.submap == state.submap and (b.opts.release or false) == (release or false) then
+        if b.enabled and b.id == id and b.submap == state.submap and (b.opts.release or false) == (release or false) then
             n = n + 1
             runAction("bind " .. b.key, b.fn)
         end
@@ -1436,7 +1441,7 @@ function M.type(mods, code, sym)
     if sym then ids[normalize(mods .. " + " .. sym)] = true end
     ids["catchall"] = state.submap ~= "" or nil
     for _, b in ipairs({ table.unpack(binds) }) do
-        if ids[b.id] and b.submap == state.submap and not b.opts.release then runAction("bind " .. b.key, b.fn) end
+        if b.enabled and ids[b.id] and b.submap == state.submap and not b.opts.release then runAction("bind " .. b.key, b.fn) end
     end
     M.key(code, false, sym)
 end
