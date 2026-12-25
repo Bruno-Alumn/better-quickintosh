@@ -115,10 +115,10 @@ class Hands:
     def hold(self, key, down=True):
         self.dev.key(self.keys[key], down)
 
-    def click(self, x, y):
+    def click(self, x, y, button="left"):
         self.move(x, y)
-        self.dev.button("left", True)
-        self.dev.button("left", False)
+        self.dev.button(button, True)
+        self.dev.button(button, False)
 
     def drag(self, x, y, x2, y2, hold=0.0):
         """Move the window under the pointer with Cmd+drag. Returns where windows were before it is let go."""

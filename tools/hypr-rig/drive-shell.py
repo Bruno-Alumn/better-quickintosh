@@ -135,6 +135,33 @@ def panels(where):
         time.sleep(0.3)
 
 
+# Where they are from the right end of the menu bar, and the menus of the desktop and the Dock.
+MENUS = {"audio": (-382, 16), "display": (-350, 16), "clipboard-menu": (-317, 16), "volume": (-283, 16), "battery": (-245, 16),
+         "clock": (-70, 16)}
+
+
+def menus():
+    """Everything that opens from the menu bar or with the right button, and a notification."""
+    places = {f"menu-{name}": (W + x, y, "left") for name, (x, y) in MENUS.items()}
+    places |= {"menu-desktop": (200, H / 2, "right"), "menu-dock": (W / 2 - 235, H - 40, "right")}
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+                    "--method", "org.freedesktop.Notifications.Notify", "Mail", "0", "", "Anna Lee", "Are we still on for lunch tomorrow?",
+                    "[]", "{}", "5000"], capture_output=True, timeout=10)
+    time.sleep(1)
+    shot(f"banner-{STYLE}")
+    for name, (x, y, button) in places.items():
+        before = set(layers())
+        hands.click(x, y, button)
+        check(f"{name} opens ({STYLE})", lambda: set(layers()) - before or holds("MACOS_WINDOWS.has_popup()"), layers)
+        time.sleep(0.8)
+        shot(f"{name}-{STYLE}")
+        hands.combo("esc")
+        check(f"Escape closes {name} ({STYLE})", lambda: not set(layers()) - before, lambda: set(layers()) - before)
+        ipc("rice", "closePanels")
+        time.sleep(0.4)
+    hands.move(W / 2, H / 2)
+
+
 hands.combo("cmd+ctrl+space")
 check("Cmd+Ctrl+Space opens the emoji picker", lambda: "quickintosh-emoji-picker" in layers(), layers)
 ipc("rice", "closePanels")
@@ -146,6 +173,7 @@ for STYLE in ("dark", "light"):
     ipc("rice", "theme")
     time.sleep(1.5)
     panels("over a window")
+    menus()
     check(f"the menu bar is white on blue ({STYLE})", lambda: bar_ink()[0] > 60 and bar_ink()[1] > 220, bar_ink)
 check("the window has the keyboard back", lambda: focused() == "rig.Over", focused)
 

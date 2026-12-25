@@ -4,6 +4,25 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.6 - 2026-12-25
+
+### Fixed
+
+- **The emoji picker follows the light look.** It was always dark. Its window for giving an emoji
+  a search label had white text on a light background there.
+- The message in a notification banner has the full text color, as in Notification Center and on
+  a Mac. It was grey, and faint on glass.
+
+### Added
+
+- The check on GitHub also opens the menus of the menu bar, Notification Center from the clock,
+  and the right-button menus of the desktop and the Dock, in Light and Dark, closes each with
+  Escape, and takes pictures of them and of a notification.
+
+### Not tested
+
+- On the laptop itself.
+
 ## 0.7.5 - 2026-12-25
 
 ### Fixed
