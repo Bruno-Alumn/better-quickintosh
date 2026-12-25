@@ -7,7 +7,9 @@ import time
 
 TICKS = os.sysconf("SC_CLK_TCK")
 PAGE_KB = os.sysconf("SC_PAGE_SIZE") // 1024
-EXCLUDE = re.compile(r"ps|awk|bash|sh|sleep|grep|cut|nproc|readlink|basename|cat|sort|head|find|dirname|mktemp")
+EXCLUDE = re.compile(r"ps|awk|bash|sh|sleep|grep|cut|nproc|readlink|basename|cat|sort|head|find|dirname|mktemp|"
+                     # The desktop itself: not something to quit.
+                     r"Hyprland|quickshell")
 
 # A process that is no app is worth a line only when it keeps a CPU this busy, in percent.
 BACKGROUND = 10
