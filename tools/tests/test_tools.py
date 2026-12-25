@@ -1102,6 +1102,10 @@ esac
 
     def test_smoke_passes_on_a_healthy_session_and_changes_nothing(self):
         self.smoke_laptop()
+        # An open Settings window and a question to the shell are no second shell.
+        shell = str(self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom")
+        self.smoke_process(210, ["/nix/store/x/bin/quickshell", "-p", shell + "/settings.qml", "--no-duplicate"])
+        self.smoke_process(211, ["/nix/store/x/bin/quickshell", "-p", shell, "ipc", "call", "capture", "status"])
         failed, out = self.smoke()
         self.assertEqual(failed, [], out)
         self.assertIn("0 failed, 0 skipped", out)
@@ -1126,6 +1130,8 @@ esac
             (lambda: (home / "proc/303/cgroup").write_text(other), "tinycast-rs runs in the graphical session"),
             (lambda: (home / "proc/200/cgroup").write_text(other), "Quickshell runs in the graphical session"),
             (lambda: shutil.rmtree(home / "proc/200"), "Quickshell runs exactly once"),
+            (lambda: self.smoke_process(212, ["quickshell", "-p", str(home / ".local/share/quickintosh/overlay-quickintosh-source-custom")]),
+             "Quickshell runs exactly once"),
             (lambda: [(home / f"proc/{pid}/cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/x.service\n")
                       for pid in (100, 200, 300, 301, 302, 303, 304)], "the compositor runs in a login session"),
             (lambda: self.stub("loginctl", 'printf "Type=tty\\nSeat=\\nRemote=yes\\n"\n'), "the compositor's login session 2"),
