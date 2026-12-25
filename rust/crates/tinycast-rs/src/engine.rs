@@ -552,6 +552,7 @@ fn command_row(&(id, title, sub, badge, glyph): &(&str, &str, &str, &str, &str),
 #[derive(Debug, Clone)]
 pub struct ProcInfo {
     pub pid: u32,
+    pub ppid: u32,
     pub comm: String,
     pub display_name: String,
     pub cmdline: String,
@@ -613,6 +614,7 @@ impl Engine {
     }
 
     pub fn refresh_processes(&mut self) {
+        self.refresh_clients();
         self.processes = scan_processes(
             &self.apps,
             &mut self.prev_cpu_total,
@@ -969,22 +971,27 @@ impl Engine {
                 self.refresh_processes();
             }
             let mut rows = Vec::new();
-            for p in &self.processes {
-                if !process_matches(p, kq) {
-                    continue;
-                }
+            for (is_app, p) in force_quit_list(&self.processes, &self.clients, kq) {
                 let rss_mb = p.rss_kb / 1024;
                 rows.push(RowItem {
                     id: format!("kill:{}", p.pid),
-                    section: "Force Quit (Enter: Quit · Shift+Enter: Force Kill)".into(),
-                    title: p.display_name.clone(),
-                    subtitle: format!("PID {} · {} MB · {:.1}% CPU", p.pid, rss_mb, p.cpu_pct),
+                    section: if is_app {
+                        "Open Applications (Enter: Quit · Shift+Enter: Force Quit)".into()
+                    } else {
+                        "Other Processes (Enter: Quit · Shift+Enter: Force Quit)".into()
+                    },
+                    subtitle: if is_app {
+                        format!("{} MB · {:.1}% CPU", rss_mb, p.cpu_pct)
+                    } else {
+                        format!("PID {} · {} MB · {:.1}% CPU", p.pid, rss_mb, p.cpu_pct)
+                    },
+                    title: p.display_name,
                     badge: if p.cpu_pct >= 1.0 {
                         format!("{:.1}% CPU", p.cpu_pct)
                     } else {
                         format!("{} MB", rss_mb)
                     },
-                    icon_path: p.icon_path.clone(),
+                    icon_path: p.icon_path,
                     glyph: "KILL".into(),
                     running: true,
                     action_label: "Quit (SIGTERM)".into(),
@@ -2474,6 +2481,7 @@ pub fn scan_processes(
         if fields[0] == "Z" {
             continue;
         }
+        let ppid = fields[1].parse::<u32>().unwrap_or(0);
         let utime = fields[11].parse::<u64>().unwrap_or(0);
         let stime = fields[12].parse::<u64>().unwrap_or(0);
         let proc_ticks = utime.saturating_add(stime);
@@ -2547,6 +2555,7 @@ pub fn scan_processes(
 
         out.push(ProcInfo {
             pid,
+            ppid,
             comm,
             display_name,
             cmdline,
@@ -2815,7 +2824,61 @@ fn is_session_process(comm: &str) -> bool {
         "Hyprland" | ".Hyprland-wrapp" | "quickshell" | ".quickshell-wra" | "systemd" | "(sd-pam)"
             | "dbus-daemon" | "dbus-broker" | "dbus-broker-lau" | "hyprlock"
             | "start-hyprland" | ".start-hyprland"
-    )
+            // The desktop's own helpers (the kernel cuts names at 15 characters).
+            | "macos-polkit-ag" | "sequoia-snap-rs" | "tinycast-rs" | "hyprsunset"
+    ) || comm.starts_with("quickintosh-")
+}
+
+/// What Force Quit shows: first every app with a window, once, with the memory and CPU
+/// of all its processes; then, only when something is typed, the other processes.
+/// The desktop's own parts are never in it. `true` marks an app.
+fn force_quit_list(processes: &[ProcInfo], clients: &[Value], query: &str) -> Vec<(bool, ProcInfo)> {
+    let by_pid: HashMap<u32, &ProcInfo> = processes.iter().map(|p| (p.pid, p)).collect();
+    let mut apps: HashMap<u32, ProcInfo> = clients
+        .iter()
+        .filter_map(|c| u32::try_from(c.get("pid")?.as_i64()?).ok())
+        .filter_map(|pid| by_pid.get(&pid))
+        .filter(|p| !is_session_process(&p.comm))
+        .map(|p| (p.pid, (*p).clone()))
+        .collect();
+    // The app a process belongs to: itself or the nearest parent with a window.
+    let app_of = |pid: u32| {
+        let mut cur = pid;
+        for _ in 0..64 {
+            if apps.contains_key(&cur) {
+                return Some(cur);
+            }
+            cur = by_pid.get(&cur)?.ppid;
+        }
+        None
+    };
+    let owners: Vec<Option<u32>> = processes.iter().map(|p| app_of(p.pid)).collect();
+    let mut others = Vec::new();
+    for (p, owner) in processes.iter().zip(owners) {
+        match owner.and_then(|pid| apps.get_mut(&pid)) {
+            Some(app) if app.pid == p.pid => {}
+            Some(app) => {
+                app.rss_kb += p.rss_kb;
+                app.cpu_pct += p.cpu_pct;
+                if app.display_name != p.display_name {
+                    others.push(p);
+                }
+            }
+            None => others.push(p),
+        }
+    }
+    let mut apps: Vec<ProcInfo> = apps.into_values().filter(|p| process_matches(p, query)).collect();
+    apps.sort_by_key(|p| (p.display_name.to_lowercase(), p.pid));
+    let mut list: Vec<(bool, ProcInfo)> = apps.into_iter().map(|p| (true, p)).collect();
+    if !query.trim().is_empty() {
+        list.extend(
+            others
+                .into_iter()
+                .filter(|p| !is_session_process(&p.comm) && process_matches(p, query))
+                .map(|p| (false, p.clone())),
+        );
+    }
+    list
 }
 
 /// The login shell, session manager or wrapper that Hyprland runs under. Which
@@ -5006,6 +5069,7 @@ mod tests {
     fn force_quit_filter_is_not_fooled_by_long_command_lines() {
         let p = ProcInfo {
             pid: 4321,
+            ppid: 1,
             comm: "firefox".into(),
             display_name: "Firefox".into(),
             cmdline: "/usr/lib/firefox/firefox -contentproc --type=renderer --lang=en".into(),
@@ -5023,7 +5087,42 @@ mod tests {
     }
 
     #[test]
+    fn force_quit_lists_each_app_once_and_never_the_desktop() {
+        let p = |pid, ppid, comm: &str, name: &str, mb: u64| ProcInfo {
+            pid,
+            ppid,
+            comm: comm.into(),
+            display_name: name.into(),
+            cmdline: comm.into(),
+            rss_kb: mb * 1024,
+            cpu_pct: 1.0,
+            icon_path: String::new(),
+        };
+        let procs = [
+            p(10, 1, ".quickshell-wra", ".quickshell-wra", 700),
+            p(20, 1, "t3code", "T3 Code", 200),
+            p(21, 20, "t3code", "T3 Code", 100),
+            p(22, 21, "node", "node", 50),
+            p(30, 1, "ghostty", "Ghostty", 80),
+            p(31, 30, "bash", "bash", 5),
+            p(40, 1, "quickintosh-hel", "quickintosh-helperd", 5),
+            p(50, 1, "nodemon", "nodemon", 9),
+        ];
+        // Two windows of one app, one of the shell's, one of a process that is gone.
+        let windows: Vec<Value> = [20, 20, 30, 10, 99, -1].iter().map(|n| serde_json::json!({ "pid": n })).collect();
+        let list = |q: &str| -> Vec<(bool, u32, u64)> {
+            force_quit_list(&procs, &windows, q).iter().map(|(app, p)| (*app, p.pid, p.rss_kb / 1024)).collect()
+        };
+        assert_eq!(list(""), [(true, 30, 85), (true, 20, 350)]);
+        assert_eq!(list("t3"), [(true, 20, 350)]);
+        assert_eq!(list("node"), [(false, 22, 50), (false, 50, 9)]);
+        assert_eq!(list("quick"), []);
+        assert_eq!(force_quit_list(&procs, &[], "").len(), 0);
+    }
+
+    #[test]
     fn force_quit_refuses_session_and_stale_targets() {
+        assert!(is_session_process("quickintosh-hel") && is_session_process("macos-polkit-ag"));
         assert!(is_session_process("systemd") && is_session_process("dbus-broker"));
         assert!(!is_session_process("firefox"));
     }
