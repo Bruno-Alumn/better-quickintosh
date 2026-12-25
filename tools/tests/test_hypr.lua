@@ -500,6 +500,13 @@ test("a panel that holds the keyboard gets the shortcut, not the window behind i
     eq(sent(), "CTRL+Home -> keyboard")
 end)
 
+test("Cmd+Up and Cmd+Down go through folders in the Finder", function()
+    local finder = mock.open({ class = "org.gnome.Nautilus" })
+    mock.press("SUPER + up"); mock.press("SUPER + down")
+    local to = " -> address:" .. finder.address
+    eq(sent(), "ALT+Up" .. to .. "; CTRL+o" .. to, "Return would ask for a new name")
+end)
+
 test("a panel takes shortcuts on an empty desktop, and one that only may take the keyboard does not", function()
     panel("quickshell:cc")
     mock.press("SUPER + A")

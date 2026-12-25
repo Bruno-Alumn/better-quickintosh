@@ -397,8 +397,8 @@ fwdBind("SUPER + up", function(w)
 end, { description = "Mac: Enclosing folder (Finder) / Top of document" })
 hl.unbind("SUPER + down")
 fwdBind("SUPER + down", function(w)
-    if w == DESKTOP then sendTo(w, "CTRL", "o") -- Return renames there
-    elseif isFinder(w) then sendTo(w, "", "Return") else sendTo(w, "CTRL", "End") end
+    -- Return renames in the Finder.
+    if isFinder(w) then sendTo(w, "CTRL", "o") else sendTo(w, "CTRL", "End") end
 end, { description = "Mac: Open item (Finder) / Bottom of document" })
 
 -- Cmd + Shift + Up/Down: select to top/bottom of document
