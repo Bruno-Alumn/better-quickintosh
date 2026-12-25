@@ -976,9 +976,9 @@ impl Engine {
                 rows.push(RowItem {
                     id: format!("kill:{}", p.pid),
                     section: if is_app {
-                        "Open Applications (Enter: Quit · Shift+Enter: Force Quit)".into()
+                        "Open Applications".into()
                     } else {
-                        "Other Processes (Enter: Quit · Shift+Enter: Force Quit)".into()
+                        "Other Processes".into()
                     },
                     subtitle: if is_app {
                         format!("{} MB · {:.1}% CPU", rss_mb, p.cpu_pct)
