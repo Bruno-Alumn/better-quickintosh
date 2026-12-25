@@ -456,9 +456,10 @@ impl App {
         let slot = Arc::clone(&self.tailclip_result);
         let wake = self.wake_write;
         thread::spawn(move || {
-            let items = Engine::fetch_tailclip_history(port);
-            *slot.lock().unwrap() = Some(items);
-            wake_ui(wake);
+            if let Some(items) = Engine::fetch_tailclip_history(port) {
+                *slot.lock().unwrap() = Some(items);
+                wake_ui(wake);
+            }
         });
     }
 

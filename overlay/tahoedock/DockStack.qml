@@ -307,7 +307,7 @@ PadUI.ControllerScope {
     id:fanView
     Item{
      Repeater{model:Math.min(9,fileModel.count)
-      FileTile{required property int index;item:fileModel.get(index).payload;itemIndex:index;width:parent.width-25;height:56;y:(Math.min(9,fileModel.count)-index-1)*60;x:Math.pow(index,1.3)*2.2;fan:true}
+      FileTile{required property int index;item:root.files[index] || ({});itemIndex:index;width:parent.width-25;height:56;y:(Math.min(9,fileModel.count)-index-1)*60;x:Math.pow(index,1.3)*2.2;fan:true}
      }
     }
    }

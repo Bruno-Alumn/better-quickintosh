@@ -376,6 +376,7 @@ class Cli(unittest.TestCase):
         hypr = self.home / ".config/quickintosh/hypr"
         hypr.parent.mkdir(parents=True)
         hypr.symlink_to(REPO / "hypr")
+        self.stub("uname", "echo Linux\n")  # deploy.sh stops elsewhere
 
     def stub(self, name, body):
         path = self.bin / name
@@ -573,6 +574,15 @@ class Cli(unittest.TestCase):
         self.stub("install", 'mode=644\nwhile [ $# -gt 2 ]; do case "$1" in -*m*) mode="${1##*m}" ;; esac; shift; done\n'
                              'mkdir -p "$(dirname "$2")" && rm -f "$2" && cp "$1" "$2" && chmod "$mode" "$2"\n')
         return self.run_it("bash", repo / "tools/deploy.sh", target)
+
+    def test_deploy_stays_off_the_mac(self):
+        self.stub("uname", "echo Darwin\n")
+        for target in ("all", "sounds"):
+            out = self.deploy(target, {"sounds/a.wav": "x"})
+            self.assertEqual(out.returncode, 2)
+            self.assertIn("on the laptop", out.stderr)
+        self.assertFalse((self.home / ".local").exists())
+        self.assertEqual(self.deploy("version", {"VERSION": "1.0.0"}).returncode, 0)
 
     def test_deploy_overlay_into_a_linked_directory(self):
         store = self.home / "store/services"

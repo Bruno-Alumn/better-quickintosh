@@ -50,8 +50,8 @@ def wait(test, seconds=4.0):
     return bool(test())
 
 
-def check(what, test, found=lambda: ""):
-    if wait(test):
+def check(what, test, found=lambda: "", seconds=4.0):
+    if wait(test, seconds):
         print(f"ok    {what}")
     else:
         failed.append(what)

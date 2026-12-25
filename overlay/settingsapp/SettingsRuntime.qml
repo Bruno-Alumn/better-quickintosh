@@ -72,6 +72,8 @@ Scope{
   }else if(SettingsPreferences.session.savedAppearance){const mode=SettingsPreferences.session.savedAppearance;SettingsPreferences.session.savedAppearance='';Theme.setMode(mode)}
  }
  onLockedChanged:SettingsPreferences.locked=locked
+ // Or an hour set earlier would end a Focus that was turned on again meanwhile.
+ Connections{target:ShellConfig.options.session;enabled:root.enabled && SettingsPreferences.ready;function onFocusChanged(){if(!ShellConfig.options.session.focus)SettingsPreferences.focus.endAt=0}}
  Connections{
   target:SettingsPreferences
   function onInputOverridesChanged(){applyDelay.restart()}

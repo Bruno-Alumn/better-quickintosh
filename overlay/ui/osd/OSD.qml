@@ -91,11 +91,7 @@ Scope {
         target: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio : null
         function onVolumeChanged() {
             if (!root._ready || root.blocked || root.batteryShowing || AudioFeedback.suppressed) return
-            var sink = Pipewire.defaultAudioSink
-            if (sink && sink.audio && sink.audio.muted && sink.audio.volume > 0) {
-                sink.audio.muted = false
-            }
-            root._showVolume()
+            root._showVolume() // it stays muted: headphones that connect change the volume too
         }
         function onMutedChanged() {
             if (!root._ready || root.blocked || root.batteryShowing || AudioFeedback.suppressed) return

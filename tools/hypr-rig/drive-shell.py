@@ -210,6 +210,10 @@ hands.combo("mute")
 check("and mute mutes", lambda: volume() == (50, True), volume)
 time.sleep(0.4)
 shot("mute-key")
+subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.4"], timeout=10)
+time.sleep(1)
+check("a program that changes the volume does not turn the sound on", lambda: volume() == (40, True), volume)
+subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.5"], timeout=10)
 hands.combo("mute")
 check("and gives the sound back", lambda: volume() == (50, False), volume)
 
@@ -331,12 +335,12 @@ class Notification:
     """One from an app that waits for what the user does with it."""
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 
-    def __init__(self, summary, *actions, timeout=20000):
+    def __init__(self, summary, *actions, timeout=20000, replaces=0, body="Are we still on for lunch?", hints=None):
         self.got = []
         name = "org.freedesktop.Notifications"
         self.watch = self.bus.signal_subscribe(name, name, None, "/org/freedesktop/Notifications", None, 0, lambda *a: self.got.append((a[4], *a[5].unpack())))
         self.id = self.bus.call_sync(name, "/org/freedesktop/Notifications", name, "Notify", GLib.Variant("(susssasa{sv}i)", (
-            "Mail", 0, "", summary, "Are we still on for lunch?", actions, {}, timeout)), None, 0, 5000).unpack()[0]
+            "Mail", replaces, "", summary, body, actions, hints or {}, timeout)), None, 0, 5000).unpack()[0]
 
     def answer(self):
         while GLib.MainContext.default().iteration(False):
@@ -371,6 +375,33 @@ shot("did-notifications-cleared")
 hands.combo("esc")
 ipc("rice", "closePanels")
 time.sleep(0.5)
+
+# A chat writes its next message into the notification it has already sent.
+def banners():
+    return state("notificationBanners").get("count")
+
+
+def heard():
+    return state("notificationAudio").get("played")
+
+
+first = Notification("Carla", body="One")
+check("a notification has a banner", lambda: banners() == 1, banners)
+unread = state().get("unread")
+check("which goes by itself", lambda: banners() == 0, banners, 15)
+before = heard()
+again = Notification("Carla", replaces=first.id, body="Two")
+check("the next message is the same notification", lambda: again.id == first.id, lambda: (first.id, again.id))
+check("and has a banner again", lambda: banners() == 1, banners)
+check("with a sound", lambda: heard() == before + 1, lambda: (before, heard()))
+check("it counts once", lambda: state().get("unread") == unread, lambda: (unread, state()))
+check("that one goes too", lambda: banners() == 0, banners, 15)
+bar = Notification("Copying", hints={"value": GLib.Variant("i", 10)})
+check("so does one with a progress bar", lambda: banners() == 1, banners)
+check("after a while", lambda: banners() == 0, banners, 15)
+Notification("Copying", replaces=bar.id, body="Half way", hints={"value": GLib.Variant("i", 50)})
+time.sleep(1.5)
+check("which stays away while it moves on", lambda: banners() == 0, banners)
 
 # --- windows of the shell itself. Its glass takes pictures of the windows behind it all the time.
 def titled(title):

@@ -124,7 +124,14 @@ Singleton {
         "exec nmcli connection down \"$LK_SSID\""
 
     readonly property string _freshScript:
-        _deleteScript + "; exec nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\""
+        // The saved profile goes when the new password has worked, not before. "n" is the name of the new one.
+        "old=$(" + _findScript + "); n=\"$LK_SSID ($$)\"; " +
+        "drop() { nmcli connection delete id \"$n\" >/dev/null 2>&1; }; " +
+        "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM; " +
+        "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" & p=$!; wait \"$p\"; rc=$?; " +
+        "if [ \"$rc\" != 0 ]; then drop; exit \"$rc\"; fi; " +
+        "for u in $old; do nmcli connection delete uuid \"$u\" >/dev/null 2>&1; done; " +
+        "nmcli connection modify id \"$n\" connection.id \"$LK_SSID\" >/dev/null 2>&1; exit 0"
 
     function failureMessage(ssid) {
         return ssid ? (root.failures[ssid] || "") : ""
@@ -308,7 +315,7 @@ Singleton {
             _connect.command = ["sh", "-c", root._upScript]
             _connect.running = true
         } else {
-            root._hadProfile = false
+            root._hadProfile = true // the script removes what it made
             _connectFresh.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_PW: password })
             _connectFresh.command = ["sh", "-c", root._freshScript]
             _connectFresh.running = true
