@@ -692,9 +692,56 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.files_in(live), {**before, "ui/Bar.qml": "old bar"})
         self.assertEqual([p.name for p in live.parent.iterdir() if ".bq-" in p.name], [])
 
+    QUICKINTOSH = (
+        "#!/bin/bash\nexport QUICKINTOSH_BOOT_QS=/nix/store/q-shell/bin/qs\nif [ \"${1:-}\" = boot-screen ]; then\n"
+        "  splash=(/nix/store/q-shell/bin/qs -p /nix/store/s-quickintosh-source-1/BootScreen.qml --no-duplicate)\nfi\n"
+        "case \"${1:-}\" in\n  list|log)\n    exec /nix/store/q-shell/bin/qs -p /nix/store/s-quickintosh-source-1 \"$@\"\n    ;;\nesac\n"
+        "exec /nix/store/q-shell/bin/qs -p /nix/store/s-quickintosh-source-1 \"$@\"\n")
+    LAUNCHER = (
+        "def main(name, data, bundle, host, env):\n    if name=='session':\n"
+        "        command=graphics_command([str(bundle/'runtime/bin/start-hyprland'),'--path',\n"
+        "                                  str(bundle/'runtime/bin/Hyprland'),'--'],data)\n"
+        "        if data.get('platform') and Path(host+'kdeconnect-cli').is_file():\n            pass\n"
+        "        agent=bundle/'runtime/libexec/polkit-gnome-authentication-agent-1'\n"
+        "        if agent.is_file():subprocess.Popen([str(agent)],env=env,start_new_session=True)\n"
+        "    target=bundle/'runtime/bin'/name\n")
+
+    def test_what_starts_the_shell_is_made_from_the_installed_quickintosh(self):
+        live, ours = self.updated_quickintosh()
+        bundle, root = self.home / "generation/2", live.parent
+        for name, text in (("runtime/bin/quickintosh", self.QUICKINTOSH), ("arch/launcher.py", self.LAUNCHER)):
+            (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+            (bundle / name).write_text(text)
+        (root / "launcher.py").write_text("old launcher")
+        ours["tools/make-launchers.py"] = (REPO / "tools/make-launchers.py").read_text()
+        out = self.deploy("overlay", ours)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        start, launcher = root / "bin/quickintosh-overlay", root / "launcher.py"
+        self.assertTrue(os.access(start, os.X_OK) and os.access(launcher, os.X_OK))
+        self.assertEqual(start.read_text().count(f'qs -p {live} "$@"'), 2)
+        for gone in ("BOOT_QS", "BootScreen", "/s-quickintosh-source"):
+            self.assertNotIn(gone, start.read_text())
+        for ours_now in ("hyprland-macos-scroll", "macos-polkit-agent", "bin/quickintosh-overlay", "no KDE Connect"):
+            self.assertIn(ours_now, launcher.read_text())
+        self.assertNotIn("launch:", self.rerun("overlay").stdout)
+        self.assertEqual(self.rerun("rollback").returncode, 0)
+        self.assertEqual((launcher.read_text(), start.exists()), ("old launcher", False))
+        # An original that has changed is not guessed at, and neither file is written.
+        (bundle / "arch/launcher.py").write_text(self.LAUNCHER.replace("kdeconnect-cli", "kdeconnectd"))
+        out = self.rerun("overlay")
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertIn("KDE Connect: found 0 times", out.stderr)
+        self.assertEqual((launcher.read_text(), start.exists()), ("old launcher", False))
+
     def test_a_shell_that_does_not_start_in_a_new_tree_gets_the_old_tree_back(self):
         self.session()
         live, ours = self.updated_quickintosh()
+        bundle = self.home / "generation/2"
+        for name, text in (("runtime/bin/quickintosh", self.QUICKINTOSH), ("arch/launcher.py", self.LAUNCHER)):
+            (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+            (bundle / name).write_text(text)
+        (live.parent / "launcher.py").write_text("old launcher")
+        ours["tools/make-launchers.py"] = (REPO / "tools/make-launchers.py").read_text()
         before = self.files_in(live)
         rice = self.home / ".local/share/quickintosh/bin/rice-shell"
         rice.write_text(f"#!/bin/sh\nn=$(cat {self.home}/n 2>/dev/null || echo 0); n=$((n + 1)); echo $n > {self.home}/n\n"
@@ -707,6 +754,8 @@ class Cli(unittest.TestCase):
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("the previous files are back, and it runs", out.stderr)
         self.assertEqual(self.files_in(live), before)
+        self.assertEqual((live.parent / "launcher.py").read_text(), "old launcher")
+        self.assertFalse((live.parent / "bin/quickintosh-overlay").exists())
 
     def test_an_older_quickintosh_is_told_to_update_or_to_stay(self):
         live, ours = self.updated_quickintosh()

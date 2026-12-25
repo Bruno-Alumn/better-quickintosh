@@ -76,6 +76,24 @@ leaves duplicate panels on this config, so a full restart is needed. If a new
 Hyprland config brings errors, it puts the previous one back. `deploy.sh all`
 builds everything first, so a failed build installs nothing.
 
+`overlay/` is made for one release of Quickintosh. To bring the installed one to it
+(also after a release here that says so), with this checkout on top:
+
+```sh
+tools/update-quickintosh.sh fetch     # downloads beside the running one, changes nothing else
+# log out, then from a text console (Ctrl+Alt+F3) or over SSH:
+tools/update-quickintosh.sh install
+```
+
+It switches off Quickintosh's own updates, which would move past the release that fits.
+The first time, let Nix trust Quickintosh's downloads, or it would compile for hours:
+
+```sh
+printf 'extra-substituters = https://quickintosh.cachix.org\nextra-trusted-public-keys = quickintosh.cachix.org-1:B04vWXj0jhmDGZ+w3MRFzVxnrEScH+x6uO9GyOlHp6A=\n' | sudo tee /etc/nix/quickintosh.conf
+echo '!include quickintosh.conf' | sudo tee -a /etc/nix/nix.conf
+sudo systemctl try-restart nix-daemon
+```
+
 Later, to get the newest release (from a checkout made with `git clone`):
 
 ```sh
@@ -207,8 +225,8 @@ The code was reviewed, and these fixes were made and checked on the laptop:
 ### Known issues / not done yet
 
 - **0.7.0 and later need the Quickintosh of 2026-12-23 or newer.** Update
-  Quickintosh first, then run `tools/update.sh`: it builds the live shell directory
-  anew from the installed version. With an older Quickintosh stay on `v0.6.2`;
+  Quickintosh first with `tools/update-quickintosh.sh`; a deploy then builds the live shell
+  directory anew from the installed version. With an older Quickintosh stay on `v0.6.2`;
   `deploy.sh` notices and leaves the shell alone.
 - The "classic" keyboard profile in Settings does nothing here: the shortcuts are
   those of `hypr/macos-keys.lua` in both.

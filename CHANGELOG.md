@@ -4,6 +4,22 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+What starts the shell comes along with an update of Quickintosh.
+
+### Fixed
+
+- **After an update of Quickintosh, the shell would have started without anything of this project, or with
+  parts of the old Quickintosh.** The two programs that start it were made by hand on the laptop and never
+  deployed. `deploy.sh` now makes them from the installed Quickintosh.
+- The unit of the screen sharing portal is Quickintosh's own again; ours was an old copy of it.
+
+### Added
+
+- `tools/update-quickintosh.sh` brings the installed Quickintosh to the release this project is made for,
+  without its installer, which upgrades the whole system and stops at files that were changed.
+
 ## 0.7.14 - 2026-12-25
 
 The menus of an app in the menu bar.
