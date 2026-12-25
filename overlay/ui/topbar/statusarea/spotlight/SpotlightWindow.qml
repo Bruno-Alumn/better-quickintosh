@@ -699,6 +699,7 @@ Scope {
 
                                     Keys.onPressed: function(event) {
                                         if (searchField.hasPreedit) { event.accepted = false; return }
+                                        if (Query.heldLetter(event)) { event.accepted = true; return }
                                         if (nav.key(event)) { event.accepted = true; return }
                                         if (event.key === Qt.Key_Tab) {
                                             const t = searchField.text

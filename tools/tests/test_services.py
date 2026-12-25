@@ -371,6 +371,75 @@ class WifiPassword(unittest.TestCase):
             self.assertNotIn(late, text)
 
 
+class EmojiPaste(unittest.TestCase):
+    """overlay/emoji/paste.py with a clipboard that is a folder: `types` and `data`."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.paste = load(REPO / "overlay/emoji/paste.py", "emoji_paste")
+        self.paste.SAVED = self.dir / "saved"
+        self.active, self.sent, self.turns = "0xa", [], []
+        for name, value in (("read", self.read), ("copy", self.copy)):
+            patch = mock.patch.object(self.paste, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name, value in (("time.sleep", lambda _s: None), ("subprocess.check_output", lambda *a, **k: json.dumps({"address": self.active, "class": "x"})),
+                            ("subprocess.run", self.run_), ("subprocess.Popen", lambda args, **k: self.turns.append(args[-1]))):
+            patch = mock.patch(name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def read(self, *args):
+        return ("\n".join(self.types) if "--list-types" in args else self.data.decode("latin1")).encode("latin1")
+
+    def copy(self, data, mime="text/plain;charset=utf-8"):
+        self.types, self.data = [mime], data
+
+    def run_(self, args, **_k):
+        self.sent.append((args[-1], self.data.decode()))
+        return subprocess.CompletedProcess(args, 0, "ok", "")
+
+    def pick(self, emoji, turn):
+        with mock.patch("os.getpid", lambda: turn):
+            self.paste.main(emoji, "0xa")
+
+    def test_the_clipboard_comes_back(self):
+        for mime, data in (("text/plain", b"mine\nand more\n"), ("image/png", b"\x89PNG\n\n\0"), ("text/uri-list", b"file:///a\r\n")):
+            self.types, self.data = [mime, "x/other"], data
+            self.pick("\U0001F355", 1)
+            self.assertEqual(self.sent[-1][1], "\U0001F355")
+            self.assertEqual(self.data.decode(), "\U0001F355")
+            self.assertEqual(self.paste.SAVED.stat().st_mode & 0o777, 0o600)
+            self.paste.give_back(self.turns[-1])
+            self.assertEqual((self.types, self.data), ([mime], data))
+            self.assertFalse(self.paste.SAVED.exists())
+
+    def test_two_in_a_row(self):
+        for second in ("\U0001F355", "\U0001F408"):
+            self.copy(b"mine")
+            self.pick("\U0001F355", 1)
+            self.pick(second, 2)
+            self.paste.give_back("1")
+            self.assertEqual(self.data.decode(), second, "the second may not have been pasted yet")
+            self.paste.give_back("2")
+            self.assertEqual(self.data, b"mine")
+
+    def test_what_is_not_given_back(self):
+        self.types, self.data = ["text/plain", "x-kde-passwordManagerHint"], b"secret"
+        self.pick("\U0001F355", 1)
+        self.assertEqual((self.turns, self.paste.SAVED.exists()), ([], False))
+        self.copy(b"mine")
+        self.pick("\U0001F355", 2)
+        self.copy(b"newer")
+        self.paste.give_back("2")
+        self.assertEqual(self.data, b"newer")
+        self.active = "0xb"  # not pasted: the emoji stays, to be pasted by hand
+        self.pick("\U0001F355", 3)
+        self.assertEqual((self.data.decode(), self.turns, self.paste.SAVED.exists()), ("\U0001F355", ["2"], False))
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

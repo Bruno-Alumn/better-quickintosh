@@ -5,6 +5,7 @@ import QtQuick.Effects
 import Quickshell
 import qs.components
 import qs.services
+import "SpotlightQuery.js" as Query
 import "SpotlightRank.js" as Rank
 
 FocusScope {
@@ -128,6 +129,7 @@ FocusScope {
         }
         Keys.onPressed: event => {
             if (inputMethodComposing || preeditText.length) return
+            if (Query.heldLetter(event)) { event.accepted = true; return }
             const key = event.key
             const ctrl = event.modifiers & Qt.ControlModifier
             if (key === Qt.Key_Escape) panel.dismiss()

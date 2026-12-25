@@ -697,6 +697,82 @@ for path in pictures():
 wait(lambda: not ask("clients"))
 time.sleep(1)
 
+# --- emoji and the clipboard, into the text of an app
+def text_of(name):
+    lines = [line[5:] for line in (OUT / f"{name}.keys").read_text().splitlines() if line.startswith("text ")]
+    return json.loads(lines[-1]) if lines else ""
+
+
+def type_(text):
+    for letter in text:
+        hands.combo("space" if letter == " " else letter)
+
+
+def clip():
+    return subprocess.run(["wl-paste", "-n"], capture_output=True, text=True, timeout=5).stdout
+
+
+def put(text):
+    subprocess.run(["wl-copy", text], timeout=5)
+    time.sleep(0.8)
+
+
+writer = start("rig.Writer", 600, 300, RIG_TEXT="1")
+other = start("rig.Other", 300, 200)
+ctl("dispatch", "hl.dsp.focus({ window = 'class:rig.Writer' })")
+time.sleep(1)
+put("mine")
+type_("hi ")
+hands.combo("cmd+ctrl+space")
+type_("pizza")
+time.sleep(2)
+print("emoji picker:", ipc("emoji", "status"))
+shot("emoji-typed")
+check("letters typed right after the shortcut search for the emoji", lambda: text_of("rig.Writer") == "hi ", lambda: text_of("rig.Writer"))
+hands.combo("enter")
+check("Return puts it into the text", lambda: text_of("rig.Writer") == "hi \U0001F355", lambda: (text_of("rig.Writer"), clip()))
+time.sleep(1)
+check("the clipboard is as before", lambda: clip() == "mine", clip)
+type_("a")
+check("and typing goes on", lambda: text_of("rig.Writer").endswith("a"), lambda: (text_of("rig.Writer"), focused()))
+hands.combo("cmd+ctrl+space")
+check("the picker opens again", lambda: "quickintosh-emoji-picker" in layers(), layers)
+time.sleep(0.5)
+type_("cat")
+hands.combo("cmd+a")
+hands.combo("cmd+q")
+time.sleep(1)
+check("Cmd+Q in it does not quit the app", lambda: window("rig.Writer") and window("rig.Other"), frames_now)
+ipc("rice", "closePanels")
+hands.combo("esc")
+check("Escape closes it", lambda: "quickintosh-emoji-picker" not in layers(), layers)
+time.sleep(0.5)
+put("alpha")
+put("beta")
+before = text_of("rig.Writer")
+ipc("rice", "clipboard")
+time.sleep(1.2)
+type_("alp")
+time.sleep(0.6)
+shot("clipboard-typed")
+hands.combo("enter")
+check("an entry of the clipboard history goes into the text", lambda: text_of("rig.Writer") == before + "alpha", lambda: (before, text_of("rig.Writer"), clip()))
+time.sleep(1)
+ipc("rice", "clipboard")
+time.sleep(1.2)
+shot("clipboard-open")
+hands.combo("enter")
+check("Return takes the newest", lambda: text_of("rig.Writer") == before + "alphaalpha", lambda: (text_of("rig.Writer"), clip()))
+time.sleep(1)
+spotlight("12")
+hands.combo("esc")
+hands.combo("esc")
+time.sleep(1)
+writer.kill()
+other.kill()
+check("both are closed", lambda: not ask("clients"), frames_now)
+time.sleep(0.5)
+
 # --- windows
 one = start("rig.One")
 home = still("rig.One")
