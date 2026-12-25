@@ -7,6 +7,8 @@ import signal
 import subprocess
 import time
 
+from gi.repository import Gio, GLib
+
 from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
                     space, start, still, wait, window)
 
@@ -249,6 +251,35 @@ menu("wifi")
 hands.click(1675, 159)
 time.sleep(1)
 shot("did-wifi-others")
+
+
+def joined():
+    """The network it is on, and the profiles there are."""
+    return said("nmcli", "-g", "NAME", "connection", "show", "--active"), sorted(said("nmcli", "-g", "NAME", "connection", "show").split("\n"))
+
+
+def password(last):
+    for key in ("s", "e", "s", "a", "m", "e", "slash", "1", "2", "3", last, "enter"):  # sesame-1234 on a Spanish keyboard
+        hands.combo(key)
+
+
+hands.click(1700, 189)  # Home Office
+time.sleep(1)
+shot("did-wifi-password")
+password("5")
+check("a password is tried", lambda: len(joined()[1]) == 2 or wait(lambda: len(joined()[1]) == 2, 10), joined)
+wait(lambda: len(joined()[1]) == 1, 10)
+time.sleep(1)
+shot("did-wifi-refused")
+check("a wrong password does not join, and leaves no profile", lambda: joined() == ("Home", ["Home"]), joined)
+password("4")
+check("asked again, the right one does", lambda: joined() == ("Home Office", ["Home", "Home Office"]), joined)
+time.sleep(1)
+shot("did-wifi-joined")
+hands.click(1700, 171)
+check("a click on a known network goes back to it", lambda: joined()[0] == "Home", joined)
+time.sleep(1)
+shot("did-wifi-back")
 hands.click(1775, 60)
 check("the switch in the Wi-Fi menu turns it off", lambda: said("nmcli", "radio", "wifi") == "disabled", lambda: said("nmcli", "radio", "wifi"))
 time.sleep(0.5)
@@ -281,6 +312,52 @@ shot("did-spotlight")
 hands.combo("esc")
 hands.combo("esc")
 ipc("rice", "closePanels")
+
+# --- notifications: what is clicked has to reach the app that sent it
+class Notification:
+    """One from an app that waits for what the user does with it."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def __init__(self, summary, *actions, timeout=20000):
+        self.got = []
+        name = "org.freedesktop.Notifications"
+        self.watch = self.bus.signal_subscribe(name, name, None, "/org/freedesktop/Notifications", None, 0, lambda *a: self.got.append((a[4], *a[5].unpack())))
+        self.id = self.bus.call_sync(name, "/org/freedesktop/Notifications", name, "Notify", GLib.Variant("(susssasa{sv}i)", (
+            "Mail", 0, "", summary, "Are we still on for lunch?", actions, {}, timeout)), None, 0, 5000).unpack()[0]
+
+    def answer(self):
+        while GLib.MainContext.default().iteration(False):
+            pass
+        return next((what for signal_name, number, what in self.got if signal_name == "ActionInvoked" and number == self.id), None)
+
+
+sent = Notification("Anna Lee", "yes", "Yes", "no", "No")
+time.sleep(1.5)
+shot("did-banner")
+hands.click(1612, 146)
+check("a button of a notification reaches the app", lambda: sent.answer() == "yes", lambda: sent.got)
+time.sleep(1)
+sent = Notification("Anna Lee", "default", "Open")
+time.sleep(1.5)
+hands.click(1700, 100)
+check("so does a click on it", lambda: sent.answer() == "default", lambda: sent.got)
+time.sleep(1)
+kept = [Notification(who) for who in ("Anna Lee", "Ben")]
+time.sleep(1)
+ipc("rice", "notifications")
+time.sleep(1.5)
+shot("did-notifications")
+check("they stay in Notification Center", lambda: not [n.answer() for n in kept if n.answer()] and not any(n.got for n in kept), lambda: [n.got for n in kept])
+hands.move(1700, 105)
+time.sleep(0.5)
+hands.click(1615, 81)
+# 2: dismissed by the user
+check("cleared there, the apps are told", lambda: [n.answer() for n in kept] and all(("NotificationClosed", n.id, 2) in n.got for n in kept), lambda: [n.got for n in kept])
+time.sleep(0.5)
+shot("did-notifications-cleared")
+hands.combo("esc")
+ipc("rice", "closePanels")
+time.sleep(0.5)
 
 # --- windows of the shell itself. Its glass takes pictures of the windows behind it all the time.
 def titled(title):

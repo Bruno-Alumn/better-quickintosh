@@ -3,13 +3,14 @@
 
 Expects DBUS_SYSTEM_BUS_ADDRESS (a bus of its own, never the one of the host), DBUS_SESSION_BUS_ADDRESS and
 XDG_RUNTIME_DIR. Runs until it is stopped; says "ready" when everything is there:
-  NetworkManager  Wi-Fi with four networks, connected to "Home"; asked by the real nmcli
+  NetworkManager  Wi-Fi with four networks, connected to "Home"; asked by the real nmcli. nm_mock.py has the password
   BlueZ           headphones that are connected and a mouse that is not
   UPower          a battery at 62 %, discharging
   PipeWire        the real one, with speakers, headphones and a microphone that lead nowhere
 """
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -25,18 +26,34 @@ def start(*command):
 
 def stop(*_):
     for child in children:
-        child.terminate()
+        try:
+            child.terminate()
+        except PermissionError:
+            subprocess.run(["sudo", "-n", "kill", str(child.pid)])
     sys.exit(0)
 
 
 signal.signal(signal.SIGTERM, stop)
-start("dbus-daemon", "--session", "--address=" + BUS, "--nofork")
+POLICY = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>%s</listen><policy context="default"><allow user="*"/><allow send_destination="*" eavesdrop="true"/>
+<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""  # like the one of a session, but root may come in too
+conf = os.path.join(os.environ["XDG_RUNTIME_DIR"], "system.conf")
+with open(conf, "w") as f:
+    f.write(POLICY % BUS)
+start("dbus-daemon", "--config-file=" + conf, "--nofork")
 path = BUS.split("path=")[1].split(",")[0]
 while not os.path.exists(path):
     time.sleep(0.05)
 version = subprocess.run(["nmcli", "--version"], capture_output=True, text=True).stdout.split()[-1].split("-")[0]
-for template, more in (("networkmanager", {"Version": version}), ("bluez5", {}), ("upower", {})):
-    start(sys.executable, "-m", "dbusmock", "--system", "--template", template, "--parameters", json.dumps(more))
+# nmcli gives a password only to a NetworkManager of root, and waits forever for another: arch.sh lets us be root for it.
+root = ["sudo", "-n", "env", "DBUS_SYSTEM_BUS_ADDRESS=" + BUS]
+if os.geteuid() == 0 or not shutil.which("sudo") or subprocess.run([*root, "true"], capture_output=True).returncode:
+    root = []
+start(*root, sys.executable, "-m", "dbusmock", "--system", "--template", os.path.join(os.path.dirname(os.path.abspath(__file__)), "nm_mock.py"),
+      "--parameters", json.dumps({"Version": version}))
+for template in ("bluez5", "upower"):
+    start(sys.executable, "-m", "dbusmock", "--system", "--template", template, "--parameters", "{}")
 
 import dbus  # noqa: E402  (after the bus is there)
 
@@ -58,8 +75,12 @@ for index, (ssid, strength, security) in enumerate([("Home", 86, WPA2), ("Home O
     points[ssid] = nm.AddAccessPoint(wifi, f"ap{index}", ssid, f"02:00:00:00:00:0{index}", dbus.UInt32(2), dbus.UInt32(5180),
                                      dbus.UInt32(866000), dbus.Byte(strength), dbus.UInt32(security))
 home = nm.AddWiFiConnection(wifi, "home", "Home", "wpa-psk")
-dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", wifi), MOCK).AddProperty(
-    "org.freedesktop.NetworkManager.Device.Wireless", "ActiveAccessPoint", dbus.ObjectPath(points["Home"]))
+WIRELESS = "org.freedesktop.NetworkManager.Device.Wireless"
+radio = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", wifi), MOCK)
+radio.AddProperty(WIRELESS, "ActiveAccessPoint", dbus.ObjectPath(points["Home"]))
+radio.AddProperty(WIRELESS, "LastScan", dbus.Int64(-1))  # nmcli waits 15 seconds for a scan that does not end
+radio.AddMethod(WIRELESS, "RequestScan", "a{sv}", "", "import time; self.UpdateProperties('%s', {'LastScan': "
+                "dbus.Int64(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)})" % WIRELESS)
 nm.AddActiveConnection([wifi], home, points["Home"], "home", dbus.UInt32(2))
 
 bluez = service("org.bluez", "/", "org.bluez.Mock")
