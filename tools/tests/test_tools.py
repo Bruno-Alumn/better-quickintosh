@@ -1659,6 +1659,26 @@ esac
         self.assertEqual({p.name: p.read_text() for p in d.iterdir()}, {"01-battery.conf": "old\n"})
 
 
+class FinderDuplicate(unittest.TestCase):
+    """scripts/finder/Duplicate names copies as a Mac does and never overwrites."""
+
+    def test_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.txt", "x.tar.gz", "b b"):
+                Path(d, name).write_text(name)
+            Path(d, "f.d").mkdir()
+            Path(d, "f.d/in").write_text("in")
+            paths = "".join(f"{d}/{n}\n" for n in ("a.txt", "x.tar.gz", "b b", "f.d", "gone"))
+            for _ in range(2):
+                subprocess.run([REPO / "scripts/finder/Duplicate"], check=True,
+                               env={**os.environ, "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": paths})
+            self.assertEqual(sorted(os.listdir(d)), sorted([
+                "a.txt", "a copy.txt", "a copy 2.txt", "x.tar.gz", "x copy.tar.gz", "x copy 2.tar.gz",
+                "b b", "b b copy", "b b copy 2", "f.d", "f.d copy", "f.d copy 2"]))
+            self.assertEqual(Path(d, "a copy 2.txt").read_text(), "a.txt")
+            self.assertEqual(Path(d, "f.d copy/in").read_text(), "in")
+
+
 class EnergyUsage(unittest.TestCase):
     """overlay/tools/energy-usage/sample-processes.py: the battery menu lists apps, not processes."""
 

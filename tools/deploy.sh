@@ -629,6 +629,20 @@ deploy_scripts() {
             echo "script: $s"
         fi
     done
+    [ -f "$REPO/scripts/finder/Duplicate" ] || return 0
+    # Cmd+D in the Finder: Nautilus runs the script for Ctrl+Alt+D, which macos-keys.lua sends.
+    local dup="$HOME/.local/share/nautilus/scripts/Duplicate" keys="$HOME/.config/nautilus/scripts-accels"
+    if ! same "$REPO/scripts/finder/Duplicate" "$dup" "$REPO/scripts/finder/Duplicate"; then
+        backup "$dup" "finder/Duplicate"
+        install -Dm755 "$REPO/scripts/finder/Duplicate" "$dup"
+        echo "script: Duplicate (Finder)"
+    fi
+    if ! grep -q ' Duplicate$' "$keys" 2>/dev/null; then
+        backup "$keys" "finder/scripts-accels"
+        mkdir -p "$(dirname "$keys")"
+        echo '<Control><Alt>d Duplicate' >> "$keys"
+        echo "script: Cmd+D in the Finder (once it starts again)"
+    fi
 }
 
 # Quickshell hot-reloads on file change, but on this config the reload leaves

@@ -30,6 +30,12 @@ What starts the shell comes along with an update of Quickintosh.
   started. It listed single processes, like "python3.14". Another process comes up only when it is very busy.
 - With Quick Look in front, the menu bar says Finder, not "Quickintosh".
 - Cmd+Down opens the selected item in the Finder. It asked for a new name.
+- Shortcuts that every Mac app has go to the app. Quickintosh had tools of its own on them: Cmd+Shift+R recorded
+  the screen instead of reloading the page, Cmd+Shift+M switched the screen off, Cmd+Backslash changed the whole
+  desktop, Cmd+D slid in an empty scratchpad that took the keyboard. The same goes for Cmd+E, U, Y and period, and
+  Cmd+Shift+B, C, D, E, W, plus and minus. Recording is on Cmd+Shift+5, emoji on Ctrl+Cmd+Space, dark mode in
+  Control Center, wallpaper in Settings.
+- Cmd+D duplicates in the Finder, Cmd+Y is Quick Look, Cmd+Shift+W closes a window with all its tabs.
 - The preview of window snapping waits for the desktop at login. It failed a few times, and on a slow start it
   would have given up.
 - Search lists Finder once, not also as "Files"; it is found by both names.

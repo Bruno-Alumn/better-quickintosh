@@ -562,6 +562,41 @@ fwdBind("SUPER + SHIFT + S", function(w)
 end, { description = "Mac: Save As (Ctrl+Shift+S)" })
 cmdBind("G", "CTRL", "g", nil, nil, "Mac: Find Next / Go to Line")
 
+-- hyprland.lua has tools of its own on chords that every Mac app uses: Cmd+Shift+R recorded the
+-- screen instead of reloading the page, Cmd+Shift+M switched the screen off, Cmd+\ changed the
+-- whole desktop, Cmd+D slid in an empty scratchpad. The app gets these keys.
+cmdBind("E", "CTRL", "e", false, nil, "Mac: Use selection for search")
+cmdBind("U", "CTRL", "u", false, nil, "Mac: Underline / View source")
+cmdBind("backslash", "CTRL", "backslash", false, nil, "Mac: Split editor")
+cmdBind("period", "CTRL", "period", "CTRL", "c", "Mac: Quick fix (terminal: stop)")
+hl.unbind("SUPER + D")
+fwdBind("SUPER + D", function(w)
+    if w ~= DESKTOP and isFinder(w) then
+        sendTo(w, "CTRL + ALT", "d") -- the script "Duplicate" (tools/deploy.sh scripts); Ctrl+D is a bookmark there
+    elseif not isTerminal(w) then
+        sendTo(w, "CTRL", "d")
+    end
+end, { description = "Mac: Duplicate (Finder) / Bookmark" })
+hl.unbind("SUPER + Y")
+fwdBind("SUPER + Y", function(w)
+    if isFinder(w) then sendTo(w, "", "space") elseif not isTerminal(w) then sendTo(w, "CTRL", "y") end
+end, { description = "Mac: Quick Look (Finder) / Redo" })
+for key, desc in pairs({
+    B = "Bookmarks bar", C = "Inspect element", D = "Bookmark all tabs", E = "Explorer", M = "Problems / Mute",
+    R = "Reload without cache", backslash = "Tab overview", equal = "Zoom in", minus = "Zoom out",
+}) do
+    hl.unbind("SUPER + SHIFT + " .. key)
+    fwdBind("SUPER + SHIFT + " .. key, function(w)
+        if isTerminal(w) and key ~= "equal" and key ~= "minus" then return end
+        sendTo(w, key == "minus" and "CTRL" or "CTRL + SHIFT", #key == 1 and key:lower() or key)
+    end, { description = "Mac: " .. desc })
+end
+hl.unbind("SUPER + SHIFT + W")
+hl.bind("SUPER + SHIFT + W", function()
+    local w = shortcutTarget()
+    if w and w.address then hl.dispatch(hl.dsp.window.close({ window = "address:" .. w.address })) end
+end, { description = "Mac: Close window with all its tabs" })
+
 -- Terminal shortcut (Ghostty) moved cleanly to Cmd+Option+Return and Ctrl+Option+T so Cmd+Return stays free for apps
 hl.unbind("SUPER + ALT + Return")
 hl.bind("SUPER + ALT + Return", hl.dsp.exec_cmd("env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true"), { description = "Mac: Terminal (Ghostty)" })
