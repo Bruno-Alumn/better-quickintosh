@@ -14,7 +14,7 @@ Item {
     property bool restricted: false
     readonly property bool onLight: Theme.isLight && Theme.themed(level)
     readonly property var audio: sound ? Pipewire.defaultAudioSink?.audio ?? null : null
-    readonly property real current: sound ? (audio?.volume ?? 0) : BrightnessController.value
+    readonly property real current: sound ? (audio && !audio.muted ? audio.volume : 0) : BrightnessController.value
 
     CFText {
         x: 14; y: 10
@@ -39,7 +39,10 @@ Item {
         value: enabled ? level.current : 0
         onMoved: {
             if (!level.sound) BrightnessController.set(value)
-            else if (level.audio) level.audio.volume = value
+            else if (level.audio) {
+                level.audio.muted = false
+                level.audio.volume = value
+            }
         }
     }
     component Endpoint: Image {

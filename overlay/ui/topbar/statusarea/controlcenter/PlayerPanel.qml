@@ -223,8 +223,12 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 22
                 anchors.rightMargin: 22
-                value: root.speaker?.audio?.volume ?? 0
-                onMoved: value => { if (root.speaker?.audio) root.speaker.audio.volume = value }
+                value: root.speaker?.audio && !root.speaker.audio.muted ? root.speaker.audio.volume : 0
+                onMoved: value => {
+                    if (!root.speaker?.audio) return
+                    root.speaker.audio.muted = false
+                    root.speaker.audio.volume = value
+                }
             }
             SoundLevelIcon {
                 anchors.right: parent.right

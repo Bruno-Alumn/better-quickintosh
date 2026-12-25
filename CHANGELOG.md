@@ -24,6 +24,8 @@ What starts the shell comes along with an update of Quickintosh.
 - Search shows an app with the icon it has in the Dock: Finder had a file cabinet.
 - `quickintosh-ambientd` refuses a command it does not know. It waited for a minute and a half instead.
 - Escape leaves Mission Control.
+- The sound sliders of Control Center are at zero while the sound is off, and moving one turns the sound on.
+  They showed the old volume.
 - Search lists Finder once, not also as "Files"; it is found by both names.
 
 ### Added
