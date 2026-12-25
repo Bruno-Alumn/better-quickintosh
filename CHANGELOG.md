@@ -4,6 +4,27 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.9 - 2026-12-25
+
+### Fixed
+
+- **The island shows the device that connected.** A mouse came with headphones while the AirPods
+  were connected: the picture was the one of the other device. A device without a picture of its
+  own, like a mouse, now has the Bluetooth sign.
+
+### Added
+
+- The check on GitHub joins a Wi-Fi network from the menu: with a wrong password, which must be
+  asked for again and leave nothing behind, with the right one, and back to the network before.
+- It also clicks a notification, a button of one, and clears them in Notification Center, and
+  looks whether the app that sent it is told.
+- `tools/hypr-rig/nm_mock.py`: a NetworkManager for the check that refuses wrong passwords the
+  way the real one does.
+
+### Not tested
+
+- On the laptop itself. No real network was joined.
+
 ## 0.7.8 - 2026-12-25
 
 ### Fixed
