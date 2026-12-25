@@ -35,7 +35,15 @@ for WORKFLOW in check.yml shell.yml hyprland.yml; do
         sleep 4
     done
     [ -n "$RUN" ] || fail "GitHub started no $WORKFLOW for $SHA"
-    gh run watch "$RUN" --exit-status --interval 15 >/dev/null || fail "$WORKFLOW failed: gh run view $RUN --log-failed"
+    # GitHub not answering (no network, too many questions this hour) says nothing about the checks: ask again.
+    VERDICT=""
+    for _ in $(seq 70); do
+        gh run watch "$RUN" --interval 30 >/dev/null 2>&1 || true
+        VERDICT="$(gh run view "$RUN" --json conclusion --jq '.conclusion // empty' 2>/dev/null || true)"
+        [ -z "$VERDICT" ] || break
+        sleep 60
+    done
+    [ "$VERDICT" = success ] || fail "$WORKFLOW: ${VERDICT:-no answer from GitHub}. gh run view $RUN --log-failed"
 done
 
 PRE=(); case "$V" in 0.*) PRE=(--prerelease) ;; esac

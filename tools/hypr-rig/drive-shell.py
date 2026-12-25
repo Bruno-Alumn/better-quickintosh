@@ -7,7 +7,7 @@ import signal
 import subprocess
 import time
 
-from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near, shot,
+from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
                     space, start, still, wait, window)
 
 SHELL = os.environ["RIG"] + "/newours/shell.qml"
@@ -83,6 +83,7 @@ def wallpaper():
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path)
     ipc("rice", "applyBackground", "wallpaper", str(path))
+    ipc("rice", "applyBackground", "lockscreen", str(path))
 
 
 def pixel(x, y):
@@ -198,6 +199,89 @@ shot("mute-key")
 hands.combo("mute")
 check("and gives the sound back", lambda: volume() == (50, False), volume)
 
+# --- what is in the menus, down to the services. The places are those of a display of 1920 x 1080.
+def said(*command):
+    return subprocess.run(command, capture_output=True, text=True, timeout=15).stdout.strip()
+
+
+def output():
+    return re.findall(r'node.name = "(.*)"', said("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"))
+
+
+def bluetooth(path, interface, name):
+    return said("busctl", "--address=" + os.environ["DBUS_SYSTEM_BUS_ADDRESS"], "get-property", "org.bluez", path, "org.bluez." + interface, name)
+
+
+def menu(name):
+    x, y = MENUS[name]
+    ipc("rice", "closePanels")
+    time.sleep(0.5)
+    hands.click(W + x, y)
+    wait(lambda: holds("MACOS_WINDOWS.has_popup()"))
+    time.sleep(0.8)
+
+
+menu("volume")
+hands.click(1527, 178)
+check("the Sound menu switches to the AirPods", lambda: output() == ["airpods"], output)
+hands.click(1527, 148)
+check("and back to the speakers", lambda: output() == ["speakers"], output)
+hands.pull(1573, 86, 1527, 86)
+check("its slider turns the sound down", lambda: 15 < volume()[0] < 35, volume)
+shot("did-volume")
+menu("bluetooth")
+MOUSE = "/org/bluez/hci0/dev_AA_00_00_00_00_02"
+hands.click(1610, 148)  # below the AirPods: they are in the order of their names
+time.sleep(1.5)
+# The stand-in keeps to itself that it is connected, but does not connect twice.
+again = subprocess.run(["busctl", "--address=" + os.environ["DBUS_SYSTEM_BUS_ADDRESS"], "call", "org.bluez", MOUSE, "org.bluez.Device1", "Connect"],
+                       capture_output=True, text=True, timeout=10).stderr
+check("the Bluetooth menu connects the mouse", lambda: "Already" in again, lambda: again)
+shot("did-bluetooth-connect")
+hands.click(1725, 59)
+check("its switch turns Bluetooth off", lambda: bluetooth("/org/bluez/hci0", "Adapter1", "Powered") == "b false",
+      lambda: bluetooth("/org/bluez/hci0", "Adapter1", "Powered"))
+time.sleep(0.5)
+shot("did-bluetooth-off")
+hands.click(1725, 59)
+check("and on", lambda: bluetooth("/org/bluez/hci0", "Adapter1", "Powered") == "b true")
+menu("wifi")
+hands.click(1675, 159)
+time.sleep(1)
+shot("did-wifi-others")
+hands.click(1775, 60)
+check("the switch in the Wi-Fi menu turns it off", lambda: said("nmcli", "radio", "wifi") == "disabled", lambda: said("nmcli", "radio", "wifi"))
+time.sleep(0.5)
+shot("did-wifi-off")
+time.sleep(2)
+shot("did-wifi-off-later")
+hands.click(1775, 60)
+check("and on", lambda: said("nmcli", "radio", "wifi") == "enabled", lambda: said("nmcli", "radio", "wifi"))
+ipc("rice", "closePanels")
+time.sleep(0.5)
+ipc("rice", "controlCenter")
+time.sleep(1.2)
+hands.click(1639, 231)
+check("Control Center turns Do Not Disturb on", lambda: state()["dnd"] is True, state)
+time.sleep(0.5)
+shot("did-focus")
+hands.click(1639, 231)
+check("and off", lambda: state()["dnd"] is False, state)
+hands.pull(1700, 390, 1755, 390)
+check("its slider changes the sound too", lambda: 35 < volume()[0] < 65, volume)
+ipc("rice", "closePanels")
+time.sleep(0.5)
+hands.combo("cmd+super+space")
+check("Cmd+Option+Space opens Spotlight", lambda: any("spotlight" in name for name in layers()), layers)
+time.sleep(1)
+for key in ("4", "2", "slash", "1", "2"):  # 42-12: the keyboard is a Spanish one
+    hands.combo(key)
+time.sleep(1.5)
+shot("did-spotlight")
+hands.combo("esc")
+hands.combo("esc")
+ipc("rice", "closePanels")
+
 # --- windows of the shell itself. Its glass takes pictures of the windows behind it all the time.
 def titled(title):
     return next((c for c in ask("clients") if c["title"] == title), None)
@@ -226,6 +310,54 @@ check("and not the shell", lambda: ipc("rice", "status") == "ready", lambda: ipc
 over.kill()
 check("the desktop is empty", lambda: not ask("clients"), frames_now)
 
+# --- the keyboard, the pointer and the desktop. A layer that takes keys takes them when the pointer comes by.
+def typed(name, key):
+    """Press a key; did it arrive in the window?"""
+    before = len(keys_of(name))
+    hands.combo(key)
+    return wait(lambda: len(keys_of(name)) > before, 2)
+
+
+for x, y, where in ((300, 900, "the wallpaper"), (1755, 16, "the menu bar"), (W / 2, H - 40, "the Dock"), (W / 2, H / 2, "itself")):
+    hands.move(x, y)
+    time.sleep(0.4)
+    first = start("rig.First")
+    check(f"the first window gets the keyboard, the pointer over {where}", lambda: focused() == "rig.First" and typed("rig.First", "a"), focused)
+    second = start("rig.Second", 420, 300)
+    check("the second too", lambda: focused() == "rig.Second" and typed("rig.Second", "a"), focused)
+    first.kill()
+    second.kill()
+    check("both are gone", lambda: not ask("clients"), frames_now)
+    time.sleep(0.4)
+NOTES = OUT / "home/Desktop/Notes.txt"
+first = start("rig.First")
+hands.click(1860, 218)
+time.sleep(0.8)
+shot("desktop-selected")
+hands.move(1700, 218)
+check("a click on a file gives the desktop the keyboard", lambda: not typed("rig.First", "a"), lambda: keys_of("rig.First"))
+hands.click(W / 2, H / 2)
+check("a click on the window gives it back", lambda: typed("rig.First", "a"), lambda: (focused(), keys_of("rig.First")))
+hands.move(1700, 218)
+hands.move(1690, 230)
+time.sleep(0.6)
+check("the window keeps it while the pointer is over the desktop", lambda: typed("rig.First", "a"), lambda: (focused(), keys_of("rig.First")))
+hands.combo("delete")
+time.sleep(1.5)
+check("Delete, meant for the window, leaves the selected file alone", NOTES.exists)
+# A panel that has closed must not count as open. Do not ask Lua here: that used to put it right.
+ipc("rice", "controlCenter")
+time.sleep(1)
+hands.combo("esc")
+ipc("rice", "closePanels")
+time.sleep(1)
+hands.click(200, H / 2)
+check("after a panel, a click on the wallpaper shows the desktop", lambda: str(space("rig.First")).startswith("special:"), lambda: (space("rig.First"), layers()))
+hands.click(200, H / 2)
+check("and another brings the window back", lambda: space("rig.First") == "1", lambda: space("rig.First"))
+first.kill()
+check("the desktop is empty again", lambda: not ask("clients"), frames_now)
+
 # --- windows
 one = start("rig.One")
 home = still("rig.One")
@@ -253,7 +385,8 @@ hands.hold("cmd", False)
 check("Cmd+Tab, held, goes to the other app", lambda: focused() == "rig.One", focused)
 time.sleep(0.5)
 hands.combo("ctrl+super+left")
-check("a snapped window leaves the menu bar free", lambda: near(frame("rig.One")[:2], (10, BAR + 10)), lambda: frame("rig.One"))
+check("a snapped window leaves the menu bar free", lambda: near(frame("rig.One")[:2], (10, BAR + 10)),
+      lambda: (focused(), frames_now(), layers()))
 two.kill()
 check("one window is left", lambda: len(ask("clients")) == 1)
 sel = f"window = 'address:{address}'"
@@ -331,6 +464,19 @@ hands.combo("cmd+q")
 time.sleep(0.5)
 check("shortcuts do not reach the windows behind it", lambda: window("rig.One"))
 shot("locked")
+
+
+def hint():
+    """Whether the password field says "Enter Password", as it does while it is empty."""
+    from PIL import Image
+    shot("pixel")
+    return Image.open(OUT / "pixel.png").convert("L").crop((900, 955, 1000, 975)).getextrema()[1] > 200
+
+
+check("nor the password: it is still empty", hint)
+hands.combo("a")
+check("a letter does", lambda: not hint())
+hands.combo("backspace")
 check("the shell has no complaints", lambda: not complaints((OUT / "shell.log").read_text()),
       lambda: "\n      ".join(complaints((OUT / "shell.log").read_text())))
 hands.close()

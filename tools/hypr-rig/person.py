@@ -80,10 +80,14 @@ def shot(name):
 
 def start(name, width=500, height=360, **env):
     p = subprocess.Popen([sys.executable, str(HERE / "window.py"), name, str(width), str(height)],
-                         stdout=subprocess.DEVNULL, stderr=(OUT / f"{name}.err").open("w"), env={**os.environ, **env})
+                         stdout=(OUT / f"{name}.keys").open("w"), stderr=(OUT / f"{name}.err").open("w"), env={**os.environ, **env})
     check(f"{name} opens", lambda: window(name))
     still(name)
     return p
+
+
+def keys_of(name):
+    return (OUT / f"{name}.keys").read_text().split("key ")[1:]
 
 
 def focused():
@@ -119,6 +123,14 @@ class Hands:
         self.move(x, y)
         self.dev.button(button, True)
         self.dev.button(button, False)
+
+    def pull(self, x, y, x2, y2):
+        """Press the left button at one place and let it go at another."""
+        self.move(x, y)
+        self.dev.button("left", True)
+        for i in range(1, 11):
+            self.move(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10)
+        self.dev.button("left", False)
 
     def drag(self, x, y, x2, y2, to_edge=False):
         """Move the window under the pointer with Cmd+drag; at an edge, until it shows where it will go. Returns where windows were before it is let go."""

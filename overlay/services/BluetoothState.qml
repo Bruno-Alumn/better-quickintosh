@@ -14,9 +14,11 @@ Singleton {
     readonly property bool enabled: adapter ? adapter.enabled : false
     readonly property bool discovering: adapter ? adapter.discovering : false
 
+    // Your own devices by name: BlueZ lists them in another order each time. Found ones as they turn up.
     readonly property var devices: {
         if (!adapter || !enabled) return []
         return adapter.devices.values.filter(function(d) { return root.isListed(d) })
+            .sort(function(a, b) { return a.paired && b.paired ? a.name.localeCompare(b.name) : Number(b.paired) - Number(a.paired) })
     }
 
     // BlueZ names an anonymous device after its address; only a real name is worth a row.

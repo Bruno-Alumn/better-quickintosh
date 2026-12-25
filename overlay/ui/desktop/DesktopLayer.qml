@@ -5,6 +5,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.Hyprland
 import qs.services
 import qs.ui.widgets
 import qs.components.glass
@@ -37,7 +38,18 @@ Scope {
 
         WlrLayershell.namespace: "quickshell:desktop"
         WlrLayershell.layer:GameMode.enabled ? WlrLayer.Bottom:WidgetState.resizingId!=="" || WidgetState.galleryZone==="desktop" ? WlrLayer.Top:WlrLayer.Bottom
-        WlrLayershell.keyboardFocus:GameMode.enabled ? WlrKeyboardFocus.None: QuickLookState.returnToDesktop || WidgetState.resizingId!=="" ? WlrKeyboardFocus.Exclusive : DesktopFiles.renaming !== "" || WidgetState.typing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+        WlrLayershell.keyboardFocus:GameMode.enabled ? WlrKeyboardFocus.None: QuickLookState.returnToDesktop || WidgetState.resizingId!=="" ? WlrKeyboardFocus.Exclusive : DesktopFiles.renaming !== "" || WidgetState.typing || taking.running ? WlrKeyboardFocus.Exclusive : DesktopFiles.desktopFocused ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        // Hyprland gives the keyboard to whatever takes it under the pointer. The desktop only does once
+        // it was clicked: the pointer on its way over the wallpaper took it from the window being typed
+        // in, and Delete then put the selected files in the Trash. From None it has to be taken.
+        Timer { id: taking; interval: 120 }
+        Connections {
+            target: DesktopFiles
+            function onDesktopFocusedChanged() {
+                if (DesktopFiles.desktopFocused && Hyprland.activeToplevel) taking.restart()
+                else taking.stop()
+            }
+        }
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
         anchors { top: true; right: true; bottom: true; left: true }
