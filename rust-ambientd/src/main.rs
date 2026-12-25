@@ -1641,6 +1641,11 @@ fn main() {
     if args.len() >= 3 && args[1] == "--send" {
         std::process::exit(send_command(&args[2]));
     }
+    if args.len() > 1 && !(args.len() == 2 && args[1] == "--once") {
+        // Without this, a mistyped command would wait for the running daemon's lock.
+        eprintln!("usage: quickintosh-ambientd [--once | --send COMMAND]");
+        std::process::exit(2);
+    }
     if let Err(e) = ensure_private_dir(&ambient_runtime_dir()) {
         eprintln!("quickintosh-ambientd: {}: {e}", ambient_runtime_dir().display());
         std::process::exit(1);

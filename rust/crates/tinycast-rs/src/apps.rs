@@ -445,11 +445,17 @@ impl IconFinder {
             "/usr/share/icons/hicolor/48x48/apps".into(),
             "/usr/share/pixmaps".into(),
         ];
-        find_in(&usual, name).or_else(|| {
+        find_in(&shell_icon_dirs(&home), name).or_else(|| find_in(&usual, name)).or_else(|| {
             let dirs = self.dirs.get_or_insert_with(|| icon_dirs(&home, data, &gtk_icon_theme(&home)));
             find_in(dirs, name)
         })
     }
+}
+
+/// The icons of the desktop itself, which the Dock shows: an app looks the same in both.
+fn shell_icon_dirs(home: &Path) -> [PathBuf; 2] {
+    let icons = home.join(".local/share/quickintosh/overlay-quickintosh-source-custom/share/icons");
+    ["MacTahoe-dark", "MacTahoe"].map(|theme| icons.join(theme).join("apps/scalable"))
 }
 
 fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
@@ -700,6 +706,17 @@ Path=/x/drive c", &Context::default()).unwrap();
         assert_eq!(find("org.a.B").unwrap(), "share/icons/hicolor/22x22/apps/org.a.B.png");
         assert_eq!((find("five"), find("six"), find("six.xpm")), (None, None, None));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_desktops_own_icons_are_found() {
+        let home = temp_dir("shell-icons");
+        let dirs = shell_icon_dirs(&home);
+        fs::create_dir_all(&dirs[1]).unwrap();
+        fs::write(dirs[1].join("system-file-manager.svg"), "").unwrap();
+        assert_eq!(find_in(&dirs, "system-file-manager"), Some(dirs[1].join("system-file-manager.svg")));
+        assert_eq!(find_in(&dirs, "unknown"), None);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

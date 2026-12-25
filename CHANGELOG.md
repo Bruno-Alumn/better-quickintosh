@@ -21,6 +21,8 @@ What starts the shell comes along with an update of Quickintosh.
   dialog. Force Quit (Cmd+Option+Esc) is there for an app that hangs.
 - Force Quit (Cmd+Option+Esc) lists each open app once, with the memory of all its processes. It listed every
   process, the desktop itself first and selected. Other processes come up when you type; the desktop never does.
+- Search shows an app with the icon it has in the Dock: Finder had a file cabinet.
+- `quickintosh-ambientd` refuses a command it does not know. It waited for a minute and a half instead.
 
 ### Added
 
