@@ -385,6 +385,7 @@ def heard():
     return state("notificationAudio").get("played")
 
 
+hands.move(600, 700)  # a banner stays under the pointer
 first = Notification("Carla", body="One")
 check("a notification has a banner", lambda: banners() == 1, banners)
 unread = state().get("unread")
