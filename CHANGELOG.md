@@ -4,6 +4,30 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.4 - 2026-12-25
+
+### Fixed
+
+- **Buttons in Settings can be read.** One that is not available was dark blue on dark blue;
+  now it is grey. The others have white text on blue, as on a Mac, instead of black.
+  Increase Contrast still picks black or white, whichever reads best.
+
+### Added
+
+- The check of the whole desktop on GitHub (`tools/hypr-rig/`) now also covers
+  - locking: Ctrl+Cmd+Q, a wrong and the right password, four locks at once, hyprlock killed
+    or broken, and dimming, locking, display off and sleep when nobody is there, with power
+    connected and with Caffeine;
+  - all 53 pages of Settings, Mission Control, full screen, and the genie effect into the Dock;
+  - X11 apps;
+  - glass, icons and effects, which were not drawn before.
+
+  Apart from the buttons, it found nothing wrong.
+
+### Not tested
+
+- All of it on the laptop itself: fingerprints, the lid, real sleep, the real graphics cards.
+
 ## 0.7.3 - 2026-12-25
 
 **Rebuild the Hyprland plugin with this one: `tools/deploy.sh plugin`, then log out and

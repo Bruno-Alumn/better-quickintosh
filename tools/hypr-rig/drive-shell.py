@@ -3,24 +3,49 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import time
 
-from person import (HERE, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near, shot,
+from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near, shot,
                     space, start, still, wait, window)
 
 SHELL = os.environ["RIG"] + "/newours/shell.qml"
 
 
-def ipc(*args):
-    return subprocess.run(["qs", "-p", SHELL, "ipc", "call", "--", *args], capture_output=True, text=True, timeout=10).stdout.strip()
+# What QML says when a name, a type or a property is wrong. Files and programs a rig does not have are not that.
+BROKEN = re.compile(r"TypeError|ReferenceError|SyntaxError|RangeError|Unable to assign|Cannot assign|is not a type|is not defined|"
+                    r"non-existent|Binding loop|Failed to load|unavailable", re.I)
 
 
-def state(target="rice"):
+def ipc(*args, of=SHELL):
+    return subprocess.run(["qs", "-p", of, "ipc", "call", "--", *args], capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def complaints(log):
+    # The island of upstream has nowhere to be for a moment when a display goes.
+    return sorted({re.sub(r"\x1b\[[0-9;]*m", "", line).strip()[:300] for line in log.splitlines()
+                   if BROKEN.search(line) and not ("IslandDashboard.qml" in line and "of null" in line)})
+
+
+def state(target="rice", of=SHELL):
     try:
-        return json.loads(ipc(target, "state"))
+        return json.loads(ipc(target, "state", of=of))
     except ValueError:
         return {}
+
+
+def dock_apps():
+    """The windows the Dock has, by application."""
+    return {a["id"].lower(): a["windows"] for a in state("dock").get("applications", [])}
+
+
+def dock_right():
+    open_ = {}
+    for c in ask("clients"):
+        if c["class"].startswith("rig."):
+            open_[c["class"].lower()] = open_.get(c["class"].lower(), 0) + 1
+    return {k: n for k, n in dock_apps().items() if k.startswith("rig.")} == open_
 
 
 def layers():
@@ -92,10 +117,12 @@ time.sleep(0.8)
 shot("about")
 for turn in range(4):
     more = [start(f"rig.Behind{k}", 500, 400) for k in range(3)]
+    check("the Dock has them", dock_right, dock_apps)
     for p in more:
         p.kill()
     check(f"windows close behind the glass, the shell stays ({turn + 1})", lambda: len(ask("clients")) == 2 and ipc("rice", "status") == "ready",
           frames_now)
+    check("and the Dock lost them", dock_right, dock_apps)
 lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{titled('About Quickintosh')['address']}' }}))")
 hands.combo("cmd+q")
 check("Cmd+Q closes it", lambda: not titled("About Quickintosh"), frames_now)
@@ -108,11 +135,14 @@ check("the desktop is empty", lambda: not ask("clients"), frames_now)
 one = start("rig.One")
 home = still("rig.One")
 address = window("rig.One")["address"]
-check("the Dock shows the app", lambda: any(a["id"].lower() == "rig.one" for a in state("dock").get("applications", [])), lambda: state("dock"))
+check("the Dock shows the app", dock_right, dock_apps)
 shot("window")
 ipc("windowManager", "minimize", address)
+time.sleep(0.25)
+shot("genie")
 check("the shell minimizes a window", lambda: space("rig.One") == "special:minimized", lambda: (space("rig.One"), state("windowManager")))
 check("and is done with it", lambda: state("windowManager").get("busy") is False, lambda: state("windowManager"))
+check("it flew into the Dock", lambda: state("windowManager").get("cached") == 1, lambda: state("windowManager"))
 check("it runs our window policy", lambda: state("windowManager").get("mode") == "macos", lambda: state("windowManager"))
 ipc("dock", "activateApp", "rig.one")
 check("a click in the Dock brings it back", lambda: space("rig.One") == "1" and near(frame("rig.One"), home),
@@ -139,6 +169,56 @@ hands.drag(500, 400, W - 2, H / 2, 0.6)
 check("a window dropped at the edge snaps", lambda: near(frame("rig.One"), ((W + 10) / 2, BAR + 10, W / 2 - 15), 6), lambda: frame("rig.One"))
 shot("snapped")
 
+
+def pixel(x, y):
+    from PIL import Image
+    shot("pixel")
+    return Image.open(OUT / "pixel.png").convert("RGB").getpixel((int(x), int(y)))
+
+
+before = still("rig.One")
+check("the menu bar is drawn", lambda: pixel(W * 0.3, 10) != pixel(W * 0.75, H / 2), lambda: pixel(W * 0.3, 10))
+one.send_signal(signal.SIGHUP)
+check("full screen covers the menu bar and the Dock", lambda: pixel(W * 0.3, 10) == pixel(W / 2, H - 20) == pixel(W * 0.75, H / 2),
+      lambda: (pixel(W * 0.3, 10), pixel(W / 2, H - 20), pixel(W * 0.75, H / 2)))
+shot("fullscreen")
+one.send_signal(signal.SIGHUP)
+check("and gives them back", lambda: near(frame("rig.One"), before) and pixel(W * 0.3, 10) != pixel(W * 0.75, H / 2), lambda: (frame("rig.One"), before))
+
+# --- Mission Control and Settings
+ipc("workspaces", "open")
+check("Mission Control opens", lambda: set(layers()) - IDLE, layers)
+time.sleep(1)
+shot("mission-control")
+hands.combo("esc")
+check("Escape closes it", lambda: not set(layers()) - IDLE, layers)
+check("the window did not move", lambda: near(frame("rig.One"), before), lambda: frame("rig.One"))
+ipc("rice", "settings")
+check("Settings opens", lambda: wait(lambda: titled("Settings"), 15), frames_now)
+time.sleep(3)
+shot("settings")
+check("Settings has the keyboard", lambda: (ask("activewindow") or {}).get("title") == "Settings", lambda: ask("activewindow"))
+settings = SHELL.replace("shell.qml", "settings.qml")
+pages = state("settingsWindow", settings).get("pages", [])
+check("Settings has its pages", lambda: len(pages) > 40, lambda: pages)
+for page in pages:
+    ipc("settingsWindow", "navigate", page, of=settings)
+    now = {}
+
+    def loaded():
+        now.update(state("settingsWindow", settings))
+        return now.get("loaded") and not now.get("error")
+    if not wait(loaded, 6) and not (now.get("loaded") and "unavailable" in now.get("error", "")):  # no NetworkManager, no sound here
+        check(f"Settings: {page}", lambda: False, lambda: {k: v for k, v in now.items() if k != "pages"})
+    time.sleep(0.5)
+    shot(f"settings-{page}")
+log = subprocess.run(["qs", "log", "-p", settings], capture_output=True, text=True, timeout=20).stdout
+(OUT / "settings.log").write_text(log)
+check(f"none of its {len(pages)} pages complains", lambda: log and not complaints(log), lambda: "\n      ".join(complaints(log) or ["no log"]))
+hands.combo("cmd+q")
+check("Cmd+Q closes Settings", lambda: not titled("Settings"), frames_now)
+check("the window is next", lambda: focused() == "rig.One", focused)
+
 hands.click(200, H / 2)
 check("a click on the wallpaper shows the desktop", lambda: str(space("rig.One")).startswith("special:"), lambda: (space("rig.One"), layers()))
 hands.click(200, H / 2)
@@ -163,5 +243,7 @@ hands.combo("cmd+q")
 time.sleep(0.5)
 check("shortcuts do not reach the windows behind it", lambda: window("rig.One"))
 shot("locked")
+check("the shell has no complaints", lambda: not complaints((OUT / "shell.log").read_text()),
+      lambda: "\n      ".join(complaints((OUT / "shell.log").read_text())))
 hands.close()
 finish("shell")

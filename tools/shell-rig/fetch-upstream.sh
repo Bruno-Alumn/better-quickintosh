@@ -9,7 +9,8 @@ mkdir -p "$1"; cd "$1"
 git config remote.origin.promisor true
 git config remote.origin.partialclonefilter blob:none
 git sparse-checkout set --no-cone /shell/ '!/shell/src/assets/wallpapers/' '!/shell/src/assets/fonts/SF*' '!/shell/src/assets/MacOS-Tahoe-Cursor/' /modules/quickintosh/gaming/ \
-    /modules/quickintosh/rendering/native/ /defaults/ /profiles/current-desktop/ /upstream/SOURCES.json
+    /modules/quickintosh/rendering/native/ /defaults/ /profiles/current-desktop/ /upstream/SOURCES.json /arch/update.py \
+    /modules/quickintosh/window-manager/window-frame.cpp
 git rev-parse -q --verify "$want^{commit}" >/dev/null 2>&1 && [ "$want" != main ] ||
     { git fetch -q --depth 1 --filter=blob:none origin "$want"; want=FETCH_HEAD; }
 git checkout -q --detach "$want"

@@ -17,12 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drive: [windows, shell]
+        drive: [windows, shell, lock]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - if: matrix.drive == 'shell'
+      - if: matrix.drive != 'windows'
         run: tools/shell-rig/fetch-upstream.sh upstream-src "$(cat tools/shell-rig/upstream-commit)"
       - name: Virtual graphics card
         run: |

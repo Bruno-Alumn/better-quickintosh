@@ -20,4 +20,4 @@ grep -rlZE '/nix/store/[a-z0-9]{32}-' "$RIG/newours" --include='*.qml' --include
     xargs -0r sed -i -E 's#/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+=?-]+/#/usr/#g'
 mkdir -p "$RIG/home-skel/.config/quickintosh" "$RIG/home-skel/.local/share/quickintosh"
 cp -R "$repo/config/quickintosh/menubar.d" "$RIG/home-skel/.config/quickintosh/"
-cp -R "$repo/sounds" "$RIG/home-skel/.local/share/quickintosh/"
+cp -R "$repo/sounds" "$repo/assets/apple-icons" "$RIG/home-skel/.local/share/quickintosh/"

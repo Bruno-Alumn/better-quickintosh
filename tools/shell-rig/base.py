@@ -30,7 +30,7 @@ for path in (up / "shell/src").rglob("*"):
             tokens |= {t.decode() for t in re.findall(rb"@@(\w+)@@", data)}
 gaming = up / "modules/quickintosh/gaming"
 values = {
-    "programs": {name: "/usr" for name in tokens},
+    "programs": {name: "/usr" for name in tokens} | {"updateTool": str(out / "update.py")},
     "gamingSource": str(gaming),
     "gaming": {"python": "/usr/bin/python3", "gio": "/usr/bin/gio", "toxcore": "/usr/lib/libtoxcore.so"},
     "links": {"assets/icons_desktop": str(icons)},
@@ -39,6 +39,7 @@ with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
     json.dump(values, f)
     f.flush()
     subprocess.run([sys.executable, "build.py", str(out), f.name], cwd=up / "shell", check=True)
+shutil.copy(up / "arch/update.py", out / "update.py")  # Settings does not start without it
 shutil.copytree(up / "defaults", out / "quickintosh-defaults", dirs_exist_ok=True)
 shutil.copy(up / "profiles/current-desktop/profile.json", out / "quickintosh-defaults/appearance.json")
 print(f"{out}: {sum(1 for p in out.rglob('*.qml'))} QML files, program names {len(tokens)}")

@@ -78,9 +78,9 @@ def shot(name):
     subprocess.run(["grim", str(OUT / f"{name}.png")], timeout=10, capture_output=True)
 
 
-def start(name, width=500, height=360):
+def start(name, width=500, height=360, **env):
     p = subprocess.Popen([sys.executable, str(HERE / "window.py"), name, str(width), str(height)],
-                         stdout=subprocess.DEVNULL, stderr=(OUT / f"{name}.err").open("w"))
+                         stdout=subprocess.DEVNULL, stderr=(OUT / f"{name}.err").open("w"), env={**os.environ, **env})
     check(f"{name} opens", lambda: window(name))
     still(name)
     return p
