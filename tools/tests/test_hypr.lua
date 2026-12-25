@@ -620,7 +620,7 @@ test("punctuation and number shortcuts work by place on every layout, and once p
     mock.type("SUPER", 11, "2"); eq(hl.get_active_workspace().name, "2", "Spanish Cmd+2")
     mock.state.globals = {}
     mock.type("SUPER + SHIFT", 12, "quotedbl"); mock.type("SUPER + SHIFT", 12, "3")
-    eq(table.concat(mock.state.globals, " "), "quickintosh:screenshot-fullscreen quickintosh:screenshot-fullscreen")
+    eq(table.concat(mock.state.globals, " "), "quickintosh:screenshot-save quickintosh:screenshot-save")
 end)
 
 test("the key above Tab cycles windows on a Spanish and on a US keyboard", function()

@@ -4,6 +4,34 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.12 - 2026-12-25
+
+Screenshots as on a Mac.
+
+### Changed
+
+- **Cmd+Shift+3 saves a file on the desktop.** It is copied too, as before. The setting for saving is
+  off when Quickintosh is new, and then there was no file. That setting still counts for the
+  screenshot menu and Print.
+- **Cmd+Shift+4 takes the area when the mouse is let go**, and a click takes the window under it. It
+  is saved and copied. Before, it waited in the editor for Return.
+- **Cmd+Shift+5 opens the screenshot menu**, with the arrows, text, recording and the rest.
+- "Screenshot Fullscreen" in Tinycast saves a file, as it says there.
+
+### Added
+
+- Cmd+Ctrl+Shift+3 and Cmd+Ctrl+Shift+4 copy without a file.
+- The check on GitHub takes screenshots and looks at the files and the clipboard.
+
+### Fixed
+
+- Spotlight sometimes left an app that was running behind the other window. It looks now whether the
+  app came to the front, and asks again.
+
+### Not tested
+
+- On the laptop itself, and with more than one display.
+
 ## 0.7.11 - 2026-12-25
 
 Spotlight keeps up with fast typing.

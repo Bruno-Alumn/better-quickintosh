@@ -399,12 +399,25 @@ Scope {
   const entry=root.entries.find(e=>e.kind==='app' && e.instances && e.instances.length &&
    (own!=='' && String(e.key || '').toLowerCase()===own || DesktopEntries.heuristicLookup(e.key || e.cmd)?.id===desktop.id))
   if(!entry)return false
-  raising.entry=entry
+  raising.entry=entry;raising.waited=raising.asked=0
   raising.restart()
   return true
  }
- // Not at once: the panel that asks has the keyboard until it closes, and Hyprland gives it to no window.
- Timer{id:raising;interval:60;property var entry:null;onTriggered:{root.bring(entry);entry=null}}
+ // Not before the panel that asks is gone: until then Hyprland gives the keyboard to no window, and then to the
+ // one behind the panel, which can come after our request. So look, and ask again.
+ Timer{
+  id:raising;interval:60;repeat:true
+  property var entry:null
+  property int waited:0
+  property int asked:0
+  onTriggered:{
+   if(Panels.spotlightOpened && ++waited<30)return
+   const there=asked>0 && entry.instances.some(w=>w.address===controller.focusedAddress)
+   if(there && asked>=5 || asked>=20){stop();entry=null;return}
+   if(!there && (asked===0 || asked%5===0 && entry.instances.some(w=>w.ws>=0)))root.bring(entry)
+   asked++
+  }
+ }
  Component.onDestruction:if(RunningApps.dock===root)RunningApps.dock=null
  function menu(entry,index){
   if(!entry || entry.kind==='pin')return

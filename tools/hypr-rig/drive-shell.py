@@ -581,13 +581,14 @@ hands.combo("enter")
 check("Return opens the app that was typed", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
 check("which has the keyboard", lambda: typed("rig.Painter", "a"), lambda: noted("rig.Painter.keys"))
 time.sleep(1)
-ctl("dispatch", "hl.dsp.focus({ window = 'class:rig.First' })")
-check("the first window is in front again", lambda: focused() == "rig.First", focused)
-spotlight("blue")
-time.sleep(1)
-hands.combo("enter")
-check("the app is brought forward", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
-time.sleep(1)
+for turn in range(4):  # once is not enough: the panel gives the keyboard back at the same moment
+    ctl("dispatch", "hl.dsp.focus({ window = 'class:rig.First' })")
+    check("the first window is in front again", lambda: focused() == "rig.First", focused)
+    spotlight("blue")
+    time.sleep(1)
+    hands.combo("enter")
+    time.sleep(1)
+    check(f"the app is brought forward ({turn + 1})", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
 check("and not started twice", lambda: [c["class"] for c in ask("clients")].count("rig.Painter") == 1, frames_now)
 spotlight("zebra")
 time.sleep(1.5)
@@ -613,6 +614,88 @@ for name in ("rig.Editor", "rig.Painter"):
     ctl("dispatch", f"hl.dsp.window.close({{ window = 'class:{name}' }})")
 first.kill()
 check("all are closed", lambda: not ask("clients"), frames_now)
+
+# --- screenshots. Their files go to the desktop.
+def pictures():
+    return sorted(DESK.glob("Screenshot*.png"), key=lambda p: p.stat().st_mtime)
+
+
+def picture(path):
+    from PIL import Image
+    return Image.open(path).convert("RGB")
+
+
+def copied():
+    """The size of the picture on the clipboard."""
+    from PIL import Image
+    import io
+    got = subprocess.run(["wl-paste", "-t", "image/png"], capture_output=True, timeout=5).stdout
+    return Image.open(io.BytesIO(got)).size if got else None
+
+
+def capturing():
+    return json.loads(ipc("capture", "status") or "{}")
+
+
+def ready_for_more():
+    return wait(lambda: not capturing().get("busy") and not capturing().get("opened"), 8)
+
+
+first = start("rig.First", 420, 300)
+at = still("rig.First")
+time.sleep(1)
+hands.combo("cmd+shift+3")
+check("Cmd+Shift+3 saves the display", lambda: len(pictures()) == 1 and picture(pictures()[0]).size == (W, H), lambda: (pictures(), capturing()))
+time.sleep(0.4)
+shot("capture-saved")
+check("and copies it", lambda: copied() == (W, H), copied)
+ready_for_more()
+time.sleep(1)
+hands.combo("cmd+shift+4")
+check("Cmd+Shift+4 waits for an area", lambda: capturing().get("opened") and "quickintosh:capture" in layers(), lambda: (capturing(), layers()))
+time.sleep(0.5)
+shot("capture-area")
+hands.pull(200, 300, 500, 500)
+check("which is saved when the mouse is let go", lambda: len(pictures()) == 2 and near(picture(pictures()[1]).size, (300, 200), 3),
+      lambda: (pictures(), capturing()))
+check("and nothing stays open", lambda: ready_for_more() and "quickintosh:capture" not in layers(), layers)
+time.sleep(1)
+check("the window has the keyboard", lambda: typed("rig.First", "a"), focused)
+hands.combo("cmd+shift+4")
+check("again", lambda: capturing().get("opened"), capturing)
+time.sleep(0.5)
+hands.click(W / 2, H / 2)
+check("a click takes the window", lambda: len(pictures()) == 3 and near(picture(pictures()[2]).size, at[2:], 3), lambda: (pictures(), capturing(), at))
+ready_for_more()
+time.sleep(1)
+hands.combo("cmd+shift+4")
+check("and again", lambda: capturing().get("opened"), capturing)
+time.sleep(0.5)
+hands.combo("esc")
+check("Escape takes nothing", lambda: ready_for_more() and len(pictures()) == 3, lambda: (pictures(), capturing()))
+time.sleep(1)
+hands.combo("cmd+ctrl+shift+4")
+check("with Ctrl", lambda: capturing().get("opened"), capturing)
+time.sleep(0.5)
+hands.pull(200, 300, 450, 400)
+check("it is only copied", lambda: near(copied() or (0, 0), (250, 100), 3) and len(pictures()) == 3, lambda: (copied(), pictures()))
+ready_for_more()
+time.sleep(1)
+hands.combo("cmd+shift+5")
+check("Cmd+Shift+5 opens the menu of screenshots", lambda: capturing().get("opened"), capturing)
+time.sleep(0.5)
+hands.pull(300, 300, 900, 700)
+time.sleep(0.7)
+shot("capture-menu")
+check("which stays, with its tools", lambda: capturing().get("opened") and "quickintosh-quickshot-controls" in layers(), layers)
+hands.combo("enter")
+check("Return copies the area", lambda: near(copied() or (0, 0), (600, 400), 3), copied)
+check("and closes it", lambda: ready_for_more(), capturing)
+first.kill()
+for path in pictures():
+    path.unlink()
+wait(lambda: not ask("clients"))
+time.sleep(1)
 
 # --- windows
 one = start("rig.One")

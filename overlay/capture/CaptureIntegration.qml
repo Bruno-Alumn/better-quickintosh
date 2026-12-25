@@ -25,6 +25,31 @@ Scope {
   description:I18n.tr("Capture the display immediately")
   onPressed:CaptureState.open('fullscreen')
  }
+ // As on a Mac: a file on the desktop, or with Ctrl held only the clipboard.
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-save"
+  description:I18n.tr("Save a picture of the display")
+  onPressed:CaptureState.open('fullscreen','save')
+ }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-save-area"
+  description:I18n.tr("Save a picture of an area or a window")
+  onPressed:CaptureState.open('region','save')
+ }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-copy"
+  description:I18n.tr("Copy a picture of the display")
+  onPressed:CaptureState.open('fullscreen','copy')
+ }
+ GlobalShortcut {
+  appid:"quickintosh"
+  name:"screenshot-copy-area"
+  description:I18n.tr("Copy a picture of an area or a window")
+  onPressed:CaptureState.open('region','copy')
+ }
  GlobalShortcut {
   appid:"quickintosh"
   name:"screenshot-annotate"
@@ -106,7 +131,11 @@ Scope {
   }
  }
  MagnifyWindow {}
- CaptureWindow {id:editor;visible:CaptureState.mode!=="magnify" && CaptureState.opened && editor.frameReady}
+ CaptureWindow {
+  id:editor
+  visible:CaptureState.mode!=="magnify" && CaptureState.opened && editor.frameReady
+  onChosenChanged:if(chosen && CaptureState.instant)Qt.callLater(()=>editor.finish('copy'))
+ }
  Variants {model:CaptureState.pins;PinWindow {required property var modelData;shot:modelData}}
  PanelWindow {
     Binding on visible { when: Startup.Gate.pending; value: false }
@@ -132,6 +161,7 @@ Scope {
   function textCapture():void {CaptureState.open("ocrReview")}
   function region():void {CaptureState.open('region')}
   function fullscreen():void {CaptureState.open('fullscreen')}
+  function save():void {CaptureState.open('fullscreen','save')}
   function annotate():void {CaptureState.open('annotate')}
   function ocr():void {CaptureState.open('ocr')}
   function cancel():void {CaptureState.cancel()}
