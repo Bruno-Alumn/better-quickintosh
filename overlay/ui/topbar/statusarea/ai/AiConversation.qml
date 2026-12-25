@@ -1,0 +1,272 @@
+import QtQuick
+import Quickshell
+import qs.services
+
+// The conversation of an open window: what is shown, the reply on its way, tools awaiting approval and commands.
+Scope {
+    id: root
+
+    required property AiSession session
+    readonly property alias entries: shown
+    readonly property alias tools: toolQueue
+    property bool loading: false
+
+    signal replyGrew()
+    signal keyNeeded(string provider)
+
+    property string _reply: ""
+    property int _replyIndex: -1
+    // Calls of the last reply that wait for the user, in the order of the queue, and the results of the others.
+    // The services refuse a conversation in which a call has no result, or a result no call.
+    property var _calls: []
+    property var _results: []
+    property string _refusal: ""
+    property string _callFormat: ""
+
+    ListModel { id: shown }
+
+    AiProvider {
+        id: provider
+        onReplied: text => root._extendReply(text)
+        onFinished: (format, calls) => root._endReply(format, calls)
+        onFailed: message => root.fail(message)
+    }
+
+    AiTools {
+        id: toolQueue
+        resultCallback: output => root._giveResult(output)
+        blockedCallback: (command, reason) => root._refuse(command, reason)
+    }
+
+    Component.onCompleted: session.entries.forEach(entry => shown.append(entry))
+    Component.onDestruction: {
+        if (root.loading && root._reply !== "") {
+            session.entries.push({ role: "assistant", content: root._reply })
+            session.messages.push({ role: "assistant", content: root._reply })
+        }
+        _settle()
+        _save()
+    }
+
+    function send(text) {
+        if (AiCommands.isSlashCommand(text)) {
+            _command(text)
+            return
+        }
+        _settle()
+        _show("user", text)
+        session.messages.push({ role: "user", content: text })
+        _request()
+    }
+
+    function fail(message) {
+        root.loading = false
+        _show("tool", message)
+    }
+
+    function _show(role, content) {
+        const entry = { role, content }
+        shown.append(entry)
+        session.entries.push(entry)
+    }
+
+    // Who goes on without answering has declined.
+    function _settle() {
+        for (const call of root._calls) root._results.push({ id: call.id, name: call.name, output: I18n.tr("(action annulée)") })
+        if (root._results.length > 0) session.messages.push(...provider.toolResults(root._callFormat, root._results))
+        root._calls = []
+        root._results = []
+        root._callFormat = ""
+        toolQueue.clearQueue()
+    }
+
+    function _save() {
+        if (session.messages.length > 0) session.chatId = AiChats.saveChat(session.messages, AiConfig.cloudModel, session.chatId)
+    }
+
+    function _stop() {
+        provider.abort()
+        root.loading = false
+        root._reply = ""
+        root._replyIndex = -1
+        root._calls = []
+        root._results = []
+        root._callFormat = ""
+        toolQueue.clearQueue()
+    }
+
+    function _clear() {
+        _stop()
+        shown.clear()
+        session.messages = []
+        session.entries = []
+        session.chatId = ""
+    }
+
+    function _load(id) {
+        AiChats.loadChat(id, chat => {
+            if (!chat) {
+                root._show("tool", I18n.tr("Impossible de charger cette conversation."))
+                return
+            }
+            root._settle()
+            root._save()
+            root._stop()
+            shown.clear()
+            session.messages = chat.messages
+            session.entries = chat.messages.slice()
+            session.chatId = id
+            for (const message of chat.messages) shown.append(message)
+        })
+    }
+
+    function _request() {
+        root.loading = true
+        root._reply = ""
+        root._replyIndex = -1
+        provider.send(session.messages, session.systemPrompt)
+    }
+
+    function _extendReply(text) {
+        root._reply += text
+        if (root._replyIndex >= 0) {
+            shown.setProperty(root._replyIndex, "content", root._reply)
+        } else {
+            shown.append({ role: "assistant", content: root._reply })
+            root._replyIndex = shown.count - 1
+        }
+        root.replyGrew()
+    }
+
+    function _endReply(format, calls) {
+        const content = root._reply
+        root.loading = false
+        root._reply = ""
+        root._replyIndex = -1
+        session.entries.push({ role: "assistant", content })
+        if (calls.length === 0) {
+            session.messages.push({ role: "assistant", content })
+            toolQueue.parseActions(content)
+            _name()
+            return
+        }
+
+        session.messages.push({ role: "assistant", content, nativeToolCalls: calls, nativeProvider: format })
+        const waiting = []
+        root._callFormat = format
+        for (const call of calls) {
+            root._refusal = I18n.tr("(action bloquée par le système)")
+            if (toolQueue.enqueueFromToolCall(call.name, call.args)) waiting.push(call)
+            else _answer(call, root._refusal)
+        }
+        root._calls = waiting
+        if (waiting.length === 0) _handOver()
+    }
+
+    function _name() {
+        if (session.chatId !== "" || session.messages.length < 2) return
+        const first = session.messages.find(message => message.role === "user")
+        if (!first) return
+        _save()
+        const id = session.chatId
+        provider.requestTitle(first.content, title => AiChats.updateChatTitle(id, title))
+    }
+
+    function _giveResult(output) {
+        if (root._calls.length > 0) {
+            _answer(root._calls[0], output)
+            root._calls = root._calls.slice(1)
+            if (root._calls.length === 0) _handOver()
+            return
+        }
+        _show("tool", "```\n" + output + "\n```")
+        session.messages.push({ role: "user", content: "[Tool output]\n" + output + "\n\nPlease continue based on this output." })
+        _request()
+    }
+
+    function _refuse(command, reason) {
+        const message = I18n.tr("Commande bloquée : ") + command + I18n.tr("\nRaison : ") + reason
+        if (root._callFormat !== "") {
+            root._refusal = message + I18n.tr("\n(Ne propose pas d'alternative dangereuse équivalente. Continue autrement si possible.)")
+            return
+        }
+        _show("tool", message)
+        session.messages.push({ role: "user", content: I18n.tr("[Action bloquée automatiquement par le système, pas par l'utilisateur]\nCommande refusée : ") + command + I18n.tr("\nRaison : ") + reason + I18n.tr("\nNe propose pas d'alternative dangereuse équivalente. Continue autrement si possible.") })
+    }
+
+    function _answer(call, output) {
+        _show("tool", "```\n" + output + "\n```")
+        root._results.push({ id: call.id, name: call.name, output })
+    }
+
+    function _handOver() {
+        _settle()
+        _request()
+    }
+
+    function _command(line) {
+        const { ok, error, cmd, rest } = AiCommands.validate(line)
+        const action = cmd === "chat" ? "chat " + rest[0] : cmd
+        let output = "", checkKey = false
+
+        if (!ok) {
+            output = error
+        } else if (action === "help") {
+            output = I18n.tr("Commandes disponibles :\n") + AiCommands.commands.map(command => "/" + command.name + " " + command.args + " — " + command.desc + "\n").join("")
+        } else if (action === "model") {
+            AiConfig.set("cloudModel", rest.slice(1).join(" "))
+            output = I18n.tr("Modèle actif : ") + AiConfig.cloudModel
+            checkKey = true
+        } else if (action === "provider") {
+            const id = rest[1].toLowerCase()
+            const models = AiCommands.modelsFor(id)
+            AiConfig.set("provider", id)
+            if (models.length > 0) AiConfig.set("cloudModel", models[0])
+            output = I18n.tr("Provider actif : ") + id + (models.length ? I18n.tr(" (modèle : ") + AiConfig.cloudModel + ")" : "")
+            if (rest[2] === "key") {
+                AiConfig.setKey(id, rest.slice(3).join(" "))
+                output += I18n.tr("\nClé enregistrée.")
+            }
+            checkKey = true
+        } else if (action === "key" && rest[0] === "remove") {
+            AiConfig.removeKey(rest[1].toLowerCase())
+            output = I18n.tr("Clé supprimée pour ") + rest[1]
+        } else if (action === "key") {
+            AiConfig.setKey(rest[1].toLowerCase(), rest.slice(2).join(" "))
+            output = I18n.tr("Clé enregistrée pour ") + rest[1]
+        } else if (action === "add") {
+            const [id, endpoint, format] = rest
+            const model = rest.slice(3).join(" ")
+            AiConfig.addCustomProvider(id, endpoint, format, model)
+            output = I18n.tr("Provider ajouté : ") + id + " (" + format + I18n.tr(")\nModèle : ") + model + I18n.tr("\n\nActive-le avec /provider set ") + id
+        } else if (action === "chat list") {
+            output = AiChats.chats.length === 0
+                ? I18n.tr("Aucune conversation sauvegardée.")
+                : I18n.tr("Conversations sauvegardées :\n") + AiChats.chats.map(chat => "- " + chat.title + "\n").join("") + I18n.tr("\nUtilise /chat load pour en ouvrir une.")
+        } else if (action === "chat new") {
+            _settle()
+            _save()
+            _clear()
+            return
+        } else if (action === "chat load") {
+            _load(rest[1])
+            return
+        } else if (action === "chat delete") {
+            AiChats.deleteChat(rest[1])
+            if (session.chatId === rest[1]) session.chatId = ""
+            output = I18n.tr("Conversation supprimée.")
+        } else if (action === "chat clear") {
+            AiChats.clearAllChats()
+            session.chatId = ""
+            output = I18n.tr("Tout l'historique des conversations sauvegardées a été supprimé.")
+        } else if (action === "clear") {
+            _clear()
+            return
+        }
+
+        const keyless = checkKey && AiCommands.needsKey(AiConfig.provider)
+        if (keyless) output += I18n.tr("\n\nAucune clé API pour ") + AiConfig.provider + "."
+        _show("tool", output)
+        if (keyless) root.keyNeeded(AiConfig.provider)
+    }
+}

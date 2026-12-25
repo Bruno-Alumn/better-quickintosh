@@ -106,7 +106,7 @@ Singleton {
     readonly property string _findScript:
         "nmcli -t -f UUID,TYPE connection show | while IFS=: read -r u t; do " +
         "[ \"$t\" = 802-11-wireless ] || continue; " +
-        "s=$(nmcli -g 802-11-wireless.ssid connection show uuid \"$u\" 2>/dev/null); " +
+        "s=$(nmcli -e no -g 802-11-wireless.ssid connection show uuid \"$u\" 2>/dev/null); " +
         "[ \"$s\" = \"$LK_SSID\" ] && echo \"$u\"; done"
 
     readonly property string _deleteScript:
@@ -124,7 +124,17 @@ Singleton {
         "exec nmcli connection down \"$LK_SSID\""
 
     readonly property string _freshScript:
-        _deleteScript + "; exec nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\""
+        // The saved profile goes when the new password has worked, not before. "n" names the new one meanwhile:
+        // under the name of the network, nmcli would write the password into the saved one.
+        // First what an attempt left that was killed.
+        "nmcli -e no -g NAME connection show | while IFS= read -r c; do case \"$c\" in \"$LK_SSID (new \"*) nmcli connection delete id \"$c\" >/dev/null 2>&1 ;; esac; done; " +
+        "old=\" $(echo $(" + _findScript + ")) \"; n=\"$LK_SSID (new $$)\"; " +
+        "drop() { for u in $(" + _findScript + "); do case \"$old\" in *\" $u \"*) ;; *) nmcli connection delete uuid \"$u\" >/dev/null 2>&1 ;; esac; done; }; " +
+        "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM HUP INT; " +
+        "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" & p=$!; wait \"$p\"; rc=$?; " +
+        "if [ \"$rc\" != 0 ]; then drop; exit \"$rc\"; fi; " +
+        "for u in $old; do nmcli connection delete uuid \"$u\" >/dev/null 2>&1; done; " +
+        "nmcli connection modify id \"$n\" connection.id \"$LK_SSID\" >/dev/null 2>&1; exit 0"
 
     function failureMessage(ssid) {
         return ssid ? (root.failures[ssid] || "") : ""
@@ -308,7 +318,7 @@ Singleton {
             _connect.command = ["sh", "-c", root._upScript]
             _connect.running = true
         } else {
-            root._hadProfile = false
+            root._hadProfile = true // the script removes what it made
             _connectFresh.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_PW: password })
             _connectFresh.command = ["sh", "-c", root._freshScript]
             _connectFresh.running = true

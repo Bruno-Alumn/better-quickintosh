@@ -3,10 +3,12 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -371,6 +373,75 @@ class WifiPassword(unittest.TestCase):
             self.assertNotIn(late, text)
 
 
+class WifiRetypedPassword(unittest.TestCase):
+    """The script of NetworkManager.qml for a typed password, against an nmcli whose profiles are files."""
+
+    NMCLI = r'''#!/bin/sh
+cd "$PROFILES" || exit 9
+case "$*" in
+"-t -f UUID,TYPE connection show") for p in *; do [ -f "$p" ] && echo "$p:802-11-wireless"; done ;;
+"-e no -g 802-11-wireless.ssid connection show uuid "*) echo "Home: 5G" ;;
+"-g 802-11-wireless.ssid "*) echo "Home\\: 5G" ;;
+"-e no -g NAME connection show") cat * 2>/dev/null; exit 0 ;;
+"connection delete uuid "*) rm "$4" ;;
+"connection delete id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && rm "$p"; done; exit 0 ;;
+"connection modify id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && echo "$6" > "$p"; done; exit 0 ;;
+"--wait 25 device wifi connect "*) echo "${10}" > new; [ -n "$SLOW" ] && exec sleep 20; [ "$8" = right ] || { echo "Error: Secrets were required" >&2; exit 4; } ;;
+*) echo "unknown: $*" >&2; exit 8 ;;
+esac
+'''
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profiles, tools = Path(tmp.name) / "profiles", Path(tmp.name) / "bin"
+        self.profiles.mkdir()
+        tools.mkdir()
+        (tools / "nmcli").write_text(self.NMCLI)
+        (tools / "nmcli").chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{tools}:/usr/bin:/bin", PROFILES=str(self.profiles), LK_SSID="Home: 5G")
+        source = (SERVICES / "NetworkManager.qml").read_text(encoding="utf-8")
+        lines = "".join(re.findall(r"readonly property string (_\w+Script:.*?)\n\n", source, re.S)[i].replace(":", " =", 1).join(("var ", ";\n"))
+                        for i in range(5))
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "scripts.js").write_text(lines, encoding="utf-8")
+            self.script = js("scripts.js", "_freshScript", folder=Path(folder))
+
+    def connect(self, password):
+        done = subprocess.run(["sh", "-c", self.script], env=dict(self.env, LK_PW=password), capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stderr, {p.name: p.read_text().strip() for p in self.profiles.iterdir()}
+
+    def test_a_wrong_one_keeps_the_saved_profile(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        code, said, left = self.connect("wrong")
+        self.assertEqual((code, left), (4, {"old": "Home: 5G"}))
+        self.assertIn("Secrets were required", said)
+
+    def test_the_right_one_replaces_it(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_what_a_killed_attempt_left(self):
+        (self.profiles / "old").write_text("Home: 5G\n")
+        (self.profiles / "left").write_text("Home: 5G (new 123)\n")
+        (self.profiles / "other").write_text("Home: 5G (2)\n")
+        self.assertEqual(sorted(self.connect("wrong")[2]), ["old", "other"])
+
+    def test_a_new_network(self):
+        self.assertEqual(self.connect("wrong")[2], {})
+        self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_stopped_halfway(self):
+        (self.profiles / "old").write_text("Home: 5G")
+        running = subprocess.Popen(["sh", "-c", self.script], env=dict(self.env, LK_PW="right", SLOW="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until = time.monotonic() + 10
+        while not (self.profiles / "new").exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        running.terminate()
+        self.assertEqual(running.wait(10), 143)
+        self.assertEqual([p.name for p in self.profiles.iterdir()], ["old"])
+
+
 class EmojiPaste(unittest.TestCase):
     """overlay/emoji/paste.py with a clipboard that is a folder: `types` and `data`."""
 
@@ -456,6 +527,137 @@ class AppMenu(unittest.TestCase):
         self.assertEqual(self.edit([{"mods": "CTRL SHIFT", "key": "C"}]), ["CTRL SHIFT C"])
 
 
+class Assistant(unittest.TestCase):
+    """The functions of AiConversation.qml and AiTools.qml, with the shell around them left out."""
+    FOLDER = REPO / "overlay/ui/topbar/statusarea/ai"
+
+    PRELUDE = """
+const I18n = {tr: s => s};
+const sent = [], shown = {rows: [], append(e) { this.rows.push(e); }, clear() { this.rows = []; }, setProperty() {}, get count() { return this.rows.length; }};
+const session = {messages: [], entries: [], chatId: "x", systemPrompt: ""};
+const AiCommands = {isSlashCommand: () => false}, AiConfig = {}, saved = [];
+const AiChats = {saveChat(m) { saved.push(JSON.stringify(m)); return "x"; }, loadChat(id, done) { done({messages: [{role: "user", content: "old"}]}); }};
+const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.cmd} : null};
+const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(JSON.stringify(m))); },
+    toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
+const toolQueue = (() => { const proc = {pendingErr: ""}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, get current() { return this.queue[0] || null; }};
+%s
+const _handleDone = %s;
+return Object.assign(root, {proc, done: _handleDone, _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, _toBase64}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
+const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
+%s
+Object.assign(root, {_settle, _save, _stop});
+toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why) => _refuse(c, why);
+const call = (id, cmd, name) => ({id, name: name || "run", args: {cmd}});
+// What the services check: each call has one result, in the message after it.
+function broken(messages) {
+    const bad = [];
+    messages.forEach((m, i) => {
+        const calls = (m.nativeToolCalls || []).map(c => c.id).sort(), next = messages[i + 1] || {};
+        if (calls.length && String(calls) !== String((next.nativeToolResults || []).map(r => r.id).sort())) bad.push(i);
+        if (m.nativeToolResults && !((messages[i - 1] || {}).nativeToolCalls || []).length) bad.push(i);
+    });
+    return bad;
+}
+const reply = (...calls) => { root._reply = "ok"; _endReply("anthropic", calls); };
+"""
+
+    def functions(self, name):
+        text = (self.FOLDER / name).read_text(encoding="utf-8")
+        return "\n".join(re.findall(r"^    function [^\n]*}$|^    function .*?^    }", text, re.S | re.M)), text
+
+    def run_js(self, script):
+        tools, text = self.functions("AiTools.qml")
+        handler = re.search(r"^        function _handleDone(.*?^        })", text, re.S | re.M).group(1)
+        talk, _ = self.functions("AiConversation.qml")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "ai.js").write_text(self.PRELUDE % (tools, "function" + handler, talk) + script, encoding="utf-8")
+            return js("ai.js", "answer", folder=Path(folder))
+
+    def test_two_calls_are_answered_together(self):
+        sent, bad = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "pwd"));
+toolQueue.approveCurrent(); toolQueue.done("one"); toolQueue.rejectCurrent();
+const answer = [sent, broken(sent[1])];""")
+        self.assertEqual((len(sent), bad), (2, []))
+        self.assertEqual([r["id"] for r in sent[1][-1]["nativeToolResults"]], ["a", "b"])
+        self.assertEqual(sent[1][-1]["nativeToolResults"][0]["content"], "one")
+
+    def test_a_blocked_call_gets_its_own_answer(self):
+        sent, bad = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "rm -rf /"), call("c", "", "unknown"));
+const early = sent.length; toolQueue.approveCurrent(); toolQueue.done("one");
+const answer = [sent.slice(early), broken(sent[sent.length - 1])];""")
+        self.assertEqual((len(sent), bad), (1, []))
+        results = {r["id"]: r["content"] for r in sent[0][-1]["nativeToolResults"]}
+        self.assertIn("rm -rf /", results["b"])
+        self.assertEqual(results["a"], "one")
+        only = self.run_js('send("hi"); reply(call("b", "rm -rf /")); const answer = [sent.length, broken(sent[1])];')
+        self.assertEqual(only, [2, []])
+
+    def test_going_on_without_an_answer(self):
+        bad, queue, late = self.run_js("""
+send("hi"); reply(call("a", "ls"), call("b", "pwd")); toolQueue.approveCurrent();
+send("never mind"); const n = sent.length; toolQueue.done("too late");
+const answer = [broken(sent[1]), toolQueue.queue, sent.length - n];""")
+        self.assertEqual((bad, queue, late), ([], [], 0))
+
+    def test_loading_a_conversation(self):
+        messages, entries, saved = self.run_js("""
+send("hi"); reply(call("a", "ls")); _load("y"); send("more");
+const answer = [session.messages.length, session.entries.length, broken(JSON.parse(saved[0]))];""")
+        self.assertEqual((messages, entries, saved), (2, 2, []))
+
+    def test_actions_written_as_text_still_wait(self):
+        self.assertEqual(self.run_js("""
+send("hi"); session.chatId = ""; root._reply = "```run\\nls\\n```"; _endReply("", []);
+const answer = toolQueue.queue.length;"""), 1)
+
+    def test_an_edit_keeps_the_rest_of_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "it's.txt"
+
+            def edit(old, new):
+                """Approve an edit and run its two commands as the shell does."""
+                item = json.dumps({"type": "edit", "path": str(path), "edits": [{"oldText": old, "newText": new}]})
+                begin = f"toolQueue.queue = [{item}]; toolQueue.approveCurrent(); const read = toolQueue.proc.command;"
+                read = self.run_js(begin + "const answer = read;")
+                out = subprocess.run(read, capture_output=True).stdout.decode("utf-8", "replace")
+                write = self.run_js(begin + f"toolQueue.done({json.dumps(out)}); const answer = toolQueue.proc.command === read ? null : toolQueue.proc.command;")
+                if write:
+                    subprocess.run(write, check=True, capture_output=True)
+                return bool(write)
+            path.write_text("\n\n  No such file: \u00f1\nend\n\n", encoding="utf-8")
+            self.assertTrue(edit("end", "fin"))
+            self.assertEqual(path.read_text(encoding="utf-8"), "\n\n  No such file: \u00f1\nfin\n\n")
+            path.write_bytes(b"caf\xe9 end\n")
+            self.assertFalse(edit("end", "fin"))
+            self.assertEqual(path.read_bytes(), b"caf\xe9 end\n")
+            path.unlink()
+            self.assertFalse(edit("end", "fin"))
+            self.assertFalse(path.exists())
+
+
+class RecentItems(unittest.TestCase):
+    def test_names_with_signs(self):
+        text = (SERVICES / "RecentFiles.qml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "command.js").write_text("var it = [" + re.search(r'command: \["bash", "-c",(.*?)\n        \]', text, re.S).group(1) + "][0];")
+            command = js("command.js", "it", folder=Path(folder))
+            share = Path(folder) / ".local/share"
+            share.mkdir(parents=True)
+            (share / "recently-used.xbel").write_text("".join(
+                f'<bookmark href="file:///h/{name}" added="x" modified="x" visited="2026-12-0{day}T1">\n'
+                for day, name in enumerate(("R&amp;D%20plan.pdf", "it&apos;s.txt", "a&amp;lt;b"), 1)))
+            sed = shutil.which("gsed")
+            if sys.platform == "darwin" and not sed:
+                self.skipTest("needs GNU sed")
+            if sed:
+                (Path(folder) / "sed").symlink_to(sed)
+            out = subprocess.run(["bash", "-c", command], env={"HOME": folder, "PATH": f"{folder}:/usr/bin:/bin"}, capture_output=True, text=True)
+        self.assertEqual(out.stdout.splitlines(), ["/h/a&lt;b", "/h/it's.txt", "/h/R&D plan.pdf"], out.stderr)
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.
@@ -486,10 +688,8 @@ class DesktopFiles(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.desk = Path(folder.name) / "Desktop"
         self.desk.mkdir()
-        # The part of upstream's quicklook/backend.py that it takes.
-        backend = type(sys)("backend")
-        backend.local_path, backend.transfer = Path, None
-        with mock.patch.dict(sys.modules, backend=backend), mock.patch.object(sys, "path", list(sys.path)):
+        self.backend = load(REPO / "overlay/quicklook/backend.py", "quicklook_backend")
+        with mock.patch.dict(sys.modules, backend=self.backend), mock.patch.object(sys, "path", list(sys.path)):
             self.module = load(REPO / "overlay/desktop-files/operations.py", "desktop_operations")
         self.ops = self.module.Operations(Path(folder.name) / "data")
 
@@ -523,6 +723,105 @@ class DesktopFiles(unittest.TestCase):
             self.compress(secret)
         self.assertEqual([p.name for p in self.desk.iterdir()], ["secret"])
         self.assertEqual(self.ops.undo_stack, [])
+
+    def names(self, folder=None):
+        return sorted(p.name for p in (folder or self.desk).iterdir())
+
+    def test_a_drop_on_a_folder_can_be_undone(self):
+        (self.desk / "Folder").mkdir()
+        note = self.file("note.txt")
+        made = self.ops.perform({"operation": "transfer", "paths": [Path(note).as_uri()], "destination": str(self.desk / "Folder"), "mode": "move"})
+        self.assertEqual((made, self.names()), ([str(self.desk / "Folder/note.txt")], ["Folder"]))
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [note])
+        self.assertEqual(self.names(), ["Folder", "note.txt"])
+        self.ops.perform({"operation": "redo"})
+        self.assertEqual(self.names(self.desk / "Folder"), ["note.txt"])
+
+    def test_the_desktop_selects_only_what_is_on_it(self):
+        here, inside = str(self.desk / "a"), str(self.desk / "Folder/b")
+        for operation in ("undo", "redo"):
+            self.assertEqual(self.module.shown({"operation": operation, "destination": str(self.desk)}, [here, inside]), [here])
+        self.assertEqual(self.module.shown({"operation": "transfer", "destination": str(self.desk / "Folder")}, [inside]), [])
+        self.assertEqual(self.module.shown({"operation": "transfer", "destination": str(self.desk), "token": 3}, [here]), [here])
+
+    def test_a_step_that_cannot_be_undone_does_not_block_the_others(self):
+        for name in ("one", "two", "three"):
+            self.ops.perform({"operation": "rename", "paths": [self.file(name)], "name": name.upper() + "!"})
+        (self.desk / "THREE!").unlink()
+        self.file("two", "another")
+        with self.assertRaises(FileNotFoundError):
+            self.ops.perform({"operation": "undo"})
+        with self.assertRaises(FileExistsError):
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual((self.desk / "two").read_text(), "another")
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [str(self.desk / "one")])
+        self.assertEqual(self.ops.perform({"operation": "undo"}), [])
+
+    def test_the_rest_of_a_group_is_undone(self):
+        files = [self.file(n) for n in ("a", "b", "c")]
+        (self.desk / "Folder").mkdir()
+        self.ops.perform({"operation": "transfer", "paths": files, "destination": str(self.desk / "Folder"), "mode": "move"})
+        (self.desk / "Folder/b").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual(self.names(), ["Folder", "a", "c"])
+        self.assertEqual(self.ops.undo_stack, [])
+
+    def test_a_full_disk_leaves_no_half_file(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        big = self.file("big")
+
+        def full(_in, out, *_):
+            out.write(b"half")
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(self.backend.shutil, "copyfileobj", full), self.assertRaises(OSError):
+            self.backend.transfer([big], str(self.desk / "Folder"))
+        with mock.patch.object(self.backend.shutil, "copy2", side_effect=OSError(28, "full")), \
+                mock.patch.object(self.backend.shutil, "copytree", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.backend.transfer([str(self.desk / "Tree")], str(self.desk / "Folder"))
+        self.assertEqual((self.names(self.desk / "Folder"), self.names()), ([], ["Folder", "Tree", "big"]))
+        self.backend.transfer([str(self.desk / "Tree"), big], str(self.desk / "Folder"))
+        self.assertEqual(self.names(self.desk / "Folder/Tree"), ["inside"])
+
+    def test_a_full_disk_noticed_at_the_end(self):
+        """A small file is written when it is closed."""
+        (self.desk / "Folder").mkdir()
+        note = self.file("note", "x" * 5000)
+        script = ("import resource, signal, sys; sys.path.insert(0, sys.argv[1]); import backend; signal.signal(signal.SIGXFSZ, signal.SIG_IGN);"
+                  "resource.setrlimit(resource.RLIMIT_FSIZE, (1000, 1000)); backend.transfer([sys.argv[2]], sys.argv[3])")
+        done = subprocess.run([sys.executable, "-B", "-c", script, str(REPO / "overlay/quicklook"), note, str(self.desk / "Folder")], capture_output=True, text=True)
+        self.assertIn("File too large", done.stderr)
+        self.assertEqual(self.names(self.desk / "Folder"), [])
+
+    def test_a_folder_with_something_that_cannot_be_copied(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        os.mkfifo(self.desk / "Tree/pipe")
+        with self.assertRaises(shutil.Error):
+            self.backend.transfer([str(self.desk / "Tree")], str(self.desk / "Folder"))
+        self.assertEqual(self.names(self.desk / "Folder/Tree"), ["inside"])
+        with self.assertRaises(shutil.Error):  # nor may a move leave two
+            self.backend.copy_path(self.desk / "Tree", self.desk / "Copy", whole=True)
+        self.assertEqual(self.names(), ["Folder", "Tree"])
+
+    def test_between_drives(self):
+        def other_drive(_a, _b):
+            raise OSError(self.backend.errno.EXDEV, "Invalid cross-device link")
+        (self.desk / "Drive").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        note = self.file("note")
+        with mock.patch.object(self.backend.os, "rename", other_drive):
+            self.ops.perform({"operation": "transfer", "paths": [note, str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
+            self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
+            with mock.patch.object(self.backend.shutil, "copyfileobj", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+                self.backend.move_path(self.desk / "Drive/note", self.desk / "note")
+            self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
+            self.ops.perform({"operation": "undo"})
+        self.assertEqual((self.names(), self.names(self.desk / "Tree")), (["Drive", "Tree", "note"], ["inside"]))
 
     def test_paste_without_files(self):
         nothing = subprocess.CompletedProcess([], 1, b"", b"No suitable type")

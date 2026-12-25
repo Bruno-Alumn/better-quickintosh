@@ -403,11 +403,31 @@ Singleton {
             .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;|&#0*34;|&#x22;/gi, '"')
             .replace(/&apos;|&#0*39;|&#x27;/gi, "'").replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&')
     }
-    function pushPopup(notification) {
+    property var hooked: ({})
+    // A banner that is still there takes the new text and stays its full time.
+    signal popupRenewed(var notification)
+    property bool renewalTaken: false
+    // The app put a new text into a notification it has already sent, as chats do: that is news.
+    // Not so a progress bar, which does it all the time.
+    function renewed(notification) {
+        if (!root.hooked[notification.id] || (notification.hints || {})['value'] !== undefined) return
+        root.renewalTaken = false
+        root.popupRenewed(notification)
+        if (root.renewalTaken) return
+        root.removePopup(notification, true) // it was already leaving
+        root.pushPopup(notification, true)
+    }
+    function pushPopup(notification, news) {
         if (!notification) return
-        if (notification.closed && !notification._qiClosedHooked) {
-            try { notification._qiClosedHooked = true } catch (_) {}
+        root.removeFromCenter(notification) // it comes back as the newest
+        if (notification.closed && !root.hooked[notification.id]) {
+            const id = notification.id
+            root.hooked[id] = true
+            const renew = function() { root.renewed(notification) }
+            notification.summaryChanged.connect(function() { Qt.callLater(renew) })
+            notification.bodyChanged.connect(function() { Qt.callLater(renew) })
             notification.closed.connect(function(reason){
+                delete root.hooked[id]
                 if (reason === NotificationCloseReason.Dismissed) root.removeFromCenter(notification)
                 else root.archiveClosed(notification)
                 root.removePopup(notification,true)
@@ -419,19 +439,21 @@ Singleton {
         if(!ShellConfig.options.notifications.enable || rule.allowed===false){notification.dismiss();return}
         const critical=notification.urgency===NotificationUrgency.Critical && (FocusState.profile.allowCritical ?? prefs.focus.allowCritical)
         // A shell reload hands back every open notification; those are not news.
-        const replayed=notification.lastGeneration===true
-        if(!GameMode.quickGaming && (!root.dndEnabled || critical) && Number(rule.mutedUntil || 0)<=Date.now())NotificationAudio.play(false,notification,rule)
-        const present=!replayed && Number(rule.mutedUntil || 0)<=Date.now() && (!root.dndEnabled || critical || FocusState.permits(notification)) && prefs.notifications.banners && rule.banners!==false
+        const replayed=notification.lastGeneration===true && !news
+        const allowed=!root.dndEnabled || critical || FocusState.permits(notification)
+        const heard=!replayed && allowed && Number(rule.mutedUntil || 0)<=Date.now()
+        if(!GameMode.quickGaming && heard)NotificationAudio.play(false,notification,rule,true)
+        const present=heard && prefs.notifications.banners && rule.banners!==false
 
-        if(!GameMode.quickGaming && !replayed && (!root.dndEnabled || critical))Rosa.VoiceCalls.receiveNotification(notification)
+        if(!GameMode.quickGaming && !replayed && allowed)Rosa.VoiceCalls.receiveNotification(notification)
         if(!root.centerOpened && !replayed)root.unread=root.unread.concat([notification])
         _centerModel.append({ notifObj: notification, receivedAt: Date.now() })
         while (_centerModel.count > 60) {
             const oldest = _centerModel.get(0).notifObj
             _centerModel.remove(0)
-            if (oldest && typeof oldest.destroy === "function" && oldest.tracked === true && oldest.actions && oldest.actions.length === 0) {
-                try { oldest.destroy() } catch (_) {}
-            }
+            root.forgetUnread(oldest)
+            if (oldest && oldest.expire) oldest.expire()
+            else if (oldest) oldest.dismiss()
         }
         root.rebuild()
         if(GameMode.quickGaming) {
@@ -489,7 +511,7 @@ Singleton {
             property var notifObj: null
             repeat: false
             onTriggered: {
-                if (notifObj) root.pushPopup(notifObj)
+                if (notifObj) root.pushPopup(notifObj, true)
                 destroy()
             }
         }

@@ -376,6 +376,7 @@ class Cli(unittest.TestCase):
         hypr = self.home / ".config/quickintosh/hypr"
         hypr.parent.mkdir(parents=True)
         hypr.symlink_to(REPO / "hypr")
+        self.stub("uname", "echo Linux\n")  # deploy.sh stops elsewhere
 
     def stub(self, name, body):
         path = self.bin / name
@@ -573,6 +574,15 @@ class Cli(unittest.TestCase):
         self.stub("install", 'mode=644\nwhile [ $# -gt 2 ]; do case "$1" in -*m*) mode="${1##*m}" ;; esac; shift; done\n'
                              'mkdir -p "$(dirname "$2")" && rm -f "$2" && cp "$1" "$2" && chmod "$mode" "$2"\n')
         return self.run_it("bash", repo / "tools/deploy.sh", target)
+
+    def test_deploy_stays_off_the_mac(self):
+        self.stub("uname", "echo Darwin\n")
+        for target in ("all", "sounds"):
+            out = self.deploy(target, {"sounds/a.wav": "x"})
+            self.assertEqual(out.returncode, 2)
+            self.assertIn("on the laptop", out.stderr)
+        self.assertFalse((self.home / ".local").exists())
+        self.assertEqual(self.deploy("version", {"VERSION": "1.0.0"}).returncode, 0)
 
     def test_deploy_overlay_into_a_linked_directory(self):
         store = self.home / "store/services"
@@ -821,6 +831,87 @@ class Cli(unittest.TestCase):
         self.assertIn("hyprland: reloaded", out.stdout)
         self.assertEqual((live / "a.lua").read_text(), "-- old\n")
         self.assertFalse((live / "b.lua").exists())
+
+    def test_a_rollback_to_a_config_with_errors_goes_forward_again(self):
+        live = self.session()
+        (live / "a.lua").write_text("-- old\n-- ERROR: a.lua:2: gone\n")
+        self.assertEqual(self.deploy("hypr", {"hypr/a.lua": "-- new\n", "hypr/b.lua": "-- added\n"}).returncode, 0)
+        out = self.rerun("rollback")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertIn("previous config restored", out.stderr)
+        self.assertEqual([(live / n).read_text() for n in ("a.lua", "b.lua")], ["-- new\n", "-- added\n"])
+
+    def test_a_store_path_that_is_not_here_is_a_failure(self):
+        """Lua modules depend on each other: one that cannot be installed keeps the others out."""
+        live = self.home / ".config/quickintosh/hypr"
+        live.unlink()
+        self.stub("md5sum", "cat >/dev/null\necho 0\n")
+        self.stub("systemctl", "exit 0\n")
+        path = "/nix/store/" + "a" * 32 + "-gone/bin/x\n"
+        out = self.deploy("hypr", {"hypr/a.lua": "-- " + path, "hypr/b.lua": "-- new\n"})
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertFalse((live / "b.lua").exists())
+        (self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom").mkdir(parents=True)
+        for target, name in (("overlay", "overlay/A.qml"), ("units", "config/systemd-user/a.service"), ("config", "config/inputrc")):
+            out = self.deploy(target, {name: path})
+            self.assertEqual(out.returncode, 1, target + out.stdout + out.stderr)
+            self.assertIn("SKIPPED (store path)", out.stdout)
+            self.assertIn("incomplete", (self.home / ".local/state/better-quickintosh/installed").read_text())
+
+    def test_finder_shortcut_goes_on_a_line_of_its_own(self):
+        keys = self.home / ".config/nautilus/scripts-accels"
+        keys.parent.mkdir(parents=True)
+        keys.write_text("F4 Open Terminal")
+        files = {"scripts/finder/Duplicate": "true\n", "scripts/hyprland-macos-scroll": "exit 0\n"}
+        for _ in range(2):
+            out = self.deploy("scripts", files)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual(keys.read_text(), "F4 Open Terminal\n<Control><Alt>d Duplicate\n")
+
+    def test_authorizing_a_key_leaves_the_last_one_whole(self):
+        made = []
+        for name in ("one", "two"):
+            subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-C", name, "-f", self.home / name], check=True)
+            made.append((self.home / f"{name}.pub").read_text().strip())
+        keys = self.home / ".ssh/authorized_keys"
+        keys.parent.mkdir(mode=0o700)
+        keys.write_text(made[0])
+        for _ in range(2):
+            out = self.run_it("bash", REPO / "scripts/ssh-authorize-key", made[1])
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(keys.read_text().splitlines(), made)
+
+    def test_release_finds_one_private_address_among_many(self):
+        self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+        src, here = self.home / "src.git", self.home / "here"
+        self.git(self.home, "init", "-q", "--bare", "-b", "main", src)
+        self.git(self.home, "clone", "-q", src, here)
+
+        def commits(*mails):
+            """All with the files that release.sh reads; the newest is the last."""
+            tree = b"".join(b"M %s inline %s\ndata %d\n%s\n" % (mode, name, len(data), data) for mode, name, data in (
+                (b"100644", b"VERSION", b"1.0.0\n"), (b"100644", b"CHANGELOG.md", b"## 1.0.0\n\nnews\n"),
+                (b"100755", b"tools/verify-offline.sh", b"#!/bin/sh\n"),
+                (b"100755", b"tools/release.sh", (REPO / "tools/release.sh").read_bytes())))
+            stream = b"".join(b"commit refs/heads/main\ncommitter x <%s> %d +0000\ndata 1\nx\n%s%s\n" % (
+                m.encode(), 1700000000 + i, b"from refs/heads/main^0\n" if i == 0 and seen else b"", tree if i == 0 else b"")
+                for i, m in enumerate(mails))
+            subprocess.run(["git", "-C", here, "fast-import", "--quiet"], input=stream, check=True, env=self.env)
+            self.git(here, "reset", "-q", "--hard", "main")
+            seen.append(1)
+        seen = []
+        fine = "1+x@users.noreply.github.com"
+        commits(fine)
+        self.git(here, "push", "-q", "origin", "main")
+        check = lambda: self.run_it("bash", here / "tools/release.sh", "--check")
+        self.assertIn("1.0.0 is ready", check().stdout)
+        commits(*[fine] * 5)
+        self.assertIn("1.0.0 is ready", check().stdout)
+        commits(*["me@example.invalid"] * 3000)
+        for _ in range(3):
+            out = check()
+            self.assertEqual(out.returncode, 1, out.stdout)
+            self.assertIn("private e-mail", out.stderr)
 
     def test_deploy_hypr_checks_scripts_and_fixes_modes(self):
         live = self.home / ".config/quickintosh/hypr"
@@ -1439,7 +1530,7 @@ esac
         state = self.home / ".local/state/better-quickintosh"
         for name, body in {
             "preflight.sh": f"[ ! -e {self.home}/lacks ] || {{ echo 'FAIL  no cargo'; exit 1; }}\n",
-            "smoke-live.sh": f"cat {self.home}/ill 2>/dev/null\n",
+            "smoke-live.sh": f"[ ! -e {self.home}/dies ] || exit 127\ncat {self.home}/ill 2>/dev/null\necho '1 passed, 0 failed, 0 skipped'\n[ ! -s {self.home}/ill ]\n",
             "deploy.sh": f"echo deploy >> {self.home}/log\n[ ! -e {self.home}/worse ] || echo 'FAIL  helperd pid 12' >> {self.home}/ill\n"
                          f"mkdir -p {state}\n"
                          f"printf 'all\\t%s\\t%s\\n' $(cat VERSION) $(git describe --always --exclude '*') > {state}/installed\n",
@@ -1501,6 +1592,13 @@ esac
         self.assertIn("    helperd pid N\n", out.stderr)
         self.assertNotIn("fan at", out.stderr)
         self.assertIn("deploy.sh rollback", out.stderr)
+        # A health check that dies says nothing, which is not a good sign.
+        (self.home / "worse").unlink()
+        (self.home / "dies").touch()
+        release("0.11.1")
+        out = update()
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("did not finish", out.stderr)
         # A checkout with its own history is left alone.
         self.git(here, "commit", "-q", "--allow-empty", "-m", "mine")
         release("0.12.0")

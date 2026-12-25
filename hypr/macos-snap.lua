@@ -240,7 +240,7 @@ local function detectZone(cx, cy, z, currentShown)
 end
 
 -- Pre-snap geometry per window address for Sequoia tear-off restore
-local preSnapGeom = {} -- [addr] = { x, y, w, h, zone }
+local preSnapGeom = MACOS_APPS.kept("snapped") -- [addr] = { x, y, w, h, zone }
 
 local function clampWindowBounds(w, m, isResize)
     if not w or not w.address or not w.floating then return false end
@@ -566,6 +566,8 @@ dragTimer:set_enabled(false)
 
 hl.bind("mouse:272", function()
     resetState()
+    -- A thumbnail of Mission Control: its frame there is no window's own.
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then return end
     if MACOS_WINDOWS and MACOS_WINDOWS.has_popup and MACOS_WINDOWS.has_popup() then return end
     local c = hl.get_cursor_pos()
     if not c then return end
@@ -675,6 +677,7 @@ MACOS_SNAP = {
             preSnapGeom[w.address].zone = zoneName
         end
     end,
+    set_pre_snap = function(addr, frame) if addr then preSnapGeom[addr] = frame end end,
     clear_snap = function(addr) if addr then preSnapGeom[addr] = nil end end,
     restore_pre_snap = restorePreSnap,
     window_monitor = windowMonitor,

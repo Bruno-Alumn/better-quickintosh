@@ -1,6 +1,7 @@
 import qs.startup as Startup
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.components.glass
 import qs.services
@@ -10,7 +11,6 @@ Scope {
     id: root
 
     property string previewed: ""
-    // Chosen ahead, so that it is decoded by the time it is applied.
     property string next: ""
     readonly property var personal: WallpaperLibrary.personal
     readonly property string current: previewed || (GlassWallpaper.videoActive ? "" : GlassWallpaper.stillPath)
@@ -38,12 +38,9 @@ Scope {
     }
 
     function apply(path) {
-        const wallpaper = ShellConfig.options.wallpaper
-        if (isVideo(path)) wallpaper.videoPath = path
-        else {
-            wallpaper.videoPath = ""
-            wallpaper.path = path
-        }
+        // As Settings does it: a wallpaper of its own for light, dark or this display would hide the new one.
+        const screen = Hyprland.focusedMonitor?.name || ""
+        WallpaperSettings.apply(WallpaperSettings.independent(screen) ? screen : "", "desktop", { path, video: isVideo(path) })
         previewed = ""
         pickNext()
     }
@@ -159,17 +156,6 @@ Scope {
                     opacity: 0.55
                     font.pixelSize: 14
                 }
-            }
-
-            Image {
-                visible: false
-                width: 1
-                height: 1
-                source: root.next !== "" ? "file://" + root.next : ""
-                asynchronous: true
-                cache: true
-                sourceSize: Qt.size(bgWin.width * (bgWin.screen?.devicePixelRatio ?? 1),
-                                     bgWin.height * (bgWin.screen?.devicePixelRatio ?? 1))
             }
 
             Component {

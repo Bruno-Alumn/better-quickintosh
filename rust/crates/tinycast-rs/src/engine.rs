@@ -1600,7 +1600,7 @@ impl Engine {
 
         if let Some(cid) = item_id.strip_prefix("clip:") {
             let items = if self.tailclip_cache.is_empty() {
-                Self::fetch_tailclip_history(self.tailclip_port)
+                Self::fetch_tailclip_history(self.tailclip_port).unwrap_or_default()
             } else {
                 self.tailclip_cache.clone()
             };
@@ -1971,24 +1971,21 @@ impl Engine {
         ExecOutcome::default()
     }
 
-    pub fn fetch_tailclip_history(port: u16) -> Vec<Value> {
-        let Ok(tok) = fs::read_to_string(home_dir().join(".config/tailclip/token")) else {
-            return Vec::new();
-        };
+    /// None: no answer, so what is known already stays.
+    pub fn fetch_tailclip_history(port: u16) -> Option<Vec<Value>> {
+        let tok = fs::read_to_string(home_dir().join(".config/tailclip/token")).ok()?;
         let url = format!("http://127.0.0.1:{}/api/history", port);
         let cfg = format!("header = \"X-TailClip-Token: {}\"\n", curl_escape(tok.trim()));
-        let Ok(out) = curl_with_stdin_config(&["-fsS", "--max-time", "1.5", &url], &cfg)
-        else {
-            return Vec::new();
-        };
+        let out = curl_with_stdin_config(&["-fsS", "--max-time", "1.5", &url], &cfg).ok()?;
         if !out.status.success() {
-            return Vec::new();
+            return None;
         }
-        serde_json::from_slice::<Value>(&out.stdout)
-            .ok()
-            .and_then(|v| v.get("items").and_then(|a| a.as_array()).cloned())
-            .unwrap_or_default()
+        history_items(&out.stdout)
     }
+}
+
+fn history_items(answer: &[u8]) -> Option<Vec<Value>> {
+    serde_json::from_slice::<Value>(answer).ok()?.get("items")?.as_array().cloned()
 }
 
 /// Which service to use when the settings say "auto".
@@ -2655,7 +2652,8 @@ pub fn search_files(query: &str, limit: usize) -> Vec<RowItem> {
         cmd.args([
             "--print0", "--ignore-case", "--color", "never",
             "--max-depth", "5",
-            "--max-results", "400",
+            // fd stops at the first ones it meets, in no order: the ranking has to see them all.
+            "--max-results", "20000",
             "-E", "node_modules", "-E", ".git", "-E", ".cache", "-E", ".nix-profile",
         ]);
         if words.contains('/') {
@@ -3193,6 +3191,7 @@ pub fn try_calculate(q: &str) -> Option<CalcResult> {
                     return Some(fx);
                 }
                 // Linear units
+                let (u1, u2) = bits_or_bytes(s, u1, u2);
                 if let (Some((c1, f1)), Some((c2, f2))) = (unit_factor(u1), unit_factor(u2)) {
                     if c1 == c2 {
                         let out = val * f1 / f2;
@@ -3825,6 +3824,21 @@ fn gather_system_stats() -> String {
     )
 }
 
+/// "100 Mb to MB" is bits to bytes. Only a "B" on the other side says that the "b" was meant.
+fn bits_or_bytes<'a>(typed: &str, from: &'a str, to: &'a str) -> (&'a str, &'a str) {
+    let words: Vec<&str> = typed.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let as_typed = |unit: &str, word: Option<&&str>| word.filter(|w| w.eq_ignore_ascii_case(unit)).map_or("", |w| *w).to_string();
+    let (a, b) = (as_typed(from, words.first()), as_typed(to, words.last()));
+    let bits = |unit: &'a str, own: &str, other: &str| match own {
+        "Kb" if other.ends_with('B') => "kbit",
+        "Mb" if other.ends_with('B') => "mbit",
+        "Gb" if other.ends_with('B') => "gbit",
+        "Tb" if other.ends_with('B') => "tbit",
+        _ => unit,
+    };
+    (bits(from, &a, &b), bits(to, &b, &a))
+}
+
 fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
     Some(match u {
         // Length (base: meter)
@@ -3849,6 +3863,7 @@ fn unit_factor(u: &str) -> Option<(&'static str, f64)> {
         "kbit" => ("data", 125.0),
         "mbit" => ("data", 125_000.0),
         "gbit" => ("data", 125_000_000.0),
+        "tbit" => ("data", 125_000_000_000.0),
         "b" | "byte" | "bytes" => ("data", 1.0),
         "kb" => ("data", 1_000.0),
         "mb" => ("data", 1_000_000.0),
@@ -4188,15 +4203,28 @@ impl<'a> ExprParser<'a> {
             {
                 self.pos += 1;
             }
-            // Thousands: "1,234,567"
+            // Thousands: "1,234,567". Any other single comma is a decimal one: "2,5 * 4".
             let digits = |from: usize| self.bytes[from.min(self.bytes.len())..].iter().take_while(|b| b.is_ascii_digit()).count();
             let mut end = self.pos;
-            if self.call_depth == 0 && (1..=3).contains(&digits(start)) && end == start + digits(start) {
-                while self.bytes.get(end) == Some(&b',') && digits(end + 1) == 3 {
-                    end += 4;
+            let mut decimal_comma = false;
+            let whole = digits(start);
+            if self.call_depth == 0 && whole > 0 && end == start + whole {
+                if whole <= 3 && self.bytes[start] != b'0' {
+                    while self.bytes.get(end) == Some(&b',') && digits(end + 1) == 3 {
+                        end += 4;
+                    }
+                    if end > self.pos && self.bytes.get(end) == Some(&b'.') {
+                        end += 1 + digits(end + 1);
+                    }
                 }
-                if end > self.pos && self.bytes.get(end) == Some(&b'.') {
-                    end += 1 + digits(end + 1);
+                let after = digits(end + 1);
+                if end == self.pos
+                    && self.bytes.get(end) == Some(&b',')
+                    && after > 0
+                    && !matches!(self.bytes.get(end + 1 + after), Some(b',' | b'.'))
+                {
+                    decimal_comma = true;
+                    end += 1 + after;
                 }
             }
             // Exponent: "1.5e3", "2e-6". A lone "e" stays Euler's number.
@@ -4208,7 +4236,7 @@ impl<'a> ExprParser<'a> {
                 }
             }
             self.pos = end;
-            let s = std::str::from_utf8(&self.bytes[start..end]).ok()?.replace(',', "");
+            let s = std::str::from_utf8(&self.bytes[start..end]).ok()?.replace(',', if decimal_comma { "." } else { "" });
             return s.parse::<f64>().ok();
         }
         if c.is_ascii_alphabetic() {
@@ -4980,6 +5008,26 @@ mod tests {
     }
 
     #[test]
+    fn bits_and_bytes() {
+        assert_eq!(calc("100 Mb to MB"), "12.5");
+        assert_eq!(calc("1 GB to Mb"), "8000");
+        assert_eq!(calc("800 Kb in KB"), "100");
+        assert_eq!(calc("1 Tb to GB"), "125");
+        assert_eq!(calc("5000 kb to MB"), "5");
+        for typed in ["5 gb to mb", "5 GB to MB", "5 Gb to mb"] {
+            assert_eq!(calc(typed), "5000", "{typed}");
+        }
+        assert_eq!(calc("1 gbit to mb"), "125");
+    }
+
+    #[test]
+    fn a_failed_clipboard_answer_is_not_an_empty_history() {
+        assert_eq!(history_items(br#"{"items": []}"#), Some(vec![]));
+        assert_eq!(history_items(b"<html>"), None);
+        assert_eq!(history_items(br#"{"error": "busy"}"#), None);
+    }
+
+    #[test]
     fn numbers_with_thousands_and_exponents() {
         assert_eq!(calc("1,234 + 1"), "1235");
         assert_eq!(calc("1,234,567.5 * 2"), "2469135");
@@ -4987,7 +5035,11 @@ mod tests {
         assert_eq!(calc("2e-3 * 1000"), "2");
         assert_eq!(calc("max(1,234)"), "234");
         assert!(calc("2e + 0").starts_with("5.436"));
-        assert!(try_calculate("1,23 + 1").is_none());
+        assert_eq!(calc("2,5 * 4"), "10");
+        assert_eq!(calc("1234,567 + 1"), "1235.567");
+        assert_eq!(calc("0,125 * 8"), "1");
+        assert!(try_calculate("1,2,3 + 1").is_none());
+        assert!(try_calculate("1,23.4 + 1").is_none());
         // Tiny values are not zero, rounding noise is.
         assert_eq!(calc("1 / 10^10"), "1e-10");
         assert_eq!(calc("0.1 + 0.2 - 0.3 + 1"), "1");

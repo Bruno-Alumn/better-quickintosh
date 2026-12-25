@@ -31,15 +31,17 @@ local function copy(t)
 end
 
 local laptop, rotated
-local function boot()
-    os.remove(home .. "/.local/state/quickintosh/window-geometry.tsv")
+local function boot(reload)
+    if not reload then os.remove(home .. "/.local/state/quickintosh/window-geometry.tsv") end
     for _, name in ipairs({ "MACOS_SNAP", "MACOS_WINDOWS", "MACOS_EXPOSE", "MACOS_REVEAL", "MACOS_MINIMIZE", "MACOS_SWITCHER",
         "MACOS_APPS", "MACOS_APP" }) do
         _G[name] = nil
     end
-    mock.reset()
-    laptop = mock.add_monitor(copy(LAPTOP))
-    rotated = mock.add_monitor(copy(ROTATED))
+    mock.reset(reload)
+    if not reload then
+        laptop = mock.add_monitor(copy(LAPTOP))
+        rotated = mock.add_monitor(copy(ROTATED))
+    end
     dofile(home .. "/.config/quickintosh/hypr/hyprland.lua")
 end
 
@@ -305,6 +307,69 @@ test("dragging to an edge snaps, and un-snapping returns to the old place", func
     eq(frame(w), "300,200 800x600")
 end)
 
+local function dragTo(w, points)
+    local width, height = w.size.x, w.size.y
+    mock.state.cursor = { x = w.at.x + 200, y = w.at.y + 10 }
+    mock.press("mouse:272")
+    for _, p in ipairs(points) do
+        mock.state.cursor = { x = p[1], y = p[2] }
+        place(w, p[1] - 200, p[2] - 10, w.size.x or width, w.size.y or height)
+        mock.advance(64)
+    end
+    mock.advance(400)
+    mock.press("mouse:272", true)
+    mock.advance(100)
+end
+
+test("a reload of the configuration knows snapped, small and zoomed windows", function()
+    local snapped = openAt({ class = "a" }, 300, 200)
+    mock.press("CTRL + ALT + left")
+    local small = openAt({ class = "b" }, 320, 220)
+    mock.press("SUPER + ALT + P")
+    eq(small.size.x, 480)
+    local gone = openAt({ class = "c" }, 340, 240)
+    mock.press("CTRL + ALT + left")
+    local addr = gone.address
+    mock.emit("config.unload")
+    mock.close(gone)
+    boot(true)
+    assert(MACOS_SNAP.is_snapped(snapped.address), "forgot the snapped window")
+    assert(not MACOS_SNAP.is_snapped(addr), "remembers a window that is gone")
+    mock.focus(small); mock.press("SUPER + ALT + P")
+    eq(frame(small), "320,220 800x600", "back from picture-in-picture")
+    mock.focus(snapped); mock.press("CTRL + ALT + Return"); mock.press("CTRL + ALT + Return")
+    eq(frame(snapped), "300,200 800x600", "back from the snap")
+    boot()
+    assert(not MACOS_SNAP.is_snapped(snapped.address), "a new session starts with nothing")
+end)
+
+test("a thumbnail of Mission Control does not snap", function()
+    local a = openAt({ class = "a" }, 300, 200)
+    openAt({ class = "b" }, 350, 250); openAt({ class = "c" }, 400, 300)
+    mock.advance(600)
+    mock.press("CTRL + up")
+    assert(MACOS_EXPOSE.is_active())
+    mock.focus(a)
+    dragTo(a, { { 500, 500 }, { 200, 500 }, { 5, 500 } })
+    MACOS_EXPOSE.exit()
+    mock.advance(600)
+    assert(not MACOS_SNAP.is_snapped(a.address), "the thumbnail counts as snapped")
+    eq(frame(a), "300,200 800x600")
+end)
+
+test("a snapped window stays small in picture-in-picture, and is snapped again after it", function()
+    local w = openAt({ class = "a" }, 300, 200)
+    mock.press("CTRL + ALT + left")
+    local half = frame(w)
+    mock.press("SUPER + ALT + P")
+    eq(w.size.x, 480)
+    dragTo(w, { { 700, 500 }, { 800, 450 } })
+    eq(w.size.x .. "x" .. w.size.y, "480x270", "after a drag")
+    mock.press("SUPER + ALT + P")
+    eq(frame(w), half); assert(MACOS_SNAP.is_snapped(w.address))
+    mock.press("CTRL + ALT + left")
+end)
+
 test("dragging a maximized window leaves it floating", function()
     local w = mock.open({ class = "a" })
     w._.fullscreen = 1
@@ -528,6 +593,24 @@ test("chords of Mac apps go to the app, not to tools of the desktop", function()
     eq(#hl.get_windows(), 2, "Cmd+Shift+W closes the window")
 end)
 
+test("tabs, comment and find previous reach the app", function()
+    local app = mock.open({ class = "firefox" })
+    local to = " -> address:" .. app.address
+    for _, key in ipairs({ "ALT + left", "ALT + right", "SHIFT + bracketleft", "SHIFT + bracketright", "J", "slash", "SHIFT + G" }) do
+        mock.press("SUPER + " .. key)
+    end
+    eq(sent(), table.concat({ "CTRL+Prior", "CTRL+Next", "CTRL+Prior", "CTRL+Next", "CTRL+j", "CTRL+slash", "CTRL + SHIFT+g" }, to .. "; ") .. to)
+    mock.state.shortcuts = {}
+    mock.press("SUPER + SHIFT + V")
+    eq(sent(), "CTRL + SHIFT+v" .. to, "a browser pastes plain text itself")
+    mock.state.shortcuts = {}
+    mock.press("SUPER + ALT + S"); eq(wsOf(app), "1", "Cmd+Option+S must not take the window away")
+    local term = mock.open({ class = "com.mitchellh.ghostty" })
+    mock.state.shortcuts = {}
+    mock.press("SUPER + ALT + left"); mock.press("SUPER + SHIFT + bracketright")
+    eq(sent(), "CTRL + SHIFT+Tab -> address:" .. term.address .. "; CTRL+Tab -> address:" .. term.address)
+end)
+
 test("a panel takes shortcuts on an empty desktop, and one that only may take the keyboard does not", function()
     panel("quickshell:cc")
     mock.press("SUPER + A")
@@ -566,6 +649,12 @@ test("Cmd+Q, Cmd+M and Cmd+H leave the app behind a panel alone", function()
     local a = mock.open({ class = "firefox" })
     local b = mock.open({ class = "firefox" })
     panel("quickshell:spotlight")
+    local other = mock.open({ class = "kitty" })
+    mock.focus(b)
+    mock.press("SUPER + ALT + W"); mock.press("SUPER + ALT + H")
+    mock.advance(1000)
+    eq(#hl.get_windows(), 3, "windows behind Spotlight after Cmd+Option+W"); eq(wsOf(other), "1")
+    mock.close(other)
     mock.press("SUPER + Q"); mock.press("SUPER + M"); mock.press("SUPER + H")
     mock.advance(1000)
     eq(#hl.get_windows(), 2, "windows behind Spotlight after Cmd+Q")
@@ -703,6 +792,41 @@ test("a shortcut the user moved is not left behind on the old key", function()
         eq(sent(), "")
         mock.type("SUPER", 44, "j")
         eq(sent(), "CTRL+c -> address:" .. app.address, "Copy moved to J must not send Ctrl+J")
+        mock.state.shortcuts = {}
+        mock.press("SUPER + Y")
+        eq(sent(), "ALT+left -> address:" .. app.address, "Back moved to Y, which has a default of its own")
+    end)
+    os.remove(dir .. "/shortcuts.tsv")
+    if not ok then error(err, 0) end
+end)
+
+test("a chord given to a shortcut that is gone is free again", function()
+    local dir = home .. "/.config/quickintosh/core"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local f = assert(io.open(dir .. "/shortcuts.tsv", "w"))
+    f:write("Mac: Of an older version\tSUPER + Y\n"); f:close()
+    local ok, err = pcall(function()
+        boot()
+        local app = mock.open({ class = "firefox" })
+        mock.press("SUPER + Y")
+        eq(sent(), "CTRL+y -> address:" .. app.address)
+    end)
+    os.remove(dir .. "/shortcuts.tsv")
+    if not ok then error(err, 0) end
+end)
+
+test("a shortcut of the desktop on a chord that ours gave up works", function()
+    local dir = home .. "/.config/quickintosh/core"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local f = assert(io.open(dir .. "/shortcuts.tsv", "w"))
+    f:write("Tinycast: Toggle command palette\tSUPER + ALT + SPACE\nSpotlight\tSUPER + SPACE\nNotification center\tSUPER + ALT + N\n"); f:close()
+    local ok, err = pcall(function()
+        boot()
+        mock.press("SUPER + SPACE")
+        eq(mock.state.globals[#mock.state.globals], "quickintosh:spotlight")
+        local n = 0
+        for _, b in ipairs(mock.binds) do if b.id == "SUPER+ALT+N" or b.id == "ALT+SUPER+N" then n = n + 1 end end
+        assert(n <= 1, "Cmd+Option+N does two things")
     end)
     os.remove(dir .. "/shortcuts.tsv")
     if not ok then error(err, 0) end

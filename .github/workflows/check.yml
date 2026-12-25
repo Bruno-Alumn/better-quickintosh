@@ -27,7 +27,7 @@ jobs:
       # and a cached build from one dies with SIGILL on another.
       RUSTFLAGS: -C target-cpu=x86-64-v2
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf gtk4 libadwaita polkit gcr-4 wayland wayland-protocols libxkbcommon fontconfig freetype2 dbus
+      - run: pacman -Syu --noconfirm --needed base-devel git rust pkgconf gtk4 libadwaita polkit gcr-4 wayland wayland-protocols libxkbcommon fontconfig freetype2 dbus xorg-server-xvfb adwaita-fonts
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
@@ -41,4 +41,4 @@ jobs:
       - name: ambientd
         run: cd rust-ambientd && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
       - name: Auth dialogs
-        run: make -C c test all
+        run: make -C c test all && dbus-uuidgen --ensure=/etc/machine-id && dbus-run-session -- xvfb-run -a make -C c test-gtk

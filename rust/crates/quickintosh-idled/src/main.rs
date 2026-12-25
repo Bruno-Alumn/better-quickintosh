@@ -547,6 +547,17 @@ fn compositor_alive() -> bool {
     UnixStream::connect(wayland_socket_path(&display, &runtime_dir())).is_ok()
 }
 
+/// The first success, or the last failure.
+fn retry<T, E>(tries: u32, pause: Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    for _ in 1..tries {
+        if let Ok(done) = attempt() {
+            return Ok(done);
+        }
+        std::thread::sleep(pause);
+    }
+    attempt()
+}
+
 /// Lost the Wayland connection: a clean end if the session is over, else a failure.
 fn connection_lost(what: &str, e: &dyn std::fmt::Display) -> i32 {
     if compositor_alive() {
@@ -768,7 +779,8 @@ fn main() {
     }
     let timeouts = current_plan();
 
-    let conn = match Connection::connect_to_env() {
+    // At login Hyprland starts this before it takes clients.
+    let conn = match retry(100, Duration::from_millis(200), Connection::connect_to_env) {
         Ok(c) => c,
         Err(e) => {
             exit(connection_lost("cannot connect to Wayland", &e));
@@ -821,6 +833,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_waits_for_the_compositor() {
+        let mut calls = 0;
+        let mut late = |ready| {
+            calls += 1;
+            if calls >= ready { Ok(calls) } else { Err(calls) }
+        };
+        assert_eq!(retry(5, Duration::ZERO, || late(3)), Ok(3));
+        calls = 0;
+        let mut never = || -> Result<(), i32> {
+            calls += 1;
+            Err(calls)
+        };
+        assert_eq!(retry(5, Duration::ZERO, &mut never), Err(5));
+    }
 
     #[test]
     fn parses_default_spec() {

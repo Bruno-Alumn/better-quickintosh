@@ -273,7 +273,7 @@ Scope {
                                         if (!win.pendingItem) return ""
                                         var t = win.pendingItem.type
                                         if (t === "run")   return I18n.tr("Exécuter")
-                                        if (t === "read")  return "Lire le fichier"
+                                        if (t === "read")  return I18n.tr("Lire le fichier")
                                         if (t === "write") return I18n.tr("Écrire (remplace le fichier)")
                                         if (t === "edit")  return I18n.tr("Modifier le fichier")
                                         return t
@@ -288,7 +288,7 @@ Scope {
 
                                 Text {
                                     visible: conversation.tools.queue.length > 1
-                                    text: I18n.tr("+") + (conversation.tools.queue.length - 1) + " en attente"
+                                    text: I18n.tr("+") + (conversation.tools.queue.length - 1) + I18n.tr(" en attente")
                                     color: "#CC8844"
                                     font.pixelSize: 10
                                     renderType: Text.NativeRendering
@@ -496,7 +496,7 @@ Scope {
                                     background:          null
                                     font.pixelSize:      13
                                     renderType:          Text.NativeRendering
-                                    enabled:             !conversation.loading
+                                    readOnly:            conversation.loading // disabled, it would not hear Escape
                                     focus:               true
                                     wrapMode:            TextArea.Wrap
                                     padding:             0

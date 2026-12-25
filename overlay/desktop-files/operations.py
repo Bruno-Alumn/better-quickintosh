@@ -9,16 +9,16 @@ import sys
 import urllib.parse
 import uuid
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'quicklook'))
-from backend import local_path, transfer
+from backend import local_path, move_path, transfer
 
 class Operations:
  def __init__(self,data_home=None):
   self.trash=Path(data_home or os.environ.get('XDG_DATA_HOME',Path.home()/'.local/share'))/'Trash'
   self.undo_stack=[];self.redo_stack=[];self.changes=[]
  def move(self,source,target):
-  from gi.repository import Gio
   if target.exists() or target.is_symlink():raise FileExistsError(f'File already exists: {target}')
-  Gio.File.new_for_path(str(source)).move(Gio.File.new_for_path(str(target)),Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,None,None,None)
+  if not source.exists() and not source.is_symlink():raise FileNotFoundError(f'No such file: {source}')
+  move_path(source,target)
  def trash_file(self,path):
   path=local_path(path)
   if not path.exists() and not path.is_symlink():raise FileNotFoundError(path)
@@ -44,14 +44,19 @@ class Operations:
  def history(self,redo=False):
   stack=self.redo_stack if redo else self.undo_stack;other=self.undo_stack if redo else self.redo_stack
   if not stack:return []
-  group=stack[-1];inverse=[];paths=[]
+  group=stack[-1];inverse=[];paths=[];failed=None
   try:
    while group:
-    step=group[-1];inverse.append(self.apply(step));group.pop()
+    step=group[-1]
+    # A file that is gone, or a place that is taken, stays so: kept, it would block every older step.
+    try:inverse.append(self.apply(step))
+    except (FileNotFoundError,FileExistsError) as e:failed=failed or e;group.pop();continue
+    group.pop()
     if step['kind']!='trash':paths.append(step['target'])
   finally:
    if not group:stack.pop()
    if inverse:other.append(inverse)
+  if failed:raise failed
   return paths
  def clipboard(self,paths,cut=False):
   urls=[local_path(p).as_uri() for p in paths]
@@ -132,13 +137,20 @@ class Operations:
    if current.returncode==0 and current.stdout==clipboard:subprocess.run(['wl-copy','--clear'],check=True,timeout=5)
   return paths
 
+# What the desktop selects afterwards. A file in a folder cannot be seen there, but Delete would take it.
+def shown(request,paths):
+ op=request['operation']
+ if op=='transfer' and not request.get('token'):return [] # into a folder
+ # The destination of these two is the desktop, wherever that is.
+ return [p for p in paths if Path(p).parent==Path(request.get('destination',''))] if op in ['undo','redo'] else paths
+
 def main():
  ops=Operations()
  for line in sys.stdin:
   request={}
   try:
    request=json.loads(line);paths=ops.perform(request)
-   reply={'ok':True,'paths':paths,'operation':request['operation'],'token':request.get('token',0),'changes':ops.changes}
+   reply={'ok':True,'paths':shown(request,paths),'operation':request['operation'],'token':request.get('token',0),'changes':ops.changes}
   except Exception as e:reply={'ok':False,'message':str(e),'token':request.get('token',0)}
   print(json.dumps(reply),flush=True)
 if __name__=='__main__':main()
