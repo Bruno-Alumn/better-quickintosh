@@ -110,7 +110,7 @@ text:wrap.app;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize
 text:I18n.tr('Now');color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:10}
          }
          Text{visible:!!wrap.summary;Layout.fillWidth:true;text:wrap.summary;color:Theme.textPrimary;font.family:'SF Pro Text';font.pixelSize:13;font.weight:Font.DemiBold;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;textFormat:Text.PlainText}
-         Text{visible:!!wrap.body;Layout.fillWidth:true;text:wrap.body;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:12;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;textFormat:Text.PlainText}
+         Text{visible:!!wrap.body;Layout.fillWidth:true;text:wrap.body;color:Theme.textPrimary;font.family:'SF Pro Text';font.pixelSize:12;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;textFormat:Text.PlainText}
          Flow{visible:wrap.actions.length>0 || !!wrap.fileTarget;Layout.fillWidth:true;spacing:6
           Repeater{model:wrap.actions;delegate:TahoeButton{required property var modelData;text:modelData.text;onClicked:wrap.invoke(modelData)}}
           TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Open');onClicked:{const ft=wrap.fileTarget,n=wrap.notifObj;wrap.hide(false);NotifService.removeFromCenter(n);NotifService.openFileTarget(ft)}}
