@@ -440,6 +440,22 @@ class EmojiPaste(unittest.TestCase):
         self.assertEqual((self.data.decode(), self.turns, self.paste.SAVED.exists()), ("\U0001F355", ["2"], False))
 
 
+class AppMenu(unittest.TestCase):
+    def edit(self, items):
+        out = js("AppMenu.js", f"withEditBasics([{{label:'File',items:[{{mods:'CTRL',key:'W'}}]}},{{label:'Edit',items:{json.dumps(items)}}}], t=>t)",
+                 folder=REPO / "overlay/ui/topbar/menubar/globalmenu")
+        self.assertEqual(out[0]["items"], [{"mods": "CTRL", "key": "W"}])
+        return [item.get("mods", "") + " " + item["key"] if "key" in item else "-" for item in out[1]["items"]]
+
+    def test_an_edit_menu_has_the_basics(self):
+        copy, paste = {"mods": "CTRL", "key": "C"}, {"mods": "CTRL", "key": "V"}
+        whole = ["CTRL Z", "CTRL SHIFT Z", "-", "CTRL X", "CTRL C", "CTRL V"]
+        self.assertEqual(self.edit([copy, paste]), whole)
+        self.assertEqual(self.edit([{"mods": "CTRL", "key": "Z"}, copy]), ["CTRL Z", "CTRL X", "CTRL C"])
+        # The Copy of a terminal is another key, and it has nothing to cut.
+        self.assertEqual(self.edit([{"mods": "CTRL SHIFT", "key": "C"}]), ["CTRL SHIFT C"])
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

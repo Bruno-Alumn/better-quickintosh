@@ -4,6 +4,25 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.14 - 2026-12-25
+
+The menus of an app in the menu bar.
+
+### Fixed
+
+- **Hide in the menu of an app gives the keyboard to the next app.** The hidden app kept it, and what
+  was typed went there.
+
+### Added
+
+- The Edit menu of an app that Quickintosh does not know has Undo, Redo and Cut. It had Copy, Paste
+  and Select All only.
+- The check on GitHub uses the menus of an app with the keyboard.
+
+### Not tested
+
+- On the laptop itself.
+
 ## 0.7.13 - 2026-12-25
 
 Emoji go into the text, and nothing else happens to it.
