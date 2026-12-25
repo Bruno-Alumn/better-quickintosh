@@ -70,9 +70,11 @@ Text {
         const id = String(winClass || '').toLowerCase()
         if (own[id]) return I18n.tr(own[id])
 
+        // Quick Look is a window of the shell's own class.
+        if (String(winTitle).startsWith("Quickintosh Quick Look")) return "Finder"
         if (/^(org\.)?quickshell$/i.test(String(winClass || ""))) return "Quickintosh"
         if(String(winClass).toLowerCase()==="org.quickintosh.settings")return I18n.tr("Réglages")
-        if(String(winClass).toLowerCase()==="org.gnome.nautilus" || String(winTitle).startsWith("Quickintosh Quick Look"))return "Finder"
+        if(String(winClass).toLowerCase()==="org.gnome.nautilus")return "Finder"
         if (!winClass && !winTitle) return activeWindowText.hostname
 
         // "com.example.Notes" without a desktop file is Notes, not Com.
