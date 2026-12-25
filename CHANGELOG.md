@@ -4,6 +4,40 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.8 - 2026-12-25
+
+### Fixed
+
+- **The desktop no longer takes the keyboard when the pointer passes over it.** It took it from
+  the window you were typing in, and Delete then put the files selected on the desktop in the
+  Trash. Now it has the keyboard only after a click on it, and a click on the window gives it
+  back, which it did not when that window was the one in use before.
+- **A window that opens gets the keyboard.** With the pointer over the wallpaper it did not: an
+  app opened, and what you typed went nowhere until you clicked it. Cmd+Tab and the snapping
+  shortcuts then worked on the window behind. The same goes for an app started from Spotlight
+  while that is still closing.
+- **A closed panel no longer counts as open.** Our window code could go on thinking that one was,
+  until the next one opened or closed. Meanwhile it did not give the keyboard back to a window,
+  and ignored a click on the wallpaper and a double click on a title bar.
+- **Shortcuts no longer end up in the password of the lock screen.** Cmd+Q there typed a "q",
+  and the password after it was wrong, which counts as a failed attempt.
+- **Cmd+Option+Space opens Spotlight.** No shortcut did: it was on Cmd+P, which prints.
+  Settings, Keyboard Shortcuts can change it.
+- Your Bluetooth devices are in the order of their names, in the menu and in Settings. They
+  could trade places each time the menu opened.
+
+### Added
+
+- The check on GitHub now uses the controls and asks the system whether it worked: switching to
+  the AirPods, the volume in the Sound menu and in Control Center, connecting a mouse, Bluetooth,
+  Wi-Fi and Do Not Disturb off and on. It opens windows with the pointer in four places, types
+  into them, and presses Delete with a file selected on the desktop.
+- `tools/release.sh` waits when GitHub does not answer, instead of taking that for a failed check.
+
+### Not tested
+
+- On the laptop itself. Starting an app from Spotlight was not part of the check.
+
 ## 0.7.7 - 2026-12-25
 
 ### Fixed

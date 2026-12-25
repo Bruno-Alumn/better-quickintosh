@@ -353,8 +353,6 @@ local BASELINE_LAYERS = {
     ["quickintosh-fullscreen-privacy"] = true,
 }
 
-local popupLayerOpen = false
-
 -- The island opens downwards over the wallpaper, and only it knows how far: leave clicks around it alone.
 local function pointNearIsland(cx, cy, mon)
     local mx, my, mw = monitorBox(mon)
@@ -366,31 +364,28 @@ local function pointNearIsland(cx, cy, mon)
     return false
 end
 
-local function refreshPopupLayerState()
+-- Asked each time, not remembered: Hyprland says "layer.closed" while the layer is still mapped, so
+-- what was noted then was that the panel is open, until another one opened or closed.
+local function hasPopupLayerOpen()
     local ok, layers = pcall(hl.get_layers)
-    if not ok or type(layers) ~= "table" then
-        popupLayerOpen = false
-        return false
-    end
-    for _, l in ipairs(layers) do
-        local okns, ns = pcall(function() return l.namespace end)
-        if okns and type(ns) == "string" and ns ~= "" then
-            if not BASELINE_LAYERS[ns] and not ns:match("^quickintosh%-hot%-corner%-") then
-                popupLayerOpen = true
-                return true
-            end
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        local okns, ns = pcall(function() return l.mapped ~= false and l.namespace end)
+        if okns and type(ns) == "string" and ns ~= "" and not BASELINE_LAYERS[ns]
+            and not ns:match("^quickintosh%-hot%-corner%-") then
+            return true
         end
     end
-    popupLayerOpen = false
     return false
 end
 
-local function hasPopupLayerOpen()
-    return popupLayerOpen
+-- After a click on it, the desktop may have the keyboard while Hyprland still calls a window active.
+local function desktopTakesKeys()
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.namespace == "quickshell:desktop" and l.mapped and l.keyboard_interactivity ~= 0 then return true end
+    end
+    return false
 end
-
-refreshPopupLayerState()
-hl.on("layer.opened", refreshPopupLayerState)
 
 local function pointHitsDesktopItem(cx, cy, mx, my, topH)
     -- Prefer live icon + widget hitboxes published by DesktopLayer.qml (monitor-relative px).
@@ -824,8 +819,8 @@ hl.bind("mouse:272", function()
     clickTrack.ignored = true
     clickTrack.hitWinAddr = nil
     clickTrack.inTitlebar = false
-    clickTrack.hadPopup = popupLayerOpen
-    if popupLayerOpen then return end
+    clickTrack.hadPopup = hasPopupLayerOpen()
+    if clickTrack.hadPopup then return end
 
     local c = hl.get_cursor_pos()
     if not c then return end
@@ -843,7 +838,8 @@ hl.bind("mouse:272", function()
         clickTrack.hitWinAddr = hitW.address
         -- Authentic macOS click-to-focus & raise ONLY on the exact clicked window
         local curActive = hl.get_active_window()
-        if not curActive or curActive.address ~= hitW.address then
+        -- (Hyprland itself does nothing for a click on the window it calls active.)
+        if not curActive or curActive.address ~= hitW.address or desktopTakesKeys() then
             hl.dispatch(hl.dsp.focus({ window = "address:" .. hitW.address }))
         end
         if MACOS_APPS.is_fullscreen(hitW) then return end -- no titlebar, nothing to raise
@@ -876,7 +872,7 @@ hl.bind("mouse:272", function()
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "macOS: desktop & titlebar click down" })
 
 hl.bind("mouse:272", function()
-    if clickTrack.ignored or clickTrack.hadPopup or popupLayerOpen then
+    if clickTrack.ignored or clickTrack.hadPopup or hasPopupLayerOpen() then
         return
     end
     local c = hl.get_cursor_pos()
@@ -991,10 +987,35 @@ local function placePip(w)
     }))
 end
 
+-- Hyprland keeps the keyboard from a window that opens while a layer has it: the desktop after a
+-- click, or Spotlight, still closing, that started the app. A new window gets it on a Mac, unless
+-- the user went to another one meanwhile.
+local function focusOpened(w)
+    local addr = w.address
+    local before = hl.get_active_window()
+    before = before and before.address
+    local tries = 0
+    local function try()
+        tries = tries + 1
+        local new = hl.get_window("address:" .. addr)
+        if not new or not new.address or new.hidden or not new.visible then return end
+        local active = hl.get_active_window()
+        active = active and active.address
+        if active == addr or (active and active ~= before) then return end
+        if reveal.active or hasPopupLayerOpen() then
+            if tries < 12 then hl.timer(try, { timeout = 100, type = "oneshot" }) end
+            return
+        end
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))
+    end
+    hl.timer(try, { timeout = 40, type = "oneshot" })
+end
+
 hl.on("window.open", function(w)
     if not w or not w.address then return end
     if MACOS_APPS.is_popup(w) then return end
     if MACOS_APPS.is_pip(w) then placePip(w) return end
+    focusOpened(w)
     if reveal.active and not isSystemModal(w) then
         exitRevealDesktop(w.address)
     end
@@ -1205,7 +1226,6 @@ end)
 -- Launchpad, Notification Center, Switcher) closes and leaves no window focused, refocus
 -- the top visible window on the active workspace so keyboard input can never go dead.
 hl.on("layer.closed", function()
-    refreshPopupLayerState()
     if reveal.active then return end
     hl.timer(function()
         if reveal.active or hasPopupLayerOpen() then return end
@@ -1275,7 +1295,5 @@ MACOS_WINDOWS = {
     reload_geometry = function()
         geomMap = loadGeometry()
     end,
-    has_popup = function()
-        return refreshPopupLayerState()
-    end,
+    has_popup = hasPopupLayerOpen,
 }

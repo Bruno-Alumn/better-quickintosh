@@ -24,7 +24,6 @@ Item {
     readonly property int iconSize:  13
     readonly property int maxScrollHeight: 240
 
-    readonly property var  _adapter: BluetoothState.adapter
     readonly property bool _btOn:    BluetoothState.enabled
     readonly property var  _devices: BluetoothState.devices
     readonly property bool _hasPaired: root._devices.some(function(d) { return d && d.paired })
@@ -154,9 +153,9 @@ Item {
                 }
 
                 Repeater {
-                    model: root._btOn && root._adapter ? root._adapter.devices : []
+                    model: ScriptModel { values: root._devices }
                     delegate: DeviceRow {
-                        shown: BluetoothState.isListed(modelData) && modelData.paired
+                        shown: modelData !== null && modelData.paired
                     }
                 }
 
@@ -181,9 +180,9 @@ Item {
                 }
 
                 Repeater {
-                    model: root._btOn && root._adapter ? root._adapter.devices : []
+                    model: ScriptModel { values: root._devices }
                     delegate: DeviceRow {
-                        shown: BluetoothState.isListed(modelData) && !modelData.paired
+                        shown: modelData !== null && !modelData.paired
                     }
                 }
 
