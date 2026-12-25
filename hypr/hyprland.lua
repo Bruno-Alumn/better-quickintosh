@@ -128,6 +128,9 @@ hl.config({
         -- If hyprlock crashes the session stays locked; let lock-screen.sh start a new one
         -- instead of leaving a dead lock screen that only a TTY login can clear.
         allow_session_lock_restore = true,
+        -- No "not responding" box: an app that waits for the password dialog gets one too.
+        -- As on a Mac, Force Quit (Cmd+Option+Esc) is there for an app that hangs.
+        enable_anr_dialog = false,
         enable_swallow = true,
         swallow_regex = "^(kitty)$",
     },
