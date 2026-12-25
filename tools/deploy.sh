@@ -193,7 +193,7 @@ deploy_overlay() {
     overlay_fits || { OVERLAY_REFUSED=1; return 0; }
     ( cd "$REPO/overlay" && find . -type f ! -path '*/__pycache__/*' ) | while read -r f; do
         f="${f#./}"
-        s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; continue; }
+        s="$(stage "$REPO/overlay/$f" "$BUNDLE/shell/$f")" || { echo "overlay: $f SKIPPED (store path)"; : > "$STAGE/skipped"; continue; }
         if ! cmp -s "$s" "$OV/$f"; then
             backup "$OV/$f" "overlay/$f"
             unlink_overlay_parents "$f"
@@ -201,6 +201,7 @@ deploy_overlay() {
             echo "overlay: $f"
         fi
     done
+    [ ! -e "$STAGE/skipped" ] || RC=1   # the loop is a process of its own
 }
 
 # The two programs that start the shell name the store paths of one Quickintosh, so they are made anew
@@ -386,7 +387,7 @@ deploy_hypr() {
         n="$(basename "$f")"
         [ -f "$f" ] || continue
         case "$n" in hyprlock.conf) dst="$HOME/.config/hypr/hyprlock.conf" ;; *) dst="$HY/$n" ;; esac
-        s="$(stage "$f" "$BUNDLE/hypr/$n")" || { echo "hypr: $n SKIPPED (store path)"; continue; }
+        s="$(stage "$f" "$BUNDLE/hypr/$n")" || { echo "hypr: $n names a store path that is not here; NO hypr file was installed" >&2; RC=1; return 0; }
         same "$s" "$dst" "$f" && continue
         case "$n" in
             *.lua) lua_syntax_ok "$s" ;;
@@ -527,6 +528,8 @@ deploy_plugin() {
         if headers="$("$src/nix-headers.sh" "$hypr")"; then export PKG_CONFIG_PATH="$headers:${PKG_CONFIG_PATH:-}"; fi
     fi
     make -C "$src" test
+    # Make does not see that the headers are those of another Hyprland now.
+    rm -f "$REPO/build/$so"
     make -C "$src" all
     # A hook on a function this Hyprland build inlined installs fine and never runs.
     make -C "$src" check-hooks || echo "plugin: WARNING: see above, a hook will not work with this Hyprland" >&2
@@ -542,7 +545,7 @@ deploy_config() {
     install_cfg() {
         local src="$1" dst="$2" rel="$3" s
         [ -f "$src" ] || return 0
-        s="$(stage "$src")" || { echo "config: $rel SKIPPED (store path)"; return 0; }
+        s="$(stage "$src")" || { echo "config: $rel SKIPPED (store path)"; RC=1; return 0; }
         if ! cmp -s "$s" "$dst"; then
             backup "$dst" "config/$rel"
             install -Dm644 "$s" "$dst"
@@ -598,7 +601,7 @@ deploy_units() {
     for f in "$REPO"/config/systemd-user/*.service; do
         n="$(basename "$f")"
         [ "$n" = tailclip-hub.service ] && continue   # written by `tailclip-rs --install`
-        s="$(stage "$f")" || { echo "unit: $n SKIPPED (store path)"; continue; }
+        s="$(stage "$f")" || { echo "unit: $n SKIPPED (store path)"; RC=1; continue; }
         if ! cmp -s "$s" "$d/$n"; then
             backup "$d/$n" "systemd-user/$n"
             install -Dm644 "$s" "$d/$n"
@@ -640,6 +643,7 @@ deploy_scripts() {
     if ! grep -q ' Duplicate$' "$keys" 2>/dev/null; then
         backup "$keys" "finder/scripts-accels"
         mkdir -p "$(dirname "$keys")"
+        [ ! -s "$keys" ] || [ -z "$(tail -c1 "$keys")" ] || echo >> "$keys"
         echo '<Control><Alt>d Duplicate' >> "$keys"
         echo "script: Cmd+D in the Finder (once it starts again)"
     fi
@@ -772,7 +776,10 @@ reload_hypr() {
     # Back to the previous files first. Loading them is also the only way to learn which of the
     # errors they had too: those are no reason to refuse the new files.
     mkdir -p "$STAGE/hypr-new"
-    for entry in "${HYPR_CHANGED[@]}"; do cp -a "${entry#*$'\t'}" "$STAGE/hypr-new/${entry%%$'\t'*}"; done
+    for entry in "${HYPR_CHANGED[@]}"; do
+        [ -e "${entry#*$'\t'}" ] || continue   # a rollback took it away
+        cp -a "${entry#*$'\t'}" "$STAGE/hypr-new/${entry%%$'\t'*}"
+    done
     hypr_files "$BK/hypr"
     if ! reload_errors "$old"; then
         "$HYPRCTL" reload >/dev/null || true

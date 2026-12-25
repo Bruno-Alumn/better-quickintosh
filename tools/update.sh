@@ -70,7 +70,8 @@ if ! tools/preflight.sh > "$TMP/preflight" 2>&1; then
 fi
 
 # The complaints of the health check, without the numbers in them.
-complaints() { tools/smoke-live.sh 2>/dev/null | sed -n 's/^FAIL  //p' | sed 's/[0-9][0-9]*/N/g' | sort -u; }
+# It exits 1 when it has any, which must not end this script.
+complaints() { { tools/smoke-live.sh 2>/dev/null || true; } | sed -n 's/^FAIL  //p' | sed 's/[0-9][0-9]*/N/g' | sort -u; }
 complaints > "$TMP/before"
 say "installing $VERSION"
 RC=0
