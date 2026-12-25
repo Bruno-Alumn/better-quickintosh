@@ -164,6 +164,14 @@ class LintQml(unittest.TestCase):
                      "text: 'font.pixelSize: 12.5'"):
             self.assertEqual(self.lines(fine), [], fine)
 
+    def test_a_handler_set_twice(self):
+        self.assertEqual(self.lines("Item {\nComponent.onCompleted: a()\nItem {}\nComponent.onCompleted: { b() }\n}"), [4])
+        self.assertEqual(self.lines("Item { id: a\nonTapped: b(); onTapped: c() }"), [2])
+        for fine in ("Item {\nComponent.onCompleted: a()\nItem { Component.onCompleted: b() }\n}",
+                     "Item {\nItem { onTapped: a() }\nItem { onTapped: a() }\n}",
+                     "Item {\nonTapped: a()\n// onTapped: b()\nComponent.onCompleted: c()\nComponent.onDestruction: d()\n}"):
+            self.assertEqual(self.lines(fine), [], fine)
+
     def test_a_property_that_hides_a_function(self):
         self.assertEqual(self.lines("Item {\nproperty var status: null\nfunction status(d) { return d }\n}"), [3])
         self.assertEqual(self.lines("Item {\nfunction status(d) { return d }\nproperty alias status: x.y\n}"), [2])

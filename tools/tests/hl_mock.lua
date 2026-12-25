@@ -17,6 +17,7 @@ local M = {}
 local state, binds, handlers, timers, gestures, problems, curves
 local down = {}    -- keysym name or XKB code -> held
 local running = {} -- callbacks on the stack, innermost last
+local defining = nil -- the submap whose function runs
 
 local function problem(msg)
     problems[#problems + 1] = msg .. "\n" .. debug.traceback("", 2)
@@ -721,8 +722,10 @@ D["send_shortcut"] = function(t)
     state.shortcuts[#state.shortcuts + 1] = tostring(t.mods) .. "+" .. tostring(t.key) .. " -> " .. (where or "keyboard")
 end
 
+D["submap"] = function(name) state.submap = name == "reset" and "" or name end
+
 -- Known to Hyprland, nothing to do here.
-for _, name in ipairs({ "dpms", "exec_raw", "exit", "submap", "pass", "send_key_state", "layout",
+for _, name in ipairs({ "dpms", "exec_raw", "exit", "pass", "send_key_state", "layout",
     "event", "force_renderer_reload", "force_idle", "no_op", "release_input_capture",
     "window.pseudo", "window.center", "window.clear_tags", "window.toggle_swallow", "window.bring_to_top",
     "window.set_prop", "window.deny_from_group", "window.drag", "window.kill", "window.signal" }) do
@@ -986,7 +989,7 @@ function M.reset()
     state = { windows = {}, focus = {}, monitors = {}, workspaces = {}, layers = {}, cursor = { x = 0, y = 0 },
         globals = {}, commands = {}, shortcuts = {}, nextAddr = 0x1000, config = {}, plugin_config = {},
         plugin_effects = {}, env = {}, dispatched = {},
-        monitor_rules = {}, disabled = {}, workspace_rules = {}, reloads = 0, frame = false }
+        monitor_rules = {}, disabled = {}, workspace_rules = {}, reloads = 0, frame = false, submap = "" }
     binds, handlers, timers, gestures, problems, down, running, curves = {}, {}, {}, {}, {}, {}, {}, {}
     -- The tests read and set the state through this; `active` comes back as a window object.
     M.state = setmetatable({}, {
@@ -1100,7 +1103,16 @@ function M.reset()
     function hl.exec_scheduled_prop_refresh_immediately() end
     function hl.version() return API.hyprland_version end
     function hl.get_loaded_plugins() return {} end
-    function hl.get_current_submap() return "" end
+    function hl.get_current_submap() return state.submap end
+    function hl.define_submap(name, reset, fn)
+        if fn == nil then fn = reset end
+        if not isString(name) or tostring(name) == "" then problem("hl.define_submap: name must be a non-empty string") return end
+        if type(fn) ~= "function" then problem("hl.define_submap: the last argument must be a function") return end
+        local before = defining
+        defining = name
+        fn()
+        defining = before
+    end
 
     function hl.curve(name, t)
         if not isString(name) then problem("hl.curve: first argument (name) must be a string") return end
@@ -1228,8 +1240,8 @@ function M.reset()
             return nil
         end
         if opts.mouse and (opts.repeating or release or opts.locked) then problem("hl.bind(\"" .. key .. "\"): mouse is exclusive") return nil end
-        if tostring(key) == "catchall" then problem("hl.bind: catchall keybinds are only allowed in submaps") return nil end
-        local bind = { key = key, id = normalize(key), displayKey = displayKey(key), fn = fn, opts = opts, enabled = true }
+        if tostring(key) == "catchall" and not defining then problem("hl.bind: catchall keybinds are only allowed in submaps") return nil end
+        local bind = { key = key, id = normalize(key), displayKey = displayKey(key), fn = fn, opts = opts, enabled = true, submap = defining or "" }
         binds[#binds + 1] = bind
         return bind
     end
@@ -1402,7 +1414,7 @@ end
 function M.press(key, release)
     local id, n = normalize(key), 0
     for _, b in ipairs({ table.unpack(binds) }) do
-        if b.id == id and (b.opts.release or false) == (release or false) then
+        if b.id == id and b.submap == state.submap and (b.opts.release or false) == (release or false) then
             n = n + 1
             runAction("bind " .. b.key, b.fn)
         end
@@ -1422,8 +1434,9 @@ function M.type(mods, code, sym)
     M.key(code, true, sym)
     local ids = { [normalize(mods .. " + code:" .. code)] = true }
     if sym then ids[normalize(mods .. " + " .. sym)] = true end
+    ids["catchall"] = state.submap ~= "" or nil
     for _, b in ipairs({ table.unpack(binds) }) do
-        if ids[b.id] and not b.opts.release then runAction("bind " .. b.key, b.fn) end
+        if ids[b.id] and b.submap == state.submap and not b.opts.release then runAction("bind " .. b.key, b.fn) end
     end
     M.key(code, false, sym)
 end

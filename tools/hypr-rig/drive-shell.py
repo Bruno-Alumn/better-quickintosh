@@ -553,6 +553,67 @@ check("and another brings the window back", lambda: space("rig.First") == "1", l
 first.kill()
 check("the desktop is empty again", lambda: not ask("clients"), frames_now)
 
+# --- Spotlight, typing without a pause after the shortcut, as people do
+def spotlight(text=""):
+    """Open it and type at once."""
+    hands.combo("cmd+super+space")
+    for letter in text:
+        hands.combo(letter)
+
+
+def searching():
+    return "quickshell:spotlight" in layers()
+
+
+def noted(name):
+    path = OUT / name
+    return path.read_text() if path.exists() else ""
+
+
+first = start("rig.First", 420, 300)
+time.sleep(1)
+spotlight("blue")
+time.sleep(1)
+shot("spotlight-typed")
+check("letters typed right after the shortcut do not reach the window", lambda: not [k for k in keys_of("rig.First") if len(k.strip()) == 1],
+      lambda: keys_of("rig.First"))
+hands.combo("enter")
+check("Return opens the app that was typed", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
+check("which has the keyboard", lambda: typed("rig.Painter", "a"), lambda: noted("rig.Painter.keys"))
+time.sleep(1)
+ctl("dispatch", "hl.dsp.focus({ window = 'class:rig.First' })")
+check("the first window is in front again", lambda: focused() == "rig.First", focused)
+spotlight("blue")
+time.sleep(1)
+hands.combo("enter")
+check("the app is brought forward", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
+time.sleep(1)
+check("and not started twice", lambda: [c["class"] for c in ask("clients")].count("rig.Painter") == 1, frames_now)
+spotlight("zebra")
+time.sleep(1.5)
+shot("spotlight-file")
+hands.combo("cmd+enter")
+check("Cmd+Return shows a file in Finder", lambda: noted("finder.args").strip().endswith("/Documents/Zebra Report.txt"), lambda: noted("finder.args"))
+check("and closes Spotlight", lambda: not searching(), layers)
+time.sleep(0.5)
+spotlight("zebra")
+time.sleep(1.5)
+hands.combo("enter")
+check("Return opens a file with its app", lambda: noted("rig.Editor.args").strip().endswith("/Documents/Zebra Report.txt") and focused() == "rig.Editor",
+      lambda: (noted("rig.Editor.args"), focused(), frames_now()))
+time.sleep(1)
+spotlight()
+check("the shortcut opens Spotlight", searching, layers)
+time.sleep(0.6)
+spotlight()
+check("and closes it", lambda: not searching(), layers)
+time.sleep(0.5)
+check("the window has the keyboard again", lambda: typed("rig.Editor", "b"), lambda: (focused(), noted("rig.Editor.keys")))
+for name in ("rig.Editor", "rig.Painter"):
+    ctl("dispatch", f"hl.dsp.window.close({{ window = 'class:{name}' }})")
+first.kill()
+check("all are closed", lambda: not ask("clients"), frames_now)
+
 # --- windows
 one = start("rig.One")
 home = still("rig.One")

@@ -4,6 +4,29 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.11 - 2026-12-25
+
+Spotlight keeps up with fast typing.
+
+### Fixed
+
+- **Typing right after the shortcut reaches Spotlight.** The first letters went to the window behind
+  it, Spotlight searched for the rest, and Return could open another app than the one typed. Now the
+  letters wait until Spotlight is there. Tinycast (Cmd+Space) gets the same.
+- **An app that is running comes to the front.** Choosing it in Spotlight started it a second time.
+- **The shortcut closes Spotlight when it is open.** It cleared the search and stayed.
+
+### Added
+
+- Cmd+Return on a file shows it in Finder.
+- The check on GitHub searches, starts apps and opens files with the keyboard.
+- The QML check finds a handler that is set twice in one object, which keeps a file from loading.
+
+### Not tested
+
+- On the laptop itself. Tinycast is not in the check on GitHub, so fast typing after Cmd+Space has
+  only run against a stand-in for Hyprland.
+
 ## 0.7.10 - 2026-12-25
 
 The desktop works like Finder.

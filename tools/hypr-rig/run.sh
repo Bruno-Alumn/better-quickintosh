@@ -88,10 +88,22 @@ if [ -n "$sig" ] && kill -0 "$hypr" 2>/dev/null; then
             for ((k = 0; k < 150; k++)); do grep -qs ready "$out/machine.out" && break; sleep .1; done
             grep -qs ready "$out/machine.out" || { tail -n 20 "$out/machine.err" >&2; exit 2; }
         fi
+        # An application, the one for text files, and what stands for Finder. xdg-open does not know quotes in Exec.
+        mkdir -p "$HOME/.local/share/applications" "$HOME/Documents" "$HOME/.config" "$out/bin"
+        for app in "Painter|Blue Painter|" "Editor|Rig Editor|text/plain;"; do
+            IFS='|' read -r name title types <<< "$app"
+            printf '[Desktop Entry]\nType=Application\nName=%s\nMimeType=%s\nStartupWMClass=rig.%s\nExec=%s/start-app.sh rig.%s %%f\n' \
+                "$title" "$types" "$name" "$here" "$name" > "$HOME/.local/share/applications/rig.$name.desktop"
+        done
+        printf '[Default Applications]\ntext/plain=rig.Editor.desktop\n' > "$HOME/.config/mimeapps.list"
+        echo report > "$HOME/Documents/Zebra Report.txt"
+        printf '#!/bin/sh\necho "$@" >> "%s/finder.args"\n' "$out" > "$out/bin/nautilus"
+        chmod +x "$out/bin/nautilus"
+        export RIG_OUT="$out"
         mkdir -p "$HOME/Desktop/Projects" && touch "$HOME/Desktop/Notes.txt"
         python3 "$RIG/load-plugin.py" quickintosh-window-frames "$RIG/window-frames.so"
         python3 "$RIG/load-plugin.py" hyprglass "$RIG/hyprglass.so" "$RIG/newours/settingsapp/native_glass.py"
-        QUICKINTOSH_PLATFORM=arch QT_QPA_PLATFORM=wayland QT_NO_XDG_DESKTOP_PORTAL=1 QML_IMPORT_PATH="$RIG/prefix/lib/qt-6/qml" \
+        PATH="$out/bin:$PATH" QUICKINTOSH_PLATFORM=arch QT_QPA_PLATFORM=wayland QT_NO_XDG_DESKTOP_PORTAL=1 QML_IMPORT_PATH="$RIG/prefix/lib/qt-6/qml" \
             qs -p "$RIG/newours/shell.qml" > "$out/shell.log" 2>&1 & pids+=("$!")
     fi
     python3 "$here/drive-$1.py" "$out" || rc=1

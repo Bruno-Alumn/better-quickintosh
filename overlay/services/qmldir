@@ -135,3 +135,4 @@ singleton Controllers Controllers.qml
 singleton ControllerPower ControllerPower.qml
 singleton ControllerPhotos ControllerPhotos.qml
 CompositorQuery CompositorQuery.qml
+singleton RunningApps RunningApps.qml
