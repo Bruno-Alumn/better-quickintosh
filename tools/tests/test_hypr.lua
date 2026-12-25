@@ -105,11 +105,13 @@ test("every binding, gesture and event handler runs without a rejected call", fu
     local steps = {}
     for _, b in ipairs(mock.binds) do
         local id, release = b.id, b.opts.release and true or nil
-        steps[#steps + 1] = { name = "bind " .. b.key .. (release and " (release)" or ""), run = function()
-            mock.state.submap = b.submap
-            mock.press(id, release)
-            if b.submap ~= "" then mock.state.submap = "" end
-        end }
+        if b.enabled then -- Escape has a test of its own
+            steps[#steps + 1] = { name = "bind " .. b.key .. (release and " (release)" or ""), run = function()
+                mock.state.submap = b.submap
+                mock.press(id, release)
+                if b.submap ~= "" then mock.state.submap = "" end
+            end }
+        end
     end
     for id, g in pairs(mock.gestures) do
         if type(g.action) == "function" then
@@ -328,6 +330,18 @@ test("Exposé restores frames, tiling and maximized state", function()
     mock.gesture("3/down/")
     eq(frame(a), before[1]); eq(frame(b), before[2]); eq(frame(c), before[3])
     eq(b.floating, false); eq(c.fullscreen, 1); assert(not MACOS_EXPOSE.is_active())
+end)
+
+test("Escape leaves Exposé, and is the apps' own key otherwise", function()
+    local a = openAt({ class = "a" }, 50, 60)
+    assert(not pcall(mock.press, "Escape"), "Escape is not taken without Exposé")
+    for _ = 1, 2 do
+        mock.press("CTRL + up")
+        assert(MACOS_EXPOSE.is_active())
+        mock.press("Escape")
+        assert(not MACOS_EXPOSE.is_active()); eq(frame(a), "50,60 800x600")
+        assert(not pcall(mock.press, "Escape"), "Escape is given back")
+    end
 end)
 
 test("Exposé ends on a new window, a Space change and a config reload", function()

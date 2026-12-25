@@ -23,6 +23,8 @@ What starts the shell comes along with an update of Quickintosh.
   process, the desktop itself first and selected. Other processes come up when you type; the desktop never does.
 - Search shows an app with the icon it has in the Dock: Finder had a file cabinet.
 - `quickintosh-ambientd` refuses a command it does not know. It waited for a minute and a half instead.
+- Escape leaves Mission Control.
+- Search lists Finder once, not also as "Files"; it is found by both names.
 
 ### Added
 

@@ -231,7 +231,7 @@ local function configurableBind(key, dispatcher, options)
     if editable then shortcutDefaults[label] = key end
     local chord = editable and shortcutOverrides[label] or key
     if chord == "" then return end -- only listed in Settings, until the user gives it a chord
-    nativeBind(chord, dispatcher, options)
+    return nativeBind(chord, dispatcher, options)
 end
 hl.bind = configurableBind
 -- Did the user give this shortcut another chord? (macos-keys.lua: no second binding then.)
