@@ -11,6 +11,8 @@ ColumnLayout {
     // The panel takes the keyboard back, or Escape does nothing any more.
     signal editingDone()
     property bool editing: false
+    // Every change makes the rows anew: the switch pressed with a key takes the focus again.
+    property string keyedAlarm: ""
     function done() {
         editing = false
         editingDone()
@@ -55,6 +57,14 @@ ColumnLayout {
                     now.setMinutes(now.getMinutes() + 5)
                     AlarmState.addAlarm(now.getHours(), now.getMinutes(), "", [])
                 }
+            }
+            KeyTarget {
+                id: addKey
+                name: I18n.tr("Add")
+                details: I18n.tr("Alarm")
+                radius: 13
+                ring: Theme.accent
+                onActivated: addArea.padActivate()
             }
         }
     }
@@ -112,6 +122,8 @@ ColumnLayout {
                     }
 
                     Rectangle {
+                        id: toggle
+                        function flip() { AlarmState.setAlarmEnabled(row.modelData.id, !row.modelData.enabled) }
                         width: 40
                         height: 22
                         radius: 11
@@ -129,7 +141,20 @@ ColumnLayout {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: padActivate()
-                            function padActivate() { AlarmState.setAlarmEnabled(row.modelData.id, !row.modelData.enabled) }
+                            function padActivate() { toggle.flip() }
+                        }
+                        KeyTarget {
+                            id: toggleKey
+                            name: I18n.tr("Alarm") + " " + time.shown
+                            toggles: true
+                            on: row.modelData.enabled
+                            radius: 11
+                            ring: Theme.accent
+                            onActivated: { root.keyedAlarm = row.modelData.id; toggle.flip() }
+                            Component.onCompleted: if (root.keyedAlarm === row.modelData.id) {
+                                root.keyedAlarm = ""
+                                Qt.callLater(() => toggleKey.forceActiveFocus(Qt.TabFocusReason))
+                            }
                         }
                     }
 
@@ -151,6 +176,12 @@ ColumnLayout {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: padActivate()
                             function padActivate() { AlarmState.removeAlarm(row.modelData.id) }
+                        }
+                        KeyTarget {
+                            name: I18n.tr("Delete") + " " + time.shown
+                            radius: 11
+                            ring: Theme.accent
+                            onActivated: { const id = row.modelData.id; addKey.forceActiveFocus(Qt.TabFocusReason); AlarmState.removeAlarm(id) }
                         }
                     }
                 }

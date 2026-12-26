@@ -511,6 +511,15 @@ Scope {
                             onClicked: mouse => mouse.button === Qt.RightButton ? AmbientDisplay.sampleNow() : padActivate()
                             function padActivate() { pill.toggled() }
                         }
+                        KeyTarget {
+                            name: pill.text
+                            toggles: true
+                            on: pill.active
+                            radius: pill.radius
+                            ring: Theme.ink(pill, false)
+                            enabled: !ControlCatalog.galleryOpen
+                            onActivated: pill.toggled()
+                        }
                     }
 
                     // Wi-Fi and Bluetooth: a click switches the radio, holding opens its panel over the grid.
@@ -829,6 +838,14 @@ Scope {
                                     anchors.fill: parent
                                     onClicked: padActivate()
                                     function padActivate() { root.playerExpanded = true }
+                                    KeyTarget {
+                                        name: I18n.tr("Now Playing")
+                                        details: [root.musicTitle, root.musicArtist].filter(text => text).join(", ")
+                                        radius: musicWidget.radius
+                                        ring: Theme.accent
+                                        enabled: !ControlCatalog.galleryOpen
+                                        onActivated: root.playerExpanded = true
+                                    }
                                 }
 
                                 Image {
@@ -874,6 +891,7 @@ Scope {
                                     y: parent.height - 38
                                     spacing: 2
                                     PlayerBtn {
+                                        keyboard: true
                                         width: 32
                                         height: 30
                                         gw: 22
@@ -883,6 +901,7 @@ Scope {
                                         onClicked: MprisState.previous()
                                     }
                                     PlayerBtn {
+                                        keyboard: true
                                         width: 32
                                         height: 30
                                         gw: 22
@@ -892,6 +911,7 @@ Scope {
                                         onClicked: MprisState.togglePlaying()
                                     }
                                     PlayerBtn {
+                                        keyboard: true
                                         width: 32
                                         height: 30
                                         gw: 22

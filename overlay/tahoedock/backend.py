@@ -23,11 +23,13 @@ def file_name(quoted):return os.fsdecode(urllib.parse.unquote_to_bytes(quoted)) 
 def emit(kind,**data):
  with _output_lock:print(json.dumps(dict(type=kind,**data)),flush=True)
 def journal():
- try:return json.loads(_recent_file.read_text())
+ try:data=json.loads(_recent_file.read_text())
  except (OSError,ValueError):return {}
+ return {k:v for k,v in data.items() if isinstance(v,(int,float))} if isinstance(data,dict) else {}
 def recent_policy():
- try:return json.loads((STATE/'recent-removed.json').read_text())
- except (OSError,ValueError):return {'clearBefore':0,'paths':{}}
+ try:data=json.loads((STATE/'recent-removed.json').read_text())
+ except (OSError,ValueError):data=None
+ return data if isinstance(data,dict) and isinstance(data.get('paths',{}),dict) else {'clearBefore':0,'paths':{}}
 def remove_recent(paths,clear=False):
  with _recent_lock:
   policy=recent_policy();now=time.time()
@@ -159,7 +161,9 @@ class Watcher:
     if not folder or name.startswith('.'):continue
     if Path(folder)==HOME/'.local/share' and folder not in self.explicit and name not in ('recently-used.xbel','Trash'):continue
     path=Path(folder)/name
-    if mask & (0x8|0x80) and Path(folder)!=HOME/'.local/share' and trash_root() not in Path(folder).parents and path.is_file() and not name.endswith('.xbel'):record_recent(path)
+    if mask & (0x8|0x80) and Path(folder)!=HOME/'.local/share' and trash_root() not in Path(folder).parents and path.is_file() and not name.endswith('.xbel'):
+     try:record_recent(path)
+     except OSError:pass # a full disk must not end the watch
     changed.add(folder)
    for folder in changed:
     emit('changed',folder=folder)

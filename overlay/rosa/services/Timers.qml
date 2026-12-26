@@ -431,12 +431,13 @@ Singleton {
             return;
 
         const now = Date.now();
-        const out = [];
+        const out = [], late = [];
         for (const r of rows) {
             const rest = r.running
                 ? Math.ceil((r.endsAt - now) / 1000)
                 : r.left;
-            if (rest <= 0)
+            // It ended while the shell was away: ring now, unless that is long ago.
+            if (rest <= 0 && !(r.running && now - r.endsAt < 3600000))
                 continue;
             out.push({
                 id: r.id, label: r.label || "", total: r.total,
@@ -445,9 +446,15 @@ Singleton {
                 muted: false, lastSec: rest,
                 halfDone: rest < r.total / 2, handle: -1
             });
+            if (rest <= 0)
+                late.push(out[out.length - 1]);
             root.seq = Math.max(root.seq, r.id + 1);
         }
         root.localItems = out;
+        if (late.length > 0) {
+            late.forEach(t => root.fire(t));
+            root.commit(true);
+        }
     }
 
     FileView {

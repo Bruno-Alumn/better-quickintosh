@@ -20,5 +20,10 @@ printf '%s' "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" | while IFS= read -r src 
         dst="$dir/$base copy $n$ext"
         n=$((n + 1))
     done
-    cp -a -- "$src" "$dst" || notify-send -a Finder "Could not duplicate" "$name"
+    # Under its name only when it is complete: half of a copy looks like a whole one.
+    part="$(mktemp -u "$dir/.duplicate-XXXXXX")" || exit
+    cp -a -- "$src" "$part" && mv -n -- "$part" "$dst" && [ ! -e "$part" ] && [ ! -L "$part" ] && continue
+    [ -L "$part" ] || chmod -R u+rwX -- "$part" 2>/dev/null
+    rm -rf -- "$part"
+    notify-send -a Finder -- "Could not duplicate" "$name"
 done
