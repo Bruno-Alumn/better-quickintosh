@@ -56,7 +56,7 @@ Singleton {
         }
     }
 
-    function addAlarm(hour, minute, label, repeatDays, snooze) {
+    function addAlarm(hour, minute, label, repeatDays, snoozedUntil) {
         var list = root.alarms.slice()
         var entry = {
             id: "alarm_" + Date.now(),
@@ -66,7 +66,10 @@ Singleton {
             repeatDays: repeatDays || [],
             enabled: true
         }
-        if (snooze) entry.snooze = true
+        if (snoozedUntil) {
+            entry.snooze = true
+            entry.at = snoozedUntil // minutes since 1970: the time alone comes twice when the clocks change
+        }
         list.push(entry)
         root.alarms = list
     }
@@ -79,14 +82,14 @@ Singleton {
     // "7:30", "07.30" or "730" as [hour, minute], or null.
     function parseTime(text) { return Schedule.parseTime(text) }
     function setAlarmTime(id, hour, minute) {
-        root.alarms = root.alarms.map(a => a.id === id ? Object.assign({}, a, { hour: hour, minute: minute, enabled: true }) : a)
+        root.alarms = root.alarms.map(a => a.id === id ? Object.assign({}, a, { hour: hour, minute: minute, enabled: true, at: 0 }) : a)
     }
 
     function setAlarmEnabled(id, enabled) {
         var list = root.alarms.slice()
         for (var i = 0; i < list.length; i++) {
             if (list[i].id === id) {
-                list[i] = Object.assign({}, list[i], { enabled: enabled })
+                list[i] = Object.assign({}, list[i], { enabled: enabled, at: 0 })
                 root.alarms = list
                 return
             }
@@ -107,9 +110,8 @@ Singleton {
     function snoozeFiringAlarm(minutes) {
         root._dropFiredSnooze(root.firingAlarmId)
         root.firingAlarmId = ""
-        var now = new Date()
-        now.setMinutes(now.getMinutes() + (minutes || 9))
-        root.addAlarm(now.getHours(), now.getMinutes(), I18n.tr("Snooze"), [], true)
+        var until = new Date(Date.now() + (minutes || 9) * 60000)
+        root.addAlarm(until.getHours(), until.getMinutes(), I18n.tr("Snooze"), [], Math.floor(until.getTime() / 60000))
     }
 
     function _checkAlarms() {

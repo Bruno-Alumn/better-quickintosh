@@ -13,7 +13,7 @@ def local_path(value):
  u=urllib.parse.urlsplit(str(value))
  if u.scheme:
   if u.scheme!='file' or u.netloc not in ('','localhost'):raise ValueError('Only local files can be previewed')
-  p=Path(urllib.parse.unquote(u.path))
+  p=Path(os.fsdecode(urllib.parse.unquote_to_bytes(u.path))) # a name need not be UTF-8
  else:p=Path(value).expanduser()
  if not p.is_absolute():raise ValueError('An absolute local path is required')
  return p
@@ -88,7 +88,7 @@ def cached_description(value,page,mtime,size):
   result['pages']=int(next((line.split(':',1)[1].strip() for line in info.stdout.splitlines() if line.startswith('Pages:')),'1'))
   page=max(1,min(int(page),result['pages']));result['page']=page
   CACHE.mkdir(parents=True,exist_ok=True)
-  key=hashlib.sha256((str(p)+str(stat.st_mtime_ns)+str(stat.st_size)+str(page)).encode()).hexdigest();target=CACHE/(key+'.png')
+  key=hashlib.sha256(os.fsencode(str(p)+str(stat.st_mtime_ns)+str(stat.st_size)+str(page))).hexdigest();target=CACHE/(key+'.png')
   if target.exists():os.utime(target) # prune() counts from the last use
   else:subprocess.run(['pdftoppm','-f',str(page),'-singlefile','-scale-to','1600','-png',str(p),str(target.with_suffix(''))],capture_output=True,check=True,timeout=20)
   result.update(kind='pdf',preview=target.as_uri())
@@ -136,7 +136,7 @@ def transfer_trash(value,dest,action):
  elif info.get_file_type()==Gio.FileType.DIRECTORY:
   # GIO copy is not recursive. The physical home-trash directory is safe to
   # copy while retaining its trash metadata; moves use GIO to clean metadata.
-  name=urllib.parse.unquote(urllib.parse.urlsplit(str(value)).path).lstrip('/')
+  name=os.fsdecode(urllib.parse.unquote_to_bytes(urllib.parse.urlsplit(str(value)).path)).lstrip('/')
   if '/' in name or name in ['.','..']:raise ValueError('Unsupported Trash directory')
   physical=Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'Trash/files'/name
   if not physical.is_dir():raise ValueError('This Trash directory must be restored in Finder')
@@ -146,13 +146,20 @@ def transfer_trash(value,dest,action):
 
 # What was copied halfway (a full disk) does not stay behind looking like the real thing.
 # A folder in which only some file cannot be read keeps the others, unless it is `whole` or nothing.
+def remove_copy(target):
+ # A folder may not be emptied while it is read-only, as the one it was copied from.
+ for folder,_,_ in os.walk(target):
+  try:os.chmod(folder,0o700)
+  except OSError:pass
+ shutil.rmtree(target,ignore_errors=True)
+
 def copy_path(source,target,whole=False):
  if source.is_dir():
   target.mkdir()
   try:shutil.copytree(source,target,symlinks=True,dirs_exist_ok=True)
   except BaseException as e:
    full=any(os.strerror(n) in str(e) for n in (errno.ENOSPC,errno.EDQUOT))
-   if whole or full or not isinstance(e,shutil.Error):shutil.rmtree(target,ignore_errors=True)
+   if whole or full or not isinstance(e,shutil.Error):remove_copy(target)
    raise
   return
  with source.open('rb') as inp:
@@ -170,6 +177,7 @@ def move_path(source,target):
  except OSError as e:
   if e.errno!=errno.EXDEV:raise
   if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return
+  if not os.access(source.parent,os.W_OK):raise PermissionError(errno.EACCES,os.strerror(errno.EACCES),str(source))
   copy_path(source,target,whole=True)
   if source.is_dir():shutil.rmtree(source)
   else:source.unlink()
@@ -251,7 +259,7 @@ def focus_preview(address):
  emit('focused',address=address)
 
 def thumbnail(value):
- source=local_path(value);stat=source.stat();key=hashlib.sha256((str(source)+str(stat.st_mtime_ns)+str(stat.st_size)).encode()).hexdigest()
+ source=local_path(value);stat=source.stat();key=hashlib.sha256(os.fsencode(str(source)+str(stat.st_mtime_ns)+str(stat.st_size))).hexdigest()
  cache=Path.home()/'.cache/quickintosh/dock-thumbnails';cache.mkdir(parents=True,exist_ok=True);target=cache/(key+'.png')
  if target.exists():
   try:

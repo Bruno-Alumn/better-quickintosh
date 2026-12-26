@@ -22,7 +22,14 @@ BoxGlass{
  signal stackDismissRequested()
  signal stackExpansionRequested()
  signal replyRequested(var notification)
- readonly property bool controlsVisible:hover.hovered || closeBtn.hovered || options.visible || root.replying
+ readonly property bool controlsVisible:hover.hovered || closeBtn.hovered || options.visible || root.replying || keyboardInside
+ // Reached with Tab: the card itself or one of its buttons. A clicked button does not count.
+ readonly property bool keyboardInside:{
+  const active=root.Window.activeFocusItem
+  if(!active || (active!==cardKey && active.visualFocus!==true))return false
+  for(let item=active;item;item=item.parent)if(item===root)return true
+  return false
+ }
  readonly property string app:String(notification?.appName || '')
  readonly property string summary:SettingsPreferences.canPreview() ? String(notification?.summary || ''):I18n.tr('Notification')
  readonly property string body:SettingsPreferences.canPreview() ? NotifService.plainBody(notification?.body):''
@@ -55,6 +62,7 @@ BoxGlass{
  function defaultAction(){return NotifService.findDefaultAction(notification)}
  function visibleActions(){return actions}
  function beginReply(){expanded=true;replying=true;Qt.callLater(()=>replyInput.forceActiveFocus())}
+ function focusCard(){cardKey.forceActiveFocus(Qt.TabFocusReason)}
  function openOptions(){options.popup()}
  function closeOptions(){options.close()}
  function sendReply(){const text=replyInput.text.trim();if(!text || !canReply)return;notification.sendInlineReply(text);replyInput.clear();replying=false;dismissAnimated()}
@@ -62,6 +70,7 @@ BoxGlass{
  TapHandler{acceptedButtons:Qt.RightButton;onTapped:root.openOptions()}
  MouseArea{anchors.fill:parent;acceptedButtons:Qt.LeftButton;function padContext(){root.openOptions()}
 onClicked: padActivate()
+KeyTarget{id:cardKey;name:root.summary || root.app;details:root.summary ? [root.app,root.body].filter(text=>text).join(', '):root.body;radius:root.radius;ring:Theme.accent;onActivated:parent.padActivate();onMenuRequested:{root.openOptions();options.byKey=true}}
 function padActivate() {if(root.isStack){root.stackExpansionRequested();return}NotifService.activateNotification(root.notification)}}
  ColumnLayout{
   id:content;anchors{left:parent.left;right:parent.right;verticalCenter:parent.verticalCenter;leftMargin:14;rightMargin:14}
@@ -129,6 +138,8 @@ Keys.onEnterPressed:event=>{if(event.modifiers & Qt.ShiftModifier)event.accepted
   background:Rectangle{radius:7;color:parent.highlighted ? MenuBarMetrics.menuHighlight:'transparent'}
  }
  Menu{id:options;objectName:"notification-options-menu"
+  property bool byKey:false
+  onClosed:if(byKey){byKey=false;root.focusCard()}
   enter:Transition{NumberAnimation{property:'opacity';from:0;to:1;duration:ShellMotion.effects(.6);easing.type:Easing.OutCubic}}
   exit:Transition{NumberAnimation{property:'opacity';from:1;to:0;duration:ShellMotion.effects(.5);easing.type:Easing.InCubic}}
   Option{text:I18n.tr('Mute for 1 hour');onTriggered:SettingsPreferences.rule(root.app,'mutedUntil',Date.now()+3600000)}

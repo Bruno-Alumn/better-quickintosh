@@ -19,6 +19,7 @@ _deferred=False
 MAX_PENDING=128
 _recent_file=STATE/'recent-files.json'
 
+def file_name(quoted):return os.fsdecode(urllib.parse.unquote_to_bytes(quoted)) # a name need not be UTF-8
 def emit(kind,**data):
  with _output_lock:print(json.dumps(dict(type=kind,**data)),flush=True)
 def journal():
@@ -112,7 +113,7 @@ def recent(limit=100):
   for entry in ET.parse(HOME/'.local/share/recently-used.xbel').getroot().findall('bookmark'):
    url=urllib.parse.urlparse(entry.get('href',''))
    if url.scheme!='file' or url.netloc not in ('','localhost'):continue
-   path=urllib.parse.unquote(url.path)
+   path=file_name(url.path)
    try:stamp=datetime.fromisoformat(entry.get('visited',entry.get('modified','')).replace('Z','+00:00')).timestamp()
    except ValueError:stamp=0
    times[path]=max(times.get(path,0),stamp)
@@ -190,8 +191,8 @@ def trashfiles(sort='modified',limit=100):
  for path in (root/'files').iterdir():
   try:
    item=fileitem(path,generate=False);meta=configparser.ConfigParser(interpolation=None);meta.read(root/'info'/(path.name+'.trashinfo'))
-   original=urllib.parse.unquote(meta.get('Trash Info','Path',fallback=str(path)))
-   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']='trash:///'+urllib.parse.quote(path.name,safe='')
+   original=file_name(meta.get('Trash Info','Path',fallback=str(path)))
+   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']='trash:///'+urllib.parse.quote(os.fsencode(path.name),safe='')
    try:item['added']=datetime.fromisoformat(meta.get('Trash Info','DeletionDate',fallback='')).timestamp()
    except ValueError:pass
    items.append(item)
@@ -258,14 +259,14 @@ def main():
     for value in r['urls']:
      parsed=urllib.parse.urlsplit(str(value))
      if parsed.scheme=='trash':
-      token=urllib.parse.unquote(parsed.path).lstrip('/')
+      token=file_name(parsed.path).lstrip('/')
       if '/' in token or token in ['.','..']:raise ValueError('Invalid Trash location')
       meta=configparser.ConfigParser(interpolation=None);meta.read(trash_root()/'info'/(token+'.trashinfo'))
       raw_path=meta.get('Trash Info','Path',fallback='')
       if not raw_path:raise ValueError('Missing Trash metadata')
-      path=Path(urllib.parse.unquote(raw_path))
+      path=Path(file_name(raw_path))
       subprocess.run(['gio','trash','--restore','--',value],check=True,timeout=20)
-     elif parsed.scheme=='file' and parsed.netloc in ('','localhost'):path=Path(urllib.parse.unquote(parsed.path))
+     elif parsed.scheme=='file' and parsed.netloc in ('','localhost'):path=Path(file_name(parsed.path))
      else:continue
      record_recent(path)
     emit('changed',folder='recent');emit('trash',count=trashcount())
@@ -297,7 +298,7 @@ def main():
     for url in r['urls']:
      parsed=urllib.parse.urlparse(url)
      if parsed.scheme!='file' or parsed.netloc not in ('','localhost'):continue
-     p=Path(urllib.parse.unquote(parsed.path))
+     p=Path(file_name(parsed.path))
      if (p.exists() or p.is_symlink()) and p not in [HOME,Path('/'),trash_root(),trash_root()/'files',trash_root()/'info']:paths.append(str(p))
     if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20);watcher.watch_trash()
     emit('trash',count=trashcount())

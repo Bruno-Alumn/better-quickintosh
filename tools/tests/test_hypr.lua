@@ -942,6 +942,68 @@ test("a browser's floating video goes to the corner in any language", function()
     end
 end)
 
+test("an app that is closed while snapped, zoomed or in PiP opens at its own size", function()
+    local w = openAt({ class = "a" }, 300, 200); mock.focus(w)
+    mock.press("CTRL + ALT + left"); mock.advance(300); mock.close(w); mock.advance(100)
+    local again = mock.open({ class = "a" })
+    assert(again.size.x ~= 785 and again.size.y ~= 845, "the size of the snapped window: " .. frame(again))
+    -- Zoomed, then in PiP while another window is used.
+    local other = openAt({ class = "b" }, 900, 500, 500, 350)
+    local z = openAt({ class = "z" }, 100, 100)
+    MACOS_WINDOWS.toggle_zoom(z); mock.advance(200)
+    mock.focus(z); mock.press("SUPER + ALT + P"); mock.focus(other); mock.focus(z); mock.press("SUPER + ALT + P"); mock.advance(1000)
+    MACOS_WINDOWS.toggle_zoom(z); mock.advance(300); eq(frame(z), "100,100 800x600", "zoomed back after PiP")
+    -- Closed in a PiP that was made larger.
+    mock.close(openAt({ class = "p" }, 300, 200, 900, 640))
+    local p = mock.open({ class = "p" }); mock.focus(p); mock.press("SUPER + ALT + P"); mock.advance(100)
+    hl.dispatch(hl.dsp.window.resize({ x = 640, y = 360, exact = true, window = "address:" .. p.address })); mock.close(p); mock.advance(100)
+    local after = mock.open({ class = "p" }); eq(after.size.x .. "x" .. after.size.y, "900x640", "closed in PiP")
+end)
+
+test("a zoomed window whose display goes away during PiP stays zoomed", function()
+    local w = openAt({ class = "m", workspace = "5" }, 1700, 300, 900, 640); mock.focus(w)
+    MACOS_WINDOWS.toggle_zoom(w); mock.advance(200)
+    mock.press("SUPER + ALT + P"); mock.advance(200); mock.unplug(rotated); mock.advance(1000)
+    mock.focus(w); mock.press("SUPER + ALT + P"); mock.advance(500)
+    MACOS_WINDOWS.toggle_zoom(w); mock.advance(300); eq(w.size.x .. "x" .. w.size.y, "900x640")
+end)
+
+test("a full disk does not cost the remembered window sizes", function()
+    local path = home .. "/.local/state/quickintosh/window-geometry.tsv"
+    local function saved() local f = assert(io.open(path)); local text = f:read("a"); f:close(); return text end
+    mock.close(openAt({ class = "a" }, 200, 150, 900, 640))
+    local before, open = saved(), io.open
+    assert(before:find("a\t900\t640", 1, true), before)
+    io.open = function(name, mode)
+        local f = open(name, mode)
+        if mode ~= "w" or not name:find("window-geometry", 1, true) then return f end
+        return { write = function() return nil, "No space left on device", 28 end, close = function() return f:close() end }
+    end
+    local ok, err = pcall(function() mock.close(openAt({ class = "b" }, 200, 150, 900, 640)) end)
+    io.open = open
+    assert(ok, err); eq(saved(), before)
+    -- With room again, the same frame is saved after all.
+    mock.close(openAt({ class = "b" }, 200, 150, 900, 640)); assert(saved():find("b\t900\t640", 1, true), saved())
+end)
+
+test("a reload while a display is unplugged keeps the places on it", function()
+    local w = openAt({ class = "m", workspace = "5" }, 1700, 1500, 1300, 1000)
+    mock.unplug(rotated); mock.advance(1000)
+    mock.emit("config.unload"); boot(true); mock.advance(500)
+    mock.plug(rotated); mock.advance(1000); eq(frame(w), "1700,1500 1300x1000")
+end)
+
+test("a reload right after a display was unplugged fits its windows", function()
+    local w = openAt({ class = "m", workspace = "5" }, 1700, 1500, 1300, 1000)
+    mock.unplug(rotated); mock.advance(100)
+    mock.emit("config.unload"); boot(true); mock.advance(1000)
+    assert(w.at.y + w.size.y <= 900, "out of reach: " .. frame(w))
+    local sel = "address:" .. w.address -- the user makes it smaller
+    hl.dispatch(hl.dsp.window.resize({ x = 700, y = 500, exact = true, window = sel }))
+    hl.dispatch(hl.dsp.window.move({ x = 100, y = 100, exact = true, window = sel }))
+    mock.plug(rotated); mock.advance(1000); assert(w.size.x == 700 and w.size.y == 500, "moved by the user: " .. frame(w))
+end)
+
 test("a dialog with a Spanish title keeps its size", function()
     mock.close(openAt({ class = "gimp" }, 100, 100, 1200, 700))
     local d = mock.open({ class = "gimp", title = "Guardar imagen", size = { x = 700, y = 400 } })

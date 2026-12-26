@@ -5,23 +5,43 @@
 // rings long after its time only confuses.
 var CATCH_UP_MINUTES = 10;
 
+// When the clock shows this time on this day. Of the two on a night in autumn it is the first; where a night in
+// spring has none, as much later as was skipped. Qt and other engines choose differently here.
+function moment(year, month, day, hour, minute) {
+    var at = new Date(year, month, day, hour, minute).getTime();
+    var shown = new Date(at);
+    var early = hour * 60 + minute - shown.getHours() * 60 - shown.getMinutes();
+    if (early < -720) early += 1440;
+    if (early > 0) return at + early * 60000;
+    for (var shift = 60; early === 0 && shift >= 30; shift -= 30) {
+        var before = new Date(at - shift * 60000);
+        if (before.getHours() === hour && before.getMinutes() === minute) return before.getTime();
+    }
+    return at;
+}
+
 // The enabled alarms due in the minutes after `lastMinute` up to `now`, newest first.
 // Minutes count from the epoch. `lastMinute` < 0: only the current minute.
 function due(alarms, lastMinute, now) {
     var current = Math.floor(now / 60000);
-    var found = [];
     var first = lastMinute < 0 || lastMinute > current ? current : Math.max(lastMinute + 1, current - CATCH_UP_MINUTES);
-    for (var minute = current; minute >= first; minute--) {
-        var at = new Date(minute * 60000);
+    var today = new Date(now);
+    var found = [];
+    for (var back = 0; back < 2; back++) {
+        // Its weekday at noon: there are midnights that do not exist.
+        var day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back, 12);
         for (var i = 0; i < alarms.length; i++) {
             var a = alarms[i];
-            if (!a || !a.enabled || a.hour !== at.getHours() || a.minute !== at.getMinutes()) continue;
+            if (!a || !a.enabled) continue;
             var days = a.repeatDays || [];
-            if (days.length > 0 && days.indexOf(at.getDay()) === -1) continue;
-            if (found.indexOf(a) === -1) found.push(a);
+            if (days.length > 0 && days.indexOf(day.getDay()) === -1) continue;
+            // A snooze knows its minute.
+            if (a.at && back > 0) continue;
+            var minute = a.at || Math.floor(moment(day.getFullYear(), day.getMonth(), day.getDate(), a.hour, a.minute) / 60000);
+            if (minute >= first && minute <= current) found.push({ alarm: a, minute: minute });
         }
     }
-    return found;
+    return found.sort(function(x, y) { return y.minute - x.minute }).map(function(x) { return x.alarm });
 }
 
 // Milliseconds until just after the next full minute.

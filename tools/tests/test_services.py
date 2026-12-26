@@ -128,6 +128,31 @@ class AlarmSchedule(unittest.TestCase):
         self.assertEqual(self.due(4, dict(wednesday, repeatDays=[4])), [])
         self.assertEqual(self.due(4, dict(wednesday, enabled=False)), [])
 
+    def on(self, now, hour, minute, asleep=1, tz="Europe/Madrid", **more):
+        """Whether an alarm rings at a moment, last looked at some minutes ago."""
+        alarm = {"id": "a", "enabled": True, "hour": hour, "minute": minute, "repeatDays": [], **more}
+        return js("AlarmSchedule.js", f"(()=>{{const now=Date.parse('{now}');return due([{json.dumps(alarm)}],Math.floor(now/60000)-{asleep},now).length}})()", tz)
+
+    def test_the_nights_when_the_clocks_change(self):
+        # Madrid, 2026-10-25: 2:30 comes twice, at 0:30 and 1:30 UTC.
+        self.assertEqual([self.on(f"2026-10-25T0{h}:30:10Z", 2, 30) for h in (0, 1)], [1, 0])
+        # 2027-03-28: after 1:59 comes 3:00, and there is no 2:30.
+        self.assertEqual([self.on(f"2027-03-28T{t}:10Z", 2, 30) for t in ("00:30", "01:00", "01:30")], [0, 0, 1])
+
+    def test_a_night_without_midnight(self):
+        # Santiago, Sunday 2027-09-05: 23:59 is followed by 1:00 (UTC-3).
+        self.assertEqual(self.on("2027-09-05T10:00:10Z", 7, 0, repeatDays=[0], tz="America/Santiago"), 1)
+        self.assertEqual(self.on("2027-09-05T04:30:10Z", 0, 30, repeatDays=[0], tz="America/Santiago"), 1)
+
+    def test_a_snooze_goes_by_its_minute(self):
+        at = 1792892100 // 60  # 2026-10-25, the second 2:35 of the night in Madrid
+        self.assertEqual([self.on(f"2026-10-25T0{h}:35:10Z", 2, 35, at=at + 60 * back) for h, back in ((0, 0), (1, 0), (1, -60))], [0, 1, 0])
+
+    def test_an_alarm_just_before_midnight(self):
+        self.assertEqual(self.on("2026-12-23T23:02:10Z", 23, 58, 6), 1)  # a Wednesday, seen on Thursday
+        self.assertEqual(self.on("2026-12-23T23:02:10Z", 23, 58, 6, repeatDays=[3]), 1)
+        self.assertEqual(self.on("2026-12-23T23:02:10Z", 23, 58, 6, repeatDays=[4]), 0)
+
     def test_the_timer_wakes_just_after_the_minute(self):
         self.assertEqual(js("AlarmSchedule.js", "[untilNextMinute(120000),untilNextMinute(179999)]"), [60050, 51])
 
@@ -1408,6 +1433,79 @@ class TrayFiles(unittest.TestCase):
         shelf.managed = lambda values: values
         return shelf.folder_copy([Path(p) for p in sources], {})
 
+    def whole_shelf(self):
+        """The tray program itself, with the modules that are not in the overlay left out."""
+        def stub(*names, **more):
+            return mock.Mock(**{name: type(name, (), {}) for name in names}, **more)
+        stubs = {"file_ops": self.ops, "app_ops": stub("AppOperations"), "cleanup_ops": stub("CleanupOperations"),
+                 "vault_ops": stub("VaultOperations"), "media_queue": stub("MediaQueue"), "transcribe_backend": mock.Mock(LANGUAGES=[]),
+                 "breather": mock.Mock()}
+        with mock.patch.dict(sys.modules, stubs):
+            shelf = load(REPO / "overlay/island-shelf/backend.py", "shelf_backend").Shelf(self.home / "state")
+        shelf.thumbnail = shelf.dimensions = shelf.text_preview = lambda *_: ""
+        return shelf
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read everything")
+    def test_a_folder_that_may_not_be_read_does_not_hide_the_others(self):
+        shelf, closed = self.whole_shelf(), self.home / "closed"
+        closed.mkdir()
+        shelf.add([str(closed), str(self.file("note"))])
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        self.assertEqual(sorted((row["name"], row["count"]) for row in shelf.entries()), [("closed", 0), ("note", 0)])
+
+    def test_a_full_tray_keeps_what_is_pinned(self):
+        shelf = self.whole_shelf()
+        shelf.add([str(self.file("pinned")), str(self.file("old"))])
+        shelf.items[0]["pinned"] = True
+        for part in range(2):
+            shelf.add([str(self.file(f"many/{part}-{n}")) for n in range(150)])
+        names = [Path(item["path"]).name for item in shelf.items]
+        self.assertEqual((len(names), names[0], "old" in names, names[-1]), (256, "pinned", False, "1-149"))
+        for item in shelf.items:
+            item["pinned"] = True
+        with self.assertRaisesRegex(ValueError, "full"):
+            shelf.handle({"action": "add", "paths": [str(self.file("late"))]})
+
+    def test_a_name_that_is_not_utf8(self):
+        self.assertEqual(os.fsencode(self.whole_shelf().path("file:///tmp/a%F1o%C3%B1")), b"/tmp/a\xf1o\xc3\xb1")
+
+    def test_an_archive_of_a_file_from_before_1980(self):
+        shelf, old = self.whole_shelf(), self.file("old")
+        os.utime(old, (0, 0))
+        shelf.add([str(old)])
+        shelf.archive([str(old)])
+        made, = self.home.rglob("*.zip")
+        with zipfile.ZipFile(made) as archive:
+            self.assertEqual(archive.namelist(), ["old"])
+
+    def test_a_renamed_watched_folder_has_no_new_files(self):
+        shelf, inside = self.whole_shelf(), self.file("watched/one")
+        shelf.add([str(inside.parent)])
+        shelf.items[0].update(tracked=True, seen=[str(inside)])
+        shelf.rename([str(inside.parent)], "other")
+        self.assertEqual(shelf.items[0]["seen"], [str(self.home / "other/one")])
+
+    def test_a_damaged_list_of_licenses_is_kept(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            tools = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools").DashboardTools(self.home / "tools")
+            damaged = self.file("tools/preferences.json", '{"keys": [{"id"')
+            self.assertEqual((tools.load(), damaged.exists()), ({}, True))  # reading changes nothing
+            tools.mutate(lambda data: data.update(keys=[]))
+        self.assertEqual(json.loads(damaged.read_text()), {"keys": []})
+        self.assertEqual((self.home / "tools/preferences.json.broken").read_text(), '{"keys": [{"id"')
+
+    def test_licenses_saved_at_the_same_time(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            tools = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools").DashboardTools(self.home / "tools")
+            tools.save({"keys": []})
+
+            def meanwhile(*_a, **_k):  # another change, while the keyring answers
+                tools.save({"keys": [{"id": "b" * 32, "name": "other"}], "planeState": {}})
+            with mock.patch.object(tools, "secret", meanwhile):
+                tools.licenses({"action": "saveLicense", "id": "a" * 32, "name": "mine", "credential": "x"})
+            self.assertEqual([item["name"] for item in tools.load()["keys"]], ["other", "mine"])
+
     def test_a_folder_copy_that_fails_leaves_nothing(self):
         good, link = self.file("in/good"), self.home / "in/link"
         link.symlink_to(good)
@@ -1532,6 +1630,39 @@ class DesktopFiles(unittest.TestCase):
         made, = self.ops.perform({"operation": "compress", "paths": list(paths)})
         with zipfile.ZipFile(made) as archive:
             return Path(made).name, sorted(archive.namelist())
+
+    def test_trash_of_a_folder_that_may_not_be_moved(self):
+        tree = self.desk / "Tree"
+        tree.mkdir()
+        self.file("Tree/inside")
+        with mock.patch.object(self.backend.os, "rename", side_effect=PermissionError(13, "Permission denied")), self.assertRaises(OSError):
+            self.ops.trash_file(str(tree))
+        self.assertEqual([p.name for p in tree.iterdir()], ["inside"])
+        self.assertEqual([p for p in self.ops.trash.rglob("*") if p.is_file()], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may change everything")
+    def test_trash_of_another_drive_leaves_no_copies(self):
+        def other_drive(_a, _b):
+            raise OSError(self.backend.errno.EXDEV, "Invalid cross-device link")
+        tree = self.desk / "Tree"
+        (tree / "closed").mkdir(parents=True)
+        self.file("Tree/closed/inside")
+        self.file("Tree/secret")
+        (tree / "secret").chmod(0)
+        (tree / "closed").chmod(0o500)
+        self.addCleanup((tree / "closed").chmod, 0o700)
+        with mock.patch.object(self.backend.os, "rename", other_drive):
+            self.assertRaises(OSError, self.ops.trash_file, str(tree))
+            self.assertRaises(OSError, self.ops.trash_file, str(tree / "closed/inside"))
+        self.assertTrue((tree / "closed/inside").exists())
+        self.assertEqual([p for p in self.ops.trash.rglob("*") if p.is_file()], [])
+
+    def test_a_name_that_is_not_utf8(self):
+        odd = os.fsdecode(b"/tmp/a\xf1o")
+        self.assertEqual(self.backend.local_path("file:///tmp/a%F1o"), Path(odd))
+        with mock.patch.object(self.module, "move_path"), mock.patch.object(self.module.Path, "exists", return_value=True, create=True):
+            step = self.ops.trash_file(odd)
+        self.assertIn("Path=/tmp/a%F1o\n", Path(step["meta"]).read_text())
 
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_compress(self):
@@ -1668,6 +1799,155 @@ class DesktopFiles(unittest.TestCase):
         nothing = subprocess.CompletedProcess([], 1, b"", b"No suitable type")
         with mock.patch.object(self.module.subprocess, "run", return_value=nothing):
             self.assertEqual(self.ops.perform({"operation": "paste", "destination": str(self.desk)}), [])
+
+
+class Capture(unittest.TestCase):
+    """overlay/capture/backend.py: what is ours in it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        for patch in (mock.patch.dict(os.environ, {"HOME": folder.name}), mock.patch.dict(sys.modules, {"PIL": mock.MagicMock()})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.module = load(REPO / "overlay/capture/backend.py", "capture_backend")
+        self.worker = self.module.Worker(folder.name)
+        self.worker.meta = {"monitor": "eDP-1"}
+        self.config = {"videoDirectory": folder.name}
+        self.events = []
+        answers = {"hyprctl": '[{"name":"eDP-1","x":0,"y":0}]', "pactl": "device\n"}
+        for name, stand_in in (("notify", mock.Mock()), ("output", lambda args: answers[args[0]]),
+                               ("emit", lambda kind, **data: self.events.append((kind, data)))):
+            patch = mock.patch.object(self.module, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def program(self):
+        program = mock.Mock(pid=1)
+        program.poll.return_value = None
+        program.wait.side_effect = lambda timeout=None: time.sleep(.05)
+        return program
+
+    def test_a_failed_conversion_leaves_the_video(self):
+        source, mic = self.home / ".Recording.mp4", self.home / ".Recording-mic.wav"
+        source.write_bytes(b"v" * 1000)
+        mic.write_bytes(b"m")
+        self.worker.recorder, self.worker.record_output = self.program(), self.home / "Recording.gif"
+        self.worker.record_config = {"source": str(source), "mic": str(mic)}
+        with mock.patch.object(self.module, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
+            self.worker.stop_record()
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Recording microphone.wav", "Recording.mp4"])
+        self.assertEqual(self.events, [("recorded", {"path": str(self.home / "Recording.mp4")})])
+
+    def test_a_number_left_by_a_crash_stops_no_recording(self):
+        self.worker.record_pidfile.parent.mkdir(parents=True)
+        self.worker.record_pidfile.write_text(str(os.getpid()))
+        with mock.patch.object(self.module.subprocess, "Popen", return_value=self.program()):
+            self.worker.start_record([0, 0, 9, 9], self.config)
+        self.worker.recorder = None
+        self.assertEqual(self.events[0], ("recording", {}))
+
+    def test_without_the_recorder_the_microphone_stops(self):
+        mic = self.program()
+        with mock.patch.object(self.module.subprocess, "Popen", side_effect=[mic, FileNotFoundError("wf-recorder")]):
+            with self.assertRaises(FileNotFoundError):
+                self.worker.start_record([0, 0, 9, 9], dict(self.config, recordSystemAudio=True, recordMic=True))
+        mic.kill.assert_called_once()
+        self.assertIsNone(self.worker.mic_recorder)
+
+    def test_while_the_last_one_is_saved(self):
+        import threading
+        go = threading.Event()
+        self.addCleanup(go.set)
+        with mock.patch.object(self.worker, "stop_record", lambda: go.wait(5)):
+            began = time.monotonic()
+            self.worker.command({"action": "stopRecord"})
+            self.assertLess(time.monotonic() - began, 2)
+        self.worker.record_lock.acquire()
+        with mock.patch.object(self.module.subprocess, "Popen", return_value=self.program()):
+            self.assertRaises(ValueError, self.worker.start_record, [0, 0, 9, 9], self.config)
+
+    def test_the_end_of_a_recording_leaves_the_next_one_alone(self):
+        first, second = self.program(), self.program()
+        with mock.patch.object(self.module.subprocess, "Popen", return_value=first), mock.patch.object(self.worker, "stop_record") as stop:
+            self.worker.start_record([0, 0, 9, 9], self.config)
+            self.worker.recorder = second
+            time.sleep(.3)
+            stop.assert_not_called()
+
+    def test_an_error_nobody_expected_does_not_end_the_program(self):
+        class DecompressionBombError(Exception):
+            pass
+        with mock.patch.object(self.module.Worker, "command", side_effect=[DecompressionBombError("huge"), None]) as command, \
+                mock.patch.object(self.module.sys, "stdin", ["{}", "{}"]), mock.patch.object(self.module.ctypes, "CDLL"), \
+                mock.patch.object(self.module.os, "getppid", return_value=5), mock.patch.object(self.module.signal, "signal"):
+            self.module.main()
+        self.assertEqual((command.call_count, self.events[-1]), (2, ("error", {"message": "huge"})))
+
+    def test_the_end_of_the_shell_waits_for_the_video(self):
+        import threading
+        saved = threading.Event()
+
+        def save(worker):
+            if worker.record_lock.acquire(blocking=False):
+                time.sleep(.3)
+                saved.set()
+                worker.record_lock.release()
+        with mock.patch.object(self.module.Worker, "stop_record", save), mock.patch.object(self.module.sys, "stdin", ['{"action": "stopRecord"}']), \
+                mock.patch.object(self.module.ctypes, "CDLL"), mock.patch.object(self.module.os, "getppid", return_value=5), \
+                mock.patch.object(self.module.signal, "signal") as handler:
+            self.module.main()
+        self.assertTrue(saved.is_set())
+        self.assertEqual(handler.call_args.args, (self.module.signal.SIGTERM, self.module.signal.SIG_IGN))
+
+
+class AppMenuBroker(unittest.TestCase):
+    def test_lines_that_come_together(self):
+        errors = type("Error", (Exception,), {})
+        gi = mock.Mock(repository=mock.Mock(GLib=mock.Mock(Error=errors)))
+        with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}):
+            module = load(SERVICES / "appmenu-broker.py", "appmenu_broker")
+        registrar = module.Registrar.__new__(module.Registrar)
+        registrar.unread, seen = b"", []
+        registrar.command = lambda data: seen.append(data["focus"])
+        out, into = os.pipe()
+        with os.fdopen(out) as stdin, os.fdopen(into, "wb", 0) as pipe, mock.patch.object(module.sys, "stdin", stdin):
+            for text, wanted in ((b'{"focus":1}\n{"focus":2}\n{"foc', [1, 2]), (b'us":3}\nno\n{"focus":4}\n', [1, 2, 3, 4])):
+                pipe.write(text)
+                self.assertTrue(registrar.stdin(None, None))
+                self.assertEqual(seen, wanted)
+
+
+class LateRecording(unittest.TestCase):
+    def test_a_saved_video_leaves_an_open_editor_alone(self):
+        source = (SERVICES / "CaptureState.qml").read_text(encoding="utf-8")
+        chain = re.search(r'if\(event\.type==="recorded"\)\{.*\}', source)[0]
+        end = re.search(r'if\(event\.type==="error"\)\{.*\}', source)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "none.js").write_text("")
+            for text, event in ((chain, {"type": "recorded", "path": "/v.mp4"}), (end, {"type": "error", "message": "no", "recording": False})):
+                for opened in (True, False):
+                    state = js("none.js", f"""(()=>{{const root={{opened:{json.dumps(opened)},busy:false,recording:true,resultTitle:"",error(){{}},abort(){{this.opened=false}}}},
+                        event={json.dumps(event)};(()=>{{{text}}})();return [root.opened,root.recording,root.resultTitle]}})()""", folder=Path(folder))
+                    self.assertEqual(state, [opened, False, "Recording saved" if event["type"] == "recorded" and not opened else ""])
+
+
+class Restarts(unittest.TestCase):
+    """The shell starts a helper program again that has ended."""
+
+    def test_after_an_exit(self):
+        for name, wanted in (("NativeAppMenus", r"onExited:\{[^\n]*again\.restart\(\)"), ("MonitorState", r"onExited:code=>\{[^\n]*again\.start\(\)"),
+                             ("QuickLookState", r"onExited:\{[^\n]*root\.saving=false;[^\n]*retry\.restart\(\)")):
+            self.assertRegex((SERVICES / f"{name}.qml").read_text(encoding="utf-8"), wanted, name)
+
+
+class WallpaperNames(unittest.TestCase):
+    def test_a_name_that_is_not_utf8(self):
+        with mock.patch.dict(sys.modules, wallpaper_cache=mock.Mock()):
+            module = load(REPO / "overlay/tools/wallpaper-library.py", "wallpaper_library")
+        odd = module.thumbnail_path({"path": os.fsdecode(b"/tmp/a\xf1o.png"), "version": "1:1"}, "/tmp")
+        self.assertEqual(odd.suffix, ".jpg")
 
 
 if __name__ == "__main__":

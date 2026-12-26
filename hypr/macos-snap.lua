@@ -705,11 +705,7 @@ hl.bind("mouse:273", function()
     if math.abs(ww - was.w) > 2 or math.abs(wh - was.h) > 2 then preSnapGeom[was.addr] = nil end
 end, { release = true, non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: resize end" })
 
-hl.on("window.close", function(w)
-    if w and w.address then
-        preSnapGeom[w.address] = nil
-    end
-end)
+-- When a window closes, macos-windows.lua calls clear_snap: it still has to know that the frame is not its own.
 
 MACOS_SNAP = {
     is_dragging = function() return state.dragging or state.resizing end,
