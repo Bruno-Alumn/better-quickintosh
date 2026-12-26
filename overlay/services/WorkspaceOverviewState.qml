@@ -75,7 +75,7 @@ Singleton {
                 const fields = event.data.split(",")
                 root.applyAssignment(fields[2], fields[0], fields[1])
             }
-            if (event.name === "monitorremoved" && event.data === root.output) root.close() // nothing left to show
+            if (root.opened && event.name === "monitorremoved" && event.data === root.output) root.leaveThen(null) // nothing left to show, nor to go back to
             // A cached inventory can briefly predate the compositor event.
             if (/^(openwindow|closewindow|movewindow|moveworkspace|renameworkspace|minimized|pin)/.test(event.name))
                 root.thumbnails = []

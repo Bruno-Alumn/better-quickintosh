@@ -76,8 +76,8 @@ Singleton {
     Process {
         id: _timerSoundProc
         command: ["sh", "-c",
-            "if command -v canberra-gtk-play >/dev/null 2>&1; then canberra-gtk-play -i complete; " +
-            "elif command -v paplay >/dev/null 2>&1; then paplay /usr/share/sounds/freedesktop/stereo/complete.oga; fi 2>/dev/null"]
+            "canberra-gtk-play -i complete 2>/dev/null || " +
+            "paplay /usr/share/sounds/freedesktop/stereo/complete.oga 2>/dev/null"]
     }
 
     Timer {

@@ -135,9 +135,9 @@ function neighbor(rows, key) {
     const ordinary = rows.filter(r => r.id > 0 && !r.full)
     const index = ordinary.findIndex(r => r.key === key)
     if (index < 0) return null
-    // On the same display, if there is one: a Space with windows says where it is.
+    // On the same display, if there is one. Only a Space with windows says where it is: an empty one may be here.
     const display = row => row.windows?.[0]?.monitor, here = display(ordinary[index])
-    const near = here === undefined ? [] : ordinary.slice(0, index).reverse().concat(ordinary.slice(index + 1)).filter(r => display(r) === here)
+    const near = here === undefined ? [] : ordinary.slice(0, index).reverse().concat(ordinary.slice(index + 1)).filter(r => [here, undefined].includes(display(r)))
     return near[0] || ordinary[index - 1] || ordinary[index + 1] || null
 }
 

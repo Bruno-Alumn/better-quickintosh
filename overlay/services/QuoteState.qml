@@ -43,8 +43,8 @@ Singleton {
 
     function _dayOfYear() {
         var now = new Date()
-        var start = new Date(now.getFullYear(), 0, 0)
-        return Math.floor((now - start) / 86400000)
+        var today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+        return Math.round((today - new Date(now.getFullYear(), 0, 0)) / 86400000) // in summer a midnight is an hour off
     }
 
     readonly property bool apiLanguage: I18n.lang === "en"

@@ -51,6 +51,14 @@ def synced_calendar_lists(pairs):
                           color='#5dadff',external=True,visible=True,directory=folder)
  return lists
 
+def after(start,event):
+ # An event with a length instead of an end. Days are counted on the calendar, hours on the clock.
+ try:length=event.decoded('DURATION',None)
+ except (ValueError,TypeError,KeyError,AttributeError):length=None
+ whole=not isinstance(start,datetime)
+ if not isinstance(length,timedelta):length=timedelta(days=int(whole))
+ if whole:return start+max(timedelta(days=1),length)
+ return (start+timedelta(days=length.days)).astimezone(timezone.utc)+timedelta(seconds=length.seconds)
 def synced_items(pairs, include_sources=False):
  if not pairs:return []
  from icalendar import Calendar
@@ -87,8 +95,7 @@ def synced_items(pairs, include_sources=False):
       row['uid']=str(todo.get('UID',''))
       if todo.name=='VEVENT':
        start=todo.decoded('DTSTART')
-       length=todo.decoded('DURATION') if 'DURATION' in todo else timedelta(days=0 if isinstance(start,datetime) else 1)
-       end=todo.decoded('DTEND',start+length)
+       end=todo.decoded('DTEND',None) or after(start,todo)
        if isinstance(start,datetime):
         start=start.astimezone()
         end=end.astimezone() if isinstance(end,datetime) else datetime.combine(end,datetime.min.time()).astimezone()
