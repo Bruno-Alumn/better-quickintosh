@@ -823,6 +823,7 @@ local clickTrack = {
 
 hl.bind("mouse:272", function()
     clickTrack.ignored = true
+    clickTrack.overview = expose.active
     clickTrack.hitWinAddr = nil
     clickTrack.inTitlebar = false
     clickTrack.hadPopup = hasPopupLayerOpen()
@@ -876,6 +877,21 @@ hl.bind("mouse:272", function()
         end
     end
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "macOS: desktop & titlebar click down" })
+
+-- Cmd+drag moves a window (hyprland.lua), and that binding keeps the press from the app. A press that
+-- did not move (binds.drag_threshold) was a click: hand it over with the Ctrl that Linux apps expect
+-- where a Mac has Cmd: a link in a new tab, one more selected file. `send_shortcut` would send only the
+-- release here, and a `window` would move the pointer to that window's corner. `transparent`, because
+-- the drag binding switches off every other one of the chord until the button is up.
+for shift, mods in pairs({ [""] = "CTRL", ["SHIFT + "] = "CTRL SHIFT" }) do
+    hl.bind("SUPER + " .. shift .. "mouse:272", function()
+        if clickTrack.overview then return end -- it chose a window, and that is all it does
+        local w = clickTrack.hitWinAddr and hl.get_window("address:" .. clickTrack.hitWinAddr)
+        if w and MACOS_APPS.is_game(w) then return end
+        hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "down" }))
+        hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "up" }))
+    end, { click = true, non_consuming = true, transparent = true, description = "Cmd+click for the app" .. (shift ~= "" and " (Shift)" or "") })
+end
 
 hl.bind("mouse:272", function()
     if clickTrack.ignored or clickTrack.hadPopup or hasPopupLayerOpen() then
