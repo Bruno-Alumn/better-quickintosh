@@ -283,7 +283,7 @@ Scope {
                     dockRoot._launchpadSeeded = data.launchpadSeeded === true
                 } catch (e) {
                     // The next change saves the Dock as it is now, without what was pinned.
-                    Quickshell.execDetached(["sh", "-c", "cp -- " + dockRoot._statePath + " " + dockRoot._statePath + ".broken"])
+                    Quickshell.execDetached(["sh", "-c", "f=" + dockRoot._statePath + "; set -- \"$f\"; " + DamagedFile.copier])
                 }
             }
             var needSave = false

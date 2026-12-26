@@ -11,23 +11,30 @@ Singleton {
   id:locationCheck
   command:["busctl","--system","--auto-start=no","--timeout=1s","get-property","org.freedesktop.GeoClue2","/org/freedesktop/GeoClue2/Manager","org.freedesktop.GeoClue2.Manager","InUse"]
   stdout:StdioCollector{onStreamFinished:root.locationInUse=text.trim()==="b true"}
-  onExited:code=>{if(code!==0)root.locationInUse=false}
+  onExited:code=>{if(code!==0)root.locationInUse=false;else if(root.watchLocation)root.locationService=true}
  }
  // Ask only while the location service runs: it starts for the first app that wants it, and ends by itself.
+ // The bus tells when: watching the service itself (`--dest org.freedesktop.GeoClue2`) would start it.
  readonly property bool watchLocation:PrivacyPreferences.enabled && PrivacyPreferences.controlCenter
  property bool locationService:false
  onLocationServiceChanged:if(!locationService)locationInUse=false
  onWatchLocationChanged:if(!watchLocation){locationService=false;locationInUse=false}
+ function checkLocation(){if(!locationCheck.running)locationCheck.running=true}
  Process{
   id:locationWatch;running:root.watchLocation
   environment:({LC_ALL:"C"})
-  command:["gdbus","monitor","--system","--dest","org.freedesktop.GeoClue2"]
-  stdout:SplitParser{onRead:line=>{if(line.startsWith("The name "))root.locationService=line.includes(" is owned by ")}}
-  onExited:if(root.watchLocation)locationAgain.start()
+  // setpriv: a killed shell must not leave it behind.
+  command:["setpriv","--pdeathsig","TERM","gdbus","monitor","--system","--dest","org.freedesktop.DBus","--object-path","/org/freedesktop/DBus"]
+  stdout:SplitParser{onRead:line=>{
+   if(line.startsWith("The name "))root.checkLocation()
+   else if(line.includes("NameOwnerChanged ('org.freedesktop.GeoClue2',"))root.locationService=!line.endsWith(", '')")
+  }}
+  // Not onExited: that says nothing about a program that is missing.
+  onRunningChanged:if(!running && root.watchLocation)locationAgain.start()
  }
  // Without gdbus: now and then.
- Timer{id:locationAgain;interval:30000;onTriggered:{if(!root.watchLocation)return;locationWatch.running=Qt.binding(()=>root.watchLocation);if(!locationCheck.running)locationCheck.running=true}}
- Timer{running:root.watchLocation && root.locationService;repeat:true;triggeredOnStart:true;interval:2500;onTriggered:if(!locationCheck.running)locationCheck.running=true}
+ Timer{id:locationAgain;interval:30000;onTriggered:{if(!root.watchLocation)return;locationWatch.running=Qt.binding(()=>root.watchLocation);root.checkLocation()}}
+ Timer{running:root.watchLocation && root.locationService;repeat:true;triggeredOnStart:true;interval:2500;onTriggered:root.checkLocation()}
  property var cameraApps:[]
  property var micApps:[]
  property var screenApps:[]

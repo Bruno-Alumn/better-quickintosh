@@ -1185,7 +1185,7 @@ Scope {
                                     color: AlarmState.alarms.some(alarm => alarm.enabled) ? Theme.accent : root.primaryInk
                                 }
                             }
-                            AlarmControls { anchors.fill: parent }
+                            AlarmControls { anchors.fill: parent; onEditingDone: ccContent.currentBack?.focusBack() }
                         }
                     }
                     Tiles {

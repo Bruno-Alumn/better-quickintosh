@@ -30,18 +30,29 @@ PanelWindow {
     Shortcut { sequence:"Up"; onActivated:root.step(-1) }
     Shortcut { sequences:["Return","Enter","Space"]; onActivated:root.enter() }
     Shortcut { sequence:"Right"; onActivated:if(root.keyPanel?.current?.expandable)root.enter() }
-    Shortcut { sequence:"Left"; onActivated:if(root.level>0){root.level--;root.select(root.level,null)} }
+    Shortcut { sequence:"Left"; onActivated:root.leave() }
     // The panel the keys are in: a submenu once Right went into it or the pointer is there.
     property int level:0
     readonly property var keyPanel:panels.count>0 ? panels.itemAt(Math.min(level,panels.count-1)):null
+    MenuPointer { id:pointer }
+    function leave() {
+        if(level<1)return
+        level--
+        const row=path[level]
+        select(level,null)
+        pointer.byKeys=true
+        if(row && keyPanel)keyPanel.current=row
+    }
     function step(by) {
         if(!keyPanel)return
+        pointer.byKeys=true
         if(path.length>keyPanel.index)select(keyPanel.index,null)
         keyPanel.step(by)
     }
     function enter() {
         const row=keyPanel?.current
         if(!row)return
+        pointer.byKeys=true
         if(row.expandable)level=keyPanel.index+1
         row.activate()
         // Its rows come when the app has answered.
@@ -195,8 +206,14 @@ PadUI.ControllerScope {
                                 id:hit
                                 anchors.fill:parent; hoverEnabled:true
                                 enabled:!row.separator && row.entry.enabled
-                                onEntered:{panel.current=row;panel.wanted=false;root.level=panel.index;delay.restart()}
-                                onExited:{delay.stop();if(panel.current===row)panel.current=null}
+                                function choose() {
+                                    const keys=pointer.byKeys
+                                    if(!pointer.moved(hit) || (!keys && panel.current===row && root.level===panel.index))return
+                                    panel.current=row;panel.wanted=false;root.level=panel.index;delay.restart()
+                                }
+                                onEntered:choose()
+                                onPositionChanged:choose()
+                                onExited:{delay.stop();if(panel.current===row && !pointer.byKeys)panel.current=null}
                                 onClicked: padActivate()
 function padActivate() {
                                     delay.stop()

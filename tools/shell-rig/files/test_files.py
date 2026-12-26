@@ -112,6 +112,15 @@ class Files(unittest.TestCase):
         for name, text in half.items():
             self.assertEqual((self.home / (name + ".broken")).read_text(), text, name)
 
+    def test_an_earlier_copy_stays(self):
+        self.write(TASKS, '[{"id": 1')
+        self.write(TASKS + ".broken", "the good one")
+        self.write(CORE + "/notes.json", "[]")  # JSON, but nothing that notes could come from
+        self.shell()
+        self.wait(lambda: (self.home / (CORE + "/notes.json.broken")).read_text() == "[]")
+        self.wait(lambda: (self.home / (TASKS + ".broken-2")).read_text() == '[{"id": 1')
+        self.assertEqual((self.home / (TASKS + ".broken")).read_text(), "the good one")
+
     def test_tasks_move_out_of_the_cache(self):
         old = self.write(OLD_TASKS, '[{"id": 1, "text": "milk", "done": false}]')
         shell = self.shell()
@@ -128,11 +137,12 @@ class Files(unittest.TestCase):
             self.skipTest("root reads everything")
         paths = [self.write(CONFIG, '{"dock": {"pinnedFiles": [{"path": "/x"}]}}'), self.write(TASKS, '[{"id": 1, "text": "milk"}]')]
         for path in paths:
-            path.chmod(0)
+            path.chmod(0o200)  # to be written, but not read: only the shell itself can hold back
         shell = self.shell()  # ready all the same: without it there is no desktop
         self.assertTrue(shell.until(lambda state: state["unreadable"]))
         shell.call("font", "2")
         shell.call("add", "tasks", "bread")
+        shell.until(lambda state: state["files"] == [{"path": "2"}] and state["tasks"] == ["bread"])
         time.sleep(.6)
         for path in paths:
             path.chmod(0o600)

@@ -707,6 +707,8 @@ restart_shell() {
         echo "shell: no running Hyprland session found; it starts at the next login"
         return 0
     fi
+    # Not a new session: "Lock at startup" has nothing to do here, whatever version the running shell is.
+    : > "$XDG_RUNTIME_DIR/quickintosh-startup-lock-$HYPRLAND_INSTANCE_SIGNATURE" 2>/dev/null || true
     start_shell || rc=$?
     case "$rc" in
         0) echo "shell: restarted" ;;

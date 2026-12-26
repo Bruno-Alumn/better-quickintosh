@@ -1109,7 +1109,11 @@ if shellActions["switcher-next"] then
     local materialPath = state .. "/quickintosh/settings/native-glass-config.lua"
     local materialFile = io.open(materialPath, "r")
     -- Settings writes this one. An error in it would end the config here, and take the Mac shortcuts along.
-    if materialFile then materialFile:close();pcall(dofile, materialPath) end
+    if materialFile then
+        materialFile:close()
+        local ok, err = pcall(dofile, materialPath)
+        if not ok then hl.timer(function() error(err, 0) end, { timeout = 1, type = "oneshot" }) end -- shown, but later
+    end
 end
 
 -- A regular movable About window, never a full-screen input layer.

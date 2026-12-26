@@ -766,6 +766,33 @@ const answer = toolQueue.queue.length;"""), 1)
             self.assertFalse(edit("end", "fin"))
             self.assertFalse(path.exists())
 
+    @unittest.skipUnless(sys.platform == "linux", "GNU realpath and chmod")
+    def test_where_a_file_cannot_be_replaced(self):
+        def write(path, text):
+            item = json.dumps({"type": "write", "path": str(path), "newContent": text})
+            command, payload = self.run_js(f"toolQueue.queue = [{item}]; toolQueue.approveCurrent(); const answer = [toolQueue.proc.command, toolQueue.proc.payload];")
+            return subprocess.run(command, input=payload.encode(), capture_output=True).returncode
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "sub").mkdir()
+            self.assertNotEqual(write(folder / "sub", "text"), 0, "a folder")
+            self.assertEqual(list((folder / "sub").iterdir()), [])
+            one, two = folder / "one", folder / "two"
+            one.write_text("old")
+            two.hardlink_to(one)
+            self.assertEqual(write(one, "new"), 0)
+            self.assertEqual(two.read_text(), "new", "both names are still one file")
+            self.assertEqual(write(folder / "half", "a\ud83d b"), 0)
+            self.assertEqual((folder / "half").read_text(encoding="utf-8"), "a\ufffd b")
+            (folder / "sub/file").write_text("old")
+            (folder / "sub").chmod(0o500)
+            try:
+                self.assertEqual(write(folder / "sub/file", "new"), 0, "a folder that is read-only")
+                self.assertEqual((folder / "sub/file").read_text(), "new")
+            finally:
+                (folder / "sub").chmod(0o700)
+            self.assertEqual(sorted(p.name for p in folder.rglob("*")), ["file", "half", "one", "sub", "two"])
+
     def test_an_early_end_keeps_what_was_said(self):
         messages, entries = self.run_js("""
 send("hi"); root._reply = "Half an ans"; fail("x: the connection was lost"); send("go on");
@@ -1234,7 +1261,17 @@ class MenuKeys(unittest.TestCase):
 class SavedJson(unittest.TestCase):
     def test_damage(self):
         texts = ["", "  \n", "{}", "[1]", '{"a": 1', "x"]
-        self.assertEqual(js("SavedJson.js", f"{json.dumps(texts)}.map(damaged)"), [False, False, False, False, True, True])
+        self.assertEqual(js("SavedJson.js", f"{json.dumps(texts)}.map(raw => damaged(raw))"), [False, False, False, True, True, True])
+        self.assertEqual(js("SavedJson.js", f"{json.dumps(texts)}.map(raw => damaged(raw, true))"), [False, False, True, False, True, True])
+        self.assertEqual(js("SavedJson.js", '["null", "5"].map(raw => damaged(raw))'), [True, True])
+
+    def test_a_change_made_while_the_file_loads(self):
+        """What was agreed is what the file holds, or the newer value here counts as the other one's old one."""
+        self.assertEqual(js("SavedJson.js", """(() => {
+const isNode = v => !!v && v.node === true, disk = {a: 1, n: {x: 1}};
+const mine = {a: 2, n: {node: true, x: 5}};
+adopt(mine, snapshot(mine, disk, isNode, true), disk, isNode);
+return mine; })()"""), {"a": 2, "n": {"node": True, "x": 5}})
 
     def test_two_programs_keep_each_others_changes(self):
         """`mine` has a node (what a JsonObject is in QML) under n. The other side changed b, n.y and m."""

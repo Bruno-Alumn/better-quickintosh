@@ -69,12 +69,21 @@ Singleton{
    if(event.kind==='query'){const next=Object.assign({},root.data);if(event.name==='update-check')next.updates=event.data;next[event.name]=event.data;root.data=next;root.updated[event.name]=Date.now()}
    else root.completed(event.name,event.data)
   }catch(error){console.warn('Settings response:',error)}}}
-  onExited:code=>{
+  // Not onExited: that says nothing about a program that is missing.
+  onRunningChanged:{
+   if(running)return
+   const lost=Object.values(root.requests).filter(request=>request.kind==='action')
    root.ready=false;root.loading=({});root.changing=false;root.requests=({});settled.stop()
    // Settings stays open in the background for days: start it again, soon at first.
    root.stops++
    if(root.stops>2)root.error=root.stopped
    again.interval=Math.min(30000,500*Math.pow(2,root.stops));again.start()
+   // Pages wait for the answer, and nobody knows whether the change was made.
+   for(const request of lost){
+    const message=I18n.tr('The settings service is not ready. Try again shortly.')
+    if(!request.name.startsWith('cloud'))root.error=message
+    root.failed(request.name,message)
+   }
   }
  }
  readonly property string stopped:'The settings service stopped. Reopen Settings to reconnect.'

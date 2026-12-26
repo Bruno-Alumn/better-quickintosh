@@ -41,21 +41,23 @@ Item {
         root.entries = list
         panel.x = Math.max(8, Math.min(px, overlay.screen.width - panel.width - 8))
         panel.y = Math.max(8, Math.min(py, overlay.screen.height - root.heightOf(list) - 8))
-        panel.current = -1
+        panel.current = panel.pointed = -1
         root.visible = true
     }
 
-    // The keys go to the submenu once Right went into it.
+    // The keys go to the submenu once Right went into it or the pointer is there.
     property bool inside: false
-    onSubEntriesChanged: { subPanel.current = -1; if (!root.subEntries.length) root.inside = false }
+    readonly property bool inSub: root.subEntries.length > 0 && (root.inside || subPanel.pointed >= 0)
+    onSubEntriesChanged: { subPanel.current = subPanel.pointed = -1; if (!root.subEntries.length) root.inside = false }
     function step(by) {
+        root.inside = root.inSub
         if (!root.inside) root.subEntries = []
         const list = root.inside ? subPanel : panel
         list.current = MenuKeys.step(list.items.length, list.current < 0 ? list.pointed : list.current, by,
             i => !list.items[i].separator && !list.items[i].disabled)
     }
     function enter(only) {
-        const list = root.inside ? subPanel : panel
+        const list = root.inSub ? subPanel : panel
         const at = list.current < 0 ? list.pointed : list.current
         const item = list.items[at]
         if (!item || item.separator || item.disabled || (only && item.children === undefined)) return
@@ -222,7 +224,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
         Shortcut{sequence:'Up';enabled:root.visible;onActivated:root.step(-1)}
         Shortcut{sequences:['Return','Enter','Space'];enabled:root.visible;onActivated:root.enter(false)}
         Shortcut{sequence:'Right';enabled:root.visible;onActivated:root.enter(true)}
-        Shortcut{sequence:'Left';enabled:root.visible && root.inside;onActivated:root.subEntries=[]}
+        Shortcut{sequence:'Left';enabled:root.visible && root.inSub;onActivated:root.subEntries=[]}
     GlassBackdrop{element:"menus";gateEnabled:false}
     MouseArea {
         anchors.fill: parent
@@ -247,6 +249,7 @@ PadUI.ControllerScope {
             root.chosen(action)
         }
         onRowHovered: function(item, rowY) {
+            root.inside = false
             root.subEntries = item.children !== undefined ? item.children : []
             root.subY = panel.y + 6 + rowY
         }

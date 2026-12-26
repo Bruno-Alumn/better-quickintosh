@@ -15,6 +15,7 @@ Singleton {
     readonly property string filePath: root.stateDir + "/tasks.json"
     readonly property string oldPath: Quickshell.env("HOME") + "/.cache/quickshell/spotlight_todos.json"
     property bool unreadable: false
+    property bool loaded: false
 
     property var tasks: []
 
@@ -71,10 +72,13 @@ Singleton {
         onFileChanged: reload()
         onLoaded: {
             root.unreadable = false
-            DamagedFile.keep(tasksFile)
+            root.loaded = true
+            DamagedFile.keep(tasksFile, true)
             root.parse(text())
         }
         onLoadFailed: error => {
+            // Read before: what is in memory is right, and the next change saves it.
+            if (root.loaded && error !== FileViewError.FileNotFound) return
             root.unreadable = error !== FileViewError.FileNotFound
             root.tasks = []
             if (!root.unreadable) oldFile.path = root.oldPath
@@ -87,7 +91,7 @@ Singleton {
         printErrors: false
         onLoaded: {
             if (root.tasks.length) return
-            DamagedFile.keep(oldFile)
+            DamagedFile.keep(oldFile, true)
             root.parse(text())
             if (root.tasks.length) root.save()
         }

@@ -5,7 +5,21 @@ import qs.components
 import qs.services
 
 ColumnLayout {
+    id: root
     spacing: 8
+
+    // The panel takes the keyboard back, or Escape does nothing any more.
+    signal editingDone()
+    property bool editing: false
+    function done() {
+        editing = false
+        editingDone()
+    }
+    // Every change makes the rows anew, the one being typed in too.
+    Connections {
+        target: AlarmState
+        function onAlarmsChanged() { if (root.editing) Qt.callLater(root.done) }
+    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -77,13 +91,22 @@ ColumnLayout {
                         inputMethodHints: Qt.ImhTime
                         Accessible.name: I18n.tr("Alarm")
                         Layout.fillWidth: true
-                        onActiveFocusChanged: if (activeFocus) selectAll()
-                        Keys.onEscapePressed: { text = shown; focus = false }
-                        onEditingFinished: {
-                            const at = AlarmState.parseTime(text)
+                        // Return takes "7" for 7:00. Clicking elsewhere saves only a whole time.
+                        function finish(typed) {
+                            const at = AlarmState.parseTime(typed), alarm = row.modelData
                             text = Qt.binding(() => shown)
-                            focus = false
-                            if (at && (at[0] !== row.modelData.hour || at[1] !== row.modelData.minute)) AlarmState.setAlarmTime(row.modelData.id, at[0], at[1])
+                            if (at && (at[0] !== alarm.hour || at[1] !== alarm.minute)) AlarmState.setAlarmTime(alarm.id, at[0], at[1])
+                        }
+                        onActiveFocusChanged: {
+                            if (activeFocus) { root.editing = true; selectAll() }
+                            else finish(/^\s*\d\d?\D\d\d\s*$/.test(text) ? text : "")
+                        }
+                        Keys.onEscapePressed: { text = Qt.binding(() => shown); root.done() }
+                        onAccepted: {
+                            const typed = text
+                            text = Qt.binding(() => shown)
+                            root.done()
+                            finish(typed)
                         }
                     }
 

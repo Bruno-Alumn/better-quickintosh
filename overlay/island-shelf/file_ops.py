@@ -6,8 +6,9 @@ import os,shutil,stat,tempfile,zipfile,json,hashlib,time,subprocess,itertools
 from media_ops import MediaOperations
 
 def keep_broken(path):
-    """A damaged file counts as an empty one, and the next change writes that over it."""
-    try:os.replace(path,f'{path}.broken')
+    """A damaged file counts as an empty one, and the next change writes that over it. An earlier copy stays."""
+    kept=next((name for name in (f'{path}.broken'+(f'-{n}' if n>1 else '') for n in range(1,100)) if not os.path.lexists(name)),f'{path}.broken')
+    try:os.replace(path,kept)
     except OSError:pass
 
 class FileOperations(MediaOperations):

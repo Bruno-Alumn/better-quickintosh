@@ -101,7 +101,8 @@ class Engine:
   except OSError:pass
   except ValueError:
    # The next result saves the history and the notes anew.
-   try:os.replace(self.path,str(self.path)+'.broken')
+   kept=next((name for name in (f'{self.path}.broken'+(f'-{n}' if n>1 else '') for n in range(1,100)) if not os.path.lexists(name)),f'{self.path}.broken')
+   try:os.replace(self.path,kept)
    except OSError:pass
  def save(self):
   self.path.parent.mkdir(parents=True,exist_ok=True)

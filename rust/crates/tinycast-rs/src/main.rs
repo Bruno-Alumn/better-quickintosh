@@ -477,6 +477,18 @@ impl App {
         }
     }
 
+    /// The program ends, and the text is only in its memory: put it where there is room, and say where.
+    fn flush_notes_and_end(&mut self) {
+        self.flush_notes();
+        if !self.notes_unsaved {
+            return;
+        }
+        match engine::rescue_notes(&self.ui.notes_text) {
+            Ok(path) => engine::notify("Notes could not be saved", &format!("Until the next restart they are in {}.", path.display())),
+            Err(e) => engine::notify("Notes could not be saved", &format!("The last changes are lost: {e}")),
+        }
+    }
+
     fn flush_notes(&mut self) {
         if self.notes_dirty_at.take().is_some() || self.notes_unsaved {
             self.store_notes();
@@ -2407,11 +2419,11 @@ fn main() {
     loop {
         if let Err(e) = event_queue.dispatch_pending(&mut app) {
             eprintln!("tinycast-rs: Wayland dispatch failed: {e}");
-            app.flush_notes_and_leave();
+            app.flush_notes_and_end();
             std::process::exit(1);
         }
         if STOP.load(Ordering::SeqCst) {
-            app.flush_notes_and_leave();
+            app.flush_notes_and_end();
             std::process::exit(0);
         }
         app.process_cmd_and_timers(&qh);
@@ -2445,18 +2457,18 @@ fn main() {
                 // A closed socket reports POLLIN together with POLLHUP.
                 Err(e) if is_hangup(&e) => {
                     eprintln!("tinycast-rs: compositor hung up");
-                    app.flush_notes_and_leave();
+                    app.flush_notes_and_end();
                     std::process::exit(0);
                 }
                 Err(e) => {
                     eprintln!("tinycast-rs: Wayland read failed: {e}");
-                    app.flush_notes_and_leave();
+                    app.flush_notes_and_end();
                     std::process::exit(1);
                 }
             }
         } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
             eprintln!("tinycast-rs: compositor hung up");
-            app.flush_notes_and_leave();
+            app.flush_notes_and_end();
             std::process::exit(0);
         } else {
             drop(guard);

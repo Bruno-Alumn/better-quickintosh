@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.services
 
 Singleton {
     id: root
@@ -152,7 +153,7 @@ Singleton {
                     if (o.keysChanged)      root.keysChanged      = o.keysChanged
                 } catch(e) {
                     // Not to be written over with the defaults: it may hold providers and keys.
-                    Quickshell.execDetached(["cp", "--", root._path, root._path + ".broken"])
+                    Quickshell.execDetached(["sh", "-c", DamagedFile.copier, "sh", root._path])
                 }
                 root._readKeys(o.keys || ({}))
                 if (root.keyringAvailable)

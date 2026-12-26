@@ -132,14 +132,17 @@ Loader {
         function expand(row, entry) { openRow = row; openItem = entry; if (!entry) inside = false }
         // The keys go to the submenu once Right went into it or the pointer is there.
         property bool inside: false
+        readonly property MenuPointer pointer: MenuPointer {}
         readonly property var keyPanel: sub.visible && (inside || sub.hoveredRow) ? sub : main
         function step(by) {
+            pointer.byKeys = true
             if (keyPanel === main && openItem) { main.hoveredRow = main.selectedRow; expand(null, null) }
             keyPanel.step(by)
         }
         function enter() {
             const row = keyPanel.selectedRow
             if (!row) return
+            pointer.byKeys = true
             row.padActivate()
             if (!row.expandable) return
             inside = true
@@ -287,13 +290,19 @@ readonly property bool padAvailable: usable
                                 anchors.fill: parent
                                 enabled: row.usable
                                 hoverEnabled: true
-                                onEntered: {
+                                function choose() {
+                                    const keys = win.pointer.byKeys
+                                    if (!win.pointer.moved(area) || (!keys && panel.hoveredRow === row)) return
                                     panel.hoveredRow = row
-                                    if (!panel.nested) delay.restart()
+                                    if (panel.nested) return
+                                    win.inside = false
+                                    delay.restart()
                                 }
+                                onEntered: choose()
+                                onPositionChanged: choose()
                                 onExited: {
                                     delay.stop()
-                                    if (panel.hoveredRow === row) panel.hoveredRow = null
+                                    if (panel.hoveredRow === row && !win.pointer.byKeys) panel.hoveredRow = null
                                 }
                                 onClicked: row.padActivate()
                             }
