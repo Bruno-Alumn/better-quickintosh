@@ -1,12 +1,13 @@
 """Local Dock file services: recent documents, folder stacks and reversible trash."""
 import os,sys,json,time,signal,ctypes,subprocess,urllib.parse,xml.etree.ElementTree as ET
-import threading,hashlib,struct,shutil,concurrent.futures,configparser,stat as statmod
+import threading,hashlib,struct,shutil,concurrent.futures,stat as statmod
 from datetime import datetime
 from PIL import Image,ImageOps
 from pathlib import Path
 from window_identity import Catalog,WindowIdentities
 from window_navigation import focus_client, dispatch
 from window_query import WindowFeed
+import trash_places
 HOME=Path.home();STATE=HOME/'.local/state/quickintosh/dock';STATE.mkdir(parents=True,exist_ok=True)
 
 _output_lock=threading.Lock()
@@ -138,7 +139,7 @@ def recent(limit=100):
 
 class Watcher:
  def __init__(self):
-  self.libc=ctypes.CDLL(None,use_errno=True);self.fd=self.libc.inotify_init1(os.O_CLOEXEC);self.paths={};self.explicit=set();self.stop=False
+  self.libc=ctypes.CDLL(None,use_errno=True);self.fd=self.libc.inotify_init1(os.O_CLOEXEC);self.paths={};self.explicit=set();self.stop=False;self.drives=set()
   if self.fd>=0:threading.Thread(target=self.watch,daemon=True).start()
  def add(self,folder,recent_only=False):
   path=Path(folder).expanduser()
@@ -159,6 +160,9 @@ class Watcher:
     wd,mask,cookie,length=struct.unpack_from('iIII',data,offset);name=os.fsdecode(data[offset+16:offset+16+length].split(bytes([0]),1)[0]);offset+=16+length
     if mask & 0x4000:changed.update(list(self.paths.values()));continue # the queue overflowed
     folder=self.paths.pop(wd,None) if mask & 0x8000 else self.paths.get(wd)
+    if folder in self.drives: # the Trash of another drive, or the top of one that may get a Trash
+     if name.startswith('.Trash') or Path(folder).name in ('files','info'):_drives.wake()
+     if folder not in self.explicit:continue
     if folder and mask & 0x8000:changed.add(folder);continue # the folder or its drive is gone
     if not folder or name.startswith('.'):continue
     if Path(folder)==HOME/'.local/share' and folder not in self.explicit and name not in ('recently-used.xbel','Trash'):continue
@@ -172,6 +176,10 @@ class Watcher:
     if folder==str(HOME/'.local/share') and self.watch_trash() or folder==str(trash_root()/'files'):emit('trash',count=trashcount())
    # A download or an emptied Trash comes in many small events: take the rest together.
    time.sleep(.05)
+ def watch_drives(self,tops,trash):
+  folders=[str(top) for top in tops]+[str(folder/part) for folder in trash for part in ('files','info')]
+  self.drives=set(folders)
+  for folder in folders:self.add(folder,recent_only=True)
  def watch_trash(self):
   # The folder does not exist before the first file is thrown away.
   return any([self.add(trash_root()/'files'),self.add(trash_root()/'info')])
@@ -192,18 +200,19 @@ def listfiles(folder,sort,limit=100):
 def trash_root():
  return Path(os.environ.get('XDG_DATA_HOME',str(HOME/'.local/share')))/'Trash'
 def trashfiles(sort='modified',limit=100):
- root=trash_root();items=[]
- if not (root/'files').is_dir():return []
- for path in (root/'files').iterdir():
+ items=[];paths=[]
+ for top,root in [(None,trash_root())]+_drives.places:
+  try:paths+=[(top,root,path) for path in (root/'files').iterdir()]
+  except OSError:continue # nothing thrown away yet, or a drive that has gone
+ for top,root,path in paths:
   try:
    info=path.stat() if path.exists() else path.lstat() # a link to what is gone
-   item=fileitem(path,info,generate=False);meta=configparser.ConfigParser(interpolation=None);meta.read(root/'info'/(path.name+'.trashinfo'))
-   original=file_name(meta.get('Trash Info','Path',fallback=str(path)))
-   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']='trash:///'+urllib.parse.quote(os.fsencode(path.name),safe='')
+   item=fileitem(path,info,generate=False);original,meta=trash_places.original(root,path.name,top);original=original or str(path)
+   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']=trash_places.address(path,top is None)
    try:item['added']=datetime.fromisoformat(meta.get('Trash Info','DeletionDate',fallback='')).timestamp()
    except ValueError:pass
    items.append(item)
-  except (OSError,configparser.Error):continue
+  except OSError:continue
  key={'name':lambda i:i['name'].casefold(),'kind':lambda i:(not i['directory'],Path(i['name']).suffix,i['name'].casefold()),'size':lambda i:i['size'],'added':lambda i:i['added']}.get(sort,lambda i:i['modified'])
  selected=sorted(items,key=key,reverse=sort in ['modified','size','added','created'])[:limit]
  for item in selected:
@@ -211,9 +220,20 @@ def trashfiles(sort='modified',limit=100):
    preview=fileitem(Path(item['path']),name_hint=item['name']);item['thumbnail']=preview['thumbnail'];item['image']=preview['image']
   except OSError:pass
  return selected
+def trashed_from(uri):
+ """Where the item with this trash:/// address was."""
+ same=lambda a,b:file_name(urllib.parse.urlsplit(a).path)==file_name(urllib.parse.urlsplit(str(b)).path) # quoted in more than one way
+ for top,root in [(None,trash_root())]+_drives.places:
+  try:names=[path for path in (root/'files').iterdir() if same(trash_places.address(path,top is None),uri)]
+  except OSError:continue
+  for path in names:
+   original,_=trash_places.original(root,path.name,top)
+   if original:return original
+   raise ValueError('Missing Trash metadata')
+ raise ValueError('Invalid Trash location')
 def trashcount():
- try:return sum(1 for _ in (trash_root()/'files').iterdir())
- except OSError:return 0
+ return trash_places.count(trash_root())+_drives.total
+_drives=trash_places.Drives(lambda:emit('trash',count=trashcount()))
 
 def focus_window(address,candidates=()):
  if isinstance(address,str) and address.startswith('shell-minimized:'):
@@ -250,6 +270,7 @@ def main():
   tmp=history.with_suffix('.tmp');tmp.write_text(json.dumps(clean));tmp.replace(history)
  apps=clean
  emit('ready',apps=apps,trash=trashcount())
+ _drives.watch=watcher.watch_drives;_drives.start()
  for line in sys.stdin:
   try:
    r=json.loads(line);action=r.get('action')
@@ -266,17 +287,12 @@ def main():
     for value in r['urls']:
      parsed=urllib.parse.urlsplit(str(value))
      if parsed.scheme=='trash':
-      token=file_name(parsed.path).lstrip('/')
-      if '/' in token or token in ['.','..']:raise ValueError('Invalid Trash location')
-      meta=configparser.ConfigParser(interpolation=None);meta.read(trash_root()/'info'/(token+'.trashinfo'))
-      raw_path=meta.get('Trash Info','Path',fallback='')
-      if not raw_path:raise ValueError('Missing Trash metadata')
-      path=Path(file_name(raw_path))
+      path=Path(trashed_from(value))
       subprocess.run(['gio','trash','--restore','--',value],check=True,timeout=20)
      elif parsed.scheme=='file' and parsed.netloc in ('','localhost'):path=Path(file_name(parsed.path))
      else:continue
      record_recent(path)
-    emit('changed',folder='recent');emit('trash',count=trashcount())
+    _drives.wake();emit('changed',folder='recent');emit('trash',count=trashcount())
    elif action=='removeRecentFiles':
     remove_recent(r.get('paths',[]),r.get('clear',False));emit('changed',folder='recent')
    elif action=='renameRecentFiles':
@@ -307,12 +323,12 @@ def main():
      if parsed.scheme!='file' or parsed.netloc not in ('','localhost'):continue
      p=Path(file_name(parsed.path))
      if (p.exists() or p.is_symlink()) and p not in [HOME,Path('/'),trash_root(),trash_root()/'files',trash_root()/'info']:paths.append(str(p))
-    if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20);watcher.watch_trash()
+    if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20);watcher.watch_trash();_drives.wake()
     emit('trash',count=trashcount())
    elif action=='restore':
     uris=r.get('uris') or [r['uri']]
     if not all(str(uri).startswith('trash:///') for uri in uris):raise ValueError('Not a trashed item')
-    subprocess.run(['gio','trash','--restore','--',*uris],check=True,timeout=30);emit('trash',count=trashcount())
+    subprocess.run(['gio','trash','--restore','--',*uris],check=True,timeout=30);_drives.wake();emit('trash',count=trashcount())
    elif action=='empty':
     threading.Thread(target=empty_trash,daemon=True).start()
    elif action=='refresh':
@@ -326,5 +342,5 @@ def empty_trash():
  if not _empty_lock.acquire(blocking=False):return
  try:subprocess.run(['gio','trash','--empty'],check=True)
  except (OSError,subprocess.SubprocessError) as e:emit('error',message=str(e)[:200])
- finally:_empty_lock.release();emit('emptied');emit('trash',count=trashcount())
+ finally:_empty_lock.release();_drives.wake();emit('emptied');emit('trash',count=trashcount())
 if __name__=='__main__':main()

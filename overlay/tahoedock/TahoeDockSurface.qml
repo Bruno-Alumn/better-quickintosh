@@ -5,6 +5,7 @@ import qs.services as RenderPolicy
 import qs.components
 import QtQuick
 import "DockPolicy.js" as Policy
+import "../components/MenuKeys.js" as MenuKeys
 import "AppIdentity.js" as AppIdentity
 import QtQuick.Layouts
 import QtQuick.Controls
@@ -65,7 +66,7 @@ Scope {
  property bool dragLensActive:false
  function trackDrag(area,drag){const p=area.mapToItem(dock.contentItem,drag.x,drag.y);root.lensPointer=root.vertical ? p.y:p.x;root.dragLensActive=true;root.revealed=true;hideDelay.stop()}
  function finishDragLens(){root.dragLensActive=false}
- property real lensStrength:options.magnificationEnabled && !resizeArea.resizing && (lensHovered || dragLensActive) && !dockDragging && !stackOpen && !stackPending && !controller.menuVisible ? 1:0
+ property real lensStrength:options.magnificationEnabled && !resizeArea.resizing && (lensHovered || dragLensActive || keyIndex>=0) && !dockDragging && !stackOpen && !stackPending && !controller.menuVisible ? 1:0
  Behavior on lensStrength{NumberAnimation{duration:ShellMotion.duration(135);easing.type:Easing.OutCubic}}
  readonly property var lensBase:{
   const base=[];let cursor=0
@@ -75,7 +76,7 @@ Scope {
  readonly property var lensLayout:{
   const base=root.lensBase.cells,length=root.lensBase.length,origin=((root.vertical ? dock.height:dock.width)-length)/2
   const zooms=[];let total=0
-  for(const cell of base){const distance=Math.abs((root.lensPointer-origin)-cell.center)/(root.actualSize+metrics.gap);const weight=distance<2.6 ? (1+Math.cos(Math.PI*distance/2.6))/2:0;const zoom=cell.separator ? 1:1+Math.max(0,root.options.magnification-1)*weight*root.lensStrength;zooms.push(zoom);total+=root.actualSize*(zoom-1)}
+  for(const cell of base){const distance=Math.abs((root.keyIndex>=0 ? root.lensBase.cells[root.keyIndex]?.center || 0:root.lensPointer-origin)-cell.center)/(root.actualSize+metrics.gap);const weight=distance<2.6 ? (1+Math.cos(Math.PI*distance/2.6))/2:0;const zoom=cell.separator ? 1:1+Math.max(0,root.options.magnification-1)*weight*root.lensStrength;zooms.push(zoom);total+=root.actualSize*(zoom-1)}
   const allowed=Math.max(0,root.available-length-2*root.metrics.padding)
   if(total>allowed && total>0){const factor=allowed/total;for(let i=0;i<zooms.length;i++)zooms[i]=1+(zooms[i]-1)*factor;total=allowed}
   const offsets=[];let extra=0
@@ -173,7 +174,7 @@ Scope {
   target:'dock'
   function state():string {
    const r=windowWatcher.item?.dockRect
-   return JSON.stringify({automatic:options.hoverToReveal,visible:dock.shown,presented:root.displayShown,nativeGlass:root.nativeDockGlass,nativeAvailable:root.nativeDockGlassAvailable,
+   return JSON.stringify({keyboard:root.keyIndex,automatic:options.hoverToReveal,visible:dock.shown,presented:root.displayShown,nativeGlass:root.nativeDockGlass,nativeAvailable:root.nativeDockGlassAvailable,
     glassReady:dock.shown && plate.visible && (root.nativeDockGlass
      ? dock.BackgroundEffect.blurRegion===dockBlurRegion && dockBlurRegion.width>0 && dockBlurRegion.height>0
      : dockGlass.ready && dockGlass.captureSettled),
@@ -190,6 +191,7 @@ Scope {
    root.menu(entry,root.entries.indexOf(entry))
    return 'ok'
   }
+  function focus():string {root.takeKeys();return root.keyIndex<0 ? 'none':root.label(root.entries[root.keyIndex])}
   function closeMenu():string {
    controller.closeContextMenu()
    return 'ok'
@@ -215,6 +217,58 @@ Scope {
  // How far the magnified icon stands out of the plate: that part is still the icon.
  readonly property real lensOverflow:Math.ceil(Math.max(0,(Math.max(1,...lensLayout.zooms)-1)*actualSize-(thickness-actualSize)/2+options.iconOverflow))
  property int hoveredIndex:-1
+ // The item the keyboard is on; -1 while the Dock does not have the keyboard (Control-F3).
+ property int keyIndex:-1
+ property string keyItem:''
+ function entryId(entry){return entry ? entry.kind+':'+(entry.key || entry.path || '')+':'+(entry.instances && entry.instances.length && !entry.running ? entry.instances[0].address:''):''}
+ function keyTo(index){
+  if(index<0)return
+  keyIndex=index;keyItem=entryId(entries[index]);revealed=true;hideDelay.stop()
+ }
+ function keyStep(from,by,fits){return MenuKeys.step(entries.length,from,by,i=>entries[i].kind!=='separator' && (!fits || fits(entries[i])))}
+ function takeKeys(){
+  if(keyIndex>=0){leaveKeys();return}
+  if(stackOpen || stackPending || controller.menuVisible || dockDragging)return
+  keyTo(keyStep(-1,1))
+ }
+ function leaveKeys(){
+  if(keyIndex<0)return
+  keyIndex=-1;keyItem=''
+  if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()
+ }
+ // Applications come and go: stay on the same item, or on the one that took its place.
+ function keepKeys(){
+  if(keyIndex<0 || entryId(entries[keyIndex])===keyItem)return
+  const same=entries.findIndex(e=>entryId(e)===keyItem)
+  const next=same>=0 ? same:keyStep(Math.min(keyIndex,entries.length)-1,1)
+  if(next<0)leaveKeys();else keyTo(next)
+ }
+ function pressed(key,modifiers,text,repeated){
+  const at=keyIndex,back=vertical ? Qt.Key_Up:Qt.Key_Left,on=vertical ? Qt.Key_Down:Qt.Key_Right
+  const away=!vertical ? Qt.Key_Up:options.position==='left' ? Qt.Key_Right:Qt.Key_Left
+  if(key===Qt.Key_Escape)leaveKeys()
+  else if(key===back || key===Qt.Key_Backtab)keyTo(keyStep(at,-1))
+  else if(key===on || key===Qt.Key_Tab)keyTo(keyStep(at,1))
+  else if(key===Qt.Key_Home)keyTo(keyStep(-1,1))
+  else if(key===Qt.Key_End)keyTo(keyStep(-1,-1))
+  else if(key===away || key===Qt.Key_Menu || key===Qt.Key_F10 && (modifiers & Qt.ShiftModifier)){if(!repeated && entries[at].kind!=='pin'){leaveKeys();menu(entries[at],at)}}
+  else if(key===Qt.Key_Return || key===Qt.Key_Enter || key===Qt.Key_Space){if(!repeated){keyPress.entry=entries[at];keyPress.index=at;keyPress.modifiers=modifiers;leaveKeys();keyPress.restart()}}
+  else if(text && text>' ' && !(modifiers & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier))){const typed=text.toLowerCase();keyTo(keyStep(at,1,e=>label(e).toLowerCase().startsWith(typed)))}
+  else return false
+  return true
+ }
+ // The keyboard first goes back to the window that had it: that would come after what is asked for here.
+ Timer{
+  id:keyPress;interval:80
+  property var entry:null
+  property int index:-1
+  property int modifiers:0
+  onTriggered:{
+   const id=root.entryId(entry),at=root.entryId(root.entries[index])===id ? index:root.entries.findIndex(e=>root.entryId(e)===id),tile=slots.itemAt(at)?.dockTile
+   if(tile){tile.launch();root.activate(root.entries[at],modifiers,tile)}
+  }
+ }
+ GlobalShortcut{appid:'quickintosh';name:'dock-focus';description:I18n.tr('Move Focus to the Dock');onPressed:root.takeKeys()}
  property string hoverLabel:''
  // The Dock's own default entries have translated names; everything else is named by its application.
  function label(entry){return entry.pinned && ['Settings','Browser'].includes(entry.name) ? I18n.tr(entry.name):entry.name || ''}
@@ -521,7 +575,7 @@ Scope {
  // The worker watches the Trash; this finds what it cannot watch, such as a drive that came back.
  Timer {interval:120000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
  Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
- onStackOpenChanged:if(stackOpen){hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
+ onStackOpenChanged:if(stackOpen){leaveKeys();hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
  Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
  // The Dock stays on one display, as on macOS, and moves when the pointer rests at the Dock's edge
  // of another one. Following the focus made every tiled window on both displays resize each time.
@@ -610,8 +664,10 @@ PadUI.ControllerScope {
   Connections{target:dockGlassPresence;function onPresentChanged(){if(dockGlassPresence.present){dock.republishGlassRegion();root.retryDockGlass()}}}
   Connections{target:Hyprland;function onRawEvent(event){if(event.name==='configreloaded')dock.republishGlassRegion()}}
 
-  WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:dock.inOverview ? WlrLayer.Overlay : WlrLayer.Top;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
-  readonly property bool shown:PadServices.Controllers.desktopArea==="dock" || (WindowManager.current && (WindowManager.targets[WindowManager.current.address]?.monitor===dock.screen?.name)) || dock.inOverview || resizeArea.resizing || root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
+  WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:dock.inOverview || root.keyIndex>=0 ? WlrLayer.Overlay : WlrLayer.Top;WlrLayershell.keyboardFocus:root.keyIndex>=0 ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
+  HyprlandFocusGrab{active:root.keyIndex>=0;windows:[dock];onCleared:root.leaveKeys()} // a click anywhere else
+  Item{focus:true;Keys.onPressed:event=>{if(root.keyIndex>=0)event.accepted=root.pressed(event.key,event.modifiers,event.text,event.isAutoRepeat)}}
+  readonly property bool shown:root.keyIndex>=0 || PadServices.Controllers.desktopArea==="dock" || (WindowManager.current && (WindowManager.targets[WindowManager.current.address]?.monitor===dock.screen?.name)) || dock.inOverview || resizeArea.resizing || root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
   mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:dock.shown ? 24:0}Region{item:edge}Region{item:dock.shown && root.lensOverflow>0 ? overflowRegion:null}}
   Item{id:overflowRegion
    x:plate.x+(root.vertical ? (options.position==='right' ? -root.lensOverflow:plate.width/2):0);y:plate.y-(root.vertical ? 0:root.lensOverflow)
@@ -663,7 +719,7 @@ PadUI.ControllerScope {
 
    DropArea{id:lensDrop;anchors.fill:parent;onEntered:drag=>root.trackDrag(lensDrop,drag);onPositionChanged:drag=>root.trackDrag(lensDrop,drag);onExited:root.finishDragLens();onDropped:drop=>{root.finishDragLens();if(drop.hasUrls){for(const url of drop.urls)controller.pinDroppedPath(decodeURIComponent(url.toString().replace(/^file:\/\//,'')));drop.acceptProposedAction()}}}
    ListModel{id:entryModel;dynamicRoles:true}
-   Connections{target:root;function onEntriesChanged(){plate.syncEntries()}}
+   Connections{target:root;function onEntriesChanged(){plate.syncEntries();root.keepKeys()}}
    Component.onCompleted:syncEntries()
    function syncEntries(){
     const values=root.entries
@@ -676,9 +732,9 @@ PadUI.ControllerScope {
    Grid {
     id:tiles;anchors.centerIn:parent;move:Transition{enabled:dock.shown && !dockSlideX.running && !dockSlideY.running && !resizeArea.resizing;NumberAnimation{properties:'x,y';duration:RenderPolicy.ShellMotion.duration(130);easing.type:Easing.OutCubic}}
     columns:root.vertical ? 1 : root.entries.length;spacing:root.metrics.gap
-    Repeater {model:entryModel
+    Repeater {id:slots;model:entryModel
      Item {
-      id:slot;z:tile.dragging ? 100:root.hoveredIndex===slot.index ? 50:0;required property var payload;required property int index;property var modelData:payload
+      id:slot;readonly property DockTile dockTile:tile;readonly property bool keyed:root.keyIndex===slot.index;z:tile.dragging ? 100:keyed || root.hoveredIndex===slot.index ? 50:0;required property var payload;required property int index;property var modelData:payload
       // Effective visibility follows the plate. Hidden icons still occupy their full slots.
       readonly property bool separator:modelData.kind==='separator'
       width:!separator ? tile.width : root.vertical ? root.actualSize+16 : 12
@@ -706,7 +762,7 @@ PadUI.ControllerScope {
        }}
        Connections{target:root;function onEntriesChanged(){targetDelay.restart()}function onMetricsChanged(){targetDelay.restart()}}
        Connections{target:dock;function onShownChanged(){targetDelay.restart()}}
-       id:tile;entry:slot.modelData;
+       id:tile;entry:slot.modelData;label:root.label(slot.modelData);keyed:slot.keyed
 function padActivate() { activated(0) }
        function padContext() { contextRequested() }
 gap:tiles.spacing/2;visible:!slot.separator;iconSize:root.actualSize;vertical:root.vertical;indicators:options.showIndicators;animateLaunch:options.animateOpening
@@ -741,7 +797,7 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
        onDropped:drop=>{root.finishDragLens();if(drop.hasUrls && drop.urls.every(u=>String(u).startsWith('file://')) && (drop.supportedActions & Qt.MoveAction)!==0){Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/move-to-trash.wav']);if(drop.formats.indexOf('application/x-quickintosh-desktop')!==-1)DesktopFiles.trashMany(drop.urls.map(String));else root.send({action:'trash',urls:drop.urls.map(u=>u.toString())});drop.accept(Qt.MoveAction)}else drop.accepted=false}
       }
       Rectangle{anchors.centerIn:tile;width:root.actualSize+10;height:width;radius:12;color:'#26ffffff';border.color:'#28ffffff';border.width:1;visible:false}
-      DockTooltip{visible:!resizeArea.resizing && root.hoverLabel!=='' && root.hoveredIndex===slot.index && !root.dockDragging && !trashDrop.containsDrag && !tile.bouncing && tile.bounce<=0.5;text:root.label(slot.modelData);position:root.options.position;pointerX:width/2-shift
+      DockTooltip{visible:!resizeArea.resizing && (root.keyIndex>=0 ? slot.keyed:root.hoverLabel!=='' && root.hoveredIndex===slot.index) && !root.dockDragging && !trashDrop.containsDrag && !tile.bouncing && tile.bounce<=0.5;text:root.label(slot.modelData);position:root.options.position;pointerX:width/2-shift
        // Keep long names on the screen; the pointer stays over the icon.
        readonly property real center:(dock.width-root.lensBase.length)/2+(root.lensBase.cells[slot.index]?.center || 0)+(root.lensLayout.offsets[slot.index] || 0)
        readonly property real shift:root.vertical ? 0:Math.max(8-(center-width/2),Math.min(0,dock.width-8-center-width/2))

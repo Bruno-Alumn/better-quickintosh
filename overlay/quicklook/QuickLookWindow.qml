@@ -32,7 +32,21 @@ FloatingWindow {
  onPreviewUrlChanged:if(previewLoader?.item?.objectName==='quicklook-image-scroll'){previewLoader.item.contentX=0;previewLoader.item.contentY=0}
  property real angle:0
  property bool indexSheet:false
- onIndexSheetChanged:if(indexSheet)player.pause()
+ onIndexSheetChanged:{if(indexSheet){player.pause();picked=QuickLookState.index}keys.forceActiveFocus()}
+ // The tile of the index sheet that Return opens.
+ property int picked:0
+ function openPicked(i){if(i<0 || i>=QuickLookState.paths.length)return;window.indexSheet=false;QuickLookState.show(QuickLookState.paths,i,QuickLookState.context)}
+ function pick(key,columns,rows){
+  const last=QuickLookState.paths.length-1,by={[Qt.Key_Left]:-1,[Qt.Key_Right]:1,[Qt.Key_Up]:-columns,[Qt.Key_Down]:columns,[Qt.Key_PageUp]:-columns*rows,[Qt.Key_PageDown]:columns*rows}[key]
+  if(key===Qt.Key_Home || key===Qt.Key_End){picked=key===Qt.Key_Home ? 0:last;return true}
+  if(by===undefined)return false
+  let next=picked+by
+  // In the column it is in, but the last row can be shorter.
+  if(next<0)next=by===-1 ? 0:picked%columns
+  else if(next>last)next=Math.floor(picked/columns)<Math.floor(last/columns) ? last:picked
+  picked=Math.max(0,next)
+  return true
+ }
  readonly property color wash:Theme.isLight ? '#10000000':'#16ffffff'
  readonly property color hairline:Theme.isLight ? '#20000000':'#26ffffff'
  readonly property bool turned:Math.abs(angle%180)===90
@@ -76,7 +90,8 @@ FloatingWindow {
  }
  readonly property string kind:info.kind || ''
  readonly property bool raster:['image','pdf'].includes(kind)
- Shortcut{sequences:['Escape','Space'];enabled:QuickLookState.opened && !trimPopup.opened && !shareMenu.visible;context:Qt.ApplicationShortcut;onActivated:window.closePreview()}
+ Shortcut{sequence:'Space';enabled:QuickLookState.opened && !trimPopup.opened && !shareMenu.visible;context:Qt.ApplicationShortcut;onActivated:window.closePreview()}
+ Shortcut{sequence:'Escape';enabled:QuickLookState.opened && !trimPopup.opened && !shareMenu.visible;context:Qt.ApplicationShortcut;onActivated:window.stepBack()}
  function actionIcon(label){return ({'✂':'scissors','×':'x','⛶':'maximize','‹':'chevron-left','›':'chevron-right','✎':'edit-3','↶':'rotate-ccw','▦':'grid','↗':'external-link','⋯':'more-horizontal','−':'minus','+':'plus','Ⅱ':'pause','▶':'play','󰖁':'volume-x','󰕾':'volume-2'})[label] || ''}
  readonly property bool fileReady:!!filePath && !QuickLookState.error && !QuickLookState.loading && !QuickLookState.opening
  readonly property bool canEdit:fileReady && raster && !!previewUrl && !indexSheet && !QuickLookState.error
@@ -91,6 +106,7 @@ FloatingWindow {
  }
  function reveal(){if(fileReady)Quickshell.execDetached(['quickintosh-finder','--select',filePath])}
  function closePreview(){QuickLookState.close()}
+ function stepBack(){if(indexSheet)indexSheet=false;else closePreview()}
  function timeText(ms){const s=Math.floor(ms/1000);return (s>=3600 ? Math.floor(s/3600)+':':'')+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
  function sizeText(n){return n>=1048576 ? (n/1048576).toFixed(1)+' MB':n>=1024 ? (n/1024).toFixed(1)+' KB':n+' B'}
  Connections{target:QuickLookState;function onActivated(){Qt.callLater(()=>keys.forceActiveFocus())}function onOpenedChanged(){if(QuickLookState.opened){window.indexSheet=false;Qt.callLater(()=>keys.forceActiveFocus())}else{player.pause();trimPopup.close();shareMenu.close()}}}
@@ -112,8 +128,10 @@ FloatingWindow {
   transformOrigin:Item.Center
   Keys.onPressed:event=>{
    if(shareMenu.visible || trimPopup.opened)return
-   if(event.key===Qt.Key_Escape){window.closePreview();event.accepted=true}
+   if(event.key===Qt.Key_Escape){window.stepBack();event.accepted=true}
    else if(event.key===Qt.Key_Space && !(event.modifiers & Qt.ControlModifier)){window.closePreview();event.accepted=true}
+   else if((event.key===Qt.Key_Return || event.key===Qt.Key_Enter) && (event.modifiers & (Qt.ControlModifier|Qt.MetaModifier)) && QuickLookState.paths.length>1){if(!event.isAutoRepeat)window.indexSheet=!window.indexSheet;event.accepted=true}
+   else if(window.indexSheet){if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(!event.isAutoRepeat)window.openPicked(window.picked);event.accepted=true}else event.accepted=window.pick(event.key,sheet.columns,Math.max(1,Math.floor(sheet.height/sheet.cellHeight)))}
    else if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(window.fileReady)QuickLookState.openDefault();event.accepted=true}
    else if(event.key===Qt.Key_Left || event.key===Qt.Key_Up || event.key===Qt.Key_Right || event.key===Qt.Key_Down){QuickLookState.navigate(event.key===Qt.Key_Up ? 2:event.key===Qt.Key_Down ? 3:event.key===Qt.Key_Left ? 4:5);event.accepted=true}
    else if(event.key===Qt.Key_Plus || event.key===Qt.Key_Equal){window.zoom=Math.min(5,window.zoom+.25);event.accepted=true}
@@ -181,16 +199,18 @@ anchors.margins:18;anchors.topMargin:6;anchors.bottomMargin:8;clip:true
     BusyIndicator{anchors.centerIn:parent;running:QuickLookState.loading && !['image','video','audio'].includes(window.kind);visible:running}
     Text{textFormat:Text.PlainText;anchors.centerIn:parent;width:parent.width-60;text:I18n.tr(QuickLookState.error);color:Theme.isLight ? '#ae2820':'#ffb4ad';font.pixelSize:14;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;visible:QuickLookState.error!==''}
     GridView{anchors.fill:parent;id:sheet;visible:window.indexSheet;model:visible ? QuickLookState.paths:null
-     cellWidth:width/Math.max(1,Math.floor(width/146));cellHeight:136;clip:true
-     currentIndex:QuickLookState.index
+     readonly property int columns:Math.max(1,Math.floor(width/146))
+     cellWidth:width/columns;cellHeight:136;clip:true
+     currentIndex:window.picked
      onVisibleChanged:if(visible)Qt.callLater(()=>sheet.positionViewAtIndex(QuickLookState.index,GridView.Contain))
      ScrollBar.vertical:ScrollBar{}
      delegate:Rectangle{required property string modelData;required property int index;width:sheet.cellWidth-8;height:128;radius:14
+      Accessible.role:Accessible.Button;Accessible.name:window.displayName(modelData);Accessible.selected:GridView.isCurrentItem;Accessible.onPressAction:window.openPicked(index)
       color:GridView.isCurrentItem ? '#307daaff':tile.containsMouse ? window.wash:'transparent'
       border.width:GridView.isCurrentItem ? 2:0;border.color:'#508df8'
       Image{anchors.top:parent.top;anchors.topMargin:8;anchors.horizontalCenter:parent.horizontalCenter;width:110;height:75;fillMode:Image.PreserveAspectFit;source:/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(modelData) ? QuickLookState.urlFor(modelData):IconResolver.forFile(modelData);asynchronous:true;sourceSize:Qt.size(220,150)}
       Text{textFormat:Text.PlainText;anchors.bottom:parent.bottom;anchors.bottomMargin:8;width:parent.width-12;anchors.horizontalCenter:parent.horizontalCenter;text:window.displayName(modelData);color:window.foreground;elide:Text.ElideMiddle;horizontalAlignment:Text.AlignHCenter;font.pixelSize:11}
-      MouseArea{id:tile;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{const i=index;window.indexSheet=false;QuickLookState.show(QuickLookState.paths,i,QuickLookState.context)}}
+      MouseArea{id:tile;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:window.openPicked(index)}
      }
     }
    }

@@ -1041,6 +1041,10 @@ hl.bind("ALT + SHIFT + XF86MonBrightnessDown",  hl.dsp.exec_cmd(HOME .. "/.local
 hl.unbind("SUPER + ALT + D")
 hl.bind("SUPER + ALT + D", hl.dsp.global("quickintosh:dock-autohide"), { description = "Mac: Toggle Dock auto-hide" })
 
+-- macOS Control-F3: the arrow keys move along the Dock, Return opens, Escape leaves
+hl.unbind("CTRL + F3")
+hl.bind("CTRL + F3", hl.dsp.global("quickintosh:dock-focus"), { description = "Mac: Move focus to the Dock" })
+
 -- macOS Cmd+M (minimize active window), Cmd+H (hide all windows of active app),
 -- Cmd+Option+M (LIFO restore to current workspace, or toggle shelf if empty).
 local minimizedStack = {}
