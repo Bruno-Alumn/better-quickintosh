@@ -534,19 +534,21 @@ class Assistant(unittest.TestCase):
     PRELUDE = """
 const I18n = {tr: s => s};
 const sent = [], shown = {rows: [], append(e) { this.rows.push(e); }, clear() { this.rows = []; }, setProperty() {}, get count() { return this.rows.length; }};
-const session = {messages: [], entries: [], chatId: "x", systemPrompt: ""};
+const session = {messages: [], entries: [], chatId: "x", systemPrompt: "", refresh() {}};
+const _drawing = {running: false, start() {}, stop() {}};
+const AiText = (() => {%s
+return {entries, fenced, clip}; })();
 const AiCommands = {isSlashCommand: () => false}, AiConfig = {}, saved = [];
 const AiChats = {saveChat(m) { saved.push(JSON.stringify(m)); return "x"; }, loadChat(id, done) { done({messages: [{role: "user", content: "old"}]}); }};
 const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.cmd} : null};
 const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(JSON.stringify(m))); },
     toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
-const toolQueue = (() => { const proc = {pendingErr: ""}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, get current() { return this.queue[0] || null; }};
+const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", get current() { return this.queue[0] || null; }};
 %s
-const _handleDone = %s;
-return Object.assign(root, {proc, done: _handleDone, _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, _toBase64}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
+return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
 const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
 %s
-Object.assign(root, {_settle, _save, _stop});
+Object.assign(root, {_settle, _save, _stop, _flush, _keepReply});
 toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why) => _refuse(c, why);
 const call = (id, cmd, name) => ({id, name: name || "run", args: {cmd}});
 // What the services check: each call has one result, in the message after it.
@@ -564,14 +566,14 @@ const reply = (...calls) => { root._reply = "ok"; _endReply("anthropic", calls);
 
     def functions(self, name):
         text = (self.FOLDER / name).read_text(encoding="utf-8")
-        return "\n".join(re.findall(r"^    function [^\n]*}$|^    function .*?^    }", text, re.S | re.M)), text
+        return "\n".join(re.findall(r"^    function [^\n]*}$|^    function .*?^    }", text, re.S | re.M))
 
     def run_js(self, script):
-        tools, text = self.functions("AiTools.qml")
-        handler = re.search(r"^        function _handleDone(.*?^        })", text, re.S | re.M).group(1)
-        talk, _ = self.functions("AiConversation.qml")
+        tools = self.functions("AiTools.qml")
+        talk = self.functions("AiConversation.qml")
+        texts = (self.FOLDER / "AiText.js").read_text(encoding="utf-8").replace(".pragma library", "")
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "ai.js").write_text(self.PRELUDE % (tools, "function" + handler, talk) + script, encoding="utf-8")
+            (Path(folder) / "ai.js").write_text(self.PRELUDE % (texts, tools, talk) + script, encoding="utf-8")
             return js("ai.js", "answer", folder=Path(folder))
 
     def test_two_calls_are_answered_together(self):
@@ -623,9 +625,9 @@ const answer = toolQueue.queue.length;"""), 1)
                 begin = f"toolQueue.queue = [{item}]; toolQueue.approveCurrent(); const read = toolQueue.proc.command;"
                 read = self.run_js(begin + "const answer = read;")
                 out = subprocess.run(read, capture_output=True).stdout.decode("utf-8", "replace")
-                write = self.run_js(begin + f"toolQueue.done({json.dumps(out)}); const answer = toolQueue.proc.command === read ? null : toolQueue.proc.command;")
+                write = self.run_js(begin + f"toolQueue.done({json.dumps(out)}); const answer = toolQueue.proc.command === read ? null : [toolQueue.proc.command, toolQueue.proc.payload];")
                 if write:
-                    subprocess.run(write, check=True, capture_output=True)
+                    subprocess.run(write[0], input=write[1].encode(), check=True, capture_output=True)
                 return bool(write)
             path.write_text("\n\n  No such file: \u00f1\nend\n\n", encoding="utf-8")
             self.assertTrue(edit("end", "fin"))
@@ -636,6 +638,79 @@ const answer = toolQueue.queue.length;"""), 1)
             path.unlink()
             self.assertFalse(edit("end", "fin"))
             self.assertFalse(path.exists())
+
+    def test_an_early_end_keeps_what_was_said(self):
+        messages, entries = self.run_js("""
+send("hi"); root._reply = "Half an ans"; fail("x: the connection was lost"); send("go on");
+const answer = [sent[1].map(m => m.role), session.entries.map(e => e.role)];""")
+        self.assertEqual(messages, ["user", "assistant", "user"])
+        self.assertEqual(entries, ["user", "assistant", "tool", "user"])
+
+    def test_stopping_a_command_that_runs(self):
+        results, signals, blocked = self.run_js("""
+send("hi"); reply(call("a", "sleep 99"), call("b", "ls")); toolQueue.approveCurrent(); toolQueue.rejectCurrent();
+toolQueue.done("so far", "", 143); toolQueue.approveCurrent(); toolQueue.done("two", "oh", 2);
+toolQueue.queue = [{type: "write", path: "/x", newContent: "y"}]; toolQueue.approveCurrent(); toolQueue.rejectCurrent();
+const answer = [sent[1][2].nativeToolResults, toolQueue.proc.signals, toolQueue._stopped];""")
+        self.assertEqual(results[0], {"id": "a", "content": "so far\n(stopped by the user)"})
+        self.assertEqual(results[1], {"id": "b", "content": "two\nstderr: oh\n(exit status 2)"})
+        self.assertEqual((signals, blocked), ([15], False), "a file on its way is written to the end")
+
+    def texts(self, expression):
+        return js("AiText.js", expression, folder=self.FOLDER)
+
+    MIXED = json.dumps([
+        {"role": "user", "content": "old " + "x" * 300}, {"role": "assistant", "content": "a"},
+        {"role": "user", "content": "q"}, {"role": "assistant", "content": ""},
+        {"role": "assistant", "content": "I look", "nativeProvider": "anthropic", "nativeToolCalls": [{"id": "1", "name": "run", "args": {"command": "ls"}}]},
+        {"role": "user", "nativeToolResults": [{"type": "tool_result", "tool_use_id": "1", "content": "file"}]},
+        {"role": "tool", "nativeToolCallId": "2", "content": "other"},
+        {"role": "user", "nativeFunctionResponses": [{"functionResponse": {"name": "run", "response": {"result": "third"}}}]}])
+
+    def test_what_a_service_is_sent(self):
+        """No empty message, no calls of another service, and the newest question whatever the length."""
+        same = self.texts(f"prepare({self.MIXED}, 'anthropic', true)")
+        self.assertEqual([("nativeToolCalls" in m or "nativeToolResults" in m) for m in same], [False, False, False, True, True, False, False])
+        other = self.texts(f"prepare({self.MIXED}, 'openai', false)")
+        self.assertEqual([m["content"] for m in other[3:]], ["I look\n[run: ls]", "[Tool output]\nfile", "[Tool output]\nother", "[Tool output]\nthird"])
+        self.assertTrue(all(set(m) == {"role", "content"} for m in other))
+        short = self.texts(f"prepare({self.MIXED}, 'anthropic', true, 200)")
+        self.assertEqual(short[0], {"role": "user", "content": "q"})
+        self.assertEqual(self.texts("prepare([{role: 'user', content: 'y'.repeat(999)}], 'openai', true, 10).length"), 1)
+
+    def test_a_saved_conversation_is_shown(self):
+        rows = self.texts(f"entries({self.MIXED})")
+        self.assertEqual([row["role"] for row in rows], ["user", "assistant", "user", "assistant", "tool", "tool", "tool"])
+        self.assertTrue(all(isinstance(row["content"], str) and row["content"] for row in rows))
+
+    def test_an_answer_loads_nothing(self):
+        """HTML and pictures in an answer would tell a server what was said."""
+        for text in ("![x](http://evil/?q=1)", "a <img src='http://evil/1'>", "\\` <img src=x> `", "`\n\n<IMG SRC=x>\n\n`",
+                     "    ```\n<img src=x>", "```\n```\n<img src=x>\n```", "~~~\n```\n~~~\n<table background='http://evil/2'>",
+                     "```sh\n<img src=x>\n![a](b)\n```", "<!-- x --><style>a{}</style>", "- x\n    ```\n```\n<img src=x>"):
+            safe = self.texts(f"safeMarkdown({json.dumps(text)})")
+            self.assertNotRegex(safe, r"(?i)!\[|<(img|table|style|!)", text)
+        code = "```\nif (a < b && c<d) x = `y`;\nList<String> z;\n```\nand `Vec<u8>`, 1 < 2"
+        self.assertEqual(self.texts(f"safeMarkdown({json.dumps(code)})"), code)
+
+    def test_output(self):
+        self.assertEqual(self.texts("fenced('a ```` b').split('\\n')[0]"), "`````")
+        self.assertEqual(self.texts("clip('x'.repeat(50), 20).length < 70"), True)
+        self.assertEqual(self.texts("clip('short')"), "short")
+        self.assertEqual(self.texts("['https://a', 'file:///etc/passwd', 'javascript:x', 'mailto:a@b'].map(isLink)"), [True, False, False, True])
+
+    def test_an_action_is_shown_as_it_will_run(self):
+        """As rich text, a command could hide a part of itself from the person who approves it."""
+        window = (self.FOLDER / "AiWindow.qml").read_text(encoding="utf-8")
+        blocks = [block for _, block in re.findall(r"^( +)Text \{\n(.*?)^\1\}", window, re.M | re.S)
+                  if re.search(r"text: .*(pendingItem\.|modelData\.(old|new))", block)]
+        self.assertGreaterEqual(len(blocks), 4)
+        for block in blocks:
+            self.assertIn("textFormat: Text.PlainText", block)
+
+    def test_nothing_private_is_an_argument(self):
+        for name in ("AiConfig.qml", "AiChats.qml", "AiTools.qml"):
+            self.assertNotIn("base64", (self.FOLDER / name).read_text(encoding="utf-8"), name)
 
 
 class RecentItems(unittest.TestCase):

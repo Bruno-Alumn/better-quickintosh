@@ -17,6 +17,7 @@ for drive in panels input; do
     bash "$here/one.sh" newours "$drive" || rc=1
     wait "$theirs" || { echo "note: upstream's own shell has trouble here:"; grep -E ' no |DIED|CRASHED|NOT' "$RIG/new-$drive.txt" || true; }
 done
+python3 "$here/assistant/test_assistant.py" "$RIG/newours" || rc=1
 RIG_LAYERS=1 bash "$here/one.sh" newours idle || rc=1
 python3 "$here/layers.py" "$RIG/out/newours-idle/log" || rc=1
 python3 "$here/compare.py" "$RIG/out" || rc=1

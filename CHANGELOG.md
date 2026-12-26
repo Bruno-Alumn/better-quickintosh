@@ -89,6 +89,19 @@ What starts the shell comes along with an update of Quickintosh.
 - The picture behind the lock screen is sharp. It was made for a smaller screen.
 - The shell needs less memory: pictures are read at the size of the display, the wallpaper once instead of up to
   four times, and only the texts of the language in use are loaded.
+- The assistant says what went wrong: a lost connection, an error in the middle of an answer, an empty answer, one
+  that is too long, or a service that is silent for two minutes. It waited for ever or showed nothing. What was
+  said until then stays, and "Stop" beside the dots ends an answer.
+- Long conversations with the assistant are saved. Above 128 KB they were lost without a word. The oldest part of
+  a very long one is no longer sent, and a conversation can go on with another service after a tool was used.
+- The assistant's tools: a command can be stopped, ends after ten minutes, and may print any amount; a program that
+  it leaves open no longer blocks the assistant; the assistant learns that a command failed. Large files can be written.
+- A command that waits for your OK is shown exactly as it will run. HTML in it could hide a part of it.
+- An answer of the assistant cannot load pictures from the internet, which would tell a server what was said.
+- Keys of the assistant: a key that the keyring does not take is kept in the settings file instead of being lost, a
+  key set in Settings works at once in the assistant, no key shows up in the list of processes or in an address,
+  and a damaged settings file is set aside, not overwritten. Conversations and settings are readable by you only.
+- The assistant knows the time and the app in front of each question; it had those of the moment the shell started.
 
 ### Added
 

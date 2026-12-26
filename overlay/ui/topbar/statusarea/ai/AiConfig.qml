@@ -31,14 +31,23 @@ Singleton {
         return root.keys[pid] || ""
     }
 
+    // Keys that the keyring did not take, for example without a login keyring. They are in the settings file.
+    property var unkept: ({})
+    // When a key was last changed. The shell and the Settings app are two programs with one keyring: this is
+    // in the file they both watch.
+    property double keysChanged: 0
+
     function setKey(pid, val) {
+        val = String(val).trim()
+        if (val === root.getKey(pid)) return
+        if (val === "") return root.removeKey(pid)
         var k = Object.assign({}, root.keys)
         k[pid] = val
         root.keys = k
         if (root.keyringAvailable) {
             _storeKeyInKeyring(pid, val)
         } else {
-            _saveTimer.restart()
+            _keysMoved()
         }
     }
 
@@ -47,10 +56,22 @@ Singleton {
         delete k[pid]
         root.keys = k
         if (root.keyringAvailable) {
+            _forget(pid)
             _removeKeyFromKeyring(pid)
         } else {
-            _saveTimer.restart()
+            _keysMoved()
         }
+    }
+
+    function _forget(pid) {
+        var kept = Object.assign({}, root.unkept)
+        delete kept[pid]
+        root.unkept = kept
+    }
+
+    function _keysMoved() {
+        root.keysChanged = Date.now()
+        _saveTimer.restart()
     }
 
     function set(key, value) {
@@ -76,7 +97,10 @@ Singleton {
         onFileChanged:reload()
         onLoaded:{
             if(_saveTimer.running)return
-            try{const value=JSON.parse(text());for(const key of ['provider','cloudModel','ollamaModel','ollamaHost','whisperModel','whisperLang','systemPrompt'])if(value[key]!==undefined && root[key]!==value[key])root[key]=value[key]}catch(error){}
+            try{const value=JSON.parse(text());for(const key of ['provider','cloudModel','ollamaModel','ollamaHost','whisperModel','whisperLang','systemPrompt'])if(value[key]!==undefined && root[key]!==value[key])root[key]=value[key]
+                if(value.customProviders && JSON.stringify(value.customProviders)!==JSON.stringify(root.customProviders))root.customProviders=value.customProviders
+                if(value.keysChanged && value.keysChanged!==root.keysChanged){root.keysChanged=value.keysChanged;root._readKeys(value.keys || ({}))}
+            }catch(error){}
         }
     }
     property string _home: ""
@@ -113,8 +137,9 @@ Singleton {
         running: false
         stdout: StdioCollector {
             onStreamFinished: {
+                var o = ({})
                 try {
-                    var o = JSON.parse(text)
+                    o = JSON.parse(text)
                     if (o.provider)         root.provider         = o.provider
                     if (o.cloudModel)       root.cloudModel       = o.cloudModel
                     if (o.ollamaModel)      root.ollamaModel      = o.ollamaModel
@@ -123,14 +148,12 @@ Singleton {
                     if (o.whisperModel)     root.whisperModel     = o.whisperModel
                     if (o.whisperLang)      root.whisperLang      = o.whisperLang
                     if (o.systemPrompt !== undefined) root.systemPrompt = o.systemPrompt
-                    if (!root.keyringAvailable && o.keys) root.keys = o.keys
-                } catch(e) {}
-
-                if (root.keyringAvailable) {
-                    _loadKeysFromKeyring()
-                } else {
-                    root.keysLoaded = true
+                    if (o.keysChanged)      root.keysChanged      = o.keysChanged
+                } catch(e) {
+                    // Not to be written over with the defaults: it may hold providers and keys.
+                    Quickshell.execDetached(["cp", "--", root._path, root._path + ".broken"])
                 }
+                root._readKeys(o.keys || ({}))
             }
         }
     }
@@ -141,11 +164,22 @@ Singleton {
         return ids
     }
 
+    // The keys of the settings file, and over them those of the keyring.
+    function _readKeys(own) {
+        if (root.keyringAvailable) {
+            root.unkept = own
+            _loadKeysFromKeyring()
+        } else {
+            root.keys = own
+            root.keysLoaded = true
+        }
+    }
+
     function _loadKeysFromKeyring() {
         var ids = root._allProviderIdsForKeyring()
         _keyringLoadQueue = ids.slice()
-        _loaded = {}
-        _loadNextKeyringEntry()
+        _loaded = Object.assign({}, root.unkept)
+        if (!_keyringGet.running) _loadNextKeyringEntry()
     }
 
     property var _keyringLoadQueue: []
@@ -189,86 +223,45 @@ Singleton {
     }
 
     function _storeKeyInKeyring(pid, val) {
-        var safeVal = val.replace(/'/g, "'\\''")
-        var safePid = pid.replace(/'/g, "'\\''")
-        var safeLabel = root.keyringLabel.replace(/'/g, "'\\''")
-        var cmd = "printf '%s' '" + safeVal + "' | secret-tool store --label='" + safeLabel + "' " + root.keyringSchemeAttr + " '" + safePid + "'"
-        var proc = _keyStoreComponent.createObject(root, { _cmd: cmd })
+        // Through the pipe: everybody can read the arguments of a program.
+        var proc = _keyStoreComponent.createObject(root, { command: ["secret-tool", "store", "--label=" + root.keyringLabel, root.keyringSchemeAttr, pid], pid: pid, secret: val })
         proc.running = true
     }
 
     function _removeKeyFromKeyring(pid) {
-        var safePid = pid.replace(/'/g, "'\\''")
-        var cmd = "secret-tool clear " + root.keyringSchemeAttr + " '" + safePid + "'"
-        var proc = _keyStoreComponent.createObject(root, { _cmd: cmd })
+        var proc = _keyStoreComponent.createObject(root, { command: ["secret-tool", "clear", root.keyringSchemeAttr, pid], pid: pid })
         proc.running = true
     }
 
     property Component _keyStoreComponent: Component {
         Process {
             id: storeProc
-            property string _cmd: ""
-            command: ["sh", "-c", _cmd]
-            running: false
-            onExited: function() { storeProc.destroy() }
-        }
-    }
-
-    function _toBase64(str) {
-        var bytes = []
-        for (var i = 0; i < str.length; i++) {
-            var code = str.charCodeAt(i)
-            if (code < 0x80) {
-                bytes.push(code)
-            } else if (code < 0x800) {
-                bytes.push(0xc0 | (code >> 6))
-                bytes.push(0x80 | (code & 0x3f))
-            } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-                var low = str.charCodeAt(i + 1)
-                if (low >= 0xdc00 && low <= 0xdfff) {
-                    var cp = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
-                    bytes.push(0xf0 | (cp >> 18))
-                    bytes.push(0x80 | ((cp >> 12) & 0x3f))
-                    bytes.push(0x80 | ((cp >> 6) & 0x3f))
-                    bytes.push(0x80 | (cp & 0x3f))
-                    i++
-                } else {
-                    bytes.push(0xe0 | (code >> 12))
-                    bytes.push(0x80 | ((code >> 6) & 0x3f))
-                    bytes.push(0x80 | (code & 0x3f))
+            property string pid: ""
+            property string secret: ""
+            stdinEnabled: true
+            onStarted: {
+                if (secret !== "") write(secret)
+                stdinEnabled = false
+            }
+            onExited: function(code) {
+                if (secret !== "") {
+                    if (code === 0) root._forget(pid)
+                    else root.unkept = Object.assign({}, root.unkept, { [pid]: secret })
                 }
-            } else {
-                bytes.push(0xe0 | (code >> 12))
-                bytes.push(0x80 | ((code >> 6) & 0x3f))
-                bytes.push(0x80 | (code & 0x3f))
+                root._keysMoved()
+                storeProc.destroy()
             }
         }
-        var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        var out = ""
-        for (var j = 0; j < bytes.length; j += 3) {
-            var b0 = bytes[j]
-            var b1 = j + 1 < bytes.length ? bytes[j + 1] : -1
-            var b2 = j + 2 < bytes.length ? bytes[j + 2] : -1
-            out += chars.charAt(b0 >> 2)
-            out += chars.charAt(((b0 & 3) << 4) | (b1 >= 0 ? (b1 >> 4) : 0))
-            out += b1 >= 0 ? chars.charAt(((b1 & 15) << 2) | (b2 >= 0 ? (b2 >> 6) : 0)) : "="
-            out += b2 >= 0 ? chars.charAt(b2 & 63) : "="
-        }
-        return out
     }
 
-    Process {
-        id: _save
-        command: []
-        running: false
-    }
+    AiFiles { id: files }
 
     Timer {
         id: _saveTimer
         interval: 800
         repeat:   false
         onTriggered: {
-            if (root._path === "") return
+            if (!root.keysLoaded) { restart(); return }
             var o = {
                 provider:         root.provider,
                 cloudModel:       root.cloudModel,
@@ -279,10 +272,10 @@ Singleton {
                 whisperLang:      root.whisperLang,
                 systemPrompt:     root.systemPrompt
             }
-            if (!root.keyringAvailable) o.keys = root.keys
-            var b64 = root._toBase64(JSON.stringify(o))
-            _save.command = ["sh", "-c", "printf '%s' '" + b64 + "' | base64 -d > '" + root._path + "'"]
-            _save.running = true
+            var kept = root.keyringAvailable ? root.unkept : root.keys
+            if (Object.keys(kept).length > 0) o.keys = kept
+            if (root.keysChanged) o.keysChanged = root.keysChanged
+            files.save(root._path, JSON.stringify(o))
         }
     }
 
