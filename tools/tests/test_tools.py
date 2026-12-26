@@ -972,6 +972,19 @@ class Cli(unittest.TestCase):
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(keys.read_text().splitlines(), made)
 
+    def test_authorizing_two_keys_of_which_one_is_known(self):
+        made = []
+        for name in ("one", "two"):
+            subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-C", name, "-f", self.home / name], check=True)
+            made.append((self.home / f"{name}.pub").read_text().strip())
+        keys = self.home / ".ssh/authorized_keys"
+        keys.parent.mkdir(mode=0o700)
+        keys.write_text(made[0] + "\n")
+        out = self.run_it("bash", REPO / "scripts/ssh-authorize-key", "\n".join(made))
+        self.assertEqual((out.returncode, keys.read_text().splitlines()), (0, made), out.stderr)
+        out = self.run_it("bash", REPO / "scripts/ssh-authorize-key", made[0] + "\ngarbage")
+        self.assertEqual((out.returncode, keys.read_text().splitlines()), (1, made))
+
     def test_release_finds_one_private_address_among_many(self):
         self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
         src, here = self.home / "src.git", self.home / "here"
@@ -1873,6 +1886,19 @@ class FinderDuplicate(unittest.TestCase):
                 "b b", "b b copy", "b b copy 2", "f.d", "f.d copy", "f.d copy 2"]))
             self.assertEqual(Path(d, "a copy 2.txt").read_text(), "a.txt")
             self.assertEqual(Path(d, "f.d copy/in").read_text(), "in")
+
+    def test_half_a_copy_does_not_stay(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as tools:
+            Path(d, "a.txt").write_text("whole")
+            for name, text in (("cp", 'for o; do :; done; printf wh > "$o"; exit 1'), ("notify-send", f'echo "$*" > {tools}/said')):
+                Path(tools, name).write_text(f"#!/bin/sh\n{text}\n")
+                Path(tools, name).chmod(0o755)
+            subprocess.run([REPO / "scripts/finder/Duplicate"], check=True, env={
+                **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": f"{d}/a.txt\n"})
+            Path(tools, "cp").write_text('#!/bin/sh\nfor o; do :; done; printf wh > "$o"; kill -TERM $PPID; sleep .2\n')
+            subprocess.run([REPO / "scripts/finder/Duplicate"], env={
+                **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": f"{d}/a.txt\n"})
+            self.assertEqual((os.listdir(d), Path(tools, "said").read_text().strip()), (["a.txt"], "-a Finder -- Could not duplicate a.txt"))
 
 
 class EnergyUsage(unittest.TestCase):

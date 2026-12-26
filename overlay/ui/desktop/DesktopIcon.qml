@@ -64,6 +64,13 @@ Item {
     }
 
     function startEditing() {
+        const draft = DesktopFiles.renameDraft
+        if (draft && draft.path === root.filePath) {
+            renameInput.text = draft.text
+            renameInput.forceActiveFocus()
+            renameInput.cursorPosition = draft.cursor
+            return
+        }
         renameInput.text = root.fileName
         renameInput.forceActiveFocus()
         const dot=root.fileName.lastIndexOf('.');renameInput.select(0,!root.fileIsDir && dot>0 ? dot:root.fileName.length)
@@ -150,6 +157,12 @@ Item {
             font.pixelSize: 12
             font.family: "SF Pro Text"
             renderType: Text.NativeRendering
+            // Only once something is typed: until then the whole name is selected.
+            function keep() {
+                if (activeFocus && root.editing) DesktopFiles.renameDraft = { path: root.filePath, text: text, cursor: cursorPosition }
+            }
+            onTextEdited: keep()
+            onCursorPositionChanged: if (DesktopFiles.renameDraft?.path === root.filePath) keep()
             onAccepted: {
                 DesktopFiles.rename(root.filePath, renameInput.text)
                 DesktopFiles.renaming = ""

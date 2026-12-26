@@ -63,9 +63,18 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             try:rows.append(dict(item,name=p.name,directory=p.is_dir(),size=s.st_size,uri=p.as_uri(),preview=self.thumbnail(p,mime),mime=mime,dimensions=self.dimensions(p,mime),textPreview=self.text_preview(p,mime),count=count))
             except (OSError,ValueError):continue
         return sorted(rows,key=lambda x:(not x.get('pinned',False),-x.get('added',0)))
+    def known(self,values):
+        # A name that is not UTF-8 comes back from the shell with a mark in place of each such byte.
+        if not isinstance(values,list) or not any('\ufffd' in str(v) for v in values):return values
+        shown={}
+        for x in self.items:shown.setdefault(re.sub('[\ud800-\udfff]','\ufffd',x['path']),[]).append(x['path'])
+        def own(value):
+            same=shown.get(value,[])
+            return same[0] if len(same)==1 else value
+        return [own(v) for v in values]
     def managed(self,values):
         allowed={x['path'] for x in self.items}
-        paths=[self.path(str(x)) for x in values]
+        paths=[self.path(str(x)) for x in self.known(values)]
         if not paths or any(str(p) not in allowed or not p.exists() for p in paths):raise ValueError('Select files currently in the tray')
         return paths
     def archive(self,values):
@@ -118,7 +127,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             elif len(text)==7 and text.startswith('#') and all(c in '0123456789abcdefABCDEF' for c in text[1:]):item['kind']='color'
         return rows
     def handle(self,event):
-        action=event.get('action','list');values=event.get('paths',[])
+        action=event.get('action','list');values=self.known(event.get('paths',[]))
         if action=='breather':
             try:preferences=json.loads((self.root/'utilities.json').read_text())
             except (OSError,ValueError):preferences={}

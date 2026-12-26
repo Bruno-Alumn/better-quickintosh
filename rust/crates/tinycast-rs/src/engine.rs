@@ -18,6 +18,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -292,8 +293,15 @@ fn run_bounded(mut cmd: Command, input: Option<String>, limit: Duration) -> std:
         match child.try_wait()? {
             Some(st) => break st.success(),
             None if started.elapsed() >= limit => {
-                // Kill the whole process group (the shell and anything it started).
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                // The whole process group (the shell and anything it started), first with a chance to save.
+                let group = -(child.id() as i32);
+                unsafe { libc::kill(group, libc::SIGTERM) };
+                let last = Instant::now() + (limit / 10).min(Duration::from_secs(2));
+                while Instant::now() < last && unsafe { libc::kill(group, 0) } == 0 {
+                    let _ = child.try_wait();
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                unsafe { libc::kill(group, libc::SIGKILL) };
                 let _ = child.wait();
                 timed_out = true;
                 break false;
@@ -1180,7 +1188,7 @@ impl Engine {
             let mut rows = Vec::new();
             for (ends_at, label, rem) in active_timers() {
                 rows.push(RowItem {
-                    id: format!("timer_cancel:{}", ends_at),
+                    id: format!("timer_cancel:{}:{}", ends_at, label),
                     section: "Active Timers".into(),
                     title: format!("{} · {} left", label, format_mm_ss(rem)),
                     subtitle: "Press Enter to cancel timer".into(),
@@ -1652,17 +1660,23 @@ impl Engine {
                         .unwrap_or_else(|| format!("clip-{}.bin", cid));
                     let dl = home_dir().join("Downloads/TailClip");
                     let _ = fs::create_dir_all(&dl);
-                    let fname = free_download_name(&dl, &fname, cid);
-                    let dest = dl.join(&fname);
-                    // Under its real name only once it is complete.
-                    let part = dl.join(format!(".{fname}.part"));
+                    // Under its real name only once it is complete. Two clips can have the same name,
+                    // and one clip can be asked for twice.
+                    remove_old_parts(&dl);
+                    static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
+                    let part = dl.join(format!(
+                        ".{}-{}.part",
+                        std::process::id(),
+                        DOWNLOADS.fetch_add(1, Ordering::Relaxed)
+                    ));
                     let url = format!(
                         "http://127.0.0.1:{}/api/files/{}",
                         self.tailclip_port,
                         urlencoding::encode(cid)
                     );
                     let kind_owned = kind.to_string();
-                    let fname_owned = fname.clone();
+                    let mut fname_owned = fname.clone();
+                    let cid_owned = cid.to_string();
                     std::thread::spawn(move || {
                         let cfg = format!(
                             "header = \"X-TailClip-Token: {}\"\noutput = \"{}\"\n",
@@ -1680,8 +1694,13 @@ impl Engine {
                             ],
                             &cfg,
                         )
-                        .is_ok_and(|o| o.status.success())
-                            && fs::rename(&part, &dest).is_ok();
+                        .is_ok_and(|o| o.status.success());
+                        static NAMING: Mutex<()> = Mutex::new(());
+                        let naming = NAMING.lock();
+                        fname_owned = free_download_name(&dl, &fname_owned, &cid_owned);
+                        let dest = dl.join(&fname_owned);
+                        let ok = ok && fs::rename(&part, &dest).is_ok();
+                        drop(naming);
                         if !ok {
                             let _ = fs::remove_file(&part);
                             let msg = format!("Download failed: {}", fname_owned);
@@ -1809,8 +1828,9 @@ impl Engine {
         }
 
         if let Some(ends_s) = item_id.strip_prefix("timer_cancel:") {
+            let (ends_s, label) = ends_s.split_once(':').unwrap_or((ends_s, "Timer"));
             if let Ok(target_ts) = ends_s.parse::<i64>() {
-                cancel_timer(target_ts);
+                cancel_timer(target_ts, label);
                 return ExecOutcome {
                     close: false,
                     toast: Some("Timer cancelled".into()),
@@ -2067,9 +2087,21 @@ fn post_json(url: &str, headers: &[String], body: &Value, max_secs: u32) -> Resu
     serde_json::from_slice(&out.stdout).map_err(|_| "The service sent an unexpected reply.".to_string())
 }
 
+/// None: the file is there and makes no sense.
+fn read_config(path: &Path) -> Option<Value> {
+    match fs::read(path) {
+        Ok(text) if !text.trim_ascii().is_empty() => serde_json::from_slice(&text).ok(),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => None,
+        _ => Some(Value::Null),
+    }
+}
+
 /// Returns (heading, answer or explanation of what went wrong).
 pub fn run_byok_ai(prompt: &str, include_clip: bool) -> (String, String) {
-    let cfg: Value = read_json(&config_dir().join("config.json")).unwrap_or(Value::Null);
+    // Not the defaults instead: they can send the question to another service than the chosen one.
+    let Some(cfg) = read_config(&config_dir().join("config.json")) else {
+        return ("Not configured".into(), "~/.config/tinycast-linux/config.json has a mistake in it. Nothing was sent.".into());
+    };
     let ai = &cfg["ai"];
     let setting = |key: &str| ai[key].as_str().unwrap_or("").trim().to_string();
     let or = |s: String, default: &str| if s.is_empty() { default.to_string() } else { s };
@@ -2171,6 +2203,20 @@ fn free_download_name(dir: &Path, name: &str, clip_id: &str) -> String {
     match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) {
         Some((stem, ext)) => format!("{stem}-{id}.{ext}"),
         None => format!("{name}-{id}"),
+    }
+}
+
+/// Downloads that were cut off with the program: none takes ten minutes.
+fn remove_old_parts(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix('.').and_then(|n| n.strip_suffix(".part")).is_some_and(|n| {
+            n.split_once('-').is_some_and(|(pid, nr)| pid.parse::<u32>().is_ok() && nr.parse::<u64>().is_ok())
+        });
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if ours && age.is_some_and(|a| a > Duration::from_secs(600)) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -2277,7 +2323,8 @@ fn write_json<T: Serialize>(path: &Path, val: &T) {
 
 fn read_notes(path: &Path) -> std::io::Result<String> {
     match fs::read(path) {
-        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        // Shown with marks for what is not UTF-8, it would be saved like that.
+        Ok(b) => String::from_utf8(b).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e),
     }
@@ -4560,10 +4607,19 @@ pub fn has_active_timers() -> bool {
     !active_timers().is_empty()
 }
 
-fn cancel_timer(target_ends_at: i64) {
-    update_timers(&runtime_dir(), |list| {
-        list.retain(|item| item.get("ends_at").and_then(|v| v.as_i64()) != Some(target_ends_at));
+fn cancel_timer(ends_at: i64, label: &str) {
+    update_timers(&runtime_dir(), |list| remove_timer(list, ends_at, label));
+}
+
+// Two can end in the same second: only the one that was chosen, and one of two alike.
+fn remove_timer(list: &mut Vec<Value>, ends_at: i64, label: &str) {
+    let at = list.iter().position(|item| {
+        item.get("ends_at").and_then(|v| v.as_i64()) == Some(ends_at)
+            && item.get("label").and_then(|v| v.as_str()).unwrap_or("Timer") == label
     });
+    if let Some(at) = at {
+        list.remove(at);
+    }
 }
 
 fn format_mm_ss(secs: u64) -> String {
@@ -5182,6 +5238,40 @@ mod tests {
         for bad in ["", "tea", "0", "0s", "25h", "5x", "1.2.3m", "-5m", "."] {
             assert_eq!(t(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn one_of_two_timers_is_cancelled() {
+        let timer = |label: &str| serde_json::json!({"ends_at": 50, "label": label});
+        let mut list = vec![timer("Tea"), timer("Eggs"), timer("Eggs")];
+        remove_timer(&mut list, 50, "Eggs");
+        assert_eq!(list, [timer("Tea"), timer("Eggs")]);
+        remove_timer(&mut list, 51, "Tea");
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn files_that_make_no_sense_are_not_taken_for_empty() {
+        let dir = env::temp_dir().join(format!("tinycast-sense-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file");
+        assert_eq!((read_notes(&path).unwrap(), read_config(&path)), (String::new(), Some(Value::Null)));
+        fs::write(&path, b"caf\xe9").unwrap();
+        assert_eq!(read_notes(&path).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        fs::write(&path, "{\"ai\": {\"provider\": \"ollama\",}}").unwrap();
+        assert_eq!(read_config(&path), None);
+        fs::write(&path, "\n").unwrap();
+        assert_eq!(read_config(&path), Some(Value::Null));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_takes_too_long_may_clean_up() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "trap 'echo saved; exit' TERM; echo on; while :; do sleep 0.05; done"]);
+        let out = run_bounded(cmd, None, Duration::from_secs(5)).unwrap();
+        assert!(out.timed_out);
+        assert_eq!(out.stdout, "on\nsaved");
     }
 
     #[test]

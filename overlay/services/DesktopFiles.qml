@@ -14,7 +14,10 @@ Singleton {
     reloadableId: "desktopFiles"
 
     property string dir: Quickshell.env("HOME") + "/Desktop"
-    property alias model: folderModel
+    // Without its folder the model shows the working directory: nothing until the folder is there.
+    property bool folderReady: false
+    readonly property var model: folderReady ? folderModel : noFiles
+    ListModel { id: noFiles }
     property bool desktopFocused:false
     Connections{target:Hyprland;function onActiveToplevelChanged(){root.desktopFocused=!Hyprland.activeToplevel}function onRawEvent(event){if((event.name==="activewindow" || event.name==="activewindowv2") && String(event.data || "").replace(/,/g,"").trim())root.desktopFocused=false}}
     property var queuedFileCommands:[]
@@ -102,15 +105,22 @@ Singleton {
         return path.slice(path.lastIndexOf("/") + 1)
     }
     property string renaming: ""
+    // The icons are made anew when a file arrives: { path, text, cursor } of the name being typed.
+    property var renameDraft: null
+    onRenamingChanged: renameDraft = null
     property var infoTarget: null
 
     Process {
         running: true
-        command: ["sh", "-c", "command -v xdg-user-dir >/dev/null 2>&1 && xdg-user-dir DESKTOP || true"]
+        command: ["sh", "-c",
+            'd=; command -v xdg-user-dir >/dev/null 2>&1 && d=$(xdg-user-dir DESKTOP); ' +
+            'case "$d" in ""|"$HOME"|"$HOME/") d="$HOME/Desktop";; esac; mkdir -p -- "$d"; printf "%s\n" "$d"']
         stdout: StdioCollector {
             onStreamFinished: {
                 var path = text.trim()
-                if (path !== "" && path !== Quickshell.env("HOME")) root.dir = path
+                if (path !== "") root.dir = path
+                folderModel.folder = Qt.binding(() => "file://" + root.dir)
+                root.folderReady = true
             }
         }
     }
