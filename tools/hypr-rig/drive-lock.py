@@ -33,6 +33,17 @@ def hyprlocks():
     return subprocess.run(["pgrep", "-x", "hyprlock"], capture_output=True, text=True).stdout.split()
 
 
+def drawn():
+    """The clock of hyprlock can be seen. Drawn by the processor that takes seconds, and keys typed before are lost."""
+    try:
+        head, _, pixels = subprocess.run(["grim", "-t", "ppm", "-"], capture_output=True, timeout=10).stdout.partition(b"\n255\n")
+        width, height = map(int, head.split()[1:3])
+        # Not the top, where Hyprland has its own messages.
+        return max(pixels[width * 3 * (height * 8 // 100):width * 3 * (height * 40 // 100)]) > 150
+    except (ValueError, IndexError, subprocess.TimeoutExpired):
+        return False
+
+
 def backlight():
     return (OUT / "backlight").read_text().strip()
 
@@ -57,9 +68,10 @@ def password(text):
 
 
 def opens(what):
+    wait(drawn, 15)
     time.sleep(0.6)
     password(PASSWORD)
-    check(what, lambda: not locked() and not hyprlocks(), lambda: (locked(), hyprlocks()))
+    check(what, lambda: not locked() and not hyprlocks(), lambda: (locked(), hyprlocks()), 10)
 
 
 mains(False)
@@ -74,7 +86,7 @@ check("it is not locked", lambda: not locked())
 hands.combo("ctrl+cmd+q")
 check("Ctrl+Cmd+Q locks", locked, hyprlocks)
 check("with hyprlock", hyprlocks)
-time.sleep(1.5)
+check("it shows the time", drawn, seconds=15)
 shot("locked")
 password("wrong")
 time.sleep(3)
