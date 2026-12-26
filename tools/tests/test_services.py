@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Tests of overlay/services, overlay/tools and the menu bar plugins: their parsing and decisions."""
+import contextlib
 import importlib.util
+import io
+import itertools
 import json
 import os
 import re
@@ -8,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -1353,6 +1357,69 @@ class QuickLook(unittest.TestCase):
         os.mkfifo(self.folder / "pipe.txt")
         self.assertEqual(self.backend.describe(str(self.folder / "pipe.txt"))["kind"], "info")
 
+    def tar(self, count):
+        path = self.folder / "big.tar.gz"
+        with tarfile.open(path, "w:gz") as archive:
+            for number in range(count):
+                info = tarfile.TarInfo(f"file{number}")
+                info.size = 3000
+                archive.addfile(info, io.BytesIO(os.urandom(3000)))
+        return str(path)
+
+    def test_a_big_archive_does_not_hold_up_the_rest(self):
+        path = self.tar(200)
+        self.assertEqual(len(self.backend.describe(path)["entries"]), 200)
+        clock = itertools.count()  # a second goes by at each look
+        with mock.patch.object(self.backend.time, "monotonic", lambda: next(clock)):
+            entries = self.backend.describe(path)["entries"]
+        self.assertLess(len(entries), 200)
+        self.assertEqual(entries[-1]["name"], "…")
+        self.assertEqual(len(self.backend.describe(path)["entries"]), 200, "a listing that was cut short is not kept")
+        asked = iter([True] * 3)
+        with self.assertRaises(self.backend.Superseded):
+            self.backend.describe(path, 1, lambda: next(asked, False))
+
+    def test_a_long_document(self):
+        with zipfile.ZipFile(self.folder / "a.docx", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", "<d><t>Ñandú &amp; co</t>" + "<t>word</t>" * 300000 + "</d>")
+        text = self.backend.describe(str(self.folder / "a.docx"))["text"]
+        self.assertTrue(text.startswith("Ñandú & co word word"), text[:60])
+        self.assertTrue(text.endswith("word\n… Preview truncated at 2 MiB."), text[-60:])
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_a_picture_for_print_can_be_turned(self):
+        from PIL import Image
+        Image.new("CMYK", (4, 2)).save(self.folder / "a.jpg")
+        with Image.open(self.backend.rotate_copy(str(self.folder / "a.jpg"), 90)) as turned:
+            self.assertEqual((turned.size, turned.mode), ((2, 4), "RGB"))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
+    def test_trim_with_a_cover(self):
+        def ffmpeg(*args):
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", *args], cwd=self.folder, check=True)
+        def tracks(path):
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+            return sorted(out.stdout.split())
+        ffmpeg("-f", "lavfi", "-i", "testsrc=s=301x301:d=0.1", "-frames:v", "1", "c.jpg")
+        ffmpeg("-f", "lavfi", "-i", "sine=d=3", "a.wav")
+        ffmpeg("-f", "lavfi", "-i", "testsrc=s=64x64:d=3", "-i", "a.wav", "-i", "c.jpg", "-map", "0", "-map", "1", "-map", "2", "-c:v:0", "mpeg4", "-c:v:1", "copy", "-disposition:v:1", "attached_pic", "v.mp4")
+        ffmpeg("-i", "a.wav", "-i", "c.jpg", "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "a.m4a")
+        for name in ("v.mp4", "a.m4a"):
+            self.assertEqual(tracks(self.backend.trim_media(str(self.folder / name), 1, 2)), ["audio", "video"], name)
+        self.assertEqual(tracks(self.backend.trim_media(str(self.folder / "a.wav"), 1, 2)), ["audio"])
+
+    def test_the_next_file_replaces_the_one_before(self):
+        """Its sound went on, and its error stayed, until the answer about the next file came."""
+        code = """let paths = [], index = 0, context = '', data = {}, error = '', loading = false, notice = '', requestId = 0;
+let enabled = true, opened = true, desktopReturnPending, returnToDesktop, openedSnapshot, focusPending, focusSent, focusDeadline, finderPreview = false;
+const desktopReturn = {stop() {}}, backgroundRefresh = {restart() {}}, GlassTracker = {snapshotSerial: 0};
+function send() {} function requestFocus() {} function urlFor(p) { return 'file://' + p }
+const root = {};
+""" + qml("services/QuickLookState.qml", "immediateKind", "show", "inspect", "navigate") + "\nconst {show, inspect, navigate} = root;"
+        self.assertEqual(run_qml(code, "(() => { show(['/a.wav', '/gone.txt', '/b.png'], 0, 'desktop'); data.application = 'x'; navigate(5); const next = [data.name, data.kind, index]; "
+                                       "navigate(5); navigate(5); return [next, data.preview, index, context] })()"), [["gone.txt", "", 1], "file:///b.png", 2, "desktop"])
+        self.assertNotIn("QuickLookState.index=", (REPO / "overlay/quicklook/QuickLookWindow.qml").read_text(encoding="utf-8"))
+
     def test_a_copy_beside_the_original(self):
         source = self.folder / "clip.mp4"
         source.write_bytes(b"x")
@@ -1775,6 +1842,12 @@ class RecentFiles(unittest.TestCase):
         self.dock._recent_file.write_text('{"/a": 5}')
         self.assertEqual(self.dock.journal(), {"/a": 5})
 
+    def test_a_link_to_nothing_in_the_trash(self):
+        (self.dock.STATE / "files").mkdir()
+        (self.dock.STATE / "files/link").symlink_to("nowhere")
+        with mock.patch.object(self.dock, "trash_root", lambda: self.dock.STATE):
+            self.assertEqual((self.dock.trashcount(), [item["name"] for item in self.dock.trashfiles()]), (1, ["link"]))
+
 
 class DesktopFiles(unittest.TestCase):
     """overlay/desktop-files/operations.py: what is ours in it."""
@@ -1915,7 +1988,7 @@ class DesktopFiles(unittest.TestCase):
         def full(_in, out, *_):
             out.write(b"half")
             raise OSError(28, "No space left on device")
-        with mock.patch.object(self.backend.shutil, "copyfileobj", full), self.assertRaises(OSError):
+        with mock.patch.object(self.backend, "copy_bytes", full), self.assertRaises(OSError):
             self.backend.transfer([big], str(self.desk / "Folder"))
         with mock.patch.object(self.backend.shutil, "copy2", side_effect=OSError(28, "full")), \
                 mock.patch.object(self.backend.shutil, "copytree", side_effect=OSError(28, "full")), self.assertRaises(OSError):
@@ -1956,11 +2029,139 @@ class DesktopFiles(unittest.TestCase):
         with mock.patch.object(self.backend.os, "rename", other_drive):
             self.ops.perform({"operation": "transfer", "paths": [note, str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
             self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
-            with mock.patch.object(self.backend.shutil, "copyfileobj", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            with mock.patch.object(self.backend, "copy_bytes", side_effect=OSError(28, "full")), self.assertRaises(OSError):
                 self.backend.move_path(self.desk / "Drive/note", self.desk / "note")
             self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive"], ["Tree", "note"]))
             self.ops.perform({"operation": "undo"})
         self.assertEqual((self.names(), self.names(self.desk / "Tree")), (["Drive", "Tree", "note"], ["inside"]))
+
+    @contextlib.contextmanager
+    def other_drive(self):
+        with mock.patch.object(self.backend.os, "rename", side_effect=OSError(self.backend.errno.EXDEV, "Invalid cross-device link")):
+            yield
+
+    @unittest.skipIf(os.geteuid() == 0, "root may change everything")
+    def test_a_read_only_folder_moves_to_another_drive(self):
+        (self.desk / "Drive").mkdir()
+        (self.desk / "Tree/closed").mkdir(parents=True)
+        self.file("Tree/closed/inside")
+        self.file("Tree/z")
+        (self.desk / "Tree/closed").chmod(0o500)
+        self.addCleanup(lambda: (self.desk / "Drive/Tree/closed").chmod(0o700))
+        with self.other_drive():
+            self.ops.perform({"operation": "transfer", "paths": [str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
+        self.assertEqual((self.names(), self.names(self.desk / "Drive/Tree/closed")), (["Drive"], ["inside"]))
+        self.assertEqual((self.desk / "Drive/Tree/closed").stat().st_mode & 0o777, 0o500)
+
+    def test_an_original_that_cannot_be_removed(self):
+        (self.desk / "Drive").mkdir()
+        (self.desk / "Tree").mkdir()
+        with self.other_drive(), mock.patch.object(self.backend.shutil, "rmtree", side_effect=PermissionError(13, "Permission denied")), self.assertRaises(self.backend.Partly) as caught:
+            self.ops.perform({"operation": "transfer", "paths": [str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
+        self.assertEqual((caught.exception.paths, caught.exception.left), ([str(self.desk / "Drive/Tree")], []))
+        self.assertIn("original could not be removed", str(caught.exception))
+        self.ops.perform({"operation": "undo"})  # the copy goes, not the original
+        self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive", "Tree"], []))
+
+    def paste(self, clipboard, then=None):
+        """Paste with this clipboard, which is `then` afterwards: what was written to it."""
+        real, written, reads = subprocess.run, [], []
+        def run(command, **options):
+            if command[0] == "wl-paste":
+                reads.append(1)
+                return subprocess.CompletedProcess(command, 0, (then if then is not None and len(reads) > 1 else clipboard).encode())
+            if command[0] == "wl-copy":
+                written.append(options.get("input", "cleared"))
+                return subprocess.CompletedProcess(command, 0)
+            return real(command, **options)
+        with mock.patch.object(subprocess, "run", run):
+            try:
+                self.ops.perform({"operation": "paste", "destination": str(self.desk / "Folder")})
+            except self.backend.Partly as error:
+                return written, str(error)
+        return written, ""
+
+    def test_one_file_that_fails_does_not_stop_the_others(self):
+        (self.desk / "Folder").mkdir()
+        urls = [Path(self.file(name)).as_uri() for name in "abc"]
+        cut = "\n".join(["cut", *urls])
+        (self.desk / "b").unlink()
+        written, message = self.paste(cut)
+        self.assertEqual((self.names(self.desk / "Folder"), written), (["a", "c"], ["cut\n" + urls[1]]), "only b is still cut")
+        self.assertTrue(message.startswith("1 of 3 items: "), message)
+        self.file("b")
+        self.assertEqual(self.paste("cut\n" + urls[1]), (["cleared"], ""))
+        self.assertEqual(self.names(self.desk / "Folder"), ["a", "b", "c"])
+        self.ops.perform({"operation": "undo"})
+        self.ops.perform({"operation": "undo"})
+        self.assertEqual(self.names(), ["Folder", "a", "b", "c"])
+        (self.desk / "b").unlink()
+        self.assertEqual(self.paste(cut, then="copy\nfile:///else")[0], [], "something else was copied meanwhile")
+
+    def test_a_full_disk_stops_the_rest(self):
+        (self.desk / "Folder").mkdir()
+        files, tried = [self.file(name) for name in "abc"], []
+        def full(_in, _out):
+            tried.append(1)
+            raise OSError(28, os.strerror(28))
+        with mock.patch.object(self.backend, "copy_bytes", full):
+            for do in (lambda: self.ops.perform({"operation": "transfer", "paths": files, "destination": str(self.desk / "Folder")}), lambda: self.backend.transfer(files, str(self.desk / "Folder"))):
+                tried.clear()
+                with self.assertRaises(self.backend.Partly) as caught:
+                    do()
+                self.assertEqual((caught.exception.left, len(tried), self.names(self.desk / "Folder")), (files, 1, []))
+
+    def test_what_is_no_file(self):
+        (self.desk / "Folder").mkdir()
+        os.mkfifo(self.desk / "pipe")
+        (self.desk / "gone").symlink_to("nowhere")
+        (self.desk / "folder link").symlink_to("Folder")
+        with self.assertRaises(OSError):
+            self.ops.perform({"operation": "duplicate", "paths": [str(self.desk / "pipe")]})
+        self.ops.perform({"operation": "duplicate", "paths": [str(self.desk / "gone"), str(self.desk / "folder link")]})
+        self.assertEqual([os.readlink(self.desk / name) for name in ("gone 2", "folder link 2")], ["nowhere", "Folder"])
+        self.assertEqual(self.names(), ["Folder", "folder link", "folder link 2", "gone", "gone 2", "pipe"])
+
+    def test_a_copy_never_replaces_a_file(self):
+        source, target = Path(self.file("a", "new")), Path(self.file("b", "old"))
+        links = OSError(self.backend.errno.EPERM, "no links on FAT")
+        for link in ({"wraps": os.link}, {"side_effect": links}):
+            with mock.patch.object(self.backend.os, "link", **link), self.assertRaises(FileExistsError):
+                self.backend.copy_path(source, target)
+        with mock.patch.object(self.backend.os, "link", side_effect=links):
+            self.backend.copy_path(source, self.desk / "c")
+        self.assertEqual((target.read_text(), (self.desk / "c").read_text(), self.names()), ("old", "new", ["a", "b", "c"]))
+
+    def test_a_worker_that_is_ended_leaves_no_half_file(self):
+        (self.desk / "Folder").mkdir()
+        self.file("big")
+        script = ("import sys, time; sys.path[:0] = [sys.argv[1] + '/quicklook', sys.argv[1] + '/desktop-files']; import backend, operations;"
+                  "backend.copy_bytes = lambda i, o: (o.write(b'half'), o.flush(), print('copying', flush=True), time.sleep(30)); operations.main()")
+        with subprocess.Popen([sys.executable, "-B", "-c", script, str(REPO / "overlay")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+            worker.stdin.write(json.dumps({"operation": "transfer", "paths": [str(self.desk / "big")], "destination": str(self.desk / "Folder")}) + "\n")
+            worker.stdin.flush()
+            self.assertEqual(worker.stdout.readline(), "copying\n")
+            self.assertTrue(all(name.startswith(".") for name in self.names(self.desk / "Folder")), "hidden until it is complete")
+            worker.terminate()
+            worker.wait(10)
+        self.assertEqual((self.names(self.desk / "Folder"), self.names()), ([], ["Folder", "big"]))
+
+    def test_threads_stop_copying(self):
+        self.addCleanup(self.backend.stopping.clear)
+        self.backend.stopping.set()
+        with self.assertRaises(self.backend.Stopped):
+            self.backend.copy_path(Path(self.file("big")), self.desk / "copy")
+        self.assertEqual((self.names(), self.backend._partial), (["big"], set()))
+
+    def test_a_step_that_may_not_be_undone_does_not_block_the_others(self):
+        self.ops.perform({"operation": "rename", "paths": [self.file("a")], "name": "A!"})
+        self.ops.perform({"operation": "rename", "paths": [self.file("b")], "name": "B!"})
+        with mock.patch.object(self.backend.os, "rename", side_effect=PermissionError(13, "Permission denied")):
+            self.assertRaises(PermissionError, self.ops.perform, {"operation": "undo"})
+            self.assertEqual(len(self.ops.undo_stack), 2, "it may be tried again")
+            self.assertRaises(PermissionError, self.ops.perform, {"operation": "undo"})
+        self.ops.perform({"operation": "undo"})
+        self.assertEqual(self.names(), ["B!", "a"])
 
     def test_paste_without_files(self):
         nothing = subprocess.CompletedProcess([], 1, b"", b"No suitable type")

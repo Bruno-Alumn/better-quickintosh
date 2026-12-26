@@ -4,12 +4,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import urllib.parse
 import uuid
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'quicklook'))
-from backend import local_path, move_path, transfer
+from backend import NotRemoved, Partly, after_move, is_full, local_path, move_path, transfer
 
 class Operations:
  def __init__(self,data_home=None):
@@ -54,12 +55,17 @@ class Operations:
     # A file that is gone, or a place that is taken, stays so: kept, it would block every older step.
     try:inverse.append(self.apply(step))
     except (FileNotFoundError,FileExistsError) as e:failed=failed or e;group.pop();continue
+    except NotRemoved as e:failed=failed or e;group.pop();paths.append(step['target']) if step['kind']!='trash' else None;continue
+    # Not allowed at the moment, for one: it may be tried again, but not for ever.
+    except OSError:
+     if step.get('failed'):group.pop()
+     step['failed']=True;raise
     group.pop()
     if step['kind']!='trash':paths.append(step['target'])
   finally:
    if not group:stack.pop()
    if inverse:other.append(inverse)
-  if failed:raise failed
+  if failed:failed.paths=paths;raise failed
   return paths
  def clipboard(self,paths,cut=False):
   urls=[local_path(p).as_uri() for p in paths]
@@ -97,6 +103,26 @@ class Operations:
   finally:partial.unlink(missing_ok=True)
   self.undo_stack.append([{'kind':'trash','path':str(target)}]);self.redo_stack=[]
   return [str(target)]
+ def one(self,op,mode,value,request,destination,steps,paths):
+  if urllib.parse.urlsplit(str(value)).scheme=='trash' and op=='transfer':
+   target=transfer([value],destination,mode)[0];paths.append(target);steps.append({'kind':'trash','path':target});return
+  source=local_path(value)
+  if op in ['transfer','duplicate']:
+   action='copy' if op=='duplicate' else mode
+   dest=str(source.parent) if op=='duplicate' else destination
+   try:made=transfer([str(source)],dest,action)
+   except NotRemoved as e:paths.append(e.target);steps.append({'kind':'trash','path':e.target});raise
+   target=Path(made[0]);paths.append(str(target))
+   if target!=source:steps.append({'kind':'move','source':str(target),'target':str(source)} if action=='move' else {'kind':'trash','path':str(target)})
+  elif op=='trash':steps.append(self.trash_file(source))
+  elif op=='rename':
+   name=request.get('name','').strip()
+   if not name or name in ['.','..'] or '/' in name or '\0' in name:raise ValueError('Invalid file name')
+   target=source.with_name(name)
+   if source!=target:self.move(source,target);steps.append({'kind':'move','source':str(target),'target':str(source)})
+   self.changes.append({'old':str(source),'new':str(target)})
+   paths.append(str(target))
+  else:raise ValueError('Unsupported desktop operation')
  def perform(self,request):
   self.changes=[]
   op=request['operation'];values=request.get('paths',[]);destination=request.get('destination','');steps=[];paths=[]
@@ -114,46 +140,36 @@ class Operations:
   if op=='paste':values,mode,clipboard=self.read_clipboard();op='transfer'
   else:mode=request.get('mode','copy')
   if len(values)>1000:raise ValueError('Too many files selected')
+  left=[];failed=None
   try:
-   for value in values:
-    if urllib.parse.urlsplit(str(value)).scheme=='trash' and op=='transfer':
-     target=transfer([value],destination,mode)[0];paths.append(target);steps.append({'kind':'trash','path':target});continue
-    source=local_path(value)
-    if op in ['transfer','duplicate']:
-     action='copy' if op=='duplicate' else mode
-     dest=str(source.parent) if op=='duplicate' else destination
-     target=Path(transfer([str(source)],dest,action)[0]);paths.append(str(target))
-     if target!=source:steps.append({'kind':'move','source':str(target),'target':str(source)} if action=='move' else {'kind':'trash','path':str(target)})
-    elif op=='trash':steps.append(self.trash_file(source))
-    elif op=='rename':
-     name=request.get('name','').strip()
-     if not name or name in ['.','..'] or '/' in name or '\0' in name:raise ValueError('Invalid file name')
-     target=source.with_name(name)
-     if source!=target:self.move(source,target);steps.append({'kind':'move','source':str(target),'target':str(source)})
-     self.changes.append({'old':str(source),'new':str(target)})
-     paths.append(str(target))
-    else:raise ValueError('Unsupported desktop operation')
+   for number,value in enumerate(values):
+    try:self.one(op,mode,value,request,destination,steps,paths)
+    except Exception as e:
+     if len(values)==1 and not isinstance(e,NotRemoved):raise
+     failed=failed or e
+     if not isinstance(e,NotRemoved):left.append(value)
+     if is_full(e):left+=values[number+1:];break
   finally:
    if steps:self.undo_stack.append(steps);self.undo_stack=self.undo_stack[-100:];self.redo_stack=[]
-  if clipboard is not None and mode=='move':
-   current=subprocess.run(['wl-paste','--no-newline','--type','x-special/gnome-copied-files'],capture_output=True,timeout=5)
-   if current.returncode==0 and current.stdout==clipboard:subprocess.run(['wl-copy','--clear'],check=True,timeout=5)
+  if clipboard is not None and mode=='move' and len(left)<len(values):after_move(clipboard,left)
+  if failed:raise Partly(failed,paths,left,len(values))
   return paths
 
 # What the desktop selects afterwards. A file in a folder cannot be seen there, but Delete would take it.
 def shown(request,paths):
- op=request['operation']
+ op=request.get('operation')
  if op=='transfer' and not request.get('token'):return [] # into a folder
  # The destination of these two is the desktop, wherever that is.
  return [p for p in paths if Path(p).parent==Path(request.get('destination',''))] if op in ['undo','redo'] else paths
 
 def main():
+ signal.signal(signal.SIGTERM,lambda *_:sys.exit(0)) # half a copy goes away with it
  ops=Operations()
  for line in sys.stdin:
   request={}
   try:
    request=json.loads(line);paths=ops.perform(request)
    reply={'ok':True,'paths':shown(request,paths),'operation':request['operation'],'token':request.get('token',0),'changes':ops.changes}
-  except Exception as e:reply={'ok':False,'message':str(e),'token':request.get('token',0)}
+  except Exception as e:reply={'ok':False,'message':str(e),'paths':shown(request,getattr(e,'paths',[])),'operation':request.get('operation',''),'token':request.get('token',0),'changes':ops.changes}
   print(json.dumps(reply),flush=True)
 if __name__=='__main__':main()

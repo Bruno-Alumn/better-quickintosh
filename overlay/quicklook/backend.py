@@ -1,5 +1,5 @@
 """Local Quick Look data, native Nautilus preview protocol and file transfers."""
-import codecs,contextlib,tempfile,time,functools,importlib.util
+import codecs,contextlib,html,re,signal,tempfile,time,functools,importlib.util,uuid
 import concurrent.futures, errno, hashlib, json, mimetypes, os, shutil, subprocess, sys, stat as modes, tarfile, threading, urllib.parse, zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -63,12 +63,38 @@ def resolved(uri):
   path=Gio.File.new_for_uri(target).get_path() if target else None
  return Path(path).as_uri() if path else uri
 
-def describe(value,page=1):
+class Superseded(Exception):pass # another file is asked for by now
+class Enough(Exception):pass
+class Limited:
+ """A file that is read for a while only: the end of a big archive can be minutes away."""
+ def __init__(self,file,wanted,seconds):self.file=file;self.wanted=wanted;self.end=time.monotonic()+seconds
+ def read(self,size=-1):
+  if not self.wanted():raise Superseded
+  if time.monotonic()>self.end:raise Enough
+  return self.file.read(size)
+ def __getattr__(self,name):return getattr(self.file,name)
+TAR=('.tar','.tgz','.gz','.bz2','.xz')
+LISTING=2 # seconds
+def tar_entries(p,wanted):
+ entries=[]
+ with p.open('rb') as f:
+  try:
+   with tarfile.open(fileobj=Limited(f,wanted,LISTING)) as archive:
+    for m in archive:
+     entries.append({'name':m.name,'size':m.size,'directory':m.isdir()})
+     if len(entries)>=1000:break
+     if not wanted():raise Superseded
+  except Enough:entries.append({'name':'…','size':0,'directory':False})
+ return entries
+
+def describe(value,page=1,wanted=lambda:True):
  p=local_path(value);st=p.stat()
+ # Not kept: how far it comes depends on the moment.
+ if p.suffix.lower() in TAR and modes.S_ISREG(st.st_mode) and not zipfile.is_zipfile(p):return cached_description.__wrapped__(str(p),page,st.st_mtime_ns,st.st_size,wanted)
  return cached_description(str(p),page,st.st_mtime_ns,st.st_size)
 
 @functools.lru_cache(maxsize=24)
-def cached_description(value,page,mtime,size):
+def cached_description(value,page,mtime,size,wanted=lambda:True):
  p=local_path(value);stat=p.stat();regular=modes.S_ISREG(stat.st_mode);mime=file_type(p) if regular else 'application/octet-stream'
  result={'path':str(p),'url':p.as_uri(),'name':p.name,'size':stat.st_size,'mime':mime,'kind':'info','page':page,'pages':1,'text':'','preview':''}
  result['application']=application_name(opener_type(p))
@@ -100,19 +126,16 @@ def cached_description(value,page,mtime,size):
     text=[];total=0
     for name in selected:
      member=archive.getinfo(name)
-     if member.file_size>MAX_TEXT or total+member.file_size>MAX_TEXT:continue
+     if total>=MAX_TEXT:break
+     if total+member.file_size>MAX_TEXT: # its beginning, without the tags
+      with archive.open(member) as f:data=f.read(MAX_TEXT-total).decode('utf-8','ignore')
+      total=MAX_TEXT;text.append(html.unescape(re.sub(r'\s+',' ',re.sub(r'<[^>]*(?:>|$)',' ',data))).strip()+'\n… Preview truncated at 2 MiB.');break
      data=archive.read(member);total+=len(data)
      try:text.append(' '.join(ElementTree.fromstring(data).itertext()))
      except ElementTree.ParseError:continue
     result.update(kind='text',text='\n\n'.join(text) or 'No readable text in this document.')
    else:result.update(kind='archive',entries=[{'name':m.filename,'size':m.file_size,'directory':m.is_dir()} for m in archive.infolist()[:1000]])
- elif p.suffix.lower() in ['.tar','.tgz','.gz','.bz2','.xz'] and tarfile.is_tarfile(p):
-  with tarfile.open(p) as archive:
-   entries=[]
-   for m in archive:
-    entries.append({'name':m.name,'size':m.size,'directory':m.isdir()})
-    if len(entries)>=1000:break
-   result.update(kind='archive',entries=entries)
+ elif p.suffix.lower() in TAR and tarfile.is_tarfile(p):result.update(kind='archive',entries=tar_entries(p,wanted))
  elif p.suffix.lower() in ['.ttf','.otf','.woff','.woff2']:result['kind']='font'
  else:
   with p.open('rb') as f:data=f.read(MAX_TEXT+1)
@@ -153,23 +176,55 @@ def remove_copy(target):
   except OSError:pass
  shutil.rmtree(target,ignore_errors=True)
 
-def copy_path(source,target,whole=False):
- if source.is_dir():
-  target.mkdir()
-  try:shutil.copytree(source,target,symlinks=True,dirs_exist_ok=True)
-  except BaseException as e:
-   full=any(os.strerror(n) in str(e) for n in (errno.ENOSPC,errno.EDQUOT))
-   if whole or full or not isinstance(e,shutil.Error):remove_copy(target)
-   raise
-  return
- with source.open('rb') as inp:
-  # Exclusive creation prevents a race from overwriting an existing file.
-  out=target.open('xb')
-  # The last bytes are written when it is closed.
-  try:
-   with out:shutil.copyfileobj(inp,out)
-  except BaseException:target.unlink(missing_ok=True);raise
+class Stopped(BaseException):pass
+stopping=threading.Event();_partial=set()
+def is_full(e):return any(os.strerror(n) in str(e) for n in (errno.ENOSPC,errno.EDQUOT))
+def copy_bytes(inp,out):
+ while data:=inp.read(1<<20):
+  if stopping.is_set():raise Stopped
+  out.write(data)
+def copy_file(source,target):
+ if not modes.S_ISREG(os.stat(source).st_mode):raise shutil.SpecialFileError(f'Not a file or folder: {source}') # a pipe would wait for ever
+ with open(source,'rb') as inp,open(target,'xb') as out:copy_bytes(inp,out)
  shutil.copystat(source,target,follow_symlinks=False)
+ return target
+
+# A complete copy gets its real name; what is there meanwhile is never overwritten.
+def publish(part,target):
+ if part.is_dir():
+  if os.path.lexists(target):raise FileExistsError(errno.EEXIST,os.strerror(errno.EEXIST),str(target))
+  os.replace(part,target);return
+ try:os.link(part,target)
+ except FileExistsError:raise
+ except OSError: # no hard links here (FAT, a network folder)
+  target.open('xb').close()
+  try:os.replace(part,target)
+  except OSError:target.unlink(missing_ok=True);raise
+ else:part.unlink()
+
+def copy_path(source,target,whole=False):
+ if source.is_symlink():os.symlink(os.readlink(source),target);return
+ # Hidden until it is complete, also if this process is killed.
+ part=target.with_name('.'+uuid.uuid4().hex+'.part');_partial.add(part)
+ try:
+  if not source.is_dir():copy_file(source,part);publish(part,target);return
+  try:shutil.copytree(source,part,symlinks=True,copy_function=copy_file)
+  except shutil.Error as e:
+   if whole or is_full(e) or not part.is_dir():raise
+   publish(part,target);raise
+  publish(part,target)
+ finally:
+  if part.is_dir():remove_copy(part)
+  else:part.unlink(missing_ok=True)
+  _partial.discard(part)
+
+class NotRemoved(OSError):
+ """The copy on the other drive is complete, the original is still there, or a part of it."""
+class Partly(Exception):
+ """Some files failed: `paths` are those that did not, `left` those that did."""
+ def __init__(self,failed,paths,left,total):
+  super().__init__(str(failed) if total==1 else f'{len(left)} of {total} items: {failed}')
+  self.paths=paths;self.left=left
 
 # The target must be free. Between drives it is a copy, and the source goes only when that is complete.
 def move_path(source,target):
@@ -179,27 +234,51 @@ def move_path(source,target):
   if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return
   if not os.access(source.parent,os.W_OK):raise PermissionError(errno.EACCES,os.strerror(errno.EACCES),str(source))
   copy_path(source,target,whole=True)
-  if source.is_dir():shutil.rmtree(source)
-  else:source.unlink()
+  try:
+   if source.is_dir():
+    # A read-only folder in it cannot be emptied.
+    for folder,_,_ in os.walk(source):
+     with contextlib.suppress(OSError):os.chmod(folder,os.stat(folder).st_mode|0o700)
+    shutil.rmtree(source)
+   else:source.unlink()
+  except OSError as e:raise NotRemoved(f'Copied, but the original could not be removed: {e}') from e
 
 def transfer(values,destination,action='copy'):
  if action not in ['copy','move','link']:raise ValueError('Unsupported transfer action')
  dest=local_path(destination)
  if not dest.is_dir():raise ValueError('Destination folder is unavailable')
- outputs=[]
- for value in values:
-  if urllib.parse.urlsplit(str(value)).scheme=='trash':outputs.append(transfer_trash(value,dest,action));continue
+ outputs=[];left=[];failed=None
+ for number,value in enumerate(values):
+  try:transfer_one(value,dest,action,outputs)
+  except Exception as e:
+   if len(values)==1:raise
+   failed=failed or e
+   if not isinstance(e,NotRemoved):left.append(value)
+   if is_full(e):left+=values[number+1:];break
+ if failed:raise Partly(failed,outputs,left,len(values))
+ return outputs
+
+def transfer_one(value,dest,action,outputs):
+  if urllib.parse.urlsplit(str(value)).scheme=='trash':outputs.append(transfer_trash(value,dest,action));return
   source=local_path(value)
   if not source.exists() and not source.is_symlink():raise FileNotFoundError(source)
-  if source.parent.resolve()==dest.resolve() and action!='copy':outputs.append(str(source));continue
-  if source.is_dir() and dest.resolve().is_relative_to(source.resolve()):raise ValueError('A folder cannot be dropped into itself')
+  if source.parent.resolve()==dest.resolve() and action!='copy':outputs.append(str(source));return
+  if source.is_dir() and not source.is_symlink() and dest.resolve().is_relative_to(source.resolve()):raise ValueError('A folder cannot be dropped into itself')
   target=dest/source.name;n=2
   while target.exists() or target.is_symlink():target=dest/(source.stem+' '+str(n)+source.suffix);n+=1
-  if action=='move':move_path(source,target)
+  if action=='move':
+   try:move_path(source,target)
+   except NotRemoved as e:e.target=str(target);outputs.append(e.target);raise
   elif action=='link':target.symlink_to(source,target_is_directory=source.is_dir())
   else:copy_path(source,target)
   outputs.append(str(target))
- return outputs
+
+# After a cut and paste: what could not be moved is still cut, the rest is not.
+def after_move(clipboard,left=()):
+ current=subprocess.run(['wl-paste','--no-newline','--type','x-special/gnome-copied-files'],capture_output=True,timeout=5)
+ if current.returncode or current.stdout!=clipboard:return # something else was copied meanwhile
+ if left:subprocess.run(['wl-copy','--type','x-special/gnome-copied-files'],input='cut\n'+'\n'.join(left),text=True,check=True,timeout=5)
+ else:subprocess.run(['wl-copy','--clear'],check=True,timeout=5)
 
 def file_operation(operation,values,name='',destination=''):
  from gi.repository import Gio
@@ -212,10 +291,11 @@ def file_operation(operation,values,name='',destination=''):
    clipboard=subprocess.run(['wl-paste','--no-newline','--type','text/uri-list'],capture_output=True,check=True,timeout=5);lines=clipboard.stdout.decode().splitlines();action='copy'
   urls=[line.strip() for line in lines if line.strip() and not line.startswith('#')]
   if not urls or len(urls)>1000:raise ValueError('The clipboard does not contain a file selection')
-  paths=transfer(urls,destination,action)
-  if action=='move':
-   latest=subprocess.run(['wl-paste','--no-newline','--type','x-special/gnome-copied-files'],capture_output=True,timeout=5)
-   if latest.returncode==0 and latest.stdout==clipboard.stdout:subprocess.run(['wl-copy','--clear'],check=True,timeout=5)
+  try:paths=transfer(urls,destination,action)
+  except (Partly,NotRemoved) as e:
+   if action=='move':after_move(clipboard.stdout,getattr(e,'left',()))
+   raise
+  if action=='move':after_move(clipboard.stdout)
   return {'paths':paths,'changes':changes}
  if not values:raise ValueError('No files selected')
  if operation=='rename':
@@ -223,19 +303,28 @@ def file_operation(operation,values,name='',destination=''):
   source=local_path(values[0]);target=source.with_name(name)
   if source!=target:Gio.File.new_for_path(str(source)).move(Gio.File.new_for_path(str(target)),Gio.FileCopyFlags.NONE,None,None,None)
   return {'paths':[str(target)],'changes':[{'old':str(source),'new':str(target)}]}
+ if operation not in ['delete','trash','duplicate']:raise ValueError('Unsupported file operation')
+ left=[];failed=None
  for value in values:
+  try:paths+=file_step(operation,value)
+  except Exception as e:
+   if len(values)==1:raise
+   failed=failed or e;left.append(value)
+   if isinstance(e,Partly):paths+=e.paths
+ if failed:raise Partly(failed,paths,left,len(values))
+ return {'paths':paths,'changes':changes}
+
+def file_step(operation,value):
+  from gi.repository import Gio
   if operation=='delete':
    parsed=urllib.parse.urlsplit(str(value));token=urllib.parse.unquote(parsed.path).strip('/')
    if parsed.scheme!='trash' or parsed.netloc or not token or '/' in token or token in ['.','..']:raise ValueError('Only items already in Trash can be deleted permanently')
-   delete_trash_entry(trash_file(value));paths.append(str(value))
+   delete_trash_entry(trash_file(value));return [str(value)]
   elif operation=='trash':
    path=local_path(value);home=Path.home();trash=Path(os.environ.get('XDG_DATA_HOME',str(home/'.local/share')))/'Trash'
    if path in [home,Path('/'),trash,trash/'files',trash/'info']:raise ValueError('This location cannot be moved to Trash')
-   Gio.File.new_for_path(str(path)).trash(None);paths.append(str(path))
-  elif operation=='duplicate':
-   source=local_path(value);paths.extend(transfer([str(source)],str(source.parent),'copy'))
-  else:raise ValueError('Unsupported file operation')
- return {'paths':paths,'changes':changes}
+   Gio.File.new_for_path(str(path)).trash(None);return [str(path)]
+  source=local_path(value);return transfer([str(source)],str(source.parent),'copy')
 
 def delete_trash_entry(file):
  # GVfs handles a top-level trashed folder recursively and removes its metadata.
@@ -297,15 +386,23 @@ def trim_media(value,start,end):
  video=file_type(source).startswith('video/')
  suffix='.mp4' if video else source.suffix if source.suffix.lower() in ['.wav','.flac','.mp3','.ogg','.m4a'] else '.m4a'
  def produce(target):
-  args=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-ss',str(start),'-i',str(source),'-t',str(end-start),'-map','0:v?','-map','0:a?']
-  if video:args+=['-c:v','libx264','-preset','veryfast','-crf','20','-c:a','aac','-movflags','+faststart']
-  subprocess.run(args+[str(target)],capture_output=True,check=True,timeout=180)
+  args=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-ss',str(start),'-i',str(source),'-t',str(end-start),'-map','0:a?']
+  # A cover is a picture among the video tracks: V leaves it out, and what is only sound keeps it as it is.
+  if video:ways=[['-map','0:V?','-c:v','libx264','-preset','veryfast','-crf','20','-c:a','aac','-movflags','+faststart']]
+  else:ways=([['-map','0:v?','-c:v','copy']] if suffix.lower() in ['.mp3','.flac','.m4a'] else [])+[[]]
+  for way in ways:
+   try:subprocess.run(args+way+[str(target)],capture_output=True,check=True,timeout=180);return
+   except subprocess.CalledProcessError:
+    if way is ways[-1]:raise
  return saved_copy(str(source),'trimmed',suffix,produce)
 
 def rotate_copy(value,degrees,document=None,page=1):
  from PIL import Image,ImageOps
  def produce(target):
-  with Image.open(local_path(value)) as original:ImageOps.exif_transpose(original).rotate(-float(degrees),expand=True).save(target,format='PNG')
+  with Image.open(local_path(value)) as original:
+   image=ImageOps.exif_transpose(original)
+   if image.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):image=image.convert('RGB') # CMYK, for one
+   image.rotate(-float(degrees),expand=True).save(target,format='PNG')
  if document:
   return saved_copy(document,f'page {int(page)} rotated','.png',produce)
  return saved_copy(value,'rotated','.png',produce)
@@ -319,7 +416,7 @@ def main():
   cached_description.cache_clear()
  monitor=Gio.AppInfoMonitor.get()
  monitor.connect('changed',invalidate_apps)
- loop=GLib.MainLoop();inspect_future=None;thumb_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);bus=None;sender=None;visible=False;last_geometry=None
+ loop=GLib.MainLoop();inspected=None;inspect_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);inspect_future=None;thumb_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);bus=None;sender=None;visible=False;last_geometry=None
  def acquired(connection,name):
   nonlocal bus
   bus=connection
@@ -338,7 +435,7 @@ def main():
  def work(req):
   try:
    if req['action']=='thumbnail':emit('thumbnail',path=str(local_path(req['path'])),version=req.get('version',''),url=thumbnail(req['path']))
-   elif req['action']=='inspect':emit('preview',id=req['id'],data=describe(req['path'],req.get('page',1)))
+   elif req['action']=='inspect':emit('preview',id=req['id'],data=describe(req['path'],req.get('page',1),lambda:req['id']==inspected))
    elif req['action']=='trim':emit('saved',path=trim_media(req['path'],req['start'],req['end']))
    elif req['action']=='rotate':emit('saved',path=rotate_copy(req['path'],req['degrees'],req.get('document'),req.get('page',1)))
    elif req['action']=='fileOperation':emit('fileOperation',id=req.get('id',0),operation=req['operation'],**file_operation(req['operation'],req.get('paths',[]),req.get('name',''),req.get('destination','')))
@@ -348,9 +445,15 @@ def main():
     if window:
      monitors=json.loads(subprocess.check_output(['hyprctl','monitors','-j'],timeout=2));monitor=next((m for m in monitors if m['id']==window['monitor']),monitors[0]);emit('geometry',address=window['address'],x=window['at'][0]-monitor['x'],y=window['at'][1]-monitor['y'],monitor=monitor['name'])
    elif req['action']=='focus':focus_preview(req['address'])
-  except Exception as error:emit('error',id=req.get('id',-1),operation=req.get('action',''),message=str(error))
+  except Superseded:pass
+  except Exception as error:
+   # What did succeed is told first.
+   paths=getattr(error,'paths',[])
+   if paths and req['action']=='transfer':emit('transferred',id=req.get('id',0),paths=paths)
+   elif paths and req['action']=='fileOperation':emit('fileOperation',id=req.get('id',0),operation=req['operation'],paths=paths,changes=[])
+   emit('error',id=req.get('id',-1),operation=req.get('action',''),message=str(error))
  def dispatch(req):
-  nonlocal visible,inspect_future
+  nonlocal visible,inspect_future,inspected
   if req['action']=='visible':
    visible=bool(req['value'])
    if bus:bus.emit_signal(None,'/org/gnome/NautilusPreviewer','org.freedesktop.DBus.Properties','PropertiesChanged',GLib.Variant('(sa{sv}as)',('org.gnome.NautilusPreviewer2',{'Visible':GLib.Variant('b',visible)},[])))
@@ -385,7 +488,7 @@ def main():
   elif req['action']=='thumbnail':thumb_pool.submit(work,req)
   elif req['action']=='inspect':
    if inspect_future:inspect_future.cancel()
-   inspect_future=pool.submit(work,req)
+   inspected=req['id'];inspect_future=inspect_pool.submit(work,req)
   else:pool.submit(work,req)
   return False
  def stdin():
@@ -393,5 +496,11 @@ def main():
    try:GLib.idle_add(dispatch,json.loads(line))
    except (ValueError,KeyError):pass
   GLib.idle_add(loop.quit)
- threading.Thread(target=stdin,daemon=True).start();pool.submit(lambda:[prune(CACHE),prune(CACHE.parent/'dock-thumbnails')]);emit('ready',ownerPid=os.getppid());loop.run();thumb_pool.shutdown(wait=False,cancel_futures=True);pool.shutdown(wait=False,cancel_futures=True)
+ def stop():
+  # The copies run in threads of their own: each takes away what it has not finished.
+  stopping.set();end=time.monotonic()+2
+  while _partial and time.monotonic()<end:time.sleep(.02)
+  os._exit(0)
+ signal.signal(signal.SIGTERM,lambda *_:stop())
+ threading.Thread(target=stdin,daemon=True).start();pool.submit(lambda:[prune(CACHE),prune(CACHE.parent/'dock-thumbnails')]);emit('ready',ownerPid=os.getppid());loop.run();inspect_pool.shutdown(wait=False,cancel_futures=True);thumb_pool.shutdown(wait=False,cancel_futures=True);pool.shutdown(wait=False,cancel_futures=True)
 if __name__=='__main__':main()

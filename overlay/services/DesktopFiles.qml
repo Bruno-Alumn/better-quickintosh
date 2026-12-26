@@ -43,7 +43,11 @@ Singleton {
         onExited:{root.fileWorkerReady=false;root.queuedFileCommands=[]}
         stdout:SplitParser{onRead:line=>{try{
             const data=JSON.parse(line)
-            if(!data.ok){if(data.token)QuickLookState.transferFailed(data.token);Quickshell.execDetached(['notify-send','-a','Files','Unable to complete file operation',data.message]);return}
+            if(!data.ok){
+                Quickshell.execDetached(['notify-send','-a','Files','Unable to complete file operation',data.message])
+                // Of several files, some may have made it.
+                if(!(data.paths || []).length && !(data.changes || []).length){if(data.token)QuickLookState.transferFailed(data.token);return}
+            }
             for(const change of data.changes || []){if(change.old.slice(0,change.old.lastIndexOf('/'))===root.dir && change.new.slice(0,change.new.lastIndexOf('/'))===root.dir)WidgetState.renameIcon(root.nameOfPath(change.old),root.nameOfPath(change.new))}
             if(data.paths && data.paths.length)root.selectMany(data.paths)
             if(WidgetState.showDesktopIcons && (data.operation==='new-folder' || data.operation==='new-file'))root.renaming=data.paths[0]
