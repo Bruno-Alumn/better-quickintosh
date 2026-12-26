@@ -888,6 +888,15 @@ test("a game keeps its keys, its place and its drags", function()
     mock.press("SUPER + W"); eq(sent(), "SUPER+W -> address:" .. native.address)
 end)
 
+test("Cmd+W closes Settings, which has no tabs, and leaves the tabs of others to them", function()
+    local settings, other = openAt({ class = "org.quickintosh.Settings" }, 100, 100), openAt({ class = "firefox" }, 200, 200)
+    mock.state.shortcuts = {}
+    mock.focus(other); mock.press("SUPER + W"); eq(sent(), "CTRL+w -> address:" .. other.address)
+    mock.focus(settings); mock.state.shortcuts = {}; mock.press("SUPER + W"); mock.advance(100)
+    eq(sent(), "")
+    for _, w in ipairs(hl.get_windows()) do assert(w.address ~= settings.address, "Settings is still open") end
+end)
+
 test("dragging in a fullscreen window does not end fullscreen", function()
     local w = openAt({ class = "mpv" }, 0, 0, 1600, 900)
     w._.fullscreen = 2

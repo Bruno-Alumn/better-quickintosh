@@ -3824,16 +3824,17 @@ fn gather_system_stats() -> String {
     )
 }
 
-/// "100 Mb to MB" is bits to bytes. Only a "B" on the other side says that the "b" was meant.
+/// "100 Mb to MB" is bits to bytes. Only a "B" or "bit" on the other side says that the "b" was meant.
 fn bits_or_bytes<'a>(typed: &str, from: &'a str, to: &'a str) -> (&'a str, &'a str) {
     let words: Vec<&str> = typed.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
     let as_typed = |unit: &str, word: Option<&&str>| word.filter(|w| w.eq_ignore_ascii_case(unit)).map_or("", |w| *w).to_string();
     let (a, b) = (as_typed(from, words.first()), as_typed(to, words.last()));
+    let clear = |other: &str| other.ends_with('B') || other.ends_with("bit") || other.ends_with("bits");
     let bits = |unit: &'a str, own: &str, other: &str| match own {
-        "Kb" if other.ends_with('B') => "kbit",
-        "Mb" if other.ends_with('B') => "mbit",
-        "Gb" if other.ends_with('B') => "gbit",
-        "Tb" if other.ends_with('B') => "tbit",
+        "Kb" if clear(other) => "kbit",
+        "Mb" if clear(other) => "mbit",
+        "Gb" if clear(other) => "gbit",
+        "Tb" if clear(other) => "tbit",
         _ => unit,
     };
     (bits(from, &a, &b), bits(to, &b, &a))
@@ -5018,6 +5019,8 @@ mod tests {
             assert_eq!(calc(typed), "5000", "{typed}");
         }
         assert_eq!(calc("1 gbit to mb"), "125");
+        assert_eq!(calc("1000 Mbit to Gb"), "1");
+        assert_eq!(calc("1 Gbit in Mb"), "1000");
     }
 
     #[test]

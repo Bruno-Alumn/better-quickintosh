@@ -244,6 +244,11 @@ local SINGLE_WINDOW_CLASSES = {
     ["xdg-desktop-portal-gtk"] = true,
 }
 
+-- Windows of the desktop itself, which know no Ctrl+W and have no tabs. The class is not always spelled the same.
+for _, name in ipairs({ "settings", "activitymonitor", "about", "music", "quicklook" }) do
+    SINGLE_WINDOW_CLASSES["org.quickintosh." .. name] = true
+end
+
 -- Tabs, windows, navigation & common app shortcuts
 cmdBind("T", "CTRL", "t", "CTRL + SHIFT", "t", "Mac: New tab")
 fwdBind("SUPER + SHIFT + T", function(w)
@@ -252,7 +257,7 @@ end, { description = "Mac: Reopen closed tab" })
 hl.unbind("SUPER + W")
 fwdBind("SUPER + W", function(w)
     local cls = winClass(w)
-    if SINGLE_WINDOW_CLASSES[cls] then
+    if SINGLE_WINDOW_CLASSES[cls] or SINGLE_WINDOW_CLASSES[cls:lower()] then
         hl.dispatch(hl.dsp.window.close({ window = "address:" .. w.address }))
     elseif isTerminal(w) then
         sendTo(w, "CTRL + SHIFT", "w")
