@@ -334,12 +334,14 @@ ContentPage {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
+                                onClicked: remove()
+                                function remove() {
                                     var list = ShellConfig.options.spotlight.indexing.excludePaths.slice()
                                     list.splice(_excludeChip.index, 1)
                                     ShellConfig.options.spotlight.indexing.excludePaths = list
                                 }
                             }
+                            KeyTarget { name: I18n.tr("Remove"); details: _excludeChip.modelData; radius: 8; onActivated: _removeExcludeMouse.remove() }
                         }
                     }
                 }
@@ -366,12 +368,14 @@ ContentPage {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
+                        onClicked: add()
+                        function add() {
                             _addExcludeButton.visible = false
                             _addExcludeField.visible = true
                             _addExcludeField.forceActiveFocus()
                         }
                     }
+                    KeyTarget { name: I18n.tr("Add…"); details: I18n.tr("Dossiers exclus de la recherche"); radius: 13; onActivated: _addExcludeMouse.add() }
                 }
 
                 Rectangle {

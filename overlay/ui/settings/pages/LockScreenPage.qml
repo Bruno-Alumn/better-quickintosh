@@ -89,6 +89,7 @@ ContentPage {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.cfg.clockStyle = tile.index
                         }
+                        KeyTarget { name: tile.modelData.name; toggles: true; on: tile.selected; radius: 10; onActivated: root.cfg.clockStyle = tile.index }
                     }
                 }
             }

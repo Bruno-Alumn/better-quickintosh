@@ -103,11 +103,19 @@ ContentPage {
                 hoverEnabled: true
                 enabled: NetworkManager.active !== null
                 cursorShape: NetworkManager.active !== null ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: {
+                function press() {
                     if (NetworkManager.active) {
                         root._disconnectingSSID = NetworkManager.active.ssid
                         NetworkManager.disconnectFromNetwork()
                     }
+                }
+                onClicked: press()
+                KeyTarget {
+                    name: NetworkManager.active ? NetworkManager.active.ssid : ""
+                    details: I18n.tr("Déconnecter")
+                    radius: 10
+                    enabled: NetworkManager.active !== null // the area's own does not count for it
+                    onActivated: parent.press()
                 }
             }
 
@@ -555,15 +563,9 @@ ContentPage {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (_nr.net) {
-                            root._connectingSSID  = _nr.net.ssid
-                            root._passwordForSSID = ""
-                            NetworkManager.connectToNetwork(_nr.net.ssid, _pwField.text)
-                            _pwField.text = ""
-                        }
-                    }
+                    onClicked: _pwField.accepted()
                 }
+                KeyTarget { name: I18n.tr("Joindre"); details: _nr.net ? _nr.net.ssid : ""; radius: 8; onActivated: _pwField.accepted() }
             }
         }
 
@@ -580,10 +582,19 @@ ContentPage {
             onClicked: function(mouse) {
                 if (mouse.button === Qt.RightButton) {
                     if (!_nr.net) return
-                    var pos = _nr.mapToItem(root, mouse.x, mouse.y)
-                    root.openContextMenu(_nr.net, pos.x, pos.y)
+                    _nr.openMenu(mouse.x, mouse.y)
                     return
                 }
+                _nr.press()
+            }
+        }
+
+        function openMenu(x, y) {
+            if (!_nr.net) return
+            var pos = _nr.mapToItem(root, x, y)
+            root.openContextMenu(_nr.net, pos.x, pos.y)
+        }
+        function press() {
                 if (_nr.isActive) {
                     if (_nr.net) root._disconnectingSSID = _nr.net.ssid
                     NetworkManager.disconnectFromNetwork()
@@ -598,6 +609,15 @@ ContentPage {
                     root._connectingSSID = _nr.net.ssid
                     NetworkManager.connectToNetwork(_nr.net.ssid, "")
                 }
+        }
+        Item {
+            anchors.fill: _row
+            KeyTarget {
+                name: _nr.net ? _nr.net.ssid : ""
+                details: _nr._failMsg
+                radius: 10
+                onActivated: _nr.press()
+                onMenuRequested: _nr.openMenu(44, _row.height)
             }
         }
     }

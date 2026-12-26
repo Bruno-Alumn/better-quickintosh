@@ -10,6 +10,10 @@ Singleton {
  readonly property var prefs:SettingsPreferences.focus
  readonly property var profiles:prefs.profiles
  readonly property var profile:profiles.find(p=>p.id===prefs.activeId) || profiles[0] || ({})
+ // The profile open in Settings. While a schedule or an app has chosen one, that is not the one in force.
+ property string editedId:''
+ readonly property var edited:profiles.find(p=>p.id===editedId) || profile
+ readonly property bool chosen:!!automation && automation!=='sharing' && !suppressed
  readonly property bool sharing:MediaCaptureState.visibleDetails.some(e=>e.kind==='screen') || CaptureState.recording
  property string automation:''
  property bool owned:false
@@ -21,10 +25,10 @@ Singleton {
  property bool suppressed:false
  property string lastWanted:''
  readonly property string activeApp:Hyprland.activeToplevel?.wayland?.appId || ''
- function edit(key,value){const next=profiles.map(p=>{if(p.id!==profile.id)return p;const item=Object.assign({},p);item[key]=value;return item});prefs.profiles=next}
- function select(id){prefs.activeId=id}
+ function edit(key,value){const next=profiles.map(p=>{if(p.id!==edited.id)return p;const item=Object.assign({},p);item[key]=value;return item});prefs.profiles=next}
+ function select(id){editedId=id;if(!chosen)prefs.activeId=id}
  function add(){const id='custom-'+Date.now();prefs.profiles=profiles.concat([{id:id,name:'Custom Focus',appMode:'allow',apps:'',peopleMode:'allow',people:'',allowCritical:true,timeSensitive:false,schedule:false,start:'09:00',end:'17:00',days:[1,2,3,4,5],triggerApps:''}]);select(id)}
- function remove(){if(profiles.length<2)return;prefs.profiles=profiles.filter(p=>p.id!==profile.id);select(profiles[0].id)}
+ function remove(){if(profiles.length<2)return;const gone=edited.id;prefs.profiles=profiles.filter(p=>p.id!==gone);editedId='';if(prefs.activeId===gone)prefs.activeId=profiles[0].id}
  function permits(notification){
   const hints=notification.hints || {}
   const sender=hints['sender'] || hints['x-quickintosh-sender'] || ''
@@ -50,7 +54,7 @@ Singleton {
   if(wanted && !suppressed){
    if(!automation && !ShellConfig.options.session.focus){owned=true;changing=true;ShellConfig.options.session.focus=true;changing=false}
    automation=wanted
-   if(scheduled && wanted!=='sharing' && prefs.activeId!==scheduled.id)select(scheduled.id)
+   if(scheduled && wanted!=='sharing' && prefs.activeId!==scheduled.id)prefs.activeId=scheduled.id
   }else if(!wanted){
    if(owned && ShellConfig.options.session.focus){changing=true;ShellConfig.options.session.focus=false;changing=false}
    owned=false;automation=''
