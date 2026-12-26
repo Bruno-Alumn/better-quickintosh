@@ -52,10 +52,11 @@ Singleton{
  function refresh(){for(const name of Object.keys(data))if(name!=='update-check')root.query(name,true)}
  function bytes(value){if(value===null || value===undefined)return 'Not available';const units=['B','KB','MB','GB','TB'];let number=Number(value),index=0;while(number>=1024 && index<4){number/=1024;index++}return number.toFixed(index>1 ? 1:0)+' '+units[index]}
  function open(command){Quickshell.execDetached(command)}
+ property string runtimeError:''
  FileView{
   id:runtimeStatus;path:Quickshell.env('HOME')+'/.local/state/quickintosh/settings/runtime-status.json';watchChanges:true
   onFileChanged:reload()
-  onLoaded:{try{const status=JSON.parse(text());if(status.error)root.error=status.error}catch(error){}}
+  onLoaded:{try{const status=JSON.parse(text());if(status.error)root.error=status.error;else if(root.runtimeError && root.error===root.runtimeError)root.error='';root.runtimeError=status.error || ''}catch(error){}}
  }
  Process{
   id:worker;running:true;stdinEnabled:true;command:['/nix/store/7avy6l58kq4s32i5v4s5mijq5pdypj1s-python3-3.14.7-env/bin/python3',Quickshell.shellDir+'/settingsapp/backend.py','--worker']

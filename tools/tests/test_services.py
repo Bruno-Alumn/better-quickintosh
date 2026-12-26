@@ -791,6 +791,18 @@ const answer = toolQueue.queue.length;"""), 1)
                 self.assertEqual((folder / "sub/file").read_text(), "new")
             finally:
                 (folder / "sub").chmod(0o700)
+            tagged = folder / "tagged"
+            tagged.write_text("old")
+            tagged.chmod(0o640)
+            try:
+                os.setxattr(tagged, "user.tag", b"red")
+            except OSError:
+                pass  # not on this file system
+            else:
+                self.assertEqual(write(tagged, "new"), 0)
+                self.assertEqual((tagged.read_text(), os.getxattr(tagged, "user.tag"), tagged.stat().st_mode & 0o777), ("new", b"red", 0o640))
+                self.assertLess(time.time() - tagged.stat().st_mtime, 60)
+            tagged.unlink()
             self.assertEqual(sorted(p.name for p in folder.rglob("*")), ["file", "half", "one", "sub", "two"])
 
     def test_an_early_end_keeps_what_was_said(self):
@@ -1226,13 +1238,20 @@ class Notifications(unittest.TestCase):
     def test_text_of_other_programs_is_not_markup(self):
         """An <img> in it would be fetched from the internet, on the lock screen too."""
         for name, shown in (("ui/lockscreen/LockNotifications.qml", ("card.title", "card.body")), ("rosa/overlays/IslandWindow.qml", ("comet.e.app", "comet.e.summary")),
-                            ("ui/topbar/statusarea/notifcenter/NotifStack.qml", ("root.appName",)), ("components/TahoeButton.qml", ("control.text",))):
+                            ("ui/topbar/statusarea/notifcenter/NotifStack.qml", ("root.appName",)), ("components/TahoeButton.qml", ("control.text",)), ("components/MarqueeText.qml", ("m.text",)),
+                            ("ui/desktop/DesktopIcon.qml", ("root.fileName",)), ("ui/desktop/DesktopInfoCard.qml", ("DesktopFiles.infoTarget.name",)), ("components/glass/DesktopSnapshot.qml", ("cell.modelData.name",)),
+                            ("ui/lockscreen/mac/MorphText.qml", ("ly.text",)), ("ui/lockscreen/mac/MacNowPlaying.qml", ("ln.modelData.text",))):
             text = (self.OVERLAY / name).read_text(encoding="utf-8")
             for what in shown:
                 found = [m.start() for m in re.finditer(r"text: ?[^;\n]*" + re.escape(what), text)]
                 self.assertTrue(found, (name, what))
                 for at in found:
                     self.assertRegex(text[max(0, at - 300):at + 300], r"textFormat: ?Text\.PlainText", (name, what))
+
+    def test_a_path_in_the_markup_of_a_body(self):
+        call = lambda body: js("NotificationRouter.js", f"(extractLocalPath({{body: {json.dumps(body)}, summary: ''}}, '/home/me') || {{}}).path || ''")
+        self.assertEqual(call("Saved to /home/me/Tom&amp;Jerry.png"), "/home/me/Tom&Jerry.png")
+        self.assertEqual(call("Saved to /home/me/a&amp;lt;b.png"), "/home/me/a&lt;b.png")
 
     def test_a_clicked_notification_is_closed(self):
         text = (self.OVERLAY / "ui/topbar/statusarea/notifcenter/NotifService.qml").read_text(encoding="utf-8")
@@ -1330,6 +1349,127 @@ class DamagedStores(unittest.TestCase):
                 run.assert_not_called()
 
 
+class TrayFiles(unittest.TestCase):
+    """island-shelf: the files that the tray works on."""
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        home = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        home.start()
+        self.addCleanup(home.stop)
+        # The one other module of this folder that file_ops needs is not in the overlay.
+        other = mock.patch.dict(sys.modules, {"media_ops": mock.Mock(MediaOperations=object)})
+        other.start()
+        self.addCleanup(other.stop)
+        self.ops = load(REPO / "overlay/island-shelf/file_ops.py", "file_ops")
+
+    def shelf(self, *paths):
+        shelf = self.ops.FileOperations()
+        shelf.items = [{"id": str(n), "path": str(path)} for n, path in enumerate(paths)]
+        shelf.add = mock.Mock()
+        return shelf
+
+    def file(self, name, text="x"):
+        path = self.home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_rename_where_there_are_no_hard_links(self):
+        one, two = self.file("a", "1"), self.file("b", "2")
+        with mock.patch("os.link", side_effect=PermissionError), mock.patch("ctypes.CDLL", return_value=object()):
+            self.assertRaises(ValueError, self.ops.rename_new, one, two)
+            self.ops.rename_new(one, self.home / "c")
+        self.assertEqual((two.read_text(), (self.home / "c").read_text(), one.exists()), ("2", "1", False))
+        if sys.platform == "linux":
+            self.assertRaises(FileExistsError, self.ops.rename_new, two, self.home / "c")
+
+    def copy(self, shelf, sources):
+        shelf.managed = lambda values: values
+        return shelf.folder_copy([Path(p) for p in sources], {})
+
+    def test_a_folder_copy_that_fails_leaves_nothing(self):
+        good, link = self.file("in/good"), self.home / "in/link"
+        link.symlink_to(good)
+        self.assertRaises(ValueError, self.copy, self.shelf(), [good, link])
+        self.assertFalse((self.home / "Downloads").exists())
+        (self.home / "Downloads").mkdir()
+        self.assertRaises(ValueError, self.copy, self.shelf(), [self.home])
+        self.file("many/a"), self.file("many/b")
+        with mock.patch("shutil.copystat", side_effect=OSError("full")):
+            self.assertRaises(Exception, self.copy, self.shelf(), [self.home / "many", good])
+        self.assertEqual(list((self.home / "Downloads").iterdir()), [])
+        shelf = self.shelf()
+        self.copy(shelf, [self.home / "many", good])
+        made = next((self.home / "Downloads").iterdir())
+        self.assertEqual(sorted(str(p.relative_to(made)) for p in made.rglob("*")), ["good", "many", "many/a", "many/b"])
+
+    def test_a_note_keeps_its_line_endings_and_permissions(self):
+        vault = load(REPO / "overlay/island-shelf/vault_ops.py", "vault_ops").VaultOperations()
+        vault.root = self.home
+        folder = self.home / "vault"
+        folder.mkdir()
+        (self.home / "vault.json").write_text(json.dumps({"path": str(folder)}))
+        note = folder / "a.md"
+        note.write_bytes(b"one\r\ntwo\r\n")
+        note.chmod(0o664)
+        read = vault.vault({"action": "vaultRead", "name": "a.md"})
+        self.assertEqual(read["text"], "one\ntwo\n")
+        vault.vault({"action": "vaultSave", "name": "a.md", "text": "one\n2\n", "modified": read["modified"]})
+        self.assertEqual((note.read_bytes(), note.stat().st_mode & 0o777), (b"one\r\n2\r\n", 0o664))
+        vault.vault({"action": "vaultSave", "name": "b.md", "text": "new\n"})
+        self.assertEqual(((folder / "b.md").read_bytes(), (folder / "b.md").stat().st_mode & 0o777), (b"new\n", 0o644))
+
+
+class SettingsBackend(unittest.TestCase):
+    """settingsapp/backend.py with a compositor and an audio server made up here."""
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.cursor, glass = mock.Mock(), mock.Mock(OPTIONS={}, PREFIX="qi-glass:")
+        glass.apply.return_value = None
+        modules = mock.patch.dict(sys.modules, {"cursor_settings": self.cursor, "native_glass": glass, "system_updates": mock.Mock(), "printing": mock.Mock()})
+        modules.start()
+        self.addCleanup(modules.stop)
+        home = mock.patch.dict(os.environ, {"HOME": str(self.home), "HYPRLAND_INSTANCE_SIGNATURE": "test"})
+        home.start()
+        self.addCleanup(home.stop)
+        fields = mock.patch.object(Path, "read_text", lambda path, *a, _read=Path.read_text, **k: "{}" if path.name == "hyprimate-settings.json" else _read(path, *a, **k))
+        with fields:  # upstream's, not in the overlay
+            sys.modules["compositor_policy"] = load(REPO / "overlay/settingsapp/compositor_policy.py", "compositor_policy")
+        self.backend = load(REPO / "overlay/settingsapp/backend.py", "settings_backend")
+        sys.modules["settings_backend"] = self.backend
+        self.backend.STATE = self.home / "state"
+
+    def test_one_bad_option_does_not_stop_the_others(self):
+        now = {"general:border_size": 1, "decoration:shadow:render_power": 3, "decoration:rounding": 10}
+        applied = []
+        self.cursor.apply.side_effect = ValueError("no such cursor")
+        with mock.patch.multiple(self.backend, activate_files=mock.Mock(), restore_files=mock.Mock(), input_values=lambda keys: {k: now.get(k) for k in keys if k in now},
+                                 apply_options=lambda values: applied.append(dict(values))), \
+                mock.patch.multiple(self.backend.compositor_policy, apply_native_workspace=mock.Mock(), apply_native_windows=mock.Mock()):
+            wanted = {"general:border_size": 2, "decoration:shadow:render_power": 4.6, "decoration:rounding": 900, "nothing:known": 1, "decoration:dim_strength": .5}
+            with self.assertRaises(ValueError) as caught:
+                self.backend.runtime(wanted)
+            for part in ("no such cursor", "Unsupported input setting.", "decoration:dim_strength"):
+                self.assertIn(part, str(caught.exception))
+            self.assertEqual({k: v for step in applied for k, v in step.items()}, {"general:border_size": 2, "decoration:shadow:render_power": 4})
+
+    def test_audio_ports_of_every_kind(self):
+        found = {"sinks": [{"name": "s", "ports": [{"name": "speaker", "description": "Speakers"}]}], "sources": [{"name": "m", "ports": []}],
+                 "cards": [{"name": "c", "ports": {"p": {"type": "x"}}}]}
+        with mock.patch.object(self.backend, "run", lambda command, **_: json.dumps(found[command[-1]])):
+            self.assertEqual(self.backend.audio_devices("sinks")[0]["ports"], {"speaker": {"name": "speaker", "description": "Speakers"}})
+            self.assertEqual((self.backend.audio_devices("sources")[0]["ports"], self.backend.audio_devices("cards")[0]["ports"]), ({}, {"p": {"type": "x"}}))
+
+    def test_a_login_item_that_is_no_text(self):
+        folder = self.home / ".config/autostart"
+        folder.mkdir(parents=True)
+        (folder / "bad.desktop").write_bytes(b"[Desktop Entry]\nName=caf\xe9\n")
+        (folder / "good.desktop").write_text("[Desktop Entry]\nName=Good\n")
+        self.assertIn("Good", [item["name"] for item in self.backend.login_items()["items"]])
+
+
 class DockState(unittest.TestCase):
     def test_saves_that_overlap_end(self):
         """Quickshell starts a program that is told to run while it runs once more by itself."""
@@ -1383,6 +1523,16 @@ class DesktopFiles(unittest.TestCase):
         self.assertEqual((name, [Path(n).name for n in inside]), ("Archive.zip", ["-v", "@list", "a\u00f1o.txt"]))
         self.assertEqual(self.ops.undo_stack[-1], [{"kind": "trash", "path": str(self.desk / "Archive.zip")}])
         self.assertEqual([p.name for p in self.desk.glob(".*")], [])
+
+    def test_the_archive_of_the_menu_replaces_nothing(self):
+        source = (REPO / "overlay/services/DesktopFiles.qml").read_text(encoding="utf-8")
+        script = re.search(r"function compress\(path\) \{\s*root\.run\('(.*)', \[path\]\)", source)[1]
+        note = self.file("-a: b")
+        for _ in range(3):
+            subprocess.run(["sh", "-c", script, "sh", note], check=True)
+        self.assertEqual(sorted(p.name for p in self.desk.iterdir()), ["-a: b", "-a: b 2.tar.gz", "-a: b 3.tar.gz", "-a: b.tar.gz"])
+        inside = subprocess.run(["tar", "-tzf", "./-a: b 3.tar.gz"], cwd=self.desk, check=True, capture_output=True, text=True).stdout
+        self.assertEqual(inside.strip(), "-a: b")
 
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_compress_fails(self):

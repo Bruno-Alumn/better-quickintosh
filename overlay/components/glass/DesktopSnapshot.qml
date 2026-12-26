@@ -81,6 +81,7 @@ Item {
                 anchors.rightMargin: 4
                 horizontalAlignment: Text.AlignHCenter
                 text: DesktopFiles.labelFor(cell.modelData.name)
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight

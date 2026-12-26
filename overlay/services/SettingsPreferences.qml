@@ -24,6 +24,8 @@ Singleton{
  property alias holidayRegion:adapter.holidayRegion
  property alias lastPage:adapter.lastPage
  function input(key,value){const next=Object.assign({},root.inputOverrides);if(value===null)delete next[key];else next[key]=value;root.inputOverrides=next}
+ // Hyprland moved an option: keep what was chosen for it.
+ function renamed(old,now){const value=root.inputOverrides[old];if(value===undefined)return;const next=Object.assign({},root.inputOverrides);delete next[old];if(next[now]===undefined)next[now]=value;root.inputOverrides=next}
  function canPreview(){return root.notifications.previews!=='never' && (root.notifications.previews!=='unlocked' || !root.locked)}
  function appRule(name){return root.notifications.rules.find(rule=>rule.app===name) || {app:name,allowed:true,banners:true}}
  function rule(name,key,value){const list=root.notifications.rules.slice(),index=list.findIndex(rule=>rule.app===name);const entry=Object.assign({},root.appRule(name));entry[key]=value;if(index<0)list.push(entry);else list[index]=entry;root.notifications.rules=list}
@@ -50,11 +52,11 @@ Singleton{
  FileView{id:onDisk;path:file.path;blockLoading:true;printErrors:false}
  // A notification from the previous write can arrive during a rapid
  // on/off sequence. Never reload that older value over a pending edit.
- Timer{id:reload;interval:100;onTriggered:{if(save.running)restart();else file.reload()}}
+ Timer{id:reload;interval:100;onTriggered:{if(save.running)restart();else{file.reload();file.waitForJob()}}}
  FileView{
   id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/settings-preferences.json';watchChanges:true;blockWrites:true
   onFileChanged:reload.restart()
-  onLoaded:{DamagedFile.keep(file);root.agree(text(),true);root.ready=true}
+  onLoaded:{DamagedFile.keep(file);root.agree(text(),true);root.ready=true;root.renamed('misc:vfr','debug:vfr')}
   onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;file.writeAdapter()}}
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{

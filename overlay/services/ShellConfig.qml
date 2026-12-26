@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "SavedJson.js" as Saved
 
 Singleton {
     id: root
@@ -21,27 +22,47 @@ Singleton {
     property bool ready: false
     // The file is there and cannot be read: go on with the defaults, and do not write them over it.
     property bool unreadable: false
-    function _store() { if (!root.unreadable) configFileView.writeAdapter() }
+    // The Settings app has this file too, and each writes all of it: see SavedJson.js.
+    property var _agreed: ({})
+    function _isNode(value) { return value instanceof QtObject }
+    function _parsed(view) { const raw = view.text(); return raw && raw.trim() && !Saved.damaged(raw) ? JSON.parse(raw) : null }
+    function _store() {
+        if (root.unreadable) return
+        onDisk.reload()
+        onDisk.waitForJob()
+        const disk = root._parsed(onDisk)
+        if (disk) Saved.adopt(configAdapter, root._agreed, disk, root._isNode)
+        else DamagedFile.keep(onDisk)
+        configFileView.writeAdapter()
+        root._agreed = Saved.snapshot(configAdapter, disk, root._isNode, false)
+    }
+    FileView { id: onDisk; path: root.filePath; blockLoading: true; printErrors: false }
 
     function deferGlassWrite() { glassWrite.restart() }
-    Timer { id: glassWrite; interval: 90; onTriggered: configurationSave.restart() }
-    Component.onDestruction: if (glassWrite.running) root._store()
-    Timer{id:configurationSave;interval:0;onTriggered:root._store()}
+    Timer { id: glassWrite; interval: 90; onTriggered: configurationSave.start() }
+    Component.onDestruction: if (glassWrite.running || configurationSave.running) root._store()
+    // Not put off by the next step of a slider: the shell shows what Settings writes.
+    Timer{id:configurationSave;interval:50;onTriggered:root._store()}
+    // Never over a change that is not written yet.
+    Timer { id: configReload; interval: 30; onTriggered: if (configurationSave.running || glassWrite.running) restart(); else { configFileView.reload(); configFileView.waitForJob() } }
     FileView {
         id: configFileView
         path: root.filePath
         watchChanges: true
-        onFileChanged: reload()
+        blockWrites: true
+        onFileChanged: configReload.restart()
         // Before it is loaded there are only the defaults to write.
-        onAdapterUpdated: if (root.ready && !glassWrite.running) configurationSave.restart()
+        onAdapterUpdated: if (root.ready && !glassWrite.running) configurationSave.start()
         onLoaded: {
             root.unreadable = false
             DamagedFile.keep(configFileView)
+            // First: what is migrated below is a change of this side.
+            root._agreed = Saved.snapshot(configAdapter, root._parsed(configFileView), root._isNode, true)
             const backgrounds = configAdapter.wallpaper
             if (!backgrounds.independentLockBackground) {
                 if (!backgrounds.lockscreenPath) backgrounds.lockscreenPath = backgrounds.path
                 backgrounds.independentLockBackground = true
-                configurationSave.restart()
+                configurationSave.start()
             }
             const firstLoad = !root.ready
             // Migrate once before publishing the first frame. Preserve output
@@ -60,7 +81,7 @@ Singleton {
                 }
                 backgrounds.perDisplay = displays
                 backgrounds.perWorkspace = {}
-                configurationSave.restart()
+                configurationSave.start()
             }
             // SettingsRuntime takes "never" for a wish to be in balanced mode. Without a rule it
             // leaves a profile picked by hand alone.

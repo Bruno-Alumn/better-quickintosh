@@ -53,6 +53,11 @@ function _normalizeFileCandidate(raw, homeDir) {
     return s;
 }
 
+// A body is simple markup: "Tom &amp; Jerry.mkv". &amp; last, or "&amp;lt;" becomes "<".
+function _plain(body) {
+    return String(body || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&(?:apos|#0?39|#x27);/gi, "'").replace(/&amp;/g, "&");
+}
+
 function _extOf(path) {
     var base = path.slice(path.lastIndexOf("/") + 1);
     var dot = base.lastIndexOf(".");
@@ -81,7 +86,7 @@ function extractLocalPath(notification, homeDir) {
     }
 
     // 2. Scan body & summary for file:// URIs or user paths (/home/..., ~/..., /tmp/..., /run/media/...)
-    var text = String(notification.body || "") + "\n" + String(notification.summary || "");
+    var text = _plain(notification.body) + "\n" + String(notification.summary || "");
     var uriMatch = text.match(/file:\/\/[^\s"'<>]+/i);
     if (uriMatch) {
         var u = _normalizeFileCandidate(uriMatch[0], homeDir);

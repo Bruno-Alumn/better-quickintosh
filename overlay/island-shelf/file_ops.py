@@ -11,6 +11,17 @@ def keep_broken(path):
     try:os.replace(path,kept)
     except OSError:pass
 
+def rename_new(src,dst):
+    """Rename, never over a file that came meanwhile. FAT and exFAT have no hard links to do it with."""
+    import ctypes,errno
+    call=getattr(ctypes.CDLL(None,use_errno=True),'renameat2',None)
+    if call:
+        if call(-100,os.fsencode(src),-100,os.fsencode(dst),1)==0:return
+        error=ctypes.get_errno()
+        if error not in (errno.EINVAL,errno.ENOSYS):raise OSError(error,os.strerror(error))
+    if os.path.lexists(dst):raise ValueError('That name already exists')
+    os.rename(src,dst)
+
 class FileOperations(MediaOperations):
     def output(self,source,suffix,where='downloads'):
         folder=source.parent if where=='beside' else Path.home()/'Downloads'
@@ -23,14 +34,9 @@ class FileOperations(MediaOperations):
         if not name or name in ('.','..') or '/' in name or '\\' in name or len(name)>240:raise ValueError('Choose a simple file name')
         src=paths[0];dst=src.with_name(name)
         if dst.exists():raise ValueError('That name already exists')
-        # A same-filesystem link+unlink prevents replacing a concurrently created file.
-        if src.is_file() and not src.is_symlink():
-            os.link(src,dst);src.unlink()
+        if src.is_file() and not src.is_symlink():rename_new(src,dst)
         elif src.is_dir():
-            import ctypes
-            libc=ctypes.CDLL(None,use_errno=True)
-            if libc.renameat2(-100,os.fsencode(src),-100,os.fsencode(dst),1)!=0:
-                error=ctypes.get_errno();raise OSError(error,os.strerror(error))
+            rename_new(src,dst)
             for item in self.items:
                 child=Path(item['path'])
                 if child!=src and child.is_relative_to(src):item['path']=str(dst/child.relative_to(src))
@@ -79,28 +85,37 @@ class FileOperations(MediaOperations):
         allowed={x['path'] for x in self.items}
         if target:
             if str(target) not in allowed or not target.is_dir() or target.is_symlink():raise ValueError('Choose a folder in the tray')
-        else:
-            folder=Path.home()/'Downloads';folder.mkdir(parents=True,exist_ok=True)
-            target=Path(tempfile.mkdtemp(prefix='Quickintosh-folder-',dir=folder))
         total=0
+        folder=Path.home()/'Downloads'
         for src in sources:
             if src.is_symlink():raise ValueError('Copy symbolic links in Finder')
-            if target==src or target.is_relative_to(src):raise ValueError('Cannot copy a folder into itself')
+            if (target or folder).is_relative_to(src):raise ValueError('Cannot copy a folder into itself')
             files=[src] if src.is_file() else list(itertools.islice(src.rglob('*'),10001))
             if len(files)>10000:raise ValueError('Selection is too large')
             for p in files:
                 if p.is_symlink():raise ValueError('Copy folders containing links in Finder')
                 if p.is_file():total+=p.stat().st_size
             if total>2*1024**3:raise ValueError('Selection is too large')
-        for src in sources:
-            dest=target/src.name
-            if dest.exists():raise ValueError('A destination file already exists: '+src.name)
-        for src in sources:
-            dest=target/src.name
-            if src.is_dir():shutil.copytree(src,dest,symlinks=False)
-            else:
-                with src.open('rb') as a,dest.open('xb') as b:shutil.copyfileobj(a,b)
-                shutil.copystat(src,dest)
+        own=not target
+        if own:
+            folder.mkdir(parents=True,exist_ok=True)
+            target=Path(tempfile.mkdtemp(prefix='Quickintosh-folder-',dir=folder))
+        made=[]
+        try:
+            for src in sources:
+                if (target/src.name).exists():raise ValueError('A destination file already exists: '+src.name)
+            for src in sources:
+                dest=target/src.name
+                if src.is_dir():
+                    dest.mkdir();made.append(dest);shutil.copytree(src,dest,symlinks=False,dirs_exist_ok=True)
+                else:
+                    with src.open('rb') as a,dest.open('xb') as b:made.append(dest);shutil.copyfileobj(a,b)
+                    shutil.copystat(src,dest)
+        except BaseException:
+            # Half of the files look like all of them.
+            for dest in made:shutil.rmtree(dest,ignore_errors=True) if dest.is_dir() else dest.unlink(missing_ok=True)
+            if own:shutil.rmtree(target,ignore_errors=True)
+            raise
         self.add([str(target)])
     def dimensions(self,p,mime):
         if not mime.startswith('image/') or p.stat().st_size>100*1024**2:return ''

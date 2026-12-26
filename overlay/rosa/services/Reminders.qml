@@ -176,9 +176,9 @@ Singleton {
         }
 
         if (cut(/\s(?:послезавтра|day after tomorrow)(?=\s)/i)) {
-            day = new Date(today.getTime() + 2 * 86400000); dateSet = true;
+            day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2); dateSet = true;
         } else if (cut(/\s(?:завтра|tomorrow)(?=\s)/i)) {
-            day = new Date(today.getTime() + 86400000); dateSet = true;
+            day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1); dateSet = true;
         } else if (cut(/\s(?:сегодня|today|tonight)(?=\s)/i)) {
             day = today; dateSet = true;
         }
@@ -194,7 +194,7 @@ Singleton {
                     let add = (idx - today.getDay() + 7) % 7;
                     if (add === 0)
                         add = 7;
-                    day = new Date(today.getTime() + add * 86400000);
+                    day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + add);
                     dateSet = true;
                     s = s.replace(new RegExp("\\s(?:в|во|on)?\\s*" + wd[1] + "(?=\\s)", "i"), " ");
                 }
@@ -252,7 +252,7 @@ Singleton {
         } else if (h >= 0) {
             at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, mi).getTime();
             if (at <= now.getTime() && !dateSet && day.getTime() === today.getTime())
-                at += 86400000;
+                at = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, h, mi).getTime();
         } else if (day.getTime() !== today.getTime()) {
             at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0).getTime();
         } else {
