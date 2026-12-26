@@ -45,10 +45,11 @@ def readable(data,whole):
 
 def file_type(p):
  mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
- if mime=='video/mp2t' and p.is_file(): # a film, or TypeScript
+ if p.suffix.lower() in ('.ts','.mts','.m2ts') and p.is_file(): # a film, or TypeScript; each system has its own idea of the name
   with p.open('rb') as f:data=f.read(197)
   # A film has a G in front of each packet: 188 bytes, or 192 of which the G is the fifth.
   if data[:1]+data[188:189]!=b'GG' and data[4:5]+data[196:197]!=b'GG':return 'text/plain'
+  return 'video/mp2t'
  return mime
 
 def resolved(uri):
@@ -285,7 +286,7 @@ def saved_copy(source,tag,suffix,producer):
 def trim_media(value,start,end):
  source=local_path(value);start=float(start);end=float(end)
  if start<0 or end<=start:raise ValueError('Choose a valid start and end time')
- video=(mimetypes.guess_type(source.name)[0] or '').startswith('video/')
+ video=file_type(source).startswith('video/')
  suffix='.mp4' if video else source.suffix if source.suffix.lower() in ['.wav','.flac','.mp3','.ogg','.m4a'] else '.m4a'
  def produce(target):
   args=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-ss',str(start),'-i',str(source),'-t',str(end-start),'-map','0:v?','-map','0:a?']

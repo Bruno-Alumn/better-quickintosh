@@ -535,7 +535,8 @@ class Cli(unittest.TestCase):
         config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
         def lock(name, wait=None):
             path = self.home / name
-            path.write_text("x")
+            if not path.exists():  # a new time of change makes it another picture
+                path.write_text("x")
             config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
             self.assertEqual(self.lock("exit 0")[0].returncode, 0)
             if wait:  # the picture is made beside the lock, for the next one

@@ -132,6 +132,7 @@ What starts the shell comes along with an update of Quickintosh.
 - Assistant: `/chat load` of the open conversation keeps its newest messages, a deleted conversation does not come
   back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
 - Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
+- Quick Look plays films named .ts, .mts and .m2ts on Arch, which takes those names for other kinds of files.
 
 ### Added
 
