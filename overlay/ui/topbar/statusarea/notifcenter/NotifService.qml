@@ -484,6 +484,11 @@ Singleton {
         _groupTimer.start()
     }
 
+    // Not at once: the banner that asks for it is going away in this moment.
+    function dismissSoon(notification) {
+        Qt.callLater(() => { if (notification) root.dismissNotification(notification) })
+    }
+
     signal popupRemovalRequested(var notification)
     function removePopup(notifObj,immediate) {
         if(!immediate){root.popupRemovalRequested(notifObj);return}

@@ -103,6 +103,9 @@ Item {
     }
 
     function enqueueFromToolCall(name, args) {
+        // Models get this wrong at times.
+        var needed = ({ run: ["command"], read: ["path"], write: ["path", "content"], edit: ["path", "old_text", "new_text"] })[name]
+        if (!needed || !needed.every(function(field, i) { return typeof args[field] === "string" && (i > 0 || args[field].trim() !== "") })) return false
         var action = AiToolSchema.toAction(name, args)
         if (!action) return false
         var result = root._enqueueOrBlock(action)

@@ -386,7 +386,9 @@ class DisplayArrangement(unittest.TestCase):
             m = self.live[re.search(r'output="([^"]+)"', line)[1]]
             m["disabled"] = "disabled=true" in line
             for key, value in re.findall(r'(mode|position|scale|mirror)="?([^",})]*)', line):
-                if key == "position" and value != "auto":
+                if key == "position" and value == "auto":
+                    m["x"] = max((o["x"] + o["width"] for o in self.live.values() if o is not m and not o["disabled"]), default=0)
+                elif key == "position":
                     m["x"], m["y"] = map(int, value.split("x"))
                 if key == "scale":
                     m["scale"] = float(value)
@@ -409,7 +411,9 @@ class DisplayArrangement(unittest.TestCase):
 
     def test_the_panel_under_a_closed_lid_is_not_saved_as_off(self):
         self.lid = self.live["eDP-1"]["disabled"] = True
-        self.assertEqual(list(self.save(DP1={"scale": 2})), ["DP-1"])
+        self.live["DP-1"]["x"] = 1920
+        saved = self.save(DP1={"scale": 2})["eDP-1"]
+        self.assertEqual((saved["disabled"], saved["mode"], saved["position"]), (False, "preferred", "auto"))
         self.assertEqual(self.restore(), 0)
         self.lid = self.live["eDP-1"]["disabled"] = False
         self.assertEqual(self.restore(), 0)
@@ -442,7 +446,21 @@ class DisplayArrangement(unittest.TestCase):
     def test_a_mirror_of_the_closed_panel(self):
         self.save(DP1={"mirror": "eDP-1"})
         self.lid = True
-        self.assertEqual((self.restore(), self.live["DP-1"]["mirrorOf"], self.live["eDP-1"]["disabled"]), (1, "none", True))
+        self.assertEqual((self.restore(), self.live["DP-1"]["mirrorOf"], self.live["eDP-1"]["disabled"]), (1, "none", False),
+                         "the panel is left to macos-displays.lua, which switches it on again too")
+
+    def test_no_two_displays_at_one_place_when_the_lid_opens(self):
+        self.lid = self.live["eDP-1"]["disabled"] = True
+        self.live["DP-1"]["x"] = 0
+        self.save(DP1={"scale": 2})
+        self.lid = self.live["eDP-1"]["disabled"] = False  # with the rule of hyprland.lua: 0x0
+        self.assertEqual((self.restore(), self.live["eDP-1"]["x"], self.live["DP-1"]["x"]), (1, 2560, 0))
+        self.assertEqual(self.restore(), 0)
+
+    def test_only_the_panel_and_the_lid_closed(self):
+        self.save(DP1={"disabled": True})
+        self.live["DP-1"]["disabled"], self.lid = False, True
+        self.assertEqual((self.restore(), self.live["DP-1"]["disabled"]), (0, False))
 
     def test_a_display_that_arrives_gets_its_arrangement(self):
         text = (REPO / "overlay/services/MonitorState.qml").read_text(encoding="utf-8")
@@ -630,7 +648,7 @@ const AiText = (() => {%s
 return {entries, fenced, clip}; })();
 const AiCommands = {isSlashCommand: () => false}, AiConfig = {}, saved = [];
 const AiChats = {saveChat(m) { saved.push(JSON.stringify(m)); return "x"; }, loadChat(id, done) { done({messages: [{role: "user", content: "old"}]}); }};
-const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.cmd} : null};
+const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.command} : null};
 const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(JSON.stringify(m))); },
     toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
 const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", get current() { return this.queue[0] || null; }};
@@ -640,7 +658,7 @@ const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results:
 %s
 Object.assign(root, {_settle, _save, _stop, _flush, _keepReply});
 toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why) => _refuse(c, why);
-const call = (id, cmd, name) => ({id, name: name || "run", args: {cmd}});
+const call = (id, cmd, name) => ({id, name: name || "run", args: {command: cmd}});
 // What the services check: each call has one result, in the message after it.
 function broken(messages) {
     const bad = [];
@@ -777,9 +795,13 @@ const answer = [sent[1][2].nativeToolResults, toolQueue.proc.signals, toolQueue.
         """HTML and pictures in an answer would tell a server what was said."""
         for text in ("![x](http://evil/?q=1)", "a <img src='http://evil/1'>", "\\` <img src=x> `", "`\n\n<IMG SRC=x>\n\n`",
                      "    ```\n<img src=x>", "```\n```\n<img src=x>\n```", "~~~\n```\n~~~\n<table background='http://evil/2'>",
-                     "```sh\n<img src=x>\n![a](b)\n```", "<!-- x --><style>a{}</style>", "- x\n    ```\n```\n<img src=x>"):
+                     "```sh\n<img src=x>\n![a](b)\n```", "<!-- x --><style>a{}</style>", "- x\n    ```\n```\n<img src=x>",
+                     "!![x](http://evil/?q=1)", "!!![x][r]\n\n[r]: http://evil/", "- ```\n  a\n  ```\n<div\nstyle=\"background-image:url(http://evil/)\">",
+                     "1. ~~~\n   a\n   ~~~\n<p title='>' style='x'>", "> ```\n<td\nbackground=x>"):
             safe = self.texts(f"safeMarkdown({json.dumps(text)})")
             self.assertNotRegex(safe, r"(?i)!\[|<(img|table|style|!)", text)
+            if re.match(r"[-1>]", text):
+                self.assertNotRegex(safe, r"<[a-zA-Z/]")
         code = "```\nif (a < b && c<d) x = `y`;\nList<String> z;\n```\nand `Vec<u8>`, 1 < 2"
         self.assertEqual(self.texts(f"safeMarkdown({json.dumps(code)})"), code)
 
@@ -926,6 +948,7 @@ class Search(unittest.TestCase):
         """As in Tinycast: only a B on the other side says that the b was meant."""
         self.assertEqual(self.units("100 Mb to MB", "1 GB to Mb", "800 Kb in KB", "1 Tb to GB", "5000 kb to MB"),
                          ["12.5 MB", "8000 Mbit", "100 KB", "125 GB", "5 MB"])
+        self.assertEqual(self.units("1000 Mbit to Gb", "1 Gbit in Mb", "8 bits to b"), ["1 Gbit", "1000 Mbit", None])
         self.assertEqual(self.units("5 gb to mb", "5 GB to MB", "5 Gb to mb", "1 gbit to mb"), ["5000 MB"] * 3 + ["125 MB"])
 
     def query(self, expression):
@@ -972,6 +995,20 @@ class Search(unittest.TestCase):
         code, out, _, took = run("echo so far; sleep 30")
         self.assertEqual((code, out, took < 4), (124, "so far\n", True))
         self.assertEqual(run("echo 'it'\\''s'; # note")[1], "it's\n")
+        code, out, err, took = run("sleep 8 & echo started; echo there >&2")  # like a server
+        self.assertEqual((code, out, err, took < 1.9), (0, "started\n", "there\n", True))
+
+    def test_the_same_command_twice(self):
+        """The first run ends when the second starts: its end is not the answer."""
+        text = (self.FOLDER / "ShellOutput.qml").read_text(encoding="utf-8")
+        self.assertIn("awaited = ++runs", text)
+        self.assertIn("startedFor !== root.awaited", text)
+
+    def test_a_sum_with_the_signs_of_a_calculator_leads(self):
+        text = (self.FOLDER / "SpotlightQuery.js").read_text(encoding="utf-8")
+        signs = re.search(r"if \((/\[.*?\]/)\.test\(needle\) &&", text)[1]
+        for needle in ("7*8", "7×8", "7÷8", "7−8"):
+            self.assertRegex(needle, signs[1:-1])
 
     def test_names_of_files_in_addresses(self):
         for name in ("SpotlightResults.qml", "SpotlightCategoryGrid.qml"):
@@ -1083,7 +1120,12 @@ class QuickLook(unittest.TestCase):
 
     def test_typescript_is_no_film(self):
         self.assertEqual(self.show("a.ts", b"export const a = 1\n")["kind"], "text")
-        self.assertEqual(self.show("b.ts", b"\x47" + bytes(400))["kind"], "video")
+        for number, text in enumerate((b"/** Get the user */\n" * 20, b"GRAPH = 1\n", b"G", b"")):
+            self.assertEqual(self.show(f"c{number}.ts", text)["kind"], "text", text)
+        packet = b"\x47" + bytes(187)
+        self.assertEqual(self.show("b.ts", packet * 3)["kind"], "video")
+        self.assertEqual(self.show("b.m2ts", (bytes(4) + packet) * 3)["kind"], "video")
+        self.assertEqual(self.show("d.ts", (bytes(4) + packet) * 3)["kind"], "video")
 
     def test_a_pipe_does_not_wait(self):
         os.mkfifo(self.folder / "pipe.txt")
@@ -1143,6 +1185,35 @@ class Notifications(unittest.TestCase):
         handler = text[text.index("function activateNotification"):text.index("id: historyEntry")]
         for route in ("if (fileTarget)", "if (target.window)", 'if (urlTarget !== "")', "if (target.entry)"):
             self.assertIn("root.dismissNotification(notification)", handler[handler.index(route):][:260], route)
+
+
+    def test_a_dismissed_banner_that_loses_its_place(self):
+        """A sixth banner removes the oldest, which may be on its way out: what was asked for is still done."""
+        text = (self.OVERLAY / "ui/topbar/statusarea/notifcenter/NotifPopup.qml").read_text(encoding="utf-8")
+        gone = text[text.index("Component.onDestruction:{"):][:400]
+        self.assertIn("if(dismissAfter)NotifService.dismissSoon(notifObj)", gone)
+        self.assertLess(text.index("wrap.dismissAfter=false;"), text.index("NotifService.finishPopup("), "once, not twice")
+
+
+class DockState(unittest.TestCase):
+    def test_saves_that_overlap_end(self):
+        """Quickshell starts a program that is told to run while it runs once more by itself."""
+        text = (REPO / "overlay/ui/dock/Dock.qml").read_text(encoding="utf-8")
+        save = re.search(r"^    function saveState\(\) {.*?^    }", text, re.S | re.M)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "d.js").write_text("""
+let starts = 0, queue = [];
+const dockRoot = {pinnedApps: [1], pinnedFiles: [], hiddenDestinations: [], _stateDir: "d", _statePath: "d/s"};
+const _stateSave = {_on: false, _next: false, again: false, command: [], get running() { return this._on; },
+    set running(v) { if (this._on) { this._next = v; return; } this._on = v; if (v) { starts++; this.used = this.command[2]; } },
+    exit() { this._on = false; if (this.again) { this.again = false; queue.push(saveState); } if (this._next) { this._next = false; this.running = true; } queue.splice(0).forEach(f => f()); }};
+%s
+saveState(); dockRoot.pinnedApps = [1, 2]; saveState(); dockRoot.pinnedApps = [1, 2, 3]; saveState();
+for (let i = 0; i < 50 && _stateSave.running; i++) _stateSave.exit();
+""" % save, encoding="utf-8")
+            starts, last = js("d.js", "[starts, _stateSave.used]", folder=Path(folder))
+        self.assertEqual(starts, 2)
+        self.assertIn("[1,2,3]", last)
 
 
 class DesktopFiles(unittest.TestCase):

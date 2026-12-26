@@ -126,6 +126,11 @@ What starts the shell comes along with an update of Quickintosh.
   "#" or "%" get their preview.
 - Settings: "Icon tint" colours the icons. Rows that did nothing are gone from the pages for the Dock, the menu
   bar and the screen capture.
+- Lock screen: a picture is never made while the lock is waited for. With a broken or slow video as wallpaper, sleep
+  could come before the lock.
+- The approval of the assistant shows the whole path of a file. A long one was cut off without a sign.
+- Assistant: `/chat load` of the open conversation keeps its newest messages, a deleted conversation does not come
+  back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
 
 ### Added
 

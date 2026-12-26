@@ -29,11 +29,15 @@ function describe(call) {
     return call.name + ": " + (args.command || args.path || JSON.stringify(args))
 }
 
+function hasText(message) {
+    return String(message.content || "").trim() !== ""
+}
+
 // A message as text, for a service that did not make it and for a list of what was said.
 function plain(message) {
     if (message.nativeToolCalls) {
         const calls = message.nativeToolCalls.map(call => "[" + describe(call) + "]").join("\n")
-        return { role: "assistant", content: (message.content ? message.content + "\n" : "") + calls }
+        return { role: "assistant", content: (hasText(message) ? message.content + "\n" : "") + calls }
     }
     if (isNative(message)) return { role: "user", content: "[Tool output]\n" + outputOf(message) }
     return { role: message.role, content: message.content }
@@ -44,7 +48,7 @@ function plain(message) {
 function prepare(messages, format, tools, limit) {
     const kept = messages
         .map(message => isNative(message) && !(tools && formatOf(message) === format) ? plain(message) : message)
-        .filter(message => isNative(message) || String(message.content || "").trim() !== "")
+        .filter(message => isNative(message) || hasText(message))
     const sizes = kept.map(message => JSON.stringify(message).length)
     const asks = kept.map(message => message.role === "user" && !isNative(message) && !/^\[Tool output\]\n/.test(message.content))
     let total = sizes.reduce((sum, size) => sum + size, 0), from = 0
@@ -81,11 +85,13 @@ function fenced(text) {
 
 // Markdown for a TextEdit. It would run HTML and fetch pictures: an answer that repeats a web page or a file
 // could send what was said to any server that way. Text that is not surely code loses both; in code a mark
-// that cannot be seen (U+2060) keeps what could load something from being read as a tag.
+// that cannot be seen (U+2060) keeps what could load something from being read as a tag. Where a fence belongs to
+// a list or a quotation it is not sure what is code: no tag at all there.
 function safeMarkdown(text) {
-    const outside = part => part.replace(/!(?=\[)/g, "").replace(/<(?=[a-zA-Z\/!?])/g, "&lt;")
+    const doubtful = /^(?:[ \t]+|[ \t]*(?:[-*+>]|\d+[.)]).*)(?:`{3}|~{3})/m.test(text)
+    const outside = part => part.replace(/!+(?=\[)/g, "").replace(/<(?=[a-zA-Z\/!?])/g, "&lt;")
     const inside = part => part.replace(/!(?=\[)/g, "!\u2060").replace(/<(?=[a-zA-Z\/!?][^>]*(src|href|background|style|url))/gi, "<\u2060")
-        .replace(/<(?=(img|style|link|table|body|source|object|iframe)\b)/gi, "<\u2060")
+        .replace(doubtful ? /<(?=[a-zA-Z\/!?])/g : /<(?=(img|style|link|table|body|source|object|iframe)\b)/gi, "<\u2060")
     let fence = ""
     return String(text).split("\n").map(line => {
         const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)

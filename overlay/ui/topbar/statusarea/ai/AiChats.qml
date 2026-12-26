@@ -35,8 +35,12 @@ Singleton {
             onStreamFinished: {
                 try {
                     var arr = JSON.parse(text)
-                    if (Array.isArray(arr)) root.chats = arr
-                } catch(e) {}
+                    if (!Array.isArray(arr)) throw new Error("no list")
+                    root.chats = arr
+                } catch(e) {
+                    // The next save would lose the list of all conversations.
+                    Quickshell.execDetached(["cp", "--", root._indexPath, root._indexPath + ".broken"])
+                }
                 root.loaded = true
             }
         }

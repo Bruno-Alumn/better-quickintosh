@@ -119,6 +119,7 @@ WlSessionLockSurface {
             }
             Component.onCompleted: {
                 wallpaperImage.scale = 1
+                if (source.toString() === "") background.opacity = 1 // its status never changes
             }
         }
 

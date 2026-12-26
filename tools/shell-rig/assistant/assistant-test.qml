@@ -22,6 +22,7 @@ ShellRoot {
         target: "assistant"
         function send(text: string): void { open.item.send(text) }
         function stop(): void { open.item.stop() }
+        function note(message: string): void { open.item.note(message) }
         function approve(): void { open.item.tools.approveCurrent() }
         function reject(): void { open.item.tools.rejectCurrent() }
         function close(): void { open.active = false }

@@ -22,6 +22,55 @@ shell_lock() {
     return 1
 }
 
+# Sync lockscreen wallpaper from Quickintosh shell-config.json
+picture() {
+    mkdir -p "$CACHE"
+    WP="$(jq -r '.wallpaper.lockscreenPath // .wallpaper.path // empty' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null || true)"
+    DEFAULT_WP="$HOME/Pictures/Wallpapers/misty-evergreen-1080p.jpg"
+    # hyprlock shows pictures only. Of a video or another format it gets the first frame. That is never made while
+    # the lock is waited for, however short it may take: a broken file or a slow disk would keep the desktop open.
+    # The shell calls `lock-screen.sh --picture` when the wallpaper changes; a lock without it has the picture before.
+    still() {
+        echo "$CACHE/lock-still-$(printf '%s %s' "$1" "$(stat -c %Y "$1" 2>/dev/null)" | cksum | cut -d' ' -f1).png"
+    }
+    make_still() { # FILE STILL
+        [ ! -s "$2" ] && [ ! -e "$2.failed" ] || return 0
+        if timeout -k 2 30 ffmpeg -v error -nostdin -i "$1" -frames:v 1 -vf "scale='min(3840,iw)':-2" -f image2 -c:v png -y "$2.$$.new" </dev/null >/dev/null 2>&1 \
+            && [ -s "$2.$$.new" ]; then
+            rm -f "$CACHE"/lock-still-*.png "$CACHE"/lock-still-*.failed
+            mv -f "$2.$$.new" "$2"
+        else
+            rm -f "$2.$$.new"
+            command -v ffmpeg >/dev/null 2>&1 && touch "$2.failed"
+        fi
+    }
+    if [ -n "$WP" ] && [ -f "$WP" ]; then
+        shopt -s nocasematch
+        case "$WP" in
+            *.png | *.jpg | *.jpeg | *.jfif | *.webp | *.jxl | *.avif | *.bmp) ;;
+            *)
+                STILL="$(still "$WP")"
+                if [ "${1:-}" = --picture ]; then
+                    make_still "$WP" "$STILL"
+                elif [ ! -s "$STILL" ]; then
+                    make_still "$WP" "$STILL" </dev/null >/dev/null 2>&1 9>&- &
+                fi
+                if [ -s "$STILL" ]; then WP="$STILL"; else WP=""; fi
+                ;;
+        esac
+        shopt -u nocasematch
+    fi
+    if [ -n "$WP" ] && [ -f "$WP" ]; then
+        ln -sfn "$WP" "$CACHE/lock-wallpaper"
+    elif [ ! -e "$CACHE/lock-wallpaper" ] && [ -f "$DEFAULT_WP" ]; then
+        ln -sfn "$DEFAULT_WP" "$CACHE/lock-wallpaper"
+    fi
+}
+if [ "${1:-}" = --picture ]; then
+    picture --picture
+    exit 0
+fi
+
 # Idle, lid and Ctrl+Cmd+Q can fire together: only the first caller gets the lock. The kernel
 # drops it when this script ends, however it ends. Without a lock file, still lock the screen.
 if { exec 9>"$RUNTIME/quickintosh-lock-screen.lock"; } 2>/dev/null && command -v flock >/dev/null 2>&1; then
@@ -35,36 +84,7 @@ if [ ! -x "$HYPRLOCK" ]; then
     exit
 fi
 
-# Sync lockscreen wallpaper from Quickintosh shell-config.json
-mkdir -p "$CACHE"
-WP="$(jq -r '.wallpaper.lockscreenPath // .wallpaper.path // empty' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null || true)"
-DEFAULT_WP="$HOME/Pictures/Wallpapers/misty-evergreen-1080p.jpg"
-# hyprlock shows pictures only. Of a video or another format it gets the first frame, made once; the lock
-# waits for that for a moment and otherwise keeps the picture it had.
-still() {
-    local name
-    name="$CACHE/lock-still-$(printf '%s %s' "$1" "$(stat -c %Y "$1" 2>/dev/null)" | cksum | cut -d' ' -f1).png"
-    if [ ! -s "$name" ]; then
-        timeout 4 ffmpeg -v error -nostdin -i "$1" -frames:v 1 -vf "scale='min(3840,iw)':-2" -f image2 -c:v png -y "$name.new" </dev/null >/dev/null 2>&1 9>&- \
-            && [ -s "$name.new" ] || { rm -f "$name.new"; return 1; }
-        rm -f "$CACHE"/lock-still-*.png
-        mv -f "$name.new" "$name"
-    fi
-    echo "$name"
-}
-if [ -n "$WP" ] && [ -f "$WP" ]; then
-    shopt -s nocasematch
-    case "$WP" in
-        *.png | *.jpg | *.jpeg | *.jfif | *.webp | *.jxl | *.avif | *.bmp) ;;
-        *) WP="$(still "$WP" || true)" ;;
-    esac
-    shopt -u nocasematch
-fi
-if [ -n "$WP" ] && [ -f "$WP" ]; then
-    ln -sfn "$WP" "$CACHE/lock-wallpaper"
-elif [ ! -e "$CACHE/lock-wallpaper" ] && [ -f "$DEFAULT_WP" ]; then
-    ln -sfn "$DEFAULT_WP" "$CACHE/lock-wallpaper"
-fi
+picture "${1:-}"
 
 # What Settings says about the lock screen, for the labels of hyprlock.
 setting() { [ "$(jq -r "$2" "$HOME/.config/quickintosh/$1" 2>/dev/null)" = "$3" ]; }

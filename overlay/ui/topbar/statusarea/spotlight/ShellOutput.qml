@@ -14,8 +14,9 @@ ColumnLayout {
 
     property string command: ""
     property string output: ""
-    // The command whose output is waited for, or "" after cancel().
-    property string awaited: ""
+    // The number of the run whose output is waited for, or 0 after cancel(): the same command may run twice.
+    property int awaited: 0
+    property int runs: 0
 
     function run(text) {
         if (/^\s*sudo\b/.test(text)) {
@@ -24,13 +25,14 @@ ColumnLayout {
             return
         }
         if (capture.running) capture.running = false
-        command = awaited = text
+        command = text
+        awaited = ++runs
         // Nobody reads more than that, and `yes` would fill the memory.
         capture.command = ["timeout", "--kill-after=2", "15", "bash", "-c", BoundedRun.script(100000, 20000), "bash", text]
         capture.running = true
     }
     function cancel() {
-        awaited = ""
+        awaited = 0
         capture.running = false
     }
 
@@ -51,12 +53,12 @@ ColumnLayout {
     Process {
         id: capture
         // A replaced command still exits, and its output is not the new one's.
-        property string startedFor: ""
+        property int startedFor: 0
         onStarted: startedFor = root.awaited
         stdout: StdioCollector { id: written }
         stderr: StdioCollector { id: complaints }
         onExited: code => {
-            if (root.awaited === "" || startedFor !== root.awaited) return
+            if (root.awaited === 0 || startedFor !== root.awaited) return
             let text = written.text
             if (complaints.text.trim() !== "") text += (text.trim() !== "" ? "\n\n--- errors ---\n" : "") + complaints.text
             if (text.trim() === "") text = I18n.tr("(no output)")

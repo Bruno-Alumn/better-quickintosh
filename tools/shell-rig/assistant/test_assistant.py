@@ -415,7 +415,8 @@ class Talk(Case):
         self.new()
         started = time.monotonic()
         run("sleep 30 & echo started")  # like a browser that stays open
-        self.one.until(lambda state: state["entries"][-1] == ["assistant", "Done."])
+        state = self.one.until(lambda state: state["entries"][-1] == ["assistant", "Done."])
+        self.assertIn("started", state["entries"][-2][1])
         self.assertLess(time.monotonic() - started, 8)
         self.new()
         run("echo so far; sleep 30")
@@ -424,6 +425,50 @@ class Talk(Case):
         self.one.call("reject")
         state = self.one.until(lambda state: state["entries"][-1] == ["assistant", "Done."])
         self.assertIn("so far", state["entries"][-2][1])
+
+    def test_a_call_that_makes_no_sense(self):
+        """It is answered like any other: a call without its result ends a conversation for good."""
+        for provider, stream in (("anthropic", anthropic), ("openai", openai), ("google", gemini)):
+            with self.subTest(provider):
+                self.new()
+                calls = [("run", {"command": ["ls"]}), ("run", {}), ("write", {"path": "/x"}), ("fly", {"to": "moon"}), ("read", None)]
+                state = self.ask("go", Reply(stream("\n\n", calls=calls)), Reply(stream("I see.")), provider=provider)
+                state = self.one.until(lambda state: state["entries"][-1] == ["assistant", "I see."] and not state["loading"])
+                self.assertEqual((state["item"], [entry[0] for entry in state["entries"]].count("tool")), ("", 5))
+                sent = self.service.requests[1][2]
+                if provider == "anthropic":
+                    self.assertEqual([part["type"] for part in sent["messages"][1]["content"]], ["tool_use"] * 5, "no blank text")
+                    self.assertTrue(all(isinstance(part["input"], dict) for part in sent["messages"][1]["content"]))
+                    self.assertEqual(len(sent["messages"][2]["content"]), 5)
+
+    def test_the_microphone_fails_during_an_answer(self):
+        self.service.replies.append(Reply(sse({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "first"}}), .6, anthropic(" second")))
+        self.one.call("send", "hello")
+        self.one.until(lambda state: state["entries"][-1] == ["assistant", "first"])
+        self.one.call("note", "no microphone")
+        self.assertTrue(self.one.state()["loading"])
+        state = self.one.until(lambda state: not state["loading"])
+        self.assertEqual(state["entries"], [["user", "hello"], ["assistant", "first second"], ["tool", "no microphone"]])
+        self.assertEqual(state["messages"], ["user", "assistant"])
+
+    def test_the_open_conversation_is_not_loaded_or_saved_again(self):
+        others = [c["id"] for c in self.one.state()["chats"]]
+        for text in ("one", "two"):
+            self.ask(text, Reply(anthropic("yes " + text)))
+        chat = self.one.state()["chatId"]
+        self.one.call("send", "/chat load " + chat)
+        time.sleep(.4)
+        self.assertEqual(self.one.state()["messages"], ["user", "assistant"] * 2)
+        self.one.call("send", "/chat delete " + chat)
+        self.one.call("close")
+        self.one.call("reopen")
+        time.sleep(.3)
+        self.assertEqual([c["id"] for c in self.one.state()["chats"] if c["id"] not in others], [])
+        self.ask("three", Reply(anthropic("yes")))
+        self.one.call("send", "/chat clear")
+        self.one.call("close")
+        self.one.call("reopen")
+        self.assertEqual(self.one.state()["chats"], [])
 
     def test_files(self):
         path = self.place / "a file.txt"
@@ -516,6 +561,32 @@ class Settings(Case):
         (home / "keyring-locked").unlink()
         again.call("key", "openai", "sk-3")
         self.wait(lambda: "keys" not in self.saved(home) and (home / "keyring/openai").read_text() == "sk-3")
+
+    def test_a_new_key_wins_over_an_old_one_in_a_locked_keyring(self):
+        home = self.home({"keys": {}})
+        self.keyring(home)
+        (home / "keyring").mkdir()
+        for name in ("openai", "google"):
+            (home / "keyring" / name).write_text("sk-old")
+        shell = self.shell(home)
+        self.assertEqual(shell.state()["keys"], {"openai": "sk-old", "google": "sk-old"})
+        (home / "keyring-locked").touch()
+        shell.call("key", "openai", "sk-new")
+        shell.call("key", "google", "")
+        self.wait(lambda: self.saved(home)["keys"] == {"openai": "sk-new", "google": ""})
+        (home / "keyring-locked").unlink()
+        self.assertEqual(self.shell(home).state()["keys"], {"openai": "sk-new"})
+        self.wait(lambda: not (home / "keyring/google").exists() and self.saved(home)["keys"] == {"openai": "sk-new"})
+
+    def test_an_empty_file_and_a_damaged_list(self):
+        home = self.home(raw="null")
+        chats = home / ".config/macos-shell/ai-chats"
+        chats.mkdir()
+        (chats / "index.json").write_text('[{"id": "chat_1", "title": "Old')
+        shell = self.shell(home)
+        shell.call("configure", "cloudModel", "x")
+        self.wait(lambda: (self.saved(home) or {})["cloudModel"] == "x")
+        self.wait(lambda: "chat_1" in (chats / "index.json.broken").read_text())
 
     def test_a_damaged_file(self):
         home = self.home(raw='{"provider": "openai", "keys": {"openai": "sk-4"')

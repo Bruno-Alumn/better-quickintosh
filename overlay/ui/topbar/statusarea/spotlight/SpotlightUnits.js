@@ -76,9 +76,9 @@ function round(value) {
     return Number(value.toFixed(Math.min(digits, Math.abs(value) >= 1 ? 4 : 8)))
 }
 
-// "100 Mb to MB" is bits to bytes. Only a "B" on the other side says that the "b" was meant.
+// "100 Mb to MB" is bits to bytes. Only a "B" or "bit" on the other side says that the "b" was meant.
 function bitsOrBytes(typed, other) {
-    return /^[KMGT]b$/.test(typed.trim()) && /B$/.test(other.trim()) ? typed.trim().charAt(0) + "bit" : typed
+    return /^[KMGT]b$/.test(typed.trim()) && /(B|bits?)$/.test(other.trim()) ? typed.trim().charAt(0) + "bit" : typed
 }
 
 // { value, text, explicit } or null. `number` reads the amount: Calc.evaluate, which knows

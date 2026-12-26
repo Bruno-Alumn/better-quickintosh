@@ -1002,7 +1002,33 @@ test("the panel comes back when a saved arrangement had switched it off", functi
     eq(mock.state.reloads, 1)
     mock.emit("monitor.layout_changed"); mock.advance(1000)
     eq(mock.state.reloads, 1, "once, not for ever")
+    mock.advance(31000)
+    eq(names(), "eDP-1")
     os.remove(os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called")
+end)
+
+test("an unplug soon after another one does not leave the laptop dark", function()
+    local called = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called"
+    local f = io.open(called, "w"); f:write(os.time(), "\n"); f:close() -- called a moment ago
+    hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } })
+    mock.emit("monitor.layout_changed"); mock.advance(1000)
+    eq(names(), "DP-1")
+    mock.unplug(rotated); mock.advance(1000)
+    eq(names(), "eDP-1"); eq(mock.state.reloads, 1, "another display was there since")
+    os.remove(called)
+end)
+
+test("a call for the panel that has to wait is made later", function()
+    local called = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called"
+    hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } }); mock.advance(1000)
+    mock.unplug(rotated)
+    local f = io.open(called, "w"); f:write(os.time(), "\n"); f:close()
+    mock.advance(1000)
+    eq(mock.state.reloads, 0)
+    os.remove(called) -- the clock of the test stands still
+    mock.advance(31000)
+    eq(names(), "eDP-1"); eq(mock.state.reloads, 1)
+    os.remove(called)
 end)
 
 test("un-zooming after an unplug stays on the display that is left", function()
