@@ -2864,6 +2864,7 @@ if mode ~= "maximize" and MACOS_SNAP and MACOS_SNAP.record_pre_snap then
 end
 hl.dispatch(hl.dsp.window.resize({{ x = tw, y = th, exact = true, window = sel }}))
 hl.dispatch(hl.dsp.window.move({{ x = tx, y = ty, exact = true, window = sel }}))
+if MACOS_SNAP and MACOS_SNAP.keep_inside then MACOS_SNAP.keep_inside(w.address) end
 "#,
         mode_json = serde_json::to_string(mode).unwrap_or_else(|_| "\"center\"".into())
     )
@@ -3011,7 +3012,6 @@ fn as_web_address(q: &str) -> Option<(String, bool)> {
 // ============================================================================
 // Safe Recursive-Descent Math, Units, Temp & Base Converter (Zero external deps!)
 // ============================================================================
-/// Whole numbers up to rounding noise (0.1 + 0.2 - 0.3), but 1e-10 is not zero.
 /// A number as people write it: "1,234.5", "1.234,5", "2,5". A single comma before
 /// exactly three digits separates thousands, any other one is a decimal comma.
 fn parse_number(s: &str) -> Option<f64> {
@@ -3041,9 +3041,16 @@ fn parse_number(s: &str) -> Option<f64> {
     plain.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// 0.1 + 0.2 - 0.3 and sin(pi) are 0: what is left is the rounding of `from`.
+fn without_noise(val: f64, from: f64) -> f64 {
+    if val.abs() < from * 1e-15 { 0.0 } else { val }
+}
+
+/// Whole numbers up to rounding noise, but 1e-20 is not zero.
 fn as_whole_number(val: f64) -> Option<i64> {
     let r = val.round();
-    let noise = if r == 0.0 { 1e-15 } else { 1e-9 };
+    // Next to nothing is a result too; the rest of a sum is taken off where it comes from.
+    let noise = if r == 0.0 { f64::MIN_POSITIVE } else { 1e-9 };
     ((val - r).abs() < noise && val.abs() < 1e15).then_some(r as i64)
 }
 
@@ -4116,7 +4123,7 @@ impl<'a> ExprParser<'a> {
                 if !share && is_plain_percentage(&self.bytes[from..self.pos]) {
                     rhs *= lhs;
                 }
-                lhs = if c == b'+' { lhs + rhs } else { lhs - rhs };
+                lhs = without_noise(if c == b'+' { lhs + rhs } else { lhs - rhs }, lhs.abs().max(rhs.abs()));
             } else {
                 break;
             }
@@ -4330,9 +4337,9 @@ impl<'a> ExprParser<'a> {
                 "round" if args.len() == 1 => Some(args[0].round()),
                 "floor" if args.len() == 1 => Some(args[0].floor()),
                 "ceil" if args.len() == 1 => Some(args[0].ceil()),
-                "sin" if args.len() == 1 => Some(args[0].sin()),
-                "cos" if args.len() == 1 => Some(args[0].cos()),
-                "tan" if args.len() == 1 => Some(args[0].tan()),
+                "sin" if args.len() == 1 => Some(without_noise(args[0].sin(), args[0].abs())),
+                "cos" if args.len() == 1 => Some(without_noise(args[0].cos(), args[0].abs())),
+                "tan" if args.len() == 1 => Some(without_noise(args[0].tan(), args[0].abs())),
                 "log" | "log10" if args.len() == 1 => Some(args[0].log10()),
                 "log2" if args.len() == 1 => Some(args[0].log2()),
                 "ln" if args.len() == 1 => Some(args[0].ln()),
@@ -4436,6 +4443,7 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
     let mut total = 0.0f64;
     let mut parts = 0;
     let mut after_hours = false;
+    let mut joined = false;
     loop {
         let num_len = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
         let Ok(val) = rest[..num_len].parse::<f64>() else { break };
@@ -4452,6 +4460,7 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
             total += val * mult;
             parts += 1;
             after_hours = mult == 3600.0;
+            joined = word_start[unit_len..].starts_with(|c: char| c.is_ascii_digit());
             rest = word_start[unit_len..].trim_start();
             continue;
         }
@@ -4464,9 +4473,9 @@ fn parse_timer_spec(spec: &str) -> Option<(u64, String)> {
             total = val * 60.0;
             parts = 1;
             rest = word_start;
-        } else if after_hours && after.is_empty() && val < 60.0 {
-            total += val * 60.0; // "1h30"
-            rest = "";
+        } else if after_hours && val < 60.0 && (after.is_empty() || (joined && after.starts_with(char::is_whitespace))) {
+            total += val * 60.0; // "1h30", "1h30 tea"; the 3 of "1h 3 eggs" is of the label
+            rest = word_start;
         }
         break;
     }
@@ -4941,6 +4950,7 @@ for _, sp in ipairs(specs) do
     hl.dispatch(hl.dsp.window.float({{ action = "enable", window = sel }}))
     hl.dispatch(hl.dsp.window.resize({{ x = sp.w, y = sp.h, exact = true, window = sel }}))
     hl.dispatch(hl.dsp.window.move({{ x = sp.x, y = sp.y, exact = true, window = sel }}))
+    if MACOS_SNAP and MACOS_SNAP.keep_inside then MACOS_SNAP.keep_inside(sp.win.address) end
 end
 -- Nothing may cover the pair; the active window ends on top.
 for i = 2, 1, -1 do
@@ -5100,6 +5110,10 @@ mod tests {
         assert_eq!(calc("1 / 10^10"), "1e-10");
         assert_eq!(calc("0.1 + 0.2 - 0.3 + 1"), "1");
         assert_eq!(calc("sin(pi) * 1"), "0");
+        assert_eq!(calc("cos(pi/2)"), "0");
+        assert_eq!(calc("0.1 + 0.2 - 0.3"), "0");
+        assert_eq!(calc("1.6e-19 * 2"), "3.2e-19");
+        assert_eq!(calc("1e-20 + 1e-20"), "2e-20");
     }
 
     #[test]
@@ -5155,6 +5169,8 @@ mod tests {
         assert_eq!(t("25m 3 eggs"), label(1500, "3 eggs"));
         assert_eq!(t("0.5h"), label(1800, ""));
         assert_eq!(t("1h30"), label(5400, ""));
+        assert_eq!(t("1h30 tea"), label(5400, "tea"));
+        assert_eq!(t("1h 3 eggs"), label(3600, "3 eggs"));
         assert_eq!(t("1h 30"), label(5400, ""));
         assert_eq!(t("1h 2 eggs"), label(3600, "2 eggs"));
         for bad in ["", "tea", "0", "0s", "25h", "5x", "1.2.3m", "-5m", "."] {

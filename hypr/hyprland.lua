@@ -705,12 +705,14 @@ local function saveOpaqueClasses(set)
     local classes = {}
     for class in pairs(set) do classes[#classes + 1] = class end
     table.sort(classes)
-    local f = io.open(opaqueClassesFile, "w")
+    local tmp = opaqueClassesFile .. ".tmp"
+    local f = io.open(tmp, "w")
     if not f then return end
+    local ok = true
     for _, class in ipairs(classes) do
-        f:write(class, "\n")
+        ok = f:write(class, "\n") and ok
     end
-    f:close()
+    if f:close() and ok then os.rename(tmp, opaqueClassesFile) else os.remove(tmp) end
 end
 
 local opaqueClasses = loadOpaqueClasses()

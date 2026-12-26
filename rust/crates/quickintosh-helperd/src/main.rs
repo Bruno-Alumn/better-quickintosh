@@ -873,8 +873,9 @@ enum BatteryAlert {
     Critical,
 }
 
-/// One alert per threshold per discharge. Only external power re-arms them: the
-/// firmware also reports "Unknown" / "Not charging" for a moment on battery.
+/// One alert per threshold per discharge. External power re-arms them, not the
+/// "Unknown" / "Not charging" that the firmware reports for a moment on battery; and a much
+/// higher charge does, because a laptop can be charged and unplugged while it sleeps.
 #[derive(Default)]
 struct BatteryAlerts {
     warned_low: bool,
@@ -889,6 +890,8 @@ impl BatteryAlerts {
             }
             return None;
         }
+        self.warned_low &= cap < 25;
+        self.warned_critical &= cap < 15;
         if cap <= 7 && !self.warned_critical {
             self.warned_critical = true;
             self.warned_low = true;
@@ -2977,6 +2980,11 @@ mod tests {
         // Charging re-arms both.
         assert_eq!(a.step(true, "Charging", 10), None);
         assert_eq!(a.step(false, "Discharging", 10), Some(BatteryAlert::Low));
+        // Charged while it slept: no reading on external power in between.
+        assert_eq!(a.step(false, "Discharging", 5), Some(BatteryAlert::Critical));
+        assert_eq!(a.step(false, "Discharging", 100), None);
+        assert_eq!(a.step(false, "Discharging", 15), Some(BatteryAlert::Low));
+        assert_eq!(a.step(false, "Discharging", 7), Some(BatteryAlert::Critical));
         // Straight to critical skips the low warning.
         let mut b = BatteryAlerts::default();
         assert_eq!(b.step(false, "Discharging", 5), Some(BatteryAlert::Critical));

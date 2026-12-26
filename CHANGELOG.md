@@ -185,6 +185,10 @@ What starts the shell comes along with an update of Quickintosh.
 - An app with an emoji as first letter of its name has that emoji as its picture, not half of it.
 - Files the assistant changes keep their tags and access lists.
 - Escape in "Other network…" closes that sheet first, also with a search in Settings.
+- An app whose window was closed while it was snapped or filled opens at its own size again, not at half a screen from then on. A zoomed window keeps its size through Picture in Picture.
+- The remembered window sizes survive a full disk, and the places on an unplugged display a change of a shortcut.
+- The low battery warnings come also after the laptop was charged and unplugged while it slept.
+- Spotlight: "1h30 tea" is a timer of an hour and a half, very small results are not 0, and a window that cannot be small enough for its half stays on the screen.
 
 ### Added
 
