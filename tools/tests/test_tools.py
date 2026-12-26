@@ -564,6 +564,16 @@ class Cli(unittest.TestCase):
         while not (self.home / "pid").exists() and time.monotonic() - began < 10:
             time.sleep(.02)
         os.kill(int((self.home / "pid").read_text()), 9)
+        # The picture that a lock shows stays until the next one has its own.
+        gate = self.home / "gate"
+        self.stub("ffmpeg", f'for out; do :; done; while [ ! -e {gate} ]; do sleep .05; done; echo png > "$out"\n')
+        self.assertEqual(lock("next.mp4"), still)
+        gate.touch()
+        end = time.monotonic() + 10
+        while len(list(link.parent.glob("lock-still-*.png"))) < 2 and time.monotonic() < end:
+            time.sleep(.02)
+        time.sleep(.1)
+        self.assertTrue(link.exists())
         # The shell asks for the picture when the wallpaper changes. That locks nothing.
         self.stub("ffmpeg", 'for out; do :; done; echo png > "$out"\n')
         path = self.home / "new.heic"

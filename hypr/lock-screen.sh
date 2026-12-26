@@ -37,8 +37,11 @@ picture() {
         [ ! -s "$2" ] && [ ! -e "$2.failed" ] || return 0
         if timeout -k 2 30 ffmpeg -v error -nostdin -i "$1" -frames:v 1 -vf "scale='min(3840,iw)':-2" -f image2 -c:v png -y "$2.$$.new" </dev/null >/dev/null 2>&1 \
             && [ -s "$2.$$.new" ]; then
-            rm -f "$CACHE"/lock-still-*.png "$CACHE"/lock-still-*.failed
             mv -f "$2.$$.new" "$2"
+            # The older ones, but not the one that a lock shows in this moment.
+            for old in "$CACHE"/lock-still-*.png "$CACHE"/lock-still-*.failed; do
+                [ "$old" = "$2" ] || [ "$old" = "$(readlink "$CACHE/lock-wallpaper")" ] || rm -f "$old"
+            done
         else
             rm -f "$2.$$.new"
             command -v ffmpeg >/dev/null 2>&1 && touch "$2.failed"
