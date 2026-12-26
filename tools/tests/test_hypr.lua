@@ -1018,7 +1018,7 @@ end)
 
 test("an unplug soon after another one does not leave the laptop dark", function()
     local called = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called"
-    local f = io.open(called, "w"); f:write(os.time(), "\n"); f:close() -- called a moment ago
+    local f = io.open(called, "w"); f:write(os.time(), " 1\n"); f:close() -- called a moment ago
     hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } })
     mock.emit("monitor.layout_changed"); mock.advance(1000)
     eq(names(), "DP-1")
@@ -1031,12 +1031,30 @@ test("a call for the panel that has to wait is made later", function()
     local called = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called"
     hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } }); mock.advance(1000)
     mock.unplug(rotated)
-    local f = io.open(called, "w"); f:write(os.time(), "\n"); f:close()
+    local f = io.open(called, "w"); f:write(os.time(), " 1\n"); f:close()
     mock.advance(1000)
     eq(mock.state.reloads, 0)
     os.remove(called) -- the clock of the test stands still
     mock.advance(31000)
     eq(names(), "eDP-1"); eq(mock.state.reloads, 1)
+    os.remove(called)
+end)
+
+test("a computer whose only monitor is off does not reload for ever", function()
+    local called = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called"
+    local function reloadsAfter(seconds, calls)
+        local f = io.open(called, "w"); f:write(os.time() - seconds, " ", calls, "\n"); f:close()
+        local before = mock.state.reloads
+        mock.emit("monitor.layout_changed"); mock.advance(1000)
+        return mock.state.reloads - before
+    end
+    hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } }); mock.advance(1000)
+    local real = hl.get_monitors
+    hl.get_monitors = function() return {} end
+    eq(reloadsAfter(40, 1), 1, "the second try")
+    eq(reloadsAfter(40, 2), 0, "that was enough")
+    eq(reloadsAfter(700, 2), 1, "later it may be worth it again")
+    hl.get_monitors = real
     os.remove(called)
 end)
 

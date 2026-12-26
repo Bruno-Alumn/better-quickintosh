@@ -149,17 +149,21 @@ end
 
 -- Nothing is on, and not because of this file, or it forgot in a reload: a saved arrangement of Settings
 -- can say so. A reload forgets that rule. It starts this file anew and may bring events of its own, so the
--- last time is kept in a file: no more than one of these in half a minute, unless another display was there since.
+-- last time is kept in a file: no more than one of these in half a minute, and after two that did not help none
+-- for ten minutes, unless another display was there since. A computer whose only monitor is off has none for hours.
 local CALLED = (os.getenv("XDG_RUNTIME_DIR") or "") .. "/quickintosh-panel-called"
 local function callPanel()
     local f = io.open(CALLED, "r")
-    local last = f and tonumber(f:read("l") or "") or 0
+    local last, calls = (f and f:read("l") or ""):match("(%d+) (%d+)")
+    last, calls = tonumber(last) or 0, tonumber(calls) or 0
     if f then f:close() end
-    local wait = 30 - math.abs(os.time() - last)
-    if wait > 0 then return retryIn(wait * 1000 + 500) end
+    local ago = math.abs(os.time() - last)
+    if ago >= 600 then calls = 0 end
+    if calls >= 2 then return end
+    if ago < 30 then return retryIn((30 - ago) * 1000 + 500) end
     f = io.open(CALLED, "w")
     if not f then return end
-    f:write(os.time(), "\n")
+    f:write(os.time(), " ", calls + 1, "\n")
     f:close()
     hl.dispatch(hl.dsp.reload_config())
 end
