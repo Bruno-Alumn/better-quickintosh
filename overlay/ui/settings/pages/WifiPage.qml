@@ -982,6 +982,8 @@ ContentPage {
             color: "transparent"
             Component.onCompleted: _ssidField.forceActiveFocus()
             Keys.onEscapePressed: root.closeManualJoin()
+            // Before the window's shortcut, which clears a search.
+            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
 
             MouseArea {
                 anchors.fill: parent

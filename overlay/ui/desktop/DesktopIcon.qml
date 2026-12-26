@@ -110,6 +110,7 @@ Item {
         visible: !root.editing
         horizontalAlignment: Text.AlignHCenter
         text: DesktopFiles.labelFor(root.fileName)
+        textFormat: Text.PlainText
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight

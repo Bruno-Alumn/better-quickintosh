@@ -166,6 +166,49 @@ class Files(unittest.TestCase):
         self.assertEqual(self.json(SETTINGS)["notifications"]["duration"], 6003)
 
 
+    def test_two_programs_change_the_shell_config_at_once(self):
+        self.write(CONFIG, '{"topbar": {"clockFormat": "HH:mm"}, "made": {"by": "a newer version"}}')  # the rest is missing: defaults
+        one, two = self.shell(), self.shell()
+        for turn in range(4):
+            values = [("performance.maximumFps", 30 + turn), ("spotlight.favoriteIds", ["a", f"\U0001f600{turn}"]), ("wallpaper.folders", [f"/w{turn}"])]
+            other = [("topbar.clockFormat", f"H:mm {turn}"), ("spotlight.indexing.excludePaths", [f"x{turn}"])]
+            calls = [subprocess.Popen([QS, "-p", str(shell.file), "ipc", "call", "files", "option", name, json.dumps({"value": value})], env=shell.env, stdout=subprocess.DEVNULL)
+                     for shell, changes in ((one, values), (two, other)) for name, value in changes]
+            for call in calls:
+                call.wait(20)
+            holds = lambda state: (state["fps"], state["favorites"], state["folders"], state["format"], state["exclude"]) == (
+                30 + turn, ["a", f"\U0001f600{turn}"], [f"/w{turn}"], f"H:mm {turn}", [f"x{turn}"])
+            one.until(holds)
+            two.until(holds)
+        saved = self.json(CONFIG)
+        self.assertEqual((saved["performance"]["maximumFps"], saved["topbar"]["clockFormat"], saved["spotlight"]["indexing"]["excludePaths"]), (33, "H:mm 3", ["x3"]))
+        time.sleep(.5)
+        before = (self.home / CONFIG).stat().st_mtime_ns
+        time.sleep(1)
+        self.assertEqual((self.home / CONFIG).stat().st_mtime_ns, before, "the two write the file again and again")
+
+    def test_a_config_damaged_while_the_shell_runs(self):
+        self.write(CONFIG, '{"topbar": {"clockFormat": "HH:mm"}}')
+        shell = self.shell()
+        time.sleep(.5)
+        self.write(CONFIG, '{"topbar": {"clo')
+        shell.call("option", "performance.maximumFps", '{"value": 42}')
+        self.wait(lambda: self.json(CONFIG)["performance"]["maximumFps"] == 42 and self.json(CONFIG)["topbar"]["clockFormat"] == "HH:mm")
+        self.assertEqual((self.home / (CONFIG + ".broken")).read_text(), '{"topbar": {"clo')
+
+    def test_a_change_just_before_the_end_is_saved(self):
+        self.write(CONFIG, "{}")
+        shell = self.shell()
+        shell.call("slide")
+        shell.end()
+        self.assertEqual(self.json(CONFIG)["dockAppearance"]["height"], 60)
+
+    def test_an_option_with_a_new_name(self):
+        self.write(SETTINGS, '{"inputOverrides": {"misc:vfr": false, "input:sensitivity": 0.5}}')
+        self.shell()
+        self.wait(lambda: self.json(SETTINGS)["inputOverrides"] == {"debug:vfr": False, "input:sensitivity": 0.5})
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2 or not (Path(sys.argv[1]) / "shell.qml").exists():
         sys.exit(__doc__)

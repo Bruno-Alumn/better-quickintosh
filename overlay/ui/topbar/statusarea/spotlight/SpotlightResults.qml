@@ -155,7 +155,7 @@ ListView {
                 layer.effect:IconTreatment{}
                 id:       ico
                 anchors.fill: parent
-                visible: row.isApp || !!row.modelData.isImage || !!row.modelData.isWallpaper || !!row.modelData.isEmoji
+                visible: row.isApp || !!row.modelData.isImage || !!row.modelData.isWallpaper
                 property bool directLoadFailed: false
                 onStatusChanged: if (status === Image.Error) directLoadFailed = true
                 source: {
@@ -164,7 +164,6 @@ ListView {
                     if (row.modelData.isWallpaper && !directLoadFailed) return QuickLookState.urlFor(row.modelData.thumb || row.modelData.path)
                     if (row.modelData.clipImage && !directLoadFailed) return QuickLookState.urlFor(row.modelData.clipImage)
                     if (row.modelData.isImage && !directLoadFailed) return QuickLookState.urlFor(row.modelData.path)
-                    if (row.modelData.isEmoji) return row.modelData.emojiUrl
                     if (row.modelData.icon && !row.modelData.icon.endsWith(".svg")) return IconResolver.byName(row.modelData.icon)
                     return IconResolver.byName("image-x-generic")
                 }
@@ -184,9 +183,17 @@ ListView {
             }
 
 
+            Text { // the font's own picture: one from the internet tells a server what is looked for
+                anchors.centerIn: parent
+                visible: !!row.modelData.isEmoji
+                text: visible ? row.modelData.value : ""
+                font.pixelSize: 24
+                renderType: Text.NativeRendering
+            }
+
             Impl.IconImage {
                 anchors.centerIn: parent
-                visible: (!ico.visible || ico.status === Image.Error) && !row.modelData.isVideo
+                visible: (!ico.visible || ico.status === Image.Error) && !row.modelData.isVideo && !row.modelData.isEmoji
                 width: 23; height: 23; mipmap: true
                 readonly property bool appsGlyph: Library.symbol(row.modelData) === "apps"
                 source: !visible ? "" : appsGlyph && LayeredIcons.customApps ? LayeredIcons.appsSymbol : "icons/"+Library.symbol(row.modelData)+".png"

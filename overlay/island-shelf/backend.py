@@ -20,12 +20,14 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         from breather import Breather
         self.breather=Breather(self.root)
         try:self.items=json.loads(self.file.read_text())
-        except (OSError,ValueError):self.items=[]
+        except OSError:self.items=[]
+        except ValueError:keep_broken(self.file);self.items=[]
+        if not isinstance(self.items,list):keep_broken(self.file);self.items=[]
         self.items=[x for x in self.items if isinstance(x,dict) and isinstance(x.get('path'),str)][:256]
     def save(self):
         fd,tmp=tempfile.mkstemp(dir=self.root,prefix='.tray-')
         try:
-            with os.fdopen(fd,'w') as f:json.dump(self.items,f,ensure_ascii=False)
+            with os.fdopen(fd,'w') as f:json.dump(self.items,f)
             Path(tmp).replace(self.file)
         finally:Path(tmp).unlink(missing_ok=True)
     def path(self,value):
@@ -166,7 +168,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             if values:
                 fd,tmp=tempfile.mkstemp(dir=self.root,prefix='.utilities-')
                 try:
-                    with os.fdopen(fd,'w') as stream:json.dump(state,stream,ensure_ascii=False)
+                    with os.fdopen(fd,'w') as stream:json.dump(state,stream)
                     Path(tmp).replace(path)
                 finally:Path(tmp).unlink(missing_ok=True)
             return dict(type='utilityPreferences',values=state)
@@ -307,7 +309,7 @@ def main():
     from concurrent.futures import ThreadPoolExecutor
     lock=threading.Lock()
     def emit(event):
-        line=json.dumps(event,ensure_ascii=False)+'\n'
+        line=json.dumps(event)+'\n'  # ASCII: a file name need not be UTF-8
         with lock:sys.stdout.write(line);sys.stdout.flush()
     from spotify_bridge import SpotifyBridge
     shelf=Shelf();shelf.spotify_bridge=SpotifyBridge(shelf.root);shelf.spotify_bridge.start();shelf.defer_previews=True;shelf.preview_pending=set();shelf.preview_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='file-preview');shelf.emit_preview=emit;shelf.emit_event=emit

@@ -456,7 +456,7 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
                 return ExecOutcome { toast: Some("Clipboard is empty".into()), ..Default::default() };
             }
             ExecOutcome {
-                qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(600).collect())),
+                qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(QR_CUT).collect())),
                 ..Default::default()
             }
         }
@@ -813,6 +813,8 @@ impl Engine {
         let qs = query.trim();
 
         if mode == "clipboard" {
+            const IN_TEXT: i32 = 300;
+            let needle = fold(qs);
             let mut rows = Vec::new();
             for it in &self.tailclip_cache {
                 let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("text");
@@ -833,10 +835,15 @@ impl Engine {
                         .unwrap_or("File")
                         .to_string()
                 };
-                if !qs.is_empty() && fuzzy_score(qs, &format!("{} {}", title, device)) == 0 {
+                let mut score = fields_score(qs, &[&title, device]);
+                // The title is only its beginning.
+                if !qs.is_empty() && score < IN_TEXT && it.get("text").and_then(|v| v.as_str()).is_some_and(|t| fold(t).contains(&needle)) {
+                    score = IN_TEXT;
+                }
+                if score == 0 {
                     continue;
                 }
-                rows.push(RowItem {
+                rows.push((score, RowItem {
                     id: format!("clip:{}", id),
                     section: "TailClip History".into(),
                     title: if title.is_empty() { "(empty)".into() } else { title },
@@ -854,24 +861,24 @@ impl Engine {
                     } else {
                         "Download & Copy".into()
                     },
-                });
-                if rows.len() >= 30 {
-                    break;
-                }
+                }));
             }
-            return (None, rows);
+            return (None, best_first(rows, 30));
         }
 
         if mode == "snippets" {
             let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
             let mut rows = Vec::new();
             for s in snips {
-                let hay = format!("{} {} {}", s.name, s.keyword, s.content);
-                if !qs.is_empty() && fuzzy_score(qs, &hay) == 0 {
+                let mut score = fields_score(qs, &[&s.name, &s.keyword, &s.content]);
+                if !qs.is_empty() && fold(&s.keyword) == fold(qs) {
+                    score = i32::MAX;
+                }
+                if score == 0 {
                     continue;
                 }
                 let preview: String = s.content.replace('\n', " ").chars().take(52).collect();
-                rows.push(RowItem {
+                rows.push((score, RowItem {
                     id: format!("snip:{}", s.id),
                     section: "Snippets".into(),
                     title: s.name,
@@ -881,9 +888,9 @@ impl Engine {
                     glyph: "SNIP".into(),
                     running: false,
                     action_label: "Copy Snippet".into(),
-                });
+                }));
             }
-            return (None, rows);
+            return (None, best_first(rows, usize::MAX));
         }
 
         if mode == "windows" || (mode == "root" && qs.to_lowercase().starts_with("w ")) {
@@ -929,9 +936,8 @@ impl Engine {
                 } else {
                     "Window".to_string()
                 };
-                if !wq.is_empty()
-                    && fuzzy_score(wq, &format!("{} {} {}", t, cls, ws_badge)) == 0
-                {
+                let score = fields_score(wq, &[t, cls, &ws_badge]);
+                if score == 0 {
                     continue;
                 }
                 let short_t: String = if t.is_empty() {
@@ -940,7 +946,7 @@ impl Engine {
                     t.chars().take(64).collect()
                 };
                 let icon_path = self.match_app_icon(cls, t);
-                rows.push(RowItem {
+                rows.push((score, RowItem {
                     id: format!("win:{}", addr),
                     section: "Open Windows".into(),
                     title: short_t,
@@ -950,9 +956,9 @@ impl Engine {
                     glyph: "WIN".into(),
                     running: true,
                     action_label: "Focus Window".into(),
-                });
+                }));
             }
-            return (None, rows);
+            return (None, best_first(rows, usize::MAX));
         }
 
         let low_qs = qs.to_lowercase();
@@ -1119,10 +1125,11 @@ impl Engine {
             let mut rows = Vec::new();
             for &(code, name, ch, kw) in EMOJI_LIST {
                 let hay = format!("{} {} {}", code, name, kw);
-                if !eq.is_empty() && fuzzy_score(&eq, &hay) == 0 {
+                let score = fuzzy_score(&eq, &hay).max(fuzzy_score(&eq, code));
+                if score == 0 {
                     continue;
                 }
-                rows.push(RowItem {
+                rows.push((score, RowItem {
                     id: format!("emoji:{}:{}", ch, name),
                     section: "Emoji Picker (Enter copies emoji)".into(),
                     title: format!(":{}:  {}", code, name),
@@ -1132,12 +1139,9 @@ impl Engine {
                     glyph: "AI".into(),
                     running: false,
                     action_label: "Copy Emoji".into(),
-                });
-                if rows.len() >= 24 {
-                    break;
-                }
+                }));
             }
-            return (None, rows);
+            return (None, best_first(rows, 24));
         }
 
         if let Some(word) = qs.to_lowercase().strip_prefix("define ") {
@@ -1451,6 +1455,13 @@ impl Engine {
         scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         let rows: Vec<RowItem> = scored.into_iter().take(22).map(|(_, r)| r).collect();
         (calc, rows)
+    }
+
+    /// All of a clip of text, whose row shows only the beginning.
+    pub fn clip_text(&self, row_id: &str) -> Option<String> {
+        let id = row_id.strip_prefix("clip:")?;
+        let clip = self.tailclip_cache.iter().find(|c| c.get("id").and_then(|v| v.as_str()) == Some(id))?;
+        clip.get("text").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).map(str::to_string)
     }
 
     pub fn execute(&mut self, item_id: &str, extra: &str) -> ExecOutcome {
@@ -2596,11 +2607,28 @@ pub fn scan_processes(
     out
 }
 
+/// The best match first; equal ones (all of them, with nothing typed) keep their order.
+/// More characters than any QR code holds, so that a longer text says so.
+pub const QR_CUT: usize = 8000;
+
+/// The best of several fields; a hit across them only counts as the last resort. In one long text
+/// the length of the first field would decide between two windows of the same program.
+fn fields_score(query: &str, fields: &[&str]) -> i32 {
+    let best = fields.iter().map(|field| fuzzy_score(query, field)).max().unwrap_or(0);
+    if best > 0 { best } else { fuzzy_score(query, &fields.join(" ")).min(1) }
+}
+
+fn best_first(mut rows: Vec<(i32, RowItem)>, limit: usize) -> Vec<RowItem> {
+    rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    rows.into_iter().take(limit).map(|(_, row)| row).collect()
+}
+
 /// Returns the file-search query string when Tinycast is in file-search mode.
 pub fn file_search_query<'a>(query: &'a str, mode: &str) -> Option<&'a str> {
     let qs = query.trim();
     let low = qs.to_lowercase();
-    if mode == "files" || qs.starts_with('/') || qs.starts_with("~/") || low.starts_with("f ") {
+    // In the other modes a path is something to look for in their list.
+    if mode == "files" || (mode == "root" && (qs.starts_with('/') || qs.starts_with("~/") || low.starts_with("f "))) {
         let fq = if low.starts_with("f ") {
             qs[2..].trim()
         } else {
@@ -2741,6 +2769,10 @@ local sel = "address:" .. target.address
 local ws = target.workspace
 if ws and ws.name == "special:desktop_reveal" and MACOS_REVEAL and MACOS_REVEAL.is_active() then
     MACOS_REVEAL.exit(target.address)
+    return
+end
+if ws and ws.special and MACOS_MINIMIZE and MACOS_MINIMIZE.restore then
+    MACOS_MINIMIZE.restore(target) -- a hidden app comes back with all of its windows
     return
 end
 if ws and ws.special then
@@ -5270,6 +5302,8 @@ mod tests {
         assert_eq!(file_search_query("~/Doc", "root"), Some("~/Doc"));
         assert_eq!(file_search_query("f x", "root"), Some("x"));
         assert_eq!(file_search_query("foo", "root"), None);
+        assert_eq!(file_search_query("/etc", "clipboard"), None);
+        assert_eq!(file_search_query("/etc", "files"), Some("/etc"));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -5389,6 +5423,41 @@ mod tests {
         // `"0x1a2b":lower()` does not compile in Lua.
         assert!(lua.contains(r#":lower() == "0x1a2b" then"#) && !lua.contains(r#"":"#), "{lua}");
         assert!(!lua.contains("{{"), "{lua}");
+    }
+
+    #[test]
+    fn lists_have_the_best_match_first() {
+        let dir = std::env::temp_dir().join(format!("tinycast-order-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut e = engine_with(Vec::new(), &dir);
+        for &(code, _, ch, _) in EMOJI_LIST {
+            let (_, rows) = e.search(&format!(":{code}"), "root");
+            assert!(rows[0].id.starts_with(&format!("emoji:{ch}:")), ":{code} gives {}", rows[0].title);
+        }
+        e.clients = vec![
+            serde_json::json!({"address": "0x1", "title": "main.rs - project - Visual Studio Code", "class": "code", "focusHistoryID": 0}),
+            serde_json::json!({"address": "0x2", "title": "Mail - Inbox", "class": "thunderbird", "focusHistoryID": 1}),
+        ];
+        let ids = |rows: Vec<RowItem>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(e.search("mail", "windows").1)[0], "win:0x2");
+        assert_eq!(ids(e.search("", "windows").1), ["win:0x1", "win:0x2"]);
+        // Of two windows of one program the last used one, whatever their titles are.
+        e.clients = vec![
+            serde_json::json!({"address": "0x1", "title": "Quarterly budget review spreadsheet - Mozilla Firefox", "class": "firefox", "focusHistoryID": 0}),
+            serde_json::json!({"address": "0x2", "title": "New Tab - Mozilla Firefox", "class": "firefox", "focusHistoryID": 1}),
+        ];
+        assert_eq!(ids(e.search("firefox", "windows").1), ["win:0x1", "win:0x2"]);
+        assert_eq!(ids(e.search("budget firefox", "windows").1), ["win:0x1"]);
+        let long = format!("{}\nthe N\u{e9}edle", "straw ".repeat(40));
+        e.tailclip_cache = vec![
+            serde_json::json!({"id": "a", "kind": "image", "filename": "a.png"}),
+            serde_json::json!({"id": "b", "kind": "text", "preview": &long[..100], "text": long}),
+        ];
+        assert_eq!(ids(e.search("needle", "clipboard").1), ["clip:b"]);
+        assert_eq!(ids(e.search("", "clipboard").1), ["clip:a", "clip:b"]);
+        assert_eq!(e.clip_text("clip:b").as_deref(), Some(long.as_str()));
+        assert_eq!(e.clip_text("clip:a"), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

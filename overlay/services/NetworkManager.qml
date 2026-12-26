@@ -25,7 +25,7 @@ Singleton {
     Process {
         id: radioEvents
         running: true
-        command: ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.NetworkManager",
+        command: ["setpriv", "--pdeathsig", "TERM", "gdbus", "monitor", "--system", "--dest", "org.freedesktop.NetworkManager",
                   "--object-path", "/org/freedesktop/NetworkManager"]
         environment: ({ LC_ALL: "C" })
         stdout: SplitParser {

@@ -165,6 +165,26 @@ What starts the shell comes along with an update of Quickintosh.
 - The name of a long audio output stays inside its button in Control Center.
 - File, song and network names with "<b>" and the like in them are shown as they are.
 - While nothing happens the shell starts almost no programs: it asked for the location service every 2.5 seconds, for Ollama's models twice a minute and cleaned the clipboard history each minute.
+- A window that is zoomed and then filled or snapped goes back to its own size. It kept the zoomed one for good.
+- With the app switcher open, Cmd+Left and Cmd+Right choose an app, and Cmd+Escape closes it. They went to the app, and to the session menu.
+- Spotlight: emoji, windows, snippets and clipboard entries have the best match first. `:star` and Return copied another emoji.
+- Spotlight finds words anywhere in a copied text, not only in its first line, and Cmd+C on a clipboard entry copies all of it.
+- Spotlight: a path typed in the clipboard, window or Force Quit list searches that list; a command that was dismissed no longer replaces the clipboard when it ends; a hidden app comes back with all of its windows; Backspace removes a whole emoji; a text too long for a QR code says so.
+- The Settings app and the shell no longer undo each other's changes to the Dock, the menu bar, the wallpaper and everything else in `shell-config.json`, and a change made just before the shell ends is saved.
+- One saved compositor option that is not valid any more no longer stops all the others at login. "Variable frame scheduling" and the shadow falloff work with this Hyprland.
+- The wallpaper changes once each time, not twice, while Settings is open.
+- Settings shows the ports of a sound output, and its error message goes away with the error.
+- A login item or a file whose name or text is not UTF-8 no longer empties the list it is in.
+- Tray: renaming works on USB sticks (FAT, exFAT); a folder copy that fails leaves no half folder behind; notes of a vault keep their permissions and line endings.
+- "Tomorrow" and weekdays in a reminder are right also when the clocks change.
+- Spotlight: a second command can run in the terminal while the first is still open, and emoji results are drawn here: their pictures came from a server, which was told what was searched for.
+- "Open" on a banner closes that notification for the program too, and "Remind me later" works also when the program is gone.
+- The alarm of the island's timer can be heard, and stops at once: its sound file does not exist, and it was tried again without a pause.
+- A new lock screen picture under the old file name is shown, and old copies are removed.
+- "Compress" on the desktop never replaces an archive that is there.
+- An app with an emoji as first letter of its name has that emoji as its picture, not half of it.
+- Files the assistant changes keep their tags and access lists.
+- Escape in "Other network…" closes that sheet first, also with a search in Settings.
 
 ### Added
 

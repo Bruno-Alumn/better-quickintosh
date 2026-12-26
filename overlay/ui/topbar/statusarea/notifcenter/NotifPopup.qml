@@ -103,7 +103,7 @@ spacing:10
         id:content;objectName:'notification-banner-content';anchors{left:parent.left;right:parent.right;top:parent.top;margins:14}
 spacing:12
         Item{objectName:'notification-banner-icon';Layout.minimumWidth:38;Layout.maximumWidth:38;Layout.preferredHeight:38;Layout.alignment:Qt.AlignVCenter
-         Rectangle{anchors.fill:parent;radius:10;color:Theme.fillControl;visible:!appIcon.resolvedSource;Text{anchors.centerIn:parent;text:wrap.app.charAt(0).toUpperCase() || '•';color:Theme.textPrimary;font.family:'SF Pro Display';font.pixelSize:20;font.weight:Font.DemiBold}}
+         Rectangle{anchors.fill:parent;radius:10;color:Theme.fillControl;visible:!appIcon.resolvedSource;Text{anchors.centerIn:parent;text:([...wrap.app][0] || '•').toUpperCase();color:Theme.textPrimary;font.family:'SF Pro Display';font.pixelSize:20;font.weight:Font.DemiBold}}
          NotifIcon{id:appIcon;anchors.fill:parent;icon:LayeredIcons.notificationIcon(wrap.notifObj);appName:wrap.app;size:38;visible:!!resolvedSource}
         }
         ColumnLayout{objectName:'notification-banner-text';Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
@@ -117,8 +117,8 @@ text:I18n.tr('Now');color:Theme.textSecondary;font.family:'SF Pro Text';font.pix
          Text{visible:!!wrap.body;Layout.fillWidth:true;text:wrap.body;color:Theme.textPrimary;font.family:'SF Pro Text';font.pixelSize:12;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;textFormat:Text.PlainText}
          Flow{visible:wrap.actions.length>0 || !!wrap.fileTarget;Layout.fillWidth:true;spacing:6
           Repeater{model:wrap.actions;delegate:TahoeButton{required property var modelData;text:modelData.text;onClicked:wrap.invoke(modelData)}}
-          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Open');onClicked:{const ft=wrap.fileTarget,n=wrap.notifObj;wrap.hide(false);NotifService.removeFromCenter(n);NotifService.openFileTarget(ft)}}
-          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Show in Finder');onClicked:{const ft=wrap.fileTarget,n=wrap.notifObj;wrap.hide(false);NotifService.removeFromCenter(n);NotifService.revealFileTarget(ft)}}
+          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Open');onClicked:{const ft=wrap.fileTarget;wrap.hide(true);NotifService.openFileTarget(ft)}}
+          TahoeButton{visible:wrap.actions.length===0 && !!wrap.fileTarget;text:I18n.tr('Show in Finder');onClicked:{const ft=wrap.fileTarget;wrap.hide(true);NotifService.revealFileTarget(ft)}}
          }
         }
        }

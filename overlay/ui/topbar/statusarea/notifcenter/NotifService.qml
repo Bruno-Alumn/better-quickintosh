@@ -366,23 +366,27 @@ Singleton {
         }
     }
 
+    // Without the program it came from.
+    function copyOf(notification) {
+        const ft = root.fileTargetFor(notification)
+        return historyEntry.createObject(root, {
+            id: Number(notification.id || 0),
+            desktopEntry: String(notification.desktopEntry || (notification.hints || {})['desktop-entry'] || ''),
+            appName: String(notification.appName || ''),
+            appIcon: String(notification.appIcon || ''),
+            summary: String(notification.summary || ''),
+            body: String(notification.body || ''),
+            image: String(notification.image || ''),
+            actionPath: ft ? ft.path : '',
+            actionUrl: NotificationRouter.extractUrl(notification),
+            urgency: notification.urgency
+        })
+    }
+
     function archiveClosed(notification) {
         for (let i = 0; i < _centerModel.count; i++) {
             if (_centerModel.get(i).notifObj !== notification) continue
-            const ft = root.fileTargetFor(notification)
-            const u = NotificationRouter.extractUrl(notification)
-            const archived = historyEntry.createObject(root, {
-                id: Number(notification.id || 0),
-                desktopEntry: String(notification.desktopEntry || (notification.hints || {})['desktop-entry'] || ''),
-                appName: String(notification.appName || ''),
-                appIcon: String(notification.appIcon || ''),
-                summary: String(notification.summary || ''),
-                body: String(notification.body || ''),
-                image: String(notification.image || ''),
-                actionPath: ft ? ft.path : '',
-                actionUrl: u,
-                urgency: notification.urgency
-            })
+            const archived = root.copyOf(notification)
             _centerModel.setProperty(i, 'notifObj', archived)
             root.unread = root.unread.map(item => item === notification ? archived : item)
             root.rebuild()
@@ -507,6 +511,7 @@ Singleton {
 
         var t = _remindTimerComponent.createObject(root, {
             "notifObj": notification,
+            "copy": root.copyOf(notification),
             "interval": Math.max(1, minutes) * 60000
         })
         t.start()
@@ -515,10 +520,12 @@ Singleton {
     Component {
         id: _remindTimerComponent
         Timer {
-            property var notifObj: null
+            property QtObject notifObj: null // typed: a `var` does not turn null with its object
+            property var copy: null // its program may have taken it back or ended by then
             repeat: false
             onTriggered: {
-                if (notifObj) root.pushPopup(notifObj, true)
+                if (notifObj) copy.destroy()
+                root.pushPopup(notifObj || copy, true)
                 destroy()
             }
         }
