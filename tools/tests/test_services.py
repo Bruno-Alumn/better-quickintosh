@@ -246,6 +246,48 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
         self.assertEqual(self.ring("root.dismiss(1)"), [[], [], [], 2])
 
 
+class FocusProfiles(unittest.TestCase):
+    """services/FocusState.qml: a profile open in Settings while a schedule has chosen another."""
+    CODE = """const root = {}, ShellConfig = {ready: true, options: {session: {focus: false}}}, SettingsPreferences = {ready: true, locked: false};
+let on = 'work', activeApp = '';
+const Policy = {scheduled: p => p.id === on, matches: () => false};
+const scope = {primary: false, restored: true, editedId: '', automation: '', suppressed: false, lastWanted: '', owned: false, changing: false, sharing: false,
+  prefs: {activeId: 'dnd', profileVersion: 1, autoDndSharing: true, profiles: ['dnd', 'work', 'sleep'].map(id => ({id, end: '07:00'}))},
+  get profiles() { return this.prefs.profiles },
+  get profile() { return this.profiles.find(p => p.id === this.prefs.activeId) || this.profiles[0] },
+  get edited() { return this.profiles.find(p => p.id === this.editedId) || this.profile },
+  get chosen() { return CHOSEN }};
+const ends = () => scope.profiles.map(p => p.end).join();
+with (scope) { FUNCTIONS }
+const {select, edit, remove, tick} = root;"""
+
+    def ask(self, steps):
+        source = (REPO / "overlay/services/FocusState.qml").read_text(encoding="utf-8")
+        chosen = re.sub(r"\b(automation|suppressed)\b", r"this.\1", re.search(r"readonly property bool chosen:(.*)", source)[1])
+        code = self.CODE.replace("CHOSEN", chosen).replace("FUNCTIONS", qml("services/FocusState.qml", "select", "edit", "remove", "tick"))
+        return run_qml(code, f"(() => {{ {steps} }})()")
+
+    def test_another_one_can_be_edited(self):
+        self.assertEqual(self.ask("tick(); select('sleep'); tick(); edit('end', '06:30'); tick(); edit('end', '06:45'); tick(); return [ends(), scope.prefs.activeId]"),
+                         ["07:00,07:00,06:45", "work"])
+
+    def test_choosing_one_puts_it_in_force_when_nothing_else_does(self):
+        self.assertEqual(self.ask("on = ''; tick(); select('sleep'); const free = scope.prefs.activeId; on = 'work'; tick(); select('dnd'); const held = scope.prefs.activeId; "
+                                  "scope.suppressed = true; select('dnd'); return [free, held, scope.prefs.activeId]"), ["sleep", "work", "dnd"])
+
+    def test_the_edited_one_is_removed(self):
+        self.assertEqual(self.ask("tick(); select('sleep'); remove(); const first = [scope.profiles.map(p => p.id).join(), scope.prefs.activeId]; on = ''; tick(); remove(); "
+                                  "return first.concat(scope.profiles.map(p => p.id).join(), scope.prefs.activeId)"), ["dnd,work", "work", "dnd", "dnd"])
+
+
+class SettingsByKeyboard(unittest.TestCase):
+    def test_what_is_clicked_can_be_reached(self):
+        for name, wanted in (("ui/settings/pages/BluetoothPage.qml", 3), ("ui/settings/pages/WifiPage.qml", 3), ("ui/settings/pages/SpotlightPage.qml", 2),
+                             ("ui/settings/pages/LockScreenPage.qml", 1), ("settingsapp/ActivityPage.qml", 1)):
+            text = (REPO / "overlay" / name).read_text(encoding="utf-8")
+            self.assertGreaterEqual(len(re.findall(r"\bKeyTarget ?{", text)), wanted, name)
+
+
 class NotesOfAVault(unittest.TestCase):
     """island-shelf/VaultShelf.qml: rich text that would write a note another way."""
     CODE = "const root = {}; let sourceMode = false; const editor = {text: '', raw: '', getText: () => editor.raw};\n%s\nconst {written, plain} = root;\n" \
@@ -1517,6 +1559,18 @@ class Notifications(unittest.TestCase):
         call = lambda body: js("NotificationRouter.js", f"(extractLocalPath({{body: {json.dumps(body)}, summary: ''}}, '/home/me') || {{}}).path || ''")
         self.assertEqual(call("Saved to /home/me/Tom&amp;Jerry.png"), "/home/me/Tom&Jerry.png")
         self.assertEqual(call("Saved to /home/me/a&amp;lt;b.png"), "/home/me/a&lt;b.png")
+
+    def test_the_island_does_not_close_what_it_showed(self):
+        """An expired notification has no buttons in Notification Center either."""
+        code = """let expired = []; const MessageSequence = {merge: (a, b) => a.concat([b])};
+const root = {notifStack: [], lastNotifKey: '', lastNotifAt: 0, lastNotifMsgs: [], hub: {dismiss() {}, prolong() {}}, showNotif() {}};
+const live = id => ({tracked: true, expire() { expired.push(id) }});
+""" + qml("rosa/overlays/IslandNotices.qml", "pushNotif", "dropNotif")
+        self.assertEqual(run_qml(code, "(() => { for (const n of [1, 1, 2, 3, 4, 5, 6]) root.pushNotif({app: 'a', summary: 's' + n, body: 'b', live: live(n)}); "
+                                       "const shown = root.notifStack.length; root.dropNotif(); return [shown, root.notifStack.length, expired] })()"), [5, 0, []])
+
+    def test_entities_in_the_shelf(self):
+        self.assertIn("function plain(text){return NotifService.plainBody(text)}", (self.OVERLAY / "island-shelf/NotificationShelf.qml").read_text(encoding="utf-8"))
 
     def test_a_clicked_notification_is_closed(self):
         text = (self.OVERLAY / "ui/topbar/statusarea/notifcenter/NotifService.qml").read_text(encoding="utf-8")

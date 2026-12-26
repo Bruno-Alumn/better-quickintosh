@@ -136,7 +136,7 @@ ScrollView{
  }
  function refresh(){if(pageId==='sharing')sendRemote('status');const name=current?.query;if(name)SettingsState.query(name);if(['account','about'].includes(pageId))SettingsState.query('system');if(['notifications','focus'].includes(pageId))SettingsState.query('apps');if(pageId==='games')SettingsState.query('main');if(pageId==='shortcuts')SettingsState.query('shortcuts');permissionSelection()}
  Component.onCompleted:refresh()
- onPageIdChanged:{if(contentItem)contentItem.contentY=0;selectedApp='';selectedPermissionApp='';pageRefresh.restart()}
+ onPageIdChanged:{FocusState.editedId='';if(contentItem)contentItem.contentY=0;selectedApp='';selectedPermissionApp='';pageRefresh.restart()}
  Timer{id:pageRefresh;interval:0;onTriggered:root.refresh()}
  Connections{target:SettingsState;function onReadyChanged(){root.refresh()}function onDataChanged(){root.permissionSelection()}function onCompleted(name,result){if(name==='game-mode')SettingsState.query('main',true);if(['audio-volume','audio-mute','audio-default'].includes(name))SettingsState.query('audio',true);if(name==='default-app'){const next=Object.assign({},SettingsPreferences.defaultApps);next[result.mime]=result.app;SettingsPreferences.defaultApps=next;SettingsState.query('apps',true);}if(name==='login-toggle')SettingsState.query('login',true);if(name.startsWith('network-'))SettingsState.query('network',true);if(name.startsWith('printer-'))SettingsState.query('printers',true);if(name==='scanner-search')root.scanners=result;if(name==='flatpak-permission'){const id=root.selectedPermissionApp || root.stateData.privacy?.flatpaks?.[0]?.id;if(id)SettingsState.query('permissions',true,{app:id})}if(name==='usage-clear')SettingsState.query('usage',true);if(name==='shortcut-save' || name==='keyboard-profile')SettingsState.query('shortcuts',true)}}
  function build(){
@@ -282,7 +282,7 @@ ScrollView{
     toggle('Play Sound',SettingsPreferences.appRule(notificationApp).sounds!==false,'app-rule',{key:'sounds',available:!!notificationApp})
    ]))
   }else if(pageId==='focus'){
-   const p=FocusState.profile
+   const p=FocusState.edited
    const presetNames={dnd:'Do Not Disturb',work:'Work',personal:'Personal',sleep:'Sleep'}
    const profileName=profile=>presetNames[profile.id]===profile.name ? I18n.tr(profile.name,'focus'):profile.name
    result.push(card('Focus',[
@@ -512,7 +512,7 @@ ScrollView{
   if(name==='lock-notifications'){ShellConfig.options.lockscreen.showNotifications=value;return}
   if(name==='preview'){SettingsPreferences.notifications.previews=['always','unlocked','never'][value];return}
   if(name==='focus-profile'){FocusState.select(FocusState.profiles[value].id);return}
-  if(name==='focus-app'){const names=String(FocusState.profile.apps || '').split(',').map(s=>s.trim()).filter(s=>s && s!==notificationApp);if(value)names.push(notificationApp);FocusState.edit('apps',names.join(', '));return}
+  if(name==='focus-app'){const names=String(FocusState.edited.apps || '').split(',').map(s=>s.trim()).filter(s=>s && s!==notificationApp);if(value)names.push(notificationApp);FocusState.edit('apps',names.join(', '));return}
   if(name==='focus-edit'){
    if(['start','end'].includes(row.key) && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)){SettingsState.error=I18n.tr('Enter a valid time in 24-hour format.');return}
    if(row.key==='name' && !String(value).trim()){SettingsState.error=I18n.tr('Enter a profile name.');return}
@@ -521,7 +521,7 @@ ScrollView{
   if(name==='focus-mode'){FocusState.edit(row.key,value===1 ? 'silence':'allow');return}
   if(name==='focus-add'){FocusState.add();return}
   if(name==='focus-remove'){FocusState.remove();return}
-  if(name==='focus-profile-day'){const days=(FocusState.profile.days || []).filter(day=>day!==row.target);if(value)days.push(row.target);FocusState.edit('days',days.sort());return}
+  if(name==='focus-profile-day'){const days=(FocusState.edited.days || []).filter(day=>day!==row.target);if(value)days.push(row.target);FocusState.edit('days',days.sort());return}
   if(name==='focus-day'){const days=SettingsPreferences.focus.days.filter(day=>day!==row.target);if(value)days.push(row.target);SettingsPreferences.focus.days=days.sort();return}
   if(name==='dnd'){ShellConfig.options.session.focus=value;if(!value)SettingsPreferences.focus.endAt=0;return}
   if(name==='focus-duration'){SettingsPreferences.focus.endAt=value===0 ? 0:value===1 ? Date.now()+3600000:nextEvening();return}

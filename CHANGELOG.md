@@ -231,6 +231,23 @@ What starts the shell comes along with an update of Quickintosh.
   a question is not sent to another AI service than the chosen one. A command that takes too long is
   asked to end first. Of two timers that end together only the chosen one is cancelled. Two
   downloads from TailClip with the same name no longer mix.
+- A timer that is ringing when the shell restarts goes on ringing, without a second notification or command. One that was silenced stays silent, and the time it may ring goes on meanwhile.
+- Obsidian notes: a line break made with Shift+Return stays also after a long line, and a `#tag` is saved without a backslash in front.
+- Moving a folder to another drive also works with a read-only folder in it. When the original cannot be removed, it says so, and Undo takes the copy away.
+- One file that fails no longer stops the others in a paste, drop, duplicate or Trash. After Cut and Paste only that one is still cut.
+- A copy has its real name only when it is complete: a restart of the shell in the middle leaves no cut-off file behind.
+- Copying or duplicating a link copies the link, also a broken one. A named pipe on the desktop no longer stops all file operations.
+- An Undo that is not allowed no longer blocks the older ones: it is given up the second time.
+- Quick Look: the next file replaces the one before at once, so that its error does not stay and its sound does not go on. Big archives show what was found in two seconds and no longer hold up other previews.
+- Quick Look: long Word documents show their beginning, turning a CMYK picture works, and trimming works with a cover picture, which music keeps.
+- A broken link in the Trash is listed.
+- Calculator: programmer mode keeps all 64 bits and divides whole numbers. `=` pressed again repeats the last operation outside brackets, and `07` is 7.
+- Turning Cooler Boost off brings back the mode from before, with its power limits. After a restart the energy mode shown is the one in force.
+- Search: a generated password stays out of the clipboard history and the message. Small amounts of money show two digits (`1 krw to usd`), powers can have big exponents (`1.01^1000`), and Force Quit also lists programs whose name the system cut inside a letter.
+- Focus: a profile can be edited while a schedule has another one in force. Before, the change went to that one.
+- A notification shown in the island keeps its buttons in Notification Center. The island shelf shows `&` instead of `&amp;`, and leaves no gap for a picture that is gone.
+- Tasks widget: a half-typed task is added when the panel closes. Escape still discards it.
+- Settings: Wi-Fi networks, Bluetooth devices, folders excluded from search, lock screen clock styles and the apps in Activity work with the keyboard and a screen reader.
 
 ### Added
 
