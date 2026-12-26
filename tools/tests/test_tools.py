@@ -498,6 +498,10 @@ class Cli(unittest.TestCase):
         run("fan-boost.sh", "toggle")
         run("fan-boost.sh", "toggle")
         self.assertEqual(mode(), ("manual", 35))
+        cfg.write_text('{"mode": "Quiet", "manual_percent": null, "curves": {"quiet": []}, "ec": {"enabled": false}}')
+        run("fan-boost.sh", "max")
+        run("fan-boost.sh", "off")
+        self.assertEqual(mode(), ("Quiet", None), "a curve of one's own")
         # Another energy mode ends it: nothing is left to go back to.
         run("fan-boost.sh", "max")
         run("power-profile.sh", "set", "performance")

@@ -307,6 +307,7 @@ Singleton {
         t.left = 0;
         t.rangAt = Date.now();
         t.hushed = false;
+        t.resume = false;
 
         const sound = Prefs.timerSound;
         if (sound !== "none" && !t.muted) {

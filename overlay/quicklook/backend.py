@@ -202,17 +202,32 @@ def publish(part,target):
   except OSError:target.unlink(missing_ok=True);raise
  else:part.unlink()
 
-def copy_path(source,target,whole=False):
- if source.is_symlink():os.symlink(os.readlink(source),target);return
+# A link stays a link where it leads to the same place, or nowhere already. Elsewhere it is what it leads to.
+def stays_link(source,folder):
+ return source.is_symlink() and (not source.exists() or os.path.isabs(os.readlink(source)) or source.parent.resolve()==folder.resolve())
+
+# `free` gives another name when this one was taken meanwhile. The name it got is returned.
+def copy_path(source,target,whole=False,free=None):
+ if stays_link(source,target.parent):
+  try:os.symlink(os.readlink(source),target);return target
+  except OSError as e: # a drive without links (FAT)
+   if e.errno not in (errno.EPERM,errno.ENOTSUP,errno.EOPNOTSUPP,errno.ENOSYS) or not source.exists():raise
+ def finish():
+  nonlocal target
+  while True:
+   try:publish(part,target);return target
+   except FileExistsError:
+    if not free:raise FileExistsError(errno.EEXIST,os.strerror(errno.EEXIST),str(target)) from None
+    target=free()
  # Hidden until it is complete, also if this process is killed.
  part=target.with_name('.'+uuid.uuid4().hex+'.part');_partial.add(part)
  try:
-  if not source.is_dir():copy_file(source,part);publish(part,target);return
+  if not source.is_dir():copy_file(source,part);return finish()
   try:shutil.copytree(source,part,symlinks=True,copy_function=copy_file)
   except shutil.Error as e:
    if whole or is_full(e) or not part.is_dir():raise
-   publish(part,target);raise
-  publish(part,target)
+   finish();raise
+  return finish()
  finally:
   if part.is_dir():remove_copy(part)
   else:part.unlink(missing_ok=True)
@@ -222,18 +237,18 @@ class NotRemoved(OSError):
  """The copy on the other drive is complete, the original is still there, or a part of it."""
 class Partly(Exception):
  """Some files failed: `paths` are those that did not, `left` those that did."""
- def __init__(self,failed,paths,left,total):
-  super().__init__(str(failed) if total==1 else f'{len(left)} of {total} items: {failed}')
+ def __init__(self,failed,paths,left,total,count=None):
+  super().__init__(str(failed) if total==1 else f'{len(left) if count is None else count} of {total} items: {failed}')
   self.paths=paths;self.left=left
 
 # The target must be free. Between drives it is a copy, and the source goes only when that is complete.
-def move_path(source,target):
- try:os.rename(source,target)
+def move_path(source,target,free=None):
+ try:os.rename(source,target);return target
  except OSError as e:
   if e.errno!=errno.EXDEV:raise
-  if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return
+  if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return target
   if not os.access(source.parent,os.W_OK):raise PermissionError(errno.EACCES,os.strerror(errno.EACCES),str(source))
-  copy_path(source,target,whole=True)
+  target=copy_path(source,target,whole=True,free=free)
   try:
    if source.is_dir():
     # A read-only folder in it cannot be emptied.
@@ -241,21 +256,24 @@ def move_path(source,target):
      with contextlib.suppress(OSError):os.chmod(folder,os.stat(folder).st_mode|0o700)
     shutil.rmtree(source)
    else:source.unlink()
-  except OSError as e:raise NotRemoved(f'Copied, but the original could not be removed: {e}') from e
+  except OSError as e:
+   error=NotRemoved(f'Copied, but the original could not be removed: {e}');error.target=str(target);raise error from e
+  return target
 
 def transfer(values,destination,action='copy'):
  if action not in ['copy','move','link']:raise ValueError('Unsupported transfer action')
  dest=local_path(destination)
  if not dest.is_dir():raise ValueError('Destination folder is unavailable')
- outputs=[];left=[];failed=None
+ outputs=[];left=[];failed=None;kept=0
  for number,value in enumerate(values):
   try:transfer_one(value,dest,action,outputs)
   except Exception as e:
    if len(values)==1:raise
    failed=failed or e
-   if not isinstance(e,NotRemoved):left.append(value)
+   if isinstance(e,NotRemoved):kept+=1
+   else:left.append(value)
    if is_full(e):left+=values[number+1:];break
- if failed:raise Partly(failed,outputs,left,len(values))
+ if failed:raise Partly(failed,outputs,left,len(values),len(left)+kept)
  return outputs
 
 def transfer_one(value,dest,action,outputs):
@@ -263,14 +281,17 @@ def transfer_one(value,dest,action,outputs):
   source=local_path(value)
   if not source.exists() and not source.is_symlink():raise FileNotFoundError(source)
   if source.parent.resolve()==dest.resolve() and action!='copy':outputs.append(str(source));return
-  if source.is_dir() and not source.is_symlink() and dest.resolve().is_relative_to(source.resolve()):raise ValueError('A folder cannot be dropped into itself')
-  target=dest/source.name;n=2
-  while target.exists() or target.is_symlink():target=dest/(source.stem+' '+str(n)+source.suffix);n+=1
+  if source.is_dir() and not (action!='copy' and source.is_symlink() or stays_link(source,dest)) and dest.resolve().is_relative_to(source.resolve()):raise ValueError('A folder cannot be dropped into itself')
+  def free():
+   target=dest/source.name;n=2
+   while target.exists() or target.is_symlink():target=dest/(source.stem+' '+str(n)+source.suffix);n+=1
+   return target
+  target=free()
   if action=='move':
-   try:move_path(source,target)
-   except NotRemoved as e:e.target=str(target);outputs.append(e.target);raise
+   try:target=move_path(source,target,free)
+   except NotRemoved as e:outputs.append(e.target);raise
   elif action=='link':target.symlink_to(source,target_is_directory=source.is_dir())
-  else:copy_path(source,target)
+  else:target=copy_path(source,target,free=free)
   outputs.append(str(target))
 
 # After a cut and paste: what could not be moved is still cut, the rest is not.
@@ -401,7 +422,7 @@ def rotate_copy(value,degrees,document=None,page=1):
  def produce(target):
   with Image.open(local_path(value)) as original:
    image=ImageOps.exif_transpose(original)
-   if image.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):image=image.convert('RGB') # CMYK, for one
+   if image.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):image=image.convert('RGB');image.info.pop('icc_profile',None) # CMYK, for one
    image.rotate(-float(degrees),expand=True).save(target,format='PNG')
  if document:
   return saved_copy(document,f'page {int(page)} rotated','.png',produce)

@@ -27,16 +27,17 @@ Item{
    const lines=paragraph.split('\u2028').map(letters)
    for(let i=1;i<lines.length;i++)typed.push([lines[i-1],lines[i]])
   }
-  const isTyped=(last,line)=>{const a=letters(last.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s)?/,'')),b=letters(line);return typed.some(([x,y])=>x===a && y.startsWith(b))}
+  const isTyped=(last,line)=>{const a=letters(last.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s)?/,'')),all=letters(last),b=letters(line);return typed.some(([x,y])=>(x===a || x===all) && y.startsWith(b))}
   const out=[];let code=false,width=0,after=false
-  for(let line of editor.text.split('\n')){
+  // In a later paragraph of a list item a typed break is written as the character it is.
+  for(let line of editor.text.replace(/^([ \t]*)(.*\u2028.*)$/gm,(all,indent,text)=>indent+text.split('\u2028').join('\n'+indent)).split('\n')){
    const last=out.length ? out[out.length-1]:'',fence=/^\s*(```|~~~)/.test(line)
    const length=line.replace(/ +$/,'').length
    if(!code && !fence)line=line.replace(/(^|[^\\])((?:\\\\)*)\\#(?!#{0,5}(?:\s|$))/g,'$1$2#')
    if(!line.trim() || fence || /^\s*([-*+]|\d+[.)])\s/.test(line))after=false
    if(!code && !fence && line.trim() && last.trim() && typed.length && isTyped(last,line)){after=true;out.push(line)}
    else if(!code && !fence && line.trim() && last.trim() && (after || width+1+line.trim().match(/^!?\[[^\]]*\]\([^)]*\)|^\S+/)[0].length>=80) && !/^\s*(```|~~~|\||#{1,6}\s|>)|(  |\\)$/.test(last) && !/^\s*(([-*+]|\d+[.)]|#{1,6})(\s|$)|[|>]|[-*_=]{3,}\s*$)/.test(line))out[out.length-1]=last.replace(/ $/,'')+' '+line.trim()
-   else out.push(line)
+   else{out.push(line);after=false}
    width=length
    if(fence)code=!code
   }

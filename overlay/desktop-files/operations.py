@@ -111,7 +111,11 @@ class Operations:
    action='copy' if op=='duplicate' else mode
    dest=str(source.parent) if op=='duplicate' else destination
    try:made=transfer([str(source)],dest,action)
-   except NotRemoved as e:paths.append(e.target);steps.append({'kind':'trash','path':e.target});raise
+   except NotRemoved as e:
+    paths.append(e.target)
+    # Of a folder the original may be half gone: then the copy is the only complete one.
+    if not source.is_dir():steps.append({'kind':'trash','path':e.target})
+    raise
    target=Path(made[0]);paths.append(str(target))
    if target!=source:steps.append({'kind':'move','source':str(target),'target':str(source)} if action=='move' else {'kind':'trash','path':str(target)})
   elif op=='trash':steps.append(self.trash_file(source))
@@ -140,19 +144,20 @@ class Operations:
   if op=='paste':values,mode,clipboard=self.read_clipboard();op='transfer'
   else:mode=request.get('mode','copy')
   if len(values)>1000:raise ValueError('Too many files selected')
-  left=[];failed=None
+  left=[];failed=None;kept=0
   try:
    for number,value in enumerate(values):
     try:self.one(op,mode,value,request,destination,steps,paths)
     except Exception as e:
      if len(values)==1 and not isinstance(e,NotRemoved):raise
      failed=failed or e
-     if not isinstance(e,NotRemoved):left.append(value)
+     if isinstance(e,NotRemoved):kept+=1
+     else:left.append(value)
      if is_full(e):left+=values[number+1:];break
   finally:
    if steps:self.undo_stack.append(steps);self.undo_stack=self.undo_stack[-100:];self.redo_stack=[]
   if clipboard is not None and mode=='move' and len(left)<len(values):after_move(clipboard,left)
-  if failed:raise Partly(failed,paths,left,len(values))
+  if failed:raise Partly(failed,paths,left,len(values),len(left)+kept)
   return paths
 
 # What the desktop selects afterwards. A file in a folder cannot be seen there, but Delete would take it.
