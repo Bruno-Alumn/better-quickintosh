@@ -30,7 +30,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
+use std::sync::{Mutex, MutexGuard, Once, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::blocking::Connection;
@@ -422,26 +422,12 @@ fn spawn_detached(prog: &str, args: &[&str]) -> bool {
 }
 
 static RESUME_GEN: AtomicU64 = AtomicU64::new(0);
-static RESUME_LOCK: Mutex<()> = Mutex::new(());
-static RESUME_WAKE: Condvar = Condvar::new();
 
 fn announce_resume() {
     RESUME_GEN.fetch_add(1, Ordering::SeqCst);
     for waker in [&FAN_WAKE, &LOCK_WAKE, &POWER_WAKE] {
         waker.wake();
     }
-    let _guard = RESUME_LOCK.lock();
-    RESUME_WAKE.notify_all();
-}
-
-/// Sleep for `total`, or less if the system resumes from suspend: thread::sleep
-/// does not count the time asleep, so a long pause would run on after a wake-up.
-fn sleep_or_resume(total: Duration, seen_resume: &mut u64) {
-    let guard = RESUME_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let _ = RESUME_WAKE.wait_timeout_while(guard, total, |_| {
-        RESUME_GEN.load(Ordering::SeqCst) == *seen_resume
-    });
-    *seen_resume = RESUME_GEN.load(Ordering::SeqCst);
 }
 
 // ============================================================================
@@ -2898,21 +2884,6 @@ mod tests {
         assert_eq!(undo.get(), None);
         undo.set(0, 0);
         assert_eq!(undo.get(), Some((0, 0)));
-    }
-
-    #[test]
-    fn a_resume_ends_a_long_sleep() {
-        let mut seen = RESUME_GEN.load(Ordering::SeqCst);
-        let started = Instant::now();
-        thread::spawn(|| {
-            thread::sleep(Duration::from_millis(50));
-            announce_resume();
-        });
-        sleep_or_resume(Duration::from_secs(20), &mut seen);
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(seen, RESUME_GEN.load(Ordering::SeqCst));
-        sleep_or_resume(Duration::from_millis(20), &mut seen);
-        assert!(started.elapsed() >= Duration::from_millis(60));
     }
 
     #[test]

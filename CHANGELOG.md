@@ -159,7 +159,7 @@ What starts the shell comes along with an update of Quickintosh.
 - The assistant replaces a file only once all of the new text is there, and keeps its permissions.
 - "Lock at startup" applies to each session, not only to the first one after the computer started.
 - The menus of the Dock, the desktop, the widgets and the menu bar icons can be used with the arrow keys, Return and Escape. A long menu scrolls along.
-- The time of an alarm in Control Center can be changed: click it and type another one.
+- The time of an alarm in Control Center can be changed: click it and type another one. "+" there was under the close button.
 - "Other network…" in the Wi-Fi settings can be filled in without the mouse, and a half-typed password no longer disappears when the list of networks changes.
 - Settings starts its background service again when that stops, instead of staying empty.
 - The name of a long audio output stays inside its button in Control Center.

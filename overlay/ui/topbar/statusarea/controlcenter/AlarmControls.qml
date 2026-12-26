@@ -23,6 +23,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
+        Layout.rightMargin: 28 // the close button of the panel
 
         CFText {
             text: I18n.tr("Alarmes")
