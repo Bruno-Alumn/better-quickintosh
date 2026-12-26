@@ -764,7 +764,7 @@ ShellRoot {
 
     Process {
         id: startupLockCheck
-        command: ["sh", "-c", "m=\"${XDG_RUNTIME_DIR:-/tmp}/quickintosh-startup-lock\"; if [ -e \"$m\" ]; then echo skip; else : > \"$m\"; echo lock; fi"]
+        command: ["sh", "-c", "m=\"${XDG_RUNTIME_DIR:-/tmp}/quickintosh-startup-lock-$HYPRLAND_INSTANCE_SIGNATURE\"; if [ -e \"$m\" ]; then echo skip; else : > \"$m\"; echo lock; fi"]
         stdout: StdioCollector {
             onStreamFinished: {
                 if (text.trim() === "lock") lockScreen.lock()

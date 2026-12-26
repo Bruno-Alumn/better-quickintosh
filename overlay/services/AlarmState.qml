@@ -44,6 +44,7 @@ Singleton {
         path: root.filePath
         watchChanges: true
         onFileChanged: reload()
+        onLoaded: DamagedFile.keep(alarmFileView)
         onAdapterUpdated: writeAdapter()
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound) writeAdapter()
