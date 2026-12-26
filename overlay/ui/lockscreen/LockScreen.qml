@@ -23,6 +23,7 @@ Scope {
             root.lockRequested()
         } else {
             lockContext.reset()
+            lockContext.triggerWallpaperCache() // another picture may have the same name by now
             root.unlockRequested()
         }
     }

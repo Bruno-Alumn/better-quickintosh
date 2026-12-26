@@ -23,6 +23,7 @@ Singleton {
     // The file is there and cannot be read: go on with the defaults, and do not write them over it.
     property bool unreadable: false
     // The Settings app has this file too, and each writes all of it: see SavedJson.js.
+    property bool _written: false
     readonly property var _side: Saved.side(configAdapter, value => value instanceof QtObject)
     function _parsed(view) { const raw = view.text(); return raw && raw.trim() && !Saved.damaged(raw) ? JSON.parse(raw) : null }
     function _store() {
@@ -32,8 +33,9 @@ Singleton {
         const disk = root._parsed(onDisk)
         if (!disk) DamagedFile.keep(onDisk)
         root._side.merge(disk)
+        root._written = true
         configFileView.writeAdapter()
-        root._side.agree(disk)
+        if (root._written) root._side.agree(disk) // or what is not on the disk would count as undone there
     }
     FileView { id: onDisk; path: root.filePath; blockLoading: true; printErrors: false }
 
@@ -49,6 +51,7 @@ Singleton {
         path: root.filePath
         watchChanges: true
         blockWrites: true
+        onSaveFailed: root._written = false
         onFileChanged: configReload.restart()
         // Before it is loaded there are only the defaults to write.
         onAdapterUpdated: if (root.ready && !glassWrite.running) configurationSave.start()

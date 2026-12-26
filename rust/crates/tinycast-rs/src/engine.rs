@@ -456,7 +456,7 @@ pub fn run_background_job(job: BackgroundJob) -> ExecOutcome {
                 return ExecOutcome { toast: Some("Clipboard is empty".into()), ..Default::default() };
             }
             ExecOutcome {
-                qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(3000).collect() /* more than fits, so that it says so */)),
+                qr_display: Some(("QR Code from Clipboard".into(), clip.chars().take(QR_CUT).collect())),
                 ..Default::default()
             }
         }
@@ -814,7 +814,7 @@ impl Engine {
 
         if mode == "clipboard" {
             const IN_TEXT: i32 = 300;
-            let low = qs.to_lowercase();
+            let needle = fold(qs);
             let mut rows = Vec::new();
             for it in &self.tailclip_cache {
                 let kind = it.get("kind").and_then(|v| v.as_str()).unwrap_or("text");
@@ -835,9 +835,9 @@ impl Engine {
                         .unwrap_or("File")
                         .to_string()
                 };
-                let mut score = fuzzy_score(qs, &format!("{} {}", title, device));
+                let mut score = fields_score(qs, &[&title, device]);
                 // The title is only its beginning.
-                if !qs.is_empty() && score < IN_TEXT && it.get("text").and_then(|v| v.as_str()).is_some_and(|t| t.to_lowercase().contains(&low)) {
+                if !qs.is_empty() && score < IN_TEXT && it.get("text").and_then(|v| v.as_str()).is_some_and(|t| fold(t).contains(&needle)) {
                     score = IN_TEXT;
                 }
                 if score == 0 {
@@ -870,8 +870,10 @@ impl Engine {
             let snips: Vec<Snippet> = read_json_list(&config_dir().join("snippets.json"));
             let mut rows = Vec::new();
             for s in snips {
-                let hay = format!("{} {} {}", s.name, s.keyword, s.content);
-                let score = fuzzy_score(qs, &hay);
+                let mut score = fields_score(qs, &[&s.name, &s.keyword, &s.content]);
+                if !qs.is_empty() && fold(&s.keyword) == fold(qs) {
+                    score = i32::MAX;
+                }
                 if score == 0 {
                     continue;
                 }
@@ -934,7 +936,7 @@ impl Engine {
                 } else {
                     "Window".to_string()
                 };
-                let score = fuzzy_score(wq, &format!("{} {} {}", t, cls, ws_badge));
+                let score = fields_score(wq, &[t, cls, &ws_badge]);
                 if score == 0 {
                     continue;
                 }
@@ -2606,6 +2608,16 @@ pub fn scan_processes(
 }
 
 /// The best match first; equal ones (all of them, with nothing typed) keep their order.
+/// More characters than any QR code holds, so that a longer text says so.
+pub const QR_CUT: usize = 8000;
+
+/// The best of several fields; a hit across them only counts as the last resort. In one long text
+/// the length of the first field would decide between two windows of the same program.
+fn fields_score(query: &str, fields: &[&str]) -> i32 {
+    let best = fields.iter().map(|field| fuzzy_score(query, field)).max().unwrap_or(0);
+    if best > 0 { best } else { fuzzy_score(query, &fields.join(" ")).min(1) }
+}
+
 fn best_first(mut rows: Vec<(i32, RowItem)>, limit: usize) -> Vec<RowItem> {
     rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     rows.into_iter().take(limit).map(|(_, row)| row).collect()
@@ -5429,7 +5441,14 @@ mod tests {
         let ids = |rows: Vec<RowItem>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
         assert_eq!(ids(e.search("mail", "windows").1)[0], "win:0x2");
         assert_eq!(ids(e.search("", "windows").1), ["win:0x1", "win:0x2"]);
-        let long = format!("{}\nthe Needle", "straw ".repeat(40));
+        // Of two windows of one program the last used one, whatever their titles are.
+        e.clients = vec![
+            serde_json::json!({"address": "0x1", "title": "Quarterly budget review spreadsheet - Mozilla Firefox", "class": "firefox", "focusHistoryID": 0}),
+            serde_json::json!({"address": "0x2", "title": "New Tab - Mozilla Firefox", "class": "firefox", "focusHistoryID": 1}),
+        ];
+        assert_eq!(ids(e.search("firefox", "windows").1), ["win:0x1", "win:0x2"]);
+        assert_eq!(ids(e.search("budget firefox", "windows").1), ["win:0x1"]);
+        let long = format!("{}\nthe N\u{e9}edle", "straw ".repeat(40));
         e.tailclip_cache = vec![
             serde_json::json!({"id": "a", "kind": "image", "filename": "a.png"}),
             serde_json::json!({"id": "b", "kind": "text", "preview": &long[..100], "text": long}),

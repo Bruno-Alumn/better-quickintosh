@@ -140,7 +140,7 @@ Singleton {
 
     function appLetter(app) {
         const t = (app || "?").trim();
-        return (Array.from(t)[0] || "?").toUpperCase();
+        return ([...t][0] || "?").toUpperCase();
     }
 
     function ago(ms) {

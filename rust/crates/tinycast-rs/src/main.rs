@@ -14,6 +14,7 @@ mod rank;
 mod render;
 
 use engine::{
+    QR_CUT,
     copy_to_clipboard, file_search_query, read_clipboard, run_background_job, run_byok_ai,
     search_files, Engine, ExecOutcome, RowItem,
 };
@@ -1697,8 +1698,10 @@ impl App {
         // Cmd+C (Hyprland may deliver it as Ctrl+C) -> copy active calc result, QR payload, shell output, or selected row
         if (super_down || ctrl_down) && matches!(sym, xkb::Keysym::c | xkb::Keysym::C) && self.ui.mode != "notes" {
             if !self.ui.qr_payload.is_empty() {
-                copy_to_clipboard(&self.ui.qr_payload);
-                self.show_toast("Copied QR payload".into());
+                if self.ui.qr_payload.chars().count() < QR_CUT {
+                    copy_to_clipboard(&self.ui.qr_payload);
+                    self.show_toast("Copied QR payload".into());
+                }
             } else if !self.ui.shell_output.is_empty() {
                 copy_to_clipboard(&self.ui.shell_output);
                 self.show_toast("Copied output".into());

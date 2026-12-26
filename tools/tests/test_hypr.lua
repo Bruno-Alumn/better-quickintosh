@@ -1339,11 +1339,27 @@ test("a zoomed window that is filled or snapped still knows its own size", funct
     end
 end)
 
+test("a snapped window that was zoomed and is dragged to the other edge", function()
+    local w = openAt({ class = "a" }, 200, 150, 800, 500); local own = frame(w)
+    mock.press("CTRL + ALT + left"); mock.advance(200); MACOS_WINDOWS.toggle_zoom(w); mock.advance(200)
+    mock.focus(w); mock.state.cursor = { x = 1400, y = 55 }
+    local ox, oy = 1400 - w.at.x, 55 - w.at.y
+    mock.press("mouse:272"); mock.advance(70)
+    for _, p in ipairs({ { 1420, 100 }, { 1500, 300 }, { 1597, 450 } }) do
+        mock.state.cursor = { x = p[1], y = p[2] }; w._.at = { x = p[1] - ox, y = p[2] - oy }; mock.advance(100)
+    end
+    mock.advance(400); mock.press("mouse:272", true); mock.advance(300)
+    assert(MACOS_SNAP.is_snapped(w.address)); MACOS_SNAP.restore_pre_snap(w); mock.advance(200)
+    eq(frame(w):match("%S+$"), own:match("%S+$"), "its own size")
+end)
+
 test("arrows and Escape belong to the open app switcher", function()
     mock.open({ class = "a" }); mock.open({ class = "b" })
     local function sent() local n = {}; for _, g in ipairs(mock.state.globals) do n[#n + 1] = g:match("[^:]+$") end; mock.state.globals = {}; return table.concat(n, " ") end
     mock.key(133, true, "Super_L"); mock.press("SUPER + Tab"); mock.advance(100)
     assert(MACOS_SWITCHER.is_visual()); sent()
+    mock.press("SUPER + left"); eq(sent(), "", "the panel has closed by itself")
+    mock.state.layers = { { namespace = "quickshell:switcher", mapped = true, keyboard_interactivity = 1 } }
     mock.press("SUPER + right"); mock.press("SUPER + left"); eq(sent(), "switcher-next switcher-prev")
     mock.key(9, true, "Escape"); mock.press("SUPER + Escape"); eq(sent(), "switcher-cancel")
     mock.key(9, false, "Escape"); assert(not MACOS_SWITCHER.is_visual())

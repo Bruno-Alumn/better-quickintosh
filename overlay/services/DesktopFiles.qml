@@ -281,7 +281,7 @@ Singleton {
     function duplicate(path) {root.fileCommand('duplicate',[path])}
 
     function compress(path) {
-        root.run('cd "$(dirname -- "$1")" || exit; b=$(basename -- "$1"); a=$b.tar.gz; n=2; until (set -C; : > "./$a") 2>/dev/null; do [ -e "./$a" ] || exit; a="$b $n.tar.gz"; n=$((n+1)); done; tar -czf "./$a" -- "$b" || rm -f -- "./$a"', [path])
+        root.run('cd "$(dirname -- "$1")" || exit; b=$(basename -- "$1"); a=$b.tar.gz; n=2; until (set -C; : > "./$a") 2>/dev/null; do [ -e "./$a" ] || [ -L "./$a" ] || exit; a="$b $n.tar.gz"; n=$((n+1)); done; tar -czf "./$a" -- "$b"; [ $? -le 1 ] || gzip -t "./$a" 2>/dev/null || rm -f -- "./$a"', [path])
     }
 
     function trashMany(paths) {if(paths.length)root.fileCommand('trash',paths)}

@@ -68,7 +68,7 @@ def current_values(values):
  """Saved options as Hyprland takes them now."""
  values=dict(values)
  power=values.get('decoration:shadow:render_power')
- if isinstance(power,float) and math.isfinite(power):values['decoration:shadow:render_power']=max(1,min(4,round(power)))
+ if isinstance(power,(int,float)) and not isinstance(power,bool) and math.isfinite(power):values['decoration:shadow:render_power']=max(1,min(4,round(power)))
  return values
 
 def equivalent(key, first, second):

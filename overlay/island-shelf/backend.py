@@ -20,7 +20,9 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         from breather import Breather
         self.breather=Breather(self.root)
         try:self.items=json.loads(self.file.read_text())
-        except (OSError,ValueError):self.items=[]
+        except OSError:self.items=[]
+        except ValueError:keep_broken(self.file);self.items=[]
+        if not isinstance(self.items,list):keep_broken(self.file);self.items=[]
         self.items=[x for x in self.items if isinstance(x,dict) and isinstance(x.get('path'),str)][:256]
     def save(self):
         fd,tmp=tempfile.mkstemp(dir=self.root,prefix='.tray-')

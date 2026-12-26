@@ -73,10 +73,15 @@ function changes(node, base, isNode) {
 // The two can also write within the same few milliseconds, the second one without the change of the
 // first. Where `node` has the old value of `mine` again, put the new one back.
 function redo(node, mine, isNode) {
+    let did = false
     for (const key of Object.keys(mine || {})) {
-        if (isNode(node[key])) redo(node[key], mine[key], isNode)
-        else if (Array.isArray(mine[key]) && mine[key][1] !== "" && text(node[key]) === mine[key][0]) node[key] = JSON.parse(mine[key][1])
+        if (isNode(node[key])) did = redo(node[key], mine[key], isNode) || did
+        else if (Array.isArray(mine[key]) && mine[key][1] !== "" && text(node[key]) === mine[key][0]) {
+            node[key] = JSON.parse(mine[key][1])
+            did = true
+        }
     }
+    return did
 }
 
 function join(old, now) {
@@ -91,20 +96,22 @@ function join(old, now) {
 const AGAIN = 250 // ms in which the old value on the disk is no wish of the other side
 function side(node, isNode) {
     return {
-        base: {}, mine: {}, at: 0,
+        base: {}, mine: {}, at: 0, redone: false,
         recent() { return Date.now() - this.at < AGAIN ? this.mine : {} },
         merge(disk) {
             this.mine = join(this.recent(), changes(node, this.base, isNode))
             adopt(node, this.base, disk, isNode)
-            redo(node, this.mine, isNode)
+            if (redo(node, this.mine, isNode)) this.redone = true
         },
         agree(disk) {
             this.base = snapshot(node, disk, isNode, false)
-            this.at = Date.now()
+            // Once: a side that sets it back again means it, and the two would go on for ever.
+            this.at = this.redone ? 0 : Date.now()
+            this.redone = false
         },
         loaded(disk) {
             this.base = snapshot(node, disk, isNode, !!disk)
-            redo(node, this.recent(), isNode)
+            if (redo(node, this.recent(), isNode)) this.redone = true
         }
     }
 }

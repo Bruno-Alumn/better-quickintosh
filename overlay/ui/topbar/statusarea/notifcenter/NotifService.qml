@@ -520,7 +520,7 @@ Singleton {
     Component {
         id: _remindTimerComponent
         Timer {
-            property var notifObj: null
+            property QtObject notifObj: null // typed: a `var` does not turn null with its object
             property var copy: null // its program may have taken it back or ended by then
             repeat: false
             onTriggered: {

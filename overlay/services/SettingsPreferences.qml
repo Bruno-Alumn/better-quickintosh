@@ -37,6 +37,8 @@ Singleton{
   Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.global("' + action + '")' : "global " + action)
  }
  Timer{id:save;interval:150;onTriggered:root.store()}
+ Component.onDestruction:if(save.running)root.store()
+ property bool written:false
  readonly property var side:Saved.side(adapter,value=>value instanceof QtObject)
  function parsed(view){const raw=view.text();return raw && raw.trim() && !Saved.damaged(raw) ? JSON.parse(raw):null}
  function store(){
@@ -45,8 +47,9 @@ Singleton{
   const disk=root.parsed(onDisk)
   if(!disk)DamagedFile.keep(onDisk)
   root.side.merge(disk)
+  root.written=true
   file.writeAdapter() // written when it returns (blockWrites), or the next one would take the old value for the other's change
-  root.side.agree(disk)
+  if(root.written)root.side.agree(disk)
  }
  FileView{id:onDisk;path:file.path;blockLoading:true;printErrors:false}
  // A notification from the previous write can arrive during a rapid
@@ -55,6 +58,7 @@ Singleton{
  FileView{
   id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/settings-preferences.json';watchChanges:true;blockWrites:true
   onFileChanged:reload.restart()
+  onSaveFailed:root.written=false
   onLoaded:{DamagedFile.keep(file);root.side.loaded(root.parsed(file));root.ready=true;root.renamed('misc:vfr','debug:vfr')}
   onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;file.writeAdapter()}}
   onAdapterUpdated:if(root.ready)save.restart()

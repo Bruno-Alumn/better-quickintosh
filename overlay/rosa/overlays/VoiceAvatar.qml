@@ -16,7 +16,7 @@ Item {
         id: portrait
         anchors.centerIn:parent; width:Math.min(root.width,root.height); height:width
         radius:width/2; color:photo.status===Image.Ready ? "transparent":"#5865f2"; antialiasing:true
-        Text { anchors.centerIn:parent; visible:photo.status!==Image.Ready; text:(Array.from(root.name)[0] || '').toUpperCase(); color:"white"; font.pixelSize:Math.round(parent.width*0.46); textFormat:Text.PlainText }
+        Text { anchors.centerIn:parent; visible:photo.status!==Image.Ready; text:([...root.name][0] || '').toUpperCase(); color:"white"; font.pixelSize:Math.round(parent.width*0.46); textFormat:Text.PlainText }
         Image {
             id:photo
             anchors.fill:parent; source:IslandConfig.s("voiceAvatars") ? root.image : ""
