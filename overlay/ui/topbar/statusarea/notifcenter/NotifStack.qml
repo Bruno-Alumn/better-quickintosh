@@ -52,6 +52,7 @@ Item{
     Layout.minimumWidth:0
     Layout.alignment:Qt.AlignVCenter
     text:root.appName
+    textFormat:Text.PlainText
     elide:Text.ElideRight
     maximumLineCount:1
     font.family:'SF Pro Text'
