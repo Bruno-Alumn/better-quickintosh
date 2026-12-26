@@ -329,7 +329,7 @@ class DockByKeyboard(unittest.TestCase):
         keys = "Escape Up Down Left Right Tab Backtab Home End Menu F10 Return Enter Space A ShiftModifier ControlModifier AltModifier MetaModifier Meta Super_L Super_R Alt".split()
         code = (REPO / "overlay/components/MenuKeys.js").read_text(encoding="utf-8").replace(".pragma library", "") \
             + "\nconst MenuKeys = {step}, root = {}, log = [], Qt = {" + ", ".join(f"Key_{k}: {1 << i}, {k}: {1 << i}" for i, k in enumerate(keys)) + "};\n" \
-            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }}, Panels = {spotlightOpened: false, anyOpened: false, aboutOpened: false}, MenuCoordinator = {owner: null}, WorkspaceOverviewState = {opened: false}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: s => log.push(s)}, keyBack = {on: false, restart() { this.on = true }, stop() { this.on = false }};\n" \
+            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }}, Panels = {spotlightOpened: false, anyOpened: false, aboutOpened: false}, MenuCoordinator = {owner: null}, WorkspaceOverviewState = {opened: false}, WindowManager = {keysFrom: ''}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: s => log.push(s)}, keyBack = {on: false, restart() { this.on = true }, stop() { this.on = false }};\n" \
             + "const scope = {keyIndex: -1, keyItem: '', keyHome: null, trashConfirm: false, clearRecentConfirm: false, revealed: false, stackOpen: false, stackPending: false, dockDragging: false, controller: {menuVisible: false, focusedAddress: '0xa1'}, options: {position: '%s'}, vertical: %s,\n" % (position, str(position != "bottom").lower()) \
             + " entries: [app('Finder'), app('Mail'), {kind: 'separator'}, app('\u00c9dition'), {kind: 'stack', path: '/d', name: 'Downloads'}, {kind: 'pin', name: 'Pin'}], label: e => e.name, menu: (e, i) => log.push('menu ' + e.name + ' ' + i)};\n" \
             + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "giveKeysBack", "keepKeys", "openAt", "pressed") \
@@ -389,6 +389,15 @@ class PluginMenu(unittest.TestCase):
     def test_the_chosen_row_stays_the_same(self):
         code = "const root = {}, scope = {keyboardIndex: 1, activeMenuItems: [{kind: 'header'}, {label: 'one', command: 'a'}]};\nwith (scope) { " + qml("ui/topbar/statusarea/MenuBarExtras.qml", "takeItems") + " }"
         self.assertEqual(run_qml(code, "(() => { root.takeItems([{label: 'new', command: 'b'}, null, {label: 'one', command: 'a'}]); const moved = scope.keyboardIndex; root.takeItems([{label: 'new'}]); return [moved, scope.keyboardIndex, scope.activeMenuItems.length] })()"), [2, -1, 1])
+
+
+class SwitcherFromTheDock(unittest.TestCase):
+    def test_the_first_step_leaves_the_window_in_use(self):
+        code = "const none = {restart() {}}, revealTimer = none, idleTimer = none, Hyprland = {refreshToplevels() {}}, one = {}, two = {}, ToplevelManager = {activeToplevel: null}, WindowManager = {keysFrom: ''}, root = {};\n" \
+            + qml("ui/switcher/WindowSwitcher.qml", "normalize", "step", "activeChanged") + "\nroot.track = () => {}; root.build = () => [{handle: one, addr: root.normalize('0xa1')}, {handle: two, addr: root.normalize('0xa2')}];" \
+            + "const settleTimer = {running: true}, first = (from, active, by) => { root.opened = false; WindowManager.keysFrom = from; ToplevelManager.activeToplevel = active; root.step(by); return root.index };"
+        self.assertEqual(run_qml(code, "[first('0xa1', null, 1), first('0xa1', null, -1), first('', null, 1), first('0xa2', null, 1), first('', one, 1), first('0xa1', two, 1)]"), [1, 1, 0, 0, 1, 0])
+        self.assertEqual(run_qml(code, "(() => { WindowManager.keysFrom = 'a'; root.activeChanged(); const kept = WindowManager.keysFrom; ToplevelManager.activeToplevel = one; root.activeChanged(); return [kept, WindowManager.keysFrom] })()"), ["a", ""])
 
 
 class MissionControl(unittest.TestCase):
