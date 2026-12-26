@@ -74,6 +74,8 @@ What starts the shell comes along with an update of Quickintosh.
 - Recent Items opens files with "&" or an apostrophe in their name.
 - In the emoji panel, typing goes on after the arrow keys, and Up leads back to the search field.
 - `deploy.sh` runs on Linux only.
+- When a new shell does not start, `deploy.sh` says so and the old files run again at once. It could report
+  "restarted", because the old shell still answered, and the way back waited for the broken start.
 - Cmd+click and Cmd+Shift+click reach the app, as Ctrl+click: a link opens in a new tab, a second file is added to
   the selection. Moving a window with Cmd held starts after a few pixels.
 - The keyboard gets into Recent Items of the Apple menu (Right or Return, then Up, Down and Return), and Left and
