@@ -2,6 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.services
+import "AiText.js" as AiText
+import "../../../../services/BoundedRun.js" as BoundedRun
 
 Item {
     id: root
@@ -18,6 +20,7 @@ Item {
     property var    _editList: []
     // The conversation went on without what is running: its end is not told to the next one.
     property bool _abandoned: false
+    property bool _stopped: false
 
     function _emit(text)    { if (root.resultCallback) root.resultCallback(text) }
     function _blocked(cmd, reason) { if (root.blockedCallback) root.blockedCallback(cmd, reason) }
@@ -100,6 +103,9 @@ Item {
     }
 
     function enqueueFromToolCall(name, args) {
+        // Models get this wrong at times.
+        var needed = ({ run: ["command"], read: ["path"], write: ["path", "content"], edit: ["path", "old_text", "new_text"] })[name]
+        if (!needed || !needed.every(function(field, i) { return typeof args[field] === "string" && (i > 0 || args[field].trim() !== "") })) return false
         var action = AiToolSchema.toAction(name, args)
         if (!action) return false
         var result = root._enqueueOrBlock(action)
@@ -160,11 +166,18 @@ Item {
     function clearQueue() {
         root.queue = []
         root._abandoned = root.busy
+        if (root.busy && proc.payload === null) proc.signal(15)
     }
 
     function rejectCurrent() {
         var item = root.current
         if (!item) return
+        if (root.busy) { // it runs: this is a stop, and its output so far is the answer
+            if (proc.payload !== null) return // half a file is worse than one that was not wanted
+            root._stopped = true
+            proc.signal(15)
+            return
+        }
         dequeue()
         _emit(I18n.tr("(action rejetée par l'utilisateur : ") + _describe(item) + ")")
     }
@@ -179,48 +192,66 @@ Item {
 
     Process {
         id: proc
-        command: []
-        property string pendingErr: ""
+        property var payload: null
+        property int status: 0
+        property bool open: false
 
-        stdout: StdioCollector {
-            id: outCollector
-            onStreamFinished: proc._handleDone(text)
+        onStarted: {
+            if (payload !== null) write(payload)
+            stdinEnabled = false
         }
-        stderr: StdioCollector {
-            id: errCollector
-            onStreamFinished: proc.pendingErr = text
+        // Quickshell reads what is there when the program ends, says that the output is over, then how it
+        // ended, then this, which also comes when there is no such program.
+        onExited: code => status = code
+        onRunningChanged: {
+            if (running || !open) return
+            open = false
+            root._finish(outCollector.text, errCollector.text, status)
         }
-
-        function _handleDone(outText) {
-            root.busy = false
-            var result = outText.trim()
-            var err = proc.pendingErr.trim()
-            proc.pendingErr = ""
-            if (root._abandoned) {
-                root._abandoned = false
-                root._editPath = ""
-                root._editList = []
-                return
-            }
-            if (root._editPath !== "") {
-                // Not `result`: the file keeps its blank lines. The mark says that it was read to the end.
-                _applyEditFromRead(outText.slice(-1) === "\u0001" ? outText.slice(0, -1) : null, err)
-                return
-            }
-            if (err !== "") result += (result !== "" ? "\n" : "") + "stderr: " + err
-            if (result === "") result = I18n.tr("(aucune sortie)")
-            dequeue()
-            root._emit(result)
-        }
+        stdout: StdioCollector { id: outCollector }
+        stderr: StdioCollector { id: errCollector }
     }
 
-    function _shellQuote(s) {
-        return "'" + String(s).replace(/'/g, "'\\''") + "'"
+    function _finish(outText, errText, status) {
+        root.busy = false
+        var result = outText.trim()
+        var err = errText.trim()
+        var stopped = root._stopped
+        root._stopped = false
+        if (root._abandoned) {
+            root._abandoned = false
+            root._editPath = ""
+            root._editList = []
+            return
+        }
+        if (root._editPath !== "" && !stopped) {
+            // Not `result`: the file keeps its blank lines. The mark says that it was read to the end.
+            _applyEditFromRead(outText.slice(-1) === "\u0001" ? outText.slice(0, -1) : null, err)
+            return
+        }
+        root._editPath = ""
+        root._editList = []
+        if (err !== "") result += (result !== "" ? "\n" : "") + "stderr: " + err
+        if (result === "") result = I18n.tr("(aucune sortie)")
+        result = AiText.clip(result)
+        if (stopped) result += "\n(stopped by the user)"
+        else if (status === 124) result += "\n(stopped after " + root.longest + " seconds)"
+        else if (status !== 0) result += "\n(exit status " + status + ")"
+        dequeue()
+        root._emit(result)
     }
 
-    function _run(cmd) {
+    // Seconds a command may take, and the characters of its output that are read at all.
+    readonly property int longest: 600
+    readonly property string runner: BoundedRun.script(200000, 50000)
+
+    function _start(command, payload) {
         root.busy = true
-        proc.command = ["sh", "-c", cmd]
+        proc.payload = payload === undefined ? null : payload
+        proc.status = 127
+        proc.open = true
+        proc.command = command
+        proc.stdinEnabled = true
         proc.running = true
     }
 
@@ -229,66 +260,21 @@ Item {
         if (!item || root.busy) return
 
         if (item.type === "run") {
-            _run(item.cmd)
+            // `timeout` passes the end on to everything the command started.
+            _start(["timeout", "--kill-after=5", String(root.longest), "bash", "-c", root.runner, "bash", item.cmd])
         } else if (item.type === "read") {
-            _run("cat -- " + _shellQuote(item.cmd) + " 2>&1 | head -c 20000")
+            _start(["sh", "-c", "head -c 200000 -- \"$1\"", "sh", item.cmd])
         } else if (item.type === "write") {
             _doWrite(item.path, item.newContent)
         } else if (item.type === "edit") {
             root._editPath = item.path
             root._editList = item.edits
-            _run("cat -- " + _shellQuote(item.path) + " && printf '\\001'")
+            _start(["sh", "-c", "cat -- \"$1\" && printf '\\001'", "sh", item.path])
         }
     }
 
-    function _toBase64(str) {
-        var bytes = []
-        for (var i = 0; i < str.length; i++) {
-            var code = str.charCodeAt(i)
-            if (code < 0x80) {
-                bytes.push(code)
-            } else if (code < 0x800) {
-                bytes.push(0xc0 | (code >> 6))
-                bytes.push(0x80 | (code & 0x3f))
-            } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-                var low = str.charCodeAt(i + 1)
-                if (low >= 0xdc00 && low <= 0xdfff) {
-                    var cp = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
-                    bytes.push(0xf0 | (cp >> 18))
-                    bytes.push(0x80 | ((cp >> 12) & 0x3f))
-                    bytes.push(0x80 | ((cp >> 6) & 0x3f))
-                    bytes.push(0x80 | (cp & 0x3f))
-                    i++
-                } else {
-                    bytes.push(0xe0 | (code >> 12))
-                    bytes.push(0x80 | ((code >> 6) & 0x3f))
-                    bytes.push(0x80 | (code & 0x3f))
-                }
-            } else {
-                bytes.push(0xe0 | (code >> 12))
-                bytes.push(0x80 | ((code >> 6) & 0x3f))
-                bytes.push(0x80 | (code & 0x3f))
-            }
-        }
-        var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        var out = ""
-        for (var j = 0; j < bytes.length; j += 3) {
-            var b0 = bytes[j]
-            var b1 = j + 1 < bytes.length ? bytes[j + 1] : -1
-            var b2 = j + 2 < bytes.length ? bytes[j + 2] : -1
-            out += chars.charAt(b0 >> 2)
-            out += chars.charAt(((b0 & 3) << 4) | (b1 >= 0 ? (b1 >> 4) : 0))
-            out += b1 >= 0 ? chars.charAt(((b1 & 15) << 2) | (b2 >= 0 ? (b2 >> 6) : 0)) : "="
-            out += b2 >= 0 ? chars.charAt(b2 & 63) : "="
-        }
-        return out
-    }
-
-    function _doWrite(path, content) {
-        var b64 = root._toBase64(content)
-        var cmd = "mkdir -p -- \"$(dirname " + _shellQuote(path) + ")\" && printf '%s' " + _shellQuote(b64) +
-        " | base64 -d > " + _shellQuote(path) + " && echo " + _shellQuote(I18n.tr("Fichier écrit : ") + path)
-        _run(cmd)
+    function _doWrite(path, content, message) {
+        _start(["sh", "-c", "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\" && printf '%s\\n' \"$2\"", "sh", path, message || I18n.tr("Fichier écrit : ") + path], content)
     }
 
     function _applyEditFromRead(content, err) {
@@ -319,13 +305,9 @@ Item {
             return
         }
 
-        var b64  = root._toBase64(content)
         var msg  = I18n.tr("Fichier modifié : ") + path + " (" + applied + "/" + edits.length + ")"
         if (failedIdx.length > 0) msg += I18n.tr(" — blocs non trouvés : #") + failedIdx.join(", #")
 
-        root.busy = true
-        var writeCmd = "printf '%s' " + _shellQuote(b64) + " | base64 -d > " + _shellQuote(path) + " && echo " + _shellQuote(msg)
-        proc.command = ["sh", "-c", writeCmd]
-        proc.running = true
+        _doWrite(path, content, msg)
     }
 }

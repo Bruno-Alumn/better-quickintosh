@@ -1,6 +1,6 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
+import Quickshell.Hyprland
 import qs.services
 
 // What the assistant keeps while its window, which exists only when open, is gone.
@@ -14,16 +14,11 @@ Scope {
     property string _datetime: ""
     property string _window: ""
 
-    Process {
-        command: ["sh", "-c", "date '+%A %d %B %Y, %H:%M'"]
-        running: true
-        stdout: StdioCollector { onStreamFinished: root._datetime = text.trim() }
-    }
-
-    Process {
-        command: ["sh", "-c", "hyprctl activewindow -j 2>/dev/null | grep -o '\"class\":\"[^\"]*\"' | cut -d'\"' -f4 || echo ''"]
-        running: true
-        stdout: StdioCollector { onStreamFinished: root._window = text.trim() }
+    // Each question has the time and the window of its moment; this object is as old as the shell.
+    function refresh() {
+        const now = new Date()
+        root._datetime = Qt.locale("en_US").toString(now, "dddd d MMMM yyyy, HH:mm")
+        root._window = Hyprland.activeToplevel?.wayland?.appId || ""
     }
 
     readonly property string systemPrompt: {
@@ -37,7 +32,7 @@ Scope {
             "- Be approachable: avoid jargon, use analogies",
             "",
             "## Context (ignore when irrelevant)",
-            "- You are a helpful sidebar assistant on a NixOS Linux system",
+            "- You are a helpful sidebar assistant on a Linux system",
             "- Desktop environment: Hyprland",
             "- Current date & time: " + root._datetime,
             "- Focused app: " + (root._window || "unknown"),
@@ -50,7 +45,7 @@ Scope {
             "- Split long answers with h2 headers + emoji",
             "- Prefer bullet points",
             "- For comparisons: table first, then elaboration",
-            "- Use $$ for LaTeX math"
+            "- Write formulas as plain text: LaTeX is not drawn"
         ].join("\n") + (custom ? I18n.tr("\n\n## Instructions personnalisées\n") + custom : "")
     }
 

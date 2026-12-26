@@ -189,6 +189,7 @@ Singleton {
     Connections{target:ShellConfig.options.session;function onFocusChanged(){root.dndEnabled=ShellConfig.options.session.focus}}
 
     property int nextPopupToken:0
+    readonly property int mostBanners: 5
     property var finishedPopupTokens:[]
     function finishPopup(token){root.finishedPopupTokens=root.finishedPopupTokens.concat([token]);Qt.callLater(root.flushFinishedPopups)}
     function flushFinishedPopups(){
@@ -315,24 +316,24 @@ Singleton {
         }
         if (fileTarget) {
             root.notificationActivated()
-            root.removeFromCenter(notification)
+            root.dismissNotification(notification)
             return root.openFileTarget(fileTarget)
         }
         if (target.window) {
             root.notificationActivated()
-            root.removeFromCenter(notification)
+            root.dismissNotification(notification) // tells the app that it is gone
             root.showNotificationTarget(target, false, null)
             return true
         }
         if (urlTarget !== "") {
             root.notificationActivated()
-            root.removeFromCenter(notification)
+            root.dismissNotification(notification)
             Quickshell.execDetached(["xdg-open", urlTarget])
             return true
         }
         if (target.entry) {
             root.notificationActivated()
-            root.removeFromCenter(notification)
+            root.dismissNotification(notification)
             root.showNotificationTarget(target, true, null)
             return true
         }
@@ -469,7 +470,8 @@ Singleton {
 
         if (!root.centerOpened && present && !prefs.locked) {
             _popupModel.insert(0,{ notifObj: notification,popupToken:++root.nextPopupToken })
-
+            // More do not fit on a screen; Notification Center has them all.
+            while (_popupModel.count > root.mostBanners) _popupModel.remove(_popupModel.count - 1)
         }
     }
 
@@ -480,6 +482,11 @@ Singleton {
     function restartGroupTimer() {
         _groupTimer.stop()
         _groupTimer.start()
+    }
+
+    // Not at once: the banner that asks for it is going away in this moment.
+    function dismissSoon(notification) {
+        Qt.callLater(() => { if (notification) root.dismissNotification(notification) })
     }
 
     signal popupRemovalRequested(var notification)

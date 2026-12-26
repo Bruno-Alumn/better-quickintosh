@@ -11,6 +11,7 @@ two laid over each other for what makes QML refuse to load:
   - a qmldir that names a file that is not there
   - an `import qs.some.module` without such a directory
   - a type that a file of TREE uses and our qmldir no longer lists
+  - a type of a file of ours that is used and that the qmldir beside it does not list
 
 Trouble that TREE has without our files is its own and not reported. Nothing is run or changed.
 Prints one line per problem; exits 1 if there are any. Properties and functions that changed
@@ -99,10 +100,32 @@ def lost_types(base, ours):
     return out
 
 
+def unlisted_types(tree, ours):
+    """Files of ours that another one uses as a type, although the qmldir of their folder leaves them out.
+    With a qmldir, QML looks at nothing else, not even for a file beside it."""
+    out = set()
+    for name in ours:
+        here, kind = os.path.dirname(name), os.path.basename(name)[:-4]
+        listing = tree.get(os.path.join(here, "qmldir"))
+        if not name.endswith(".qml") or not kind[0].isupper() or not listing or kind in kinds(listing):
+            continue
+        module = re.compile(rf"^\s*import\s+qs\.{re.escape(here.replace('/', '.'))}(?![\w.])", re.M)
+        for user, path in sorted(tree.items()):
+            if user == name or not user.endswith(".qml") or kind not in read(path):
+                continue
+            if os.path.dirname(user) != here and not module.search(read(path)):
+                continue
+            if re.search(rf"\b{kind}\b\s*[.{{]", COMMENT.sub("", read(path))):
+                out.add(f"{here}/qmldir: {kind} is missing, used by {user}")
+                break
+    return out
+
+
 def check(root, overlay):
     base, ours = files(root), files(overlay)
     # In a live tree the files we installed earlier are not Quickintosh's own.
-    return sorted((problems({**base, **ours}) - problems(base)) | lost_types(base, ours))
+    both = {**base, **ours}
+    return sorted((problems(both) - problems(base)) | lost_types(base, ours) | unlisted_types(both, ours))
 
 
 def main(argv):

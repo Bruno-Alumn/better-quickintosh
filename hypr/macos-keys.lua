@@ -244,6 +244,11 @@ local SINGLE_WINDOW_CLASSES = {
     ["xdg-desktop-portal-gtk"] = true,
 }
 
+-- Windows of the desktop itself, which know no Ctrl+W and have no tabs. The class is not always spelled the same.
+for _, name in ipairs({ "settings", "activitymonitor", "about", "music", "quicklook" }) do
+    SINGLE_WINDOW_CLASSES["org.quickintosh." .. name] = true
+end
+
 -- Tabs, windows, navigation & common app shortcuts
 cmdBind("T", "CTRL", "t", "CTRL + SHIFT", "t", "Mac: New tab")
 fwdBind("SUPER + SHIFT + T", function(w)
@@ -252,7 +257,7 @@ end, { description = "Mac: Reopen closed tab" })
 hl.unbind("SUPER + W")
 fwdBind("SUPER + W", function(w)
     local cls = winClass(w)
-    if SINGLE_WINDOW_CLASSES[cls] then
+    if SINGLE_WINDOW_CLASSES[cls] or SINGLE_WINDOW_CLASSES[cls:lower()] then
         hl.dispatch(hl.dsp.window.close({ window = "address:" .. w.address }))
     elseif isTerminal(w) then
         sendTo(w, "CTRL + SHIFT", "w")
@@ -523,6 +528,7 @@ local function snapActive(mode)
     MACOS_SNAP.record_pre_snap(w, zoneKey)
     hl.dispatch(hl.dsp.window.resize({ x = rect.w, y = rect.h, window = sel }))
     hl.dispatch(hl.dsp.window.move({ x = rect.x, y = rect.y, window = sel }))
+    MACOS_SNAP.keep_inside(w.address)
 end
 
 hl.bind("CTRL + ALT + left",   function() snapActive("left") end,         { description = "Mac: Snap left half" })
@@ -1213,11 +1219,10 @@ local function togglePictureInPicture()
         if w.pinned then
             hl.dispatch(hl.dsp.window.pin({ action = "disable", window = sel }))
         end
-        if saved.w and saved.h then
-            hl.dispatch(hl.dsp.window.resize({ x = saved.w, y = saved.h, exact = true, window = sel }))
-        end
-        if saved.x and saved.y then
-            hl.dispatch(hl.dsp.window.move({ x = saved.x, y = saved.y, exact = true, window = sel }))
+        if saved.x and saved.y and saved.w and saved.h then
+            local x, y, sw, sh = MACOS_SNAP.frame_here(w, saved)
+            hl.dispatch(hl.dsp.window.resize({ x = sw, y = sh, exact = true, window = sel }))
+            hl.dispatch(hl.dsp.window.move({ x = x, y = y, exact = true, window = sel }))
         end
         if saved.tiled then
             hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))

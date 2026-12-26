@@ -514,6 +514,79 @@ class Cli(unittest.TestCase):
         self.assertEqual((out.returncode, runs, shell), (1, 3, 1))
         self.assertIn("did not start either", out.stderr)
 
+    def test_lock_shows_what_settings_says(self):
+        settings = self.home / ".config/quickintosh"
+        (settings / "core").mkdir()
+        def lock(lockscreen, network=True):
+            (settings / "shell-config.json").write_text(json.dumps({"lockscreen": lockscreen}))
+            (settings / "core/settings-preferences.json").write_text(json.dumps({"profile": {"showLockNetwork": network}}))
+            self.assertEqual(self.lock(f"cp {self.home}/quickintosh-lock-* {self.home}/seen/ 2>/dev/null; exit 0")[0].returncode, 0)
+            found = {p.name.removeprefix("quickintosh-lock-"): p.read_text().replace("&apos;", "&#39;") for p in (self.home / "seen").iterdir()}
+            for p in (self.home / "seen").iterdir():
+                p.unlink()
+            return {k: v for k, v in found.items() if k not in ("active", "screen.lock")}
+        (self.home / "seen").mkdir()
+        self.assertEqual(lock({"showOwnerMessage": True, "ownerMessage": "Call <me> & \"Bo\"\n'now'"}, False),
+                         {"message": "Call &lt;me&gt; &amp; &quot;Bo&quot; &#39;now&#39;\n", "no-network": ""})
+        self.assertEqual(lock({"showOwnerMessage": False, "ownerMessage": "x", "showMediaPlayer": False}), {"no-player": ""})
+        self.assertEqual(lock({}), {})
+
+    def test_lock_wallpaper(self):
+        config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
+        def lock(name, wait=None):
+            path = self.home / name
+            if not path.exists():  # a new time of change makes it another picture
+                path.write_text("x")
+            config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
+            self.assertEqual(self.lock("exit 0")[0].returncode, 0)
+            if wait:  # the picture is made beside the lock, for the next one
+                end = time.monotonic() + 10
+                while not list(link.parent.glob(wait)) and time.monotonic() < end:
+                    time.sleep(.02)
+                self.assertEqual(self.lock("exit 0")[0].returncode, 0)
+            return Path(os.readlink(link))
+        self.stub("timeout", 'shift 3; exec "$@"\n')
+        self.stub("ffmpeg", f'echo run >> {self.home}/ffmpeg; for out; do :; done; echo png > "$out"\n')
+        self.assertEqual(lock("A picture.JPG").name, "A picture.JPG")
+        still = lock("a film.mp4", wait="lock-still-*.png")
+        self.assertRegex(still.name, r"^lock-still-\d+\.png$")
+        self.assertEqual(lock("a film.mp4"), still)
+        self.assertEqual((self.home / "ffmpeg").read_text(), "run\n", "made once")
+        self.stub("ffmpeg", f"echo run >> {self.home}/ffmpeg; exit 1\n")
+        self.assertEqual(lock("broken.webm", wait="*.failed"), still, "the picture of before, never the video")
+        self.assertEqual(lock("broken.webm"), still)
+        self.assertEqual((self.home / "ffmpeg").read_text(), "run\nrun\n", "tried once")
+        self.assertEqual([p.name for p in link.parent.glob("*.new")], [])
+        # One that never ends keeps nobody waiting.
+        self.stub("ffmpeg", f"echo $$ > {self.home}/pid; exec sleep 20\n")
+        began = time.monotonic()
+        self.assertEqual(lock("slow.webm"), still)
+        self.assertLess(time.monotonic() - began, 5)
+        while not (self.home / "pid").exists() and time.monotonic() - began < 10:
+            time.sleep(.02)
+        os.kill(int((self.home / "pid").read_text()), 9)
+        # The picture that a lock shows stays until the next one has its own.
+        gate = self.home / "gate"
+        self.stub("ffmpeg", f'for out; do :; done; while [ ! -e {gate} ]; do sleep .05; done; echo png > "$out"\n')
+        self.assertEqual(lock("next.mp4"), still)
+        gate.touch()
+        end = time.monotonic() + 10
+        while len(list(link.parent.glob("lock-still-*.png"))) < 2 and time.monotonic() < end:
+            time.sleep(.02)
+        time.sleep(.1)
+        self.assertTrue(link.exists())
+        # The shell asks for the picture when the wallpaper changes. That locks nothing.
+        self.stub("ffmpeg", 'for out; do :; done; echo png > "$out"\n')
+        path = self.home / "new.heic"
+        path.write_text("x")
+        config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
+        (self.home / "calls").write_text("")
+        self.assertEqual(self.run_it("bash", REPO / "hypr/lock-screen.sh", "--picture").returncode, 0)
+        self.assertEqual((self.home / "calls").read_text(), "")
+        self.assertRegex(os.readlink(link), r"lock-still-\d+\.png$")
+        self.assertNotEqual(Path(os.readlink(link)), still)
+        self.assertIn('grep -q -e "= --picture"', (REPO / "overlay/shell.qml").read_text())
+
     def test_lock_without_a_lock_file(self):
         self.stub("flock", "exit 1\n")  # what flock says about a descriptor that never opened
         self.env["XDG_RUNTIME_DIR"] = str(self.home / "missing")
@@ -644,6 +717,19 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             Path(d, "A.qml").write_text("import qs.nowhere.at.all\nItem {}")
             self.assertEqual(fit.check(self.home / "stubs", d), ["A.qml: imports qs.nowhere.at.all, which is not there"])
+        # A new file beside a qmldir is a type only once the qmldir lists it.
+        for old, listing, wanted in (
+            ("// New {\nItem {}", "", []),
+            ("Item { New { } }", "", ["ui/qmldir: New is missing, used by ui/Old.qml"]),
+            ("Item { New { } }", "New New.qml\n", []),
+        ):
+            with tempfile.TemporaryDirectory() as d:
+                folder = Path(d, "ui")
+                folder.mkdir()
+                (folder / "qmldir").write_text("Old Old.qml\n" + listing)
+                (folder / "New.qml").write_text("Item {}")
+                (folder / "Old.qml").write_text(old)
+                self.assertEqual(fit.check(self.home / "stubs", d), wanted)
 
     def rerun(self, *args):
         return self.run_it("bash", self.home / "repo/tools/deploy.sh", *args)
@@ -1445,6 +1531,11 @@ esac
                          ['<span weight="medium">64%</span>', "battery-75.png", "wifi-on.png"])
         self.tree({bat + "status": "Charging"})
         self.assertEqual(self.status("bat-icon"), "battery-charging.png")
+
+    def test_lock_status_hides_the_network(self):
+        self.tree({"class/net/wlp1s0/operstate": "up"})
+        (self.home / "quickintosh-lock-no-network").touch()
+        self.assertEqual(self.status("wifi-icon"), "")
 
     def test_lock_status_names_the_active_layout(self):
         hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"

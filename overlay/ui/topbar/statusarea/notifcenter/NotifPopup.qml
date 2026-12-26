@@ -63,7 +63,10 @@ spacing:10
       // Region.item does not observe movement of the item's ancestors.
       // Bind surface coordinates explicitly so reflow cannot leave stale hit boxes.
       Region{id:cardInput;x:Math.round(column.x+wrap.x+(1-wrap.progress)*38)-6;y:Math.round(column.y+wrap.y)-6;width:wrap.inputActive ? wrap.width+6:0;height:wrap.inputActive ? wrap.height+6:0;radius:23}
-      Component.onDestruction:root.inputRegions=root.inputRegions.filter(region=>region!==cardInput)
+      Component.onDestruction:{
+       root.inputRegions=root.inputRegions.filter(region=>region!==cardInput)
+       if(dismissAfter)NotifService.dismissSoon(notifObj) // a sixth banner took its place before it was gone
+      }
       property real progress:0
       property bool leaving:false
       property bool dismissAfter:false
@@ -77,7 +80,7 @@ spacing:10
       function invoke(action){const notification=notifObj;hide(false);NotifService.activateNotification(notification,action)}
       Component.onCompleted:{root.inputRegions=root.inputRegions.concat([cardInput]);arrival.start()}
       NumberAnimation{id:arrival;target:wrap;property:'progress';from:0;to:1;duration:ShellMotion.enter(.56);easing.type:Easing.OutCubic}
-      NumberAnimation{id:departure;target:wrap;property:'progress';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{const n=wrap.notifObj,dismiss=wrap.dismissAfter;NotifService.finishPopup(wrap.popupToken);if(dismiss)Qt.callLater(()=>{if(n)NotifService.dismissNotification(n)})}}
+      NumberAnimation{id:departure;target:wrap;property:'progress';to:0;duration:ShellMotion.exit(.65);easing.type:Easing.InOutCubic;onFinished:{const n=wrap.notifObj,dismiss=wrap.dismissAfter;wrap.dismissAfter=false;NotifService.finishPopup(wrap.popupToken);if(dismiss)NotifService.dismissSoon(n)}}
       Connections{target:NotifService;function onDismissGenChanged(){wrap.hide(false)}function onPopupRemovalRequested(notification){if(notification===wrap.notifObj)wrap.hide(false)}
        function onPopupRenewed(notification){if(notification!==wrap.notifObj || wrap.leaving)return;NotifService.renewalTaken=true;if(lifetime.running)lifetime.restart()}}
       HoverHandler{id:hover;parent:card;enabled:wrap.inputActive}

@@ -50,6 +50,8 @@ ScrollView{
   onAccepted:{SettingsPreferences.notifications.callRingtoneFile=selectedFile.toString();SettingsPreferences.notifications.callRingtone='custom'}
  }
 
+ property bool shellLock:false
+ Process{command:["test","-x","/usr/bin/hyprlock"];running:true;onExited:code=>root.shellLock=code!==0}
  readonly property var current:SettingsCatalog.page(pageId)
  readonly property var stateData:SettingsState.data
  function handlers(mime){return mime==='x-scheme-handler/http' ? apps.filter(a=>a.browser) : apps}
@@ -268,7 +270,8 @@ ScrollView{
     button('Notification Sound','Sound Settings…','navigate',{target:'sound'}),
     pref('Allow Notification Banners','notifications','banners','switch'),
     choice('Banner Location',['Dynamic Island','Upper Right'],SettingsPreferences.notifications.placement==='corner' ? 1:0,'notification-placement'),
-    toggle('Show Notifications on Lock Screen',ShellConfig.options.lockscreen.showNotifications,'lock-notifications'),
+    // hyprlock, which locks the screen where it is installed, shows none.
+    ...(shellLock ? [toggle('Show Notifications on Lock Screen',ShellConfig.options.lockscreen.showNotifications,'lock-notifications')]:[]),
     choice('Show Previews',['Always','When Unlocked','Never'],['always','unlocked','never'].indexOf(SettingsPreferences.notifications.previews),'preview'),
     pref('Banner Duration','notifications','duration','slider',{minimum:2000,maximum:15000,step:1000})
    ]))
@@ -789,7 +792,7 @@ ScrollView{
    }
   }
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.accentMode==='manual';label:I18n.tr('Accent color');value:Theme.accent;onPicked:value=>Theme.setAccent(String(value))}
-  ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:ShellConfig.options.appearance.iconTintColor;onPicked:value=>ShellConfig.options.appearance.iconTintColor=String(value)}
+  ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:AppearanceState.iconColor;onPicked:value=>{ShellConfig.options.appearance.iconDarkColor=String(value);ShellConfig.options.appearance.iconLightColor=String(value)}}
   BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''];running:visible;implicitWidth:24;implicitHeight:24}
  }
 }

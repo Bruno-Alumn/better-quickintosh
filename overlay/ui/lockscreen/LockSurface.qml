@@ -94,6 +94,9 @@ WlSessionLockSurface {
             NumberAnimation { duration: root.reduceMotion ? 1 : 200; easing.type: Easing.OutCubic }
         }
 
+        // Behind a picture that is missing or broken.
+        Rectangle { anchors.fill: parent; color: "#1c1c1e" }
+
         Image {
             id: wallpaperImage
             anchors.fill: parent
@@ -107,7 +110,7 @@ WlSessionLockSurface {
             sourceSize: GlassTracker.pixels(root.screen)
 
             onStatusChanged: {
-                if (status === Image.Ready) background.opacity = 1
+                if (status === Image.Ready || status === Image.Error || source.toString() === "") background.opacity = 1
             }
 
             scale: root.reduceMotion ? 1 : 1.04
@@ -116,6 +119,7 @@ WlSessionLockSurface {
             }
             Component.onCompleted: {
                 wallpaperImage.scale = 1
+                if (source.toString() === "") background.opacity = 1 // its status never changes
             }
         }
 

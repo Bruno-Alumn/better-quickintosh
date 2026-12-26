@@ -11,14 +11,14 @@ Item {
     property bool recording: false
     property bool transcribing: false
 
-    property string _tmpWav: "/tmp/qs-ai-stt-" + Date.now() + ".wav"
+    property string _tmpWav: Quickshell.env("XDG_RUNTIME_DIR") + "/qs-ai-stt-" + Date.now() + ".wav"
     property string _binCache: ""
     property string _modelPath: ""
     property string _pendingBin: ""
 
     function start() {
         if (root.recording || root.transcribing) return
-        root._tmpWav = "/tmp/qs-ai-stt-" + Date.now() + ".wav"
+        root._tmpWav = Quickshell.env("XDG_RUNTIME_DIR") + "/qs-ai-stt-" + Date.now() + ".wav"
         recProc.command = ["pw-record", "--rate", "16000", "--channels", "1", "--format", "s16", root._tmpWav]
         recProc._stderrText = ""
         recProc.running = true
@@ -31,12 +31,19 @@ Item {
         root.recording = false
     }
 
+    // What was said does not stay on the disk.
+    function _forget() {
+        Quickshell.execDetached(["rm", "-f", "--", root._tmpWav, root._tmpWav.replace(".wav", ".txt")])
+    }
+    Component.onDestruction: _forget()
+
     function _fail(msg) {
         root.recording = false
         root.transcribing = false
         globalTimer.stop()
         recProc.running = false
         whisperProc.running = false
+        _forget()
         if (root.errorCallback) root.errorCallback(msg)
     }
 
@@ -197,8 +204,7 @@ Item {
                 globalTimer.stop()
                 root.transcribing = false
                 var txt = text.trim()
-                cleanupProc.command = ["sh", "-c", "rm -f '" + root._tmpWav + "' '" + root._tmpWav.replace(".wav", ".txt") + "'"]
-                cleanupProc.running = true
+                root._forget()
                 var meaningful = txt.replace(/[.\u2026\s]/g, "")
                 if (txt === "" || meaningful === "") {
                     if (root.errorCallback) root.errorCallback(I18n.tr("Aucune parole claire détectée (parle plus fort/près du micro, ou le modèle '") + AiConfig.whisperModel + I18n.tr("' est peut-être trop léger pour ce cas)."))
@@ -207,11 +213,5 @@ Item {
                 }
             }
         }
-    }
-
-    Process {
-        id: cleanupProc
-        command: []
-        running: false
     }
 }

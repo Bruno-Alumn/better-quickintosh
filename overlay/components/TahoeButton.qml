@@ -68,6 +68,6 @@ Button{
  contentItem:Item{
  scale:control.confirmationScale;transformOrigin:Item.Center
  Image{anchors.centerIn:parent;width:18;height:18;visible:control.navigationDirection!==0;source:Quickshell.shellDir+'/assets/icons/chevron-'+(control.navigationDirection<0 ? 'left':'right')+'-bold.svg';sourceSize:Qt.size(36,36);fillMode:Image.PreserveAspectFit;smooth:true;layer.enabled:visible;layer.effect:MultiEffect{colorization:1;colorizationColor:Theme.textPrimary}}
- Text{id:label;anchors.fill:parent;visible:control.navigationDirection===0;text:I18n.tr(control.text);font:control.font;color:control.capsule || ((control.highlighted || control.checked) && !control.settingsMaterial) ? control.accentInk : (control.highlighted || control.checked) && control.enabled ? Theme.onAccent:Theme.textPrimary;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}
+ Text{id:label;textFormat:Text.PlainText;anchors.fill:parent;visible:control.navigationDirection===0;text:I18n.tr(control.text);font:control.font;color:control.capsule || ((control.highlighted || control.checked) && !control.settingsMaterial) ? control.accentInk : (control.highlighted || control.checked) && control.enabled ? Theme.onAccent:Theme.textPrimary;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;elide:Text.ElideRight}
  }
 }

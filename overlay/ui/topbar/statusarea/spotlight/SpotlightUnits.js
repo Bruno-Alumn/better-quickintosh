@@ -56,6 +56,7 @@ add("data", "KiB", 1024, [])
 add("data", "MiB", 1048576, [])
 add("data", "GiB", 1073741824, [])
 add("data", "TiB", 1099511627776, [])
+;["K", "M", "G", "T"].forEach(function(size, i) { add("data", size + "bit", Math.pow(1000, i + 1) / 8, [size + "bits"]) })
 add("temperature", "°C", 1, ["c", "celsius", "centigrados", "grados"])
 add("temperature", "°F", 1, ["f", "fahrenheit"])
 add("temperature", "K", 1, ["kelvin"])
@@ -75,6 +76,11 @@ function round(value) {
     return Number(value.toFixed(Math.min(digits, Math.abs(value) >= 1 ? 4 : 8)))
 }
 
+// "100 Mb to MB" is bits to bytes. Only a "B" or "bit" on the other side says that the "b" was meant.
+function bitsOrBytes(typed, other) {
+    return /^[KMGT]b$/.test(typed.trim()) && /(B|bits?)$/.test(other.trim()) ? typed.trim().charAt(0) + "bit" : typed
+}
+
 // { value, text, explicit } or null. `number` reads the amount: Calc.evaluate, which knows
 // decimal commas and thousands. explicit: a target unit was asked for.
 function convert(input, number) {
@@ -83,9 +89,9 @@ function convert(input, number) {
     var amount = /^([-+]?\d[\d.,\s]*)\s*(.+)$/.exec(text)
     if (!amount) return null
     var rest = amount[2], asked = /^(.+?)\s*(?:\s(?:in|to|as|en|a|em|para)\s|=|->|→)\s*(.+)$/i.exec(rest)
-    var from = UNITS[key(asked ? asked[1] : rest)]
+    var from = UNITS[key(asked ? bitsOrBytes(asked[1], asked[2]) : rest)]
     if (!from) return null
-    var to = asked ? UNITS[key(asked[2])] : UNITS[key(PARTNER[from.symbol] || "")]
+    var to = asked ? UNITS[key(bitsOrBytes(asked[2], asked[1]))] : UNITS[key(PARTNER[from.symbol] || "")]
     if (!to || to.kind !== from.kind || to.symbol === from.symbol) return null
     var read = number(amount[1].trim())
     if (!read || !read.ok || !isFinite(read.value)) return null

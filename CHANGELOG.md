@@ -89,6 +89,50 @@ What starts the shell comes along with an update of Quickintosh.
 - The picture behind the lock screen is sharp. It was made for a smaller screen.
 - The shell needs less memory: pictures are read at the size of the display, the wallpaper once instead of up to
   four times, and only the texts of the language in use are loaded.
+- The assistant says what went wrong: a lost connection, an error in the middle of an answer, an empty answer, one
+  that is too long, or a service that is silent for two minutes. It waited for ever or showed nothing. What was
+  said until then stays, and "Stop" beside the dots ends an answer.
+- Long conversations with the assistant are saved. Above 128 KB they were lost without a word. The oldest part of
+  a very long one is no longer sent, and a conversation can go on with another service after a tool was used.
+- The assistant's tools: a command can be stopped, ends after ten minutes, and may print any amount; a program that
+  it leaves open no longer blocks the assistant; the assistant learns that a command failed. Large files can be written.
+- A command that waits for your OK is shown exactly as it will run. HTML in it could hide a part of it.
+- An answer of the assistant cannot load pictures from the internet, which would tell a server what was said.
+- Keys of the assistant: a key that the keyring does not take is kept in the settings file instead of being lost, a
+  key set in Settings works at once in the assistant, no key shows up in the list of processes or in an address,
+  and a damaged settings file is set aside, not overwritten. Conversations and settings are readable by you only.
+- The assistant knows the time and the app in front of each question; it had those of the moment the shell started.
+- **A display arrangement saved in Settings while the lid was closed left the laptop without a picture** once the
+  other display was unplugged. The panel under a closed lid is no longer saved as "off", and it is switched on
+  when no other display is left. The saved arrangement also comes back when a display is plugged in again.
+- Windows and displays: un-zooming a window or ending picture-in-picture after an unplug stays on the display that
+  is left, windows come back at their real size when a display goes during Mission Control, a window sent to a Space
+  of a smaller display fits there, and a snapped window that cannot get as small as its half stays on the screen.
+- Clicks beside a desktop icon count as clicks on the desktop with a Shell Scale other than 100% too.
+- Lock screen: a video or HEIC wallpaper shows its first picture, the message of Settings > Lock Screen is shown,
+  and the switches for the player and the network do something. Settings no longer offers what hyprlock cannot do.
+  Quickintosh's own lock screen is sharp on the largest display and has a background when the picture is missing.
+- Text of notifications is never read as HTML. A picture in it would have been fetched from the internet, on the
+  lock screen too. There, notifications show when they came, newest first; at most five banners are up at once; and
+  an app learns that you clicked its notification.
+- Clipboard history: cells of a spreadsheet are kept as text, not as a picture; pinned entries do not vanish with
+  their age; a damaged state file no longer stops the history.
+- Quick Look shows text in UTF-16 and Windows-1252, long texts that are not English, TypeScript files, and items of
+  the Trash; a pipe no longer blocks it; and trimmed or rotated copies can be saved on a USB stick.
+- The Dock keeps a change made while the one before was being saved, and an empty Dock stays empty.
+- Search: a command typed after ">" that never ends or prints without end no longer fills the memory, and stops when
+  you type on; a failed one says so. Deleted files are not listed, new and renamed ones are found sooner, and an
+  excluded folder is left out at once. "3 × 4", "7 − 2" and "2e3*2" are sums, "5 GB to Mb" is right, and names with
+  "#" or "%" get their preview.
+- Settings: "Icon tint" colours the icons. Rows that did nothing are gone from the pages for the Dock, the menu
+  bar and the screen capture.
+- Lock screen: a picture is never made while the lock is waited for. With a broken or slow video as wallpaper, sleep
+  could come before the lock.
+- The approval of the assistant shows the whole path of a file. A long one was cut off without a sign.
+- Assistant: `/chat load` of the open conversation keeps its newest messages, a deleted conversation does not come
+  back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
+- Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
+- Quick Look plays films named .ts, .mts and .m2ts on Arch, which takes those names for other kinds of files.
 
 ### Added
 

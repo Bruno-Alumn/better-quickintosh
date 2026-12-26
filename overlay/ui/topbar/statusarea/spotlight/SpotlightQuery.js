@@ -38,7 +38,7 @@ function searchRows(text, source) {
         if (found[0].isCalc) {
             add(I18n.tr("Calculatrice"), found)
             // "2+2" is a sum; "2024" or "2024-12-23" is as likely part of a name.
-            if (/[-+*/^%!()]/.test(needle) && !/^\d+([-/]\d+)+$/.test(needle)) sections.unshift(sections.pop())
+            if (/[-+*/^%!()−×÷]/.test(needle) && !/^\d+([-/]\d+)+$/.test(needle)) sections.unshift(sections.pop())
         }
     }
     if (unit && !unit.explicit) add(I18n.tr("Calculatrice"), converted)
@@ -100,7 +100,7 @@ const commands = {
     }},
     emoji: {word: "emoji ", rows: name => emojis(name.toLowerCase())},
     sh: {word: "sh ", rows: command => command ? [{title: command,
-        description: I18n.tr("Commande shell · Entrée pour exécuter dans un terminal"), icon: "utilities-terminal", isShellCmd: true, value: command}] : []},
+        description: I18n.tr("Shell command · Return runs it and shows what it writes"), icon: "utilities-terminal", isShellCmd: true, value: command}] : []},
     todo: {word: "todo ", rows: (task, source) => task ? [{title: I18n.tr("Ajouter : '") + task + "'",
         description: I18n.tr("Entrée pour enregistrer"), icon: "notch/plus-circle.svg", isTodoAdd: true, value: task}] : tasks(source.tasks)}
 }
@@ -110,7 +110,7 @@ function commandRows(text, source) {
     const typed = text.slice(1), lower = typed.toLowerCase()
     const aliases = Services.ShellConfig.options.spotlight.aliases
     for (const name of Object.keys(commands)) {
-        const prefix = [aliases[name], commands[name].word].find(start => lower.startsWith(start))
+        const prefix = [String(aliases[name] || commands[name].word).toLowerCase(), commands[name].word].find(start => lower.startsWith(start))
         if (prefix !== undefined) return commands[name].rows(typed.slice(prefix.length).trim(), source)
     }
     const needle = lower.trim()
@@ -176,9 +176,9 @@ function tasks(all) {
 }
 
 function isExpression(text) {
-    const symbols = text.trim().replace(/\b(pi|tau|e|phi)\b/gi, "")
+    const symbols = text.trim().replace(/(\d)e(?=[+-]?\d)/gi, "$1").replace(/\b(pi|tau|e|phi)\b/gi, "")
         .replace(/\b(sqrt|cbrt|abs|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log2|log|exp|floor|ceil|round|sign|min|max|pow|atan2|hypot)\b/gi, "")
-    return /[0-9]/.test(text) && /^[0-9+\-*/^%!().,\s]*$/.test(symbols)
+    return /[0-9]/.test(text) && /^[0-9+\-−*×/÷^%!().,\s]*$/.test(symbols)
 }
 function calculation(expression, description) {
     const result = Calc.evaluate(expression)

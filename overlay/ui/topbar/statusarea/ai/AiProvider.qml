@@ -1,18 +1,23 @@
 import QtQuick
 import qs.services
 import "Providers.js" as Providers
+import "AiText.js" as AiText
 
 // The provider chosen in AiConfig. A sent conversation is answered by any number of `replied`,
-// then `finished`, with the calls the model asks for, or `failed`.
-QtObject {
+// then `finished`, with the calls the model asks for and whether the answer was cut short, or `failed`.
+// One request at a time.
+Item {
     id: root
 
     signal replied(string text)
-    signal finished(string format, var calls)
+    signal finished(string format, var calls, bool cut)
     signal failed(string message)
 
+    // How long a service may say nothing, in milliseconds.
+    property int patience: 120000
     property var _xhr: null
-    property bool _aborted: false
+    property var _giveUp: null
+    Timer { id: _silence; onTriggered: { root.abort(); root._giveUp() } }
 
     readonly property var _builtin: [
         { id: "anthropic", endpoint: "https://api.anthropic.com/v1/messages",            format: "anthropic" },
@@ -51,40 +56,59 @@ QtObject {
             return
         }
         const adapter = target.adapter
-        const reply = {
-            calls: {}, stop: "",
-            text: chunk => root.replied(chunk),
-            error: message => root.failed(target.id + ": " + (message || I18n.tr("erreur pendant la génération")))
-        }
-        const xhr = _post(target, true, adapter.body(target.model, system, messages, target.tools))
-        let taken = 0, rest = ""
-        root._aborted = false
+        const reply = { calls: {}, stop: "", failure: "", said: false }
+        reply.text = chunk => { reply.said = true; root.replied(chunk) }
+        reply.error = message => reply.failure = String(message || I18n.tr("erreur pendant la génération"))
+        abort()
+        const xhr = _post(target, true, adapter.body(target.model, system, AiText.prepare(messages, target.format, !!target.tools), target.tools))
+        let taken = 0, over = false
         root._xhr = xhr
+        root._giveUp = () => root.failed(target.id + ": " + I18n.tr("no answer for %1 seconds").arg(_silence.interval / 1000))
+        // A model on this computer may have to be read from the disk first.
+        _silence.interval = target.format === "ollama" ? root.patience * 3 : root.patience
+        _silence.restart()
         xhr.onreadystatechange = () => {
-            if (xhr.readyState < XMLHttpRequest.LOADING || root._aborted) return
+            if (xhr.readyState < XMLHttpRequest.LOADING || root._xhr !== xhr) return
+            _silence.restart()
             const done = xhr.readyState === XMLHttpRequest.DONE
-            const lines = (rest + xhr.responseText.substring(taken)).split("\n")
-            taken = xhr.responseText.length
-            rest = done ? "" : lines.pop()
+            // Whole lines only: the last one may end in the middle of a character, which is then read as another.
+            const text = xhr.responseText
+            const end = done ? text.length : text.lastIndexOf("\n") + 1
+            const lines = text.substring(taken, end).split("\n")
+            taken = Math.max(taken, end)
             for (const line of lines.map(line => line.trim())) {
                 if (!line.startsWith(adapter.prefix)) continue
-                try { adapter.read(JSON.parse(line.substring(adapter.prefix.length)), reply) } catch (error) {}
+                const data = line.substring(adapter.prefix.length)
+                if (data === "[DONE]") over = true
+                try { adapter.read(JSON.parse(data), reply) } catch (error) {}
             }
             if (!done) return
+            _silence.stop()
             root._xhr = null
             if (xhr.status !== 200) {
                 root.failed(_explain(target, xhr))
                 return
             }
-            const calls = target.tools && reply.stop === adapter.toolStop ? Object.values(reply.calls) : []
-            root.finished(target.format, calls.map(_call))
+            const calls = target.tools && reply.stop && (!adapter.toolStop || reply.stop === adapter.toolStop) ? Object.values(reply.calls) : []
+            const custom = !["anthropic", "openai", "google", "ollama"].includes(target.id) // not all of them say that they are done
+            let failure = reply.failure
+            if (!failure && !reply.stop && !over && !(custom && reply.said)) failure = I18n.tr("the connection was lost before the end of the answer")
+            if (!failure && !reply.said && calls.length === 0)
+                failure = reply.stop === adapter.full ? I18n.tr("the answer was too long") : I18n.tr("the answer was empty") + " (" + (reply.stop || "stop") + ")"
+            if (failure) {
+                root.failed(target.id + ": " + failure)
+                return
+            }
+            root.finished(target.format, calls.map(_call), reply.stop === adapter.full)
         }
     }
 
+    // Nothing of the request that was on its way arrives after this.
     function abort() {
-        root._aborted = true
-        if (root._xhr) root._xhr.abort()
+        const xhr = root._xhr
         root._xhr = null
+        _silence.stop()
+        if (xhr) xhr.abort()
     }
 
     function toolResults(format, results) {
@@ -107,11 +131,11 @@ QtObject {
     function _call(call) {
         let args = call.args || {}
         try { if (call.json) args = JSON.parse(call.json) } catch (error) {}
-        return { id: call.id || "", name: call.name, args }
+        return Object.assign({ id: call.id || "", name: call.name, args }, call.signature ? { signature: call.signature } : {})
     }
 
     function _explain(target, xhr) {
-        if (target.format === "ollama")
+        if (target.format === "ollama" && xhr.status === 0)
             return "Ollama: " + I18n.tr("cannot reach ") + AiConfig.ollamaHost + I18n.tr(" — vérifie qu'ollama tourne (`ollama serve`)")
 
         const status = xhr.status
@@ -124,9 +148,10 @@ QtObject {
         else if (status === 0) reason = I18n.tr("impossible de joindre le serveur (réseau coupé ou domaine bloqué)")
 
         try {
-            const { error, message } = JSON.parse(xhr.responseText)
+            const body = JSON.parse(xhr.responseText)
+            const { error, message } = Array.isArray(body) ? body[0] : body // Gemini's stream is a list
             const detail = error && (error.message || error) || message
-            if (detail && typeof detail === "string") reason += " — " + detail
+            if (detail && typeof detail === "string") reason += " — " + detail.slice(0, 500)
         } catch (error) {}
         return target.id + ": " + reason
     }

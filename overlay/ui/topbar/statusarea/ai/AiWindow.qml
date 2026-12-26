@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import qs.components
 import qs.components.glass
 import qs.services
+import "AiText.js" as AiText
 
 Scope {
     id: root
@@ -76,7 +77,7 @@ Scope {
                         inputArea.text = (inputArea.text.length > 0 ? inputArea.text + " " : "") + text
                         inputArea.cursorPosition = inputArea.text.length
                     }
-                    errorCallback: function(msg) { conversation.fail(msg) }
+                    errorCallback: function(msg) { conversation.note(msg) }
                 }
 
                 Component.onCompleted: {
@@ -175,6 +176,17 @@ Scope {
                                     renderType: Text.NativeRendering
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
+
+                                Text {
+                                    objectName: "ai-stop"
+                                    text: I18n.tr("Stop")
+                                    color: Theme.ink(parent, !stopHover.hovered)
+                                    font.pixelSize: 12
+                                    renderType: Text.NativeRendering
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    HoverHandler { id: stopHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: conversation.stop() }
+                                }
                             }
                         }
 
@@ -225,14 +237,16 @@ Scope {
                                         rightMargin: 12
                                     }
                                     width:             maxBubbleW - 24
-                                    text:              content
+                                    text:              isUser ? content : AiText.safeMarkdown(content)
                                     color: Theme.ink(parent, false)
                                     font.pixelSize:    13
                                     renderType:        Text.NativeRendering
                                     wrapMode:          Text.WrapAtWordBoundaryOrAnywhere
                                     readOnly:          true
                                     selectByMouse:     true
-                                    textFormat:        TextEdit.MarkdownText
+                                    textFormat:        isUser ? TextEdit.PlainText : TextEdit.MarkdownText
+                                    onLinkActivated:   link => { if (AiText.isLink(link)) Qt.openUrlExternally(link) }
+                                    HoverHandler { cursorShape: innerText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
                                     selectedTextColor: "#FFFFFF"
                                     selectionColor:    "#3B6FCC"
                                 }
@@ -304,6 +318,7 @@ Scope {
 
                                 Text {
                                     id: cmdText
+                                    textFormat: Text.PlainText // as it will run, not as HTML
                                     anchors { fill: parent; margins: 6 }
                                     text: win.pendingItem ? (win.pendingItem.cmd || "") : ""
                                     color: "#FFDD88"
@@ -320,7 +335,11 @@ Scope {
                                 spacing: 4
 
                                 Text {
+                                    // All of it: "/a/long/path/../../.ssh/config" would show only its harmless start.
+                                    width: parent.width
+                                    wrapMode: Text.WrapAnywhere
                                     text: (win.pendingItem && win.pendingItem.path) ? win.pendingItem.path : ""
+                                    textFormat: Text.PlainText
                                     color: "#FFDD88"
                                     font.pixelSize: 12
                                     font.family: "SF Mono"
@@ -339,6 +358,7 @@ Scope {
                                         clip: true
                                         Text {
                                             id: writeText
+                                            textFormat: Text.PlainText // as it will run, not as HTML
                                             width: parent.width
                                             text: (win.pendingItem && win.pendingItem.newContent) ? win.pendingItem.newContent : ""
                                             color: "#88DD88"
@@ -357,7 +377,11 @@ Scope {
                                 spacing: 6
 
                                 Text {
+                                    // All of it: "/a/long/path/../../.ssh/config" would show only its harmless start.
+                                    width: parent.width
+                                    wrapMode: Text.WrapAnywhere
                                     text: (win.pendingItem && win.pendingItem.path) ? win.pendingItem.path : ""
+                                    textFormat: Text.PlainText
                                     color: "#FFDD88"
                                     font.pixelSize: 12
                                     font.family: "SF Mono"
@@ -378,6 +402,7 @@ Scope {
                                             Text {
                                                 width: parent.width
                                                 text: I18n.tr("- ") + modelData.oldText
+                                                textFormat: Text.PlainText
                                                 color: "#FF8888"
                                                 font.pixelSize: 11
                                                 font.family: "SF Mono"
@@ -387,6 +412,7 @@ Scope {
                                             Text {
                                                 width: parent.width
                                                 text: I18n.tr("+ ") + modelData.newText
+                                                textFormat: Text.PlainText
                                                 color: "#88DD88"
                                                 font.pixelSize: 11
                                                 font.family: "SF Mono"
@@ -408,7 +434,7 @@ Scope {
                                     radius: 14
                                     color: Qt.rgba(1, 1, 1, rejectMa.containsMouse ? 0.18 : 0.10)
                                     Behavior on color { ColorAnimation { duration: 100 } }
-                                    Text { anchors.centerIn: parent; text: I18n.tr("Rejeter"); color: "#CCCCCC"; font.pixelSize: 12; renderType: Text.NativeRendering }
+                                    Text { anchors.centerIn: parent; text: conversation.tools.busy ? I18n.tr("Stop") : I18n.tr("Rejeter"); color: "#CCCCCC"; font.pixelSize: 12; renderType: Text.NativeRendering }
                                     MouseArea { id: rejectMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: conversation.tools.rejectCurrent() }
                                 }
 

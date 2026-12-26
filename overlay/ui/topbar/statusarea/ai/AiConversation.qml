@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.services
+import "AiText.js" as AiText
 
 // The conversation of an open window: what is shown, the reply on its way, tools awaiting approval and commands.
 Scope {
@@ -28,7 +29,7 @@ Scope {
     AiProvider {
         id: provider
         onReplied: text => root._extendReply(text)
-        onFinished: (format, calls) => root._endReply(format, calls)
+        onFinished: (format, calls, cut) => root._endReply(format, calls, cut)
         onFailed: message => root.fail(message)
     }
 
@@ -40,10 +41,8 @@ Scope {
 
     Component.onCompleted: session.entries.forEach(entry => shown.append(entry))
     Component.onDestruction: {
-        if (root.loading && root._reply !== "") {
-            session.entries.push({ role: "assistant", content: root._reply })
-            session.messages.push({ role: "assistant", content: root._reply })
-        }
+        provider.abort()
+        _keepReply()
         _settle()
         _save()
     }
@@ -60,8 +59,31 @@ Scope {
     }
 
     function fail(message) {
+        _keepReply()
         root.loading = false
         _show("tool", message)
+    }
+
+    // Something went wrong beside the talk, for example with the microphone: an answer goes on.
+    function note(message) { _show("tool", message) }
+
+    // The button beside the dots.
+    function stop() {
+        if (!root.loading) return
+        provider.abort()
+        fail(I18n.tr("Stopped."))
+    }
+
+    // What a reply had said when it ended early stays, for the person and for the service.
+    function _keepReply() {
+        _flush()
+        if (root._reply !== "") {
+            const said = { role: "assistant", content: root._reply }
+            session.entries.push(said)
+            session.messages.push(said)
+        }
+        root._reply = ""
+        root._replyIndex = -1
     }
 
     function _show(role, content) {
@@ -104,6 +126,7 @@ Scope {
     }
 
     function _load(id) {
+        if (id === session.chatId) return // it is open, and what is on the disk is older
         AiChats.loadChat(id, chat => {
             if (!chat) {
                 root._show("tool", I18n.tr("Impossible de charger cette conversation."))
@@ -114,9 +137,9 @@ Scope {
             root._stop()
             shown.clear()
             session.messages = chat.messages
-            session.entries = chat.messages.slice()
+            session.entries = AiText.entries(chat.messages)
             session.chatId = id
-            for (const message of chat.messages) shown.append(message)
+            for (const entry of session.entries) shown.append(entry)
         })
     }
 
@@ -124,11 +147,21 @@ Scope {
         root.loading = true
         root._reply = ""
         root._replyIndex = -1
+        session.refresh()
         provider.send(session.messages, session.systemPrompt)
     }
 
     function _extendReply(text) {
         root._reply += text
+        if (!_drawing.running) _drawing.start()
+    }
+
+    // The whole reply is laid out anew each time, so not for every word.
+    Timer { id: _drawing; interval: 60; onTriggered: root._flush() }
+
+    function _flush() {
+        _drawing.stop()
+        if (root._reply === "") return
         if (root._replyIndex >= 0) {
             shown.setProperty(root._replyIndex, "content", root._reply)
         } else {
@@ -138,12 +171,14 @@ Scope {
         root.replyGrew()
     }
 
-    function _endReply(format, calls) {
+    function _endReply(format, calls, cut) {
+        _flush()
         const content = root._reply
         root.loading = false
         root._reply = ""
         root._replyIndex = -1
-        session.entries.push({ role: "assistant", content })
+        if (content !== "") session.entries.push({ role: "assistant", content })
+        if (cut) _show("tool", I18n.tr("The answer reached the longest length and ends here."))
         if (calls.length === 0) {
             session.messages.push({ role: "assistant", content })
             toolQueue.parseActions(content)
@@ -155,7 +190,9 @@ Scope {
         const waiting = []
         root._callFormat = format
         for (const call of calls) {
-            root._refusal = I18n.tr("(action bloquée par le système)")
+            // Sent back with each question from now on: a service refuses arguments that are no object.
+            if (!call.args || typeof call.args !== "object" || Array.isArray(call.args)) call.args = {}
+            root._refusal = I18n.tr("(not run: there is no such tool, or its arguments are missing or no text)")
             if (toolQueue.enqueueFromToolCall(call.name, call.args)) waiting.push(call)
             else _answer(call, root._refusal)
         }
@@ -179,7 +216,7 @@ Scope {
             if (root._calls.length === 0) _handOver()
             return
         }
-        _show("tool", "```\n" + output + "\n```")
+        _show("tool", AiText.fenced(output))
         session.messages.push({ role: "user", content: "[Tool output]\n" + output + "\n\nPlease continue based on this output." })
         _request()
     }
@@ -195,7 +232,7 @@ Scope {
     }
 
     function _answer(call, output) {
-        _show("tool", "```\n" + output + "\n```")
+        _show("tool", AiText.fenced(output))
         root._results.push({ id: call.id, name: call.name, output })
     }
 
@@ -253,11 +290,11 @@ Scope {
             return
         } else if (action === "chat delete") {
             AiChats.deleteChat(rest[1])
-            if (session.chatId === rest[1]) session.chatId = ""
+            if (session.chatId === rest[1]) _clear() // or closing the window would save it again
             output = I18n.tr("Conversation supprimée.")
         } else if (action === "chat clear") {
             AiChats.clearAllChats()
-            session.chatId = ""
+            _clear()
             output = I18n.tr("Tout l'historique des conversations sauvegardées a été supprimé.")
         } else if (action === "clear") {
             _clear()
