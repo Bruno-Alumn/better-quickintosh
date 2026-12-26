@@ -22,6 +22,9 @@ python3 "$here/../lint-qml.py" --missing-js "$RIG/newours" || rc=1
 python3 "$here/settings.py" "$RIG/newours" || rc=1
 python3 "$here/assistant/test_assistant.py" "$RIG/newours" || rc=1
 python3 "$here/files/test_files.py" "$RIG/newours" || rc=1
+rm -rf "$RIG/keys"; mkdir "$RIG/keys"
+cp "$here/keys/tst_keys.qml" "$RIG/newours/components/KeyTarget.qml" "$RIG/newours/ui/topbar/statusarea/notifcenter/NotifItem.qml" "$RIG/keys"
+QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 qmltestrunner -input "$RIG/keys" || rc=1
 RIG_LAYERS=1 bash "$here/one.sh" newours idle || rc=1
 python3 "$here/layers.py" "$RIG/out/newours-idle/log" || rc=1
 python3 "$here/compare.py" "$RIG/out" || rc=1

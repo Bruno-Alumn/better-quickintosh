@@ -28,9 +28,12 @@ class Operations:
   token=uuid.uuid4().hex
   meta=info/(token+'.trashinfo');stored=files/token
   with meta.open('x',encoding='utf-8') as f:
-   f.write('[Trash Info]\nPath='+urllib.parse.quote(str(path),safe='/')+'\nDeletionDate='+datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')+'\n')
-  try:shutil.move(str(path),str(stored))
-  except BaseException:meta.unlink();raise
+   f.write('[Trash Info]\nPath='+urllib.parse.quote(os.fsencode(path),safe='/')+'\nDeletionDate='+datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')+'\n')
+  # Not shutil.move: it copies and deletes also where a folder may not be moved, and stops half-way.
+  try:move_path(path,stored)
+  except BaseException:
+   if not os.path.lexists(stored):meta.unlink() # else it is the complete copy, to be found in the Trash
+   raise
   return {'kind':'restore','source':str(stored),'target':str(path),'meta':str(meta)}
  def apply(self,step):
   if step['kind']=='trash':return self.trash_file(step['path'])

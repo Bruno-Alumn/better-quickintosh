@@ -26,6 +26,7 @@ Item {
     CFSlider {
         id: slider
         objectName: level.sound ? "volume-track" : "brightness-track"
+        Accessible.name: level.sound ? I18n.tr("Sound") : I18n.tr("Display")
         anchors.fill: parent
         anchors.topMargin: 24
         anchors.bottomMargin: 6

@@ -2,7 +2,7 @@
 import itertools
 import json,math,mimetypes,os,re,subprocess,sys,tempfile,time,zipfile
 from pathlib import Path
-from urllib.parse import unquote,urlparse
+from urllib.parse import unquote_to_bytes,urlparse
 
 from file_ops import FileOperations,keep_broken
 from app_ops import AppOperations
@@ -34,7 +34,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         if value.startswith('file:'):
             url=urlparse(value)
             if url.netloc not in ('','localhost'):raise ValueError('Only local files are supported')
-            value=unquote(url.path)
+            value=os.fsdecode(unquote_to_bytes(url.path))
         p=Path(value).expanduser()
         if not p.is_absolute():raise ValueError('Choose an absolute local file path')
         return p
@@ -44,15 +44,24 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             p=self.path(str(value))
             if not p.exists() or str(p) in known:continue
             self.items.append(dict(path=str(p),pinned=False,added=time.time()));known.add(str(p))
-        self.items=self.items[-256:];self.save()
+        # Too many: the oldest go, not what was pinned or is watched.
+        over=len(self.items)-256;kept=[]
+        for x in self.items:
+            if over>0 and not x.get('pinned') and not x.get('tracked'):over-=1
+            else:kept.append(x)
+        self.items=kept[:256];self.save()
     def entries(self):
         rows=[]
         for item in self.items:
             p=Path(item['path'])
+            # One that cannot be read must not take the others along, or this program with them.
             try:s=p.stat()
             except OSError:continue
+            try:count=sum(1 for _ in itertools.islice(p.iterdir(),10000)) if p.is_dir() else 0
+            except OSError:count=0
             mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
-            rows.append(dict(item,name=p.name,directory=p.is_dir(),size=s.st_size,uri=p.as_uri(),preview=self.thumbnail(p,mime),mime=mime,dimensions=self.dimensions(p,mime),textPreview=self.text_preview(p,mime),count=sum(1 for _ in itertools.islice(p.iterdir(),10000)) if p.is_dir() else 0))
+            try:rows.append(dict(item,name=p.name,directory=p.is_dir(),size=s.st_size,uri=p.as_uri(),preview=self.thumbnail(p,mime),mime=mime,dimensions=self.dimensions(p,mime),textPreview=self.text_preview(p,mime),count=count))
+            except (OSError,ValueError):continue
         return sorted(rows,key=lambda x:(not x.get('pinned',False),-x.get('added',0)))
     def managed(self,values):
         allowed={x['path'] for x in self.items}
@@ -75,7 +84,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         fd,tmp=tempfile.mkstemp(prefix='Quickintosh-',suffix='.zip',dir=folder)
         try:
             with os.fdopen(fd,'wb') as f:
-                with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=1) as z:
+                with zipfile.ZipFile(f,'w',zipfile.ZIP_DEFLATED,compresslevel=1,strict_timestamps=False) as z:
                     used=set()
                     for p,name in files:
                         if name in used:raise ValueError('Duplicate archive names; archive folders separately')

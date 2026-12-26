@@ -86,3 +86,4 @@ PanelLevel PanelLevel.qml
 
 PanelToggle PanelToggle.qml
 MenuPointer MenuPointer.qml
+KeyTarget KeyTarget.qml

@@ -441,10 +441,25 @@ Scope {
                     }
                     component PressArea: MouseArea {
                         property bool stillUnderPanel: false
+                        property alias name: pressKey.name
+                        property alias details: pressKey.details
+                        property alias toggles: pressKey.toggles
+                        property alias on: pressKey.on
                         signal activated()
+                        signal held()
                         function padActivate() { activated() }
                         anchors.fill: parent
                         onClicked: activated()
+                        KeyTarget {
+                            id: pressKey
+                            name: ControlCatalog.infoOf(ControlCatalog.typeOfUid(parent.parent.widgetId))?.title || ""
+                            on: parent.parent.lit
+                            radius: parent.parent.radius
+                            ring: parent.parent.lit ? "#ffffff" : Theme.accent
+                            enabled: !ControlCatalog.galleryOpen
+                            onActivated: parent.activated()
+                            onMenuRequested: parent.held()
+                        }
                         onPressed: if (!stillUnderPanel || !root.subOpened) parent.isPressed = true
                         onReleased: parent.isPressed = false
                         onCanceled: parent.isPressed = false
@@ -539,8 +554,11 @@ Scope {
                         PressArea {
                             enabled: !radio.panel.opened
                             pressAndHoldInterval: 300
+                            toggles: true
+                            on: radio.active
                             onActivated: face.activate()
                             onPressAndHold: padContext()
+                            onHeld: radio.held()
                             function padContext() { radio.held() }
                         }
                     }
@@ -617,6 +635,7 @@ Scope {
                             }
                             PressArea {
                                 enabled: ExtraControls.available(extra.kind)
+                                details: extra.lit ? I18n.tr("On") : ""
                                 onActivated: ExtraControls.run(extra.kind)
                             }
                         }
@@ -625,10 +644,6 @@ Scope {
                         type: "stageManagerWidget"
                         Tile {
                             id: stageToggle
-                            Accessible.role: Accessible.CheckBox
-                            Accessible.name: "Stage Manager"
-                            Accessible.checked: StageManagerState.enabled
-                            Accessible.onPressAction: toggleStage()
                             function toggleStage() { StageManagerState.prefs.enabled = !StageManagerState.enabled }
                             lit: StageManagerState.enabled
                             GalleryPngIcon {
@@ -639,6 +654,7 @@ Scope {
                             }
                             PressArea {
                                 cursorShape: Qt.PointingHandCursor
+                                toggles: true
                                 onActivated: stageToggle.toggleStage()
                             }
                         }
@@ -649,10 +665,6 @@ Scope {
                             id: workspacesWidget
                             objectName: "control-workspaces"
                             columns: 2
-                            Accessible.role: Accessible.Button
-                            Accessible.name: I18n.tr("Show All Workspaces")
-                            Accessible.description: I18n.tr("Workspace %1").arg(WorkspaceOverviewState.label)
-                            Accessible.onPressAction: workspacesWidget.showAll()
                             function showAll() {
                                 root.closing()
                                 WorkspaceOverviewState.open()
@@ -714,6 +726,8 @@ Scope {
                             }
                             PressArea {
                                 cursorShape: Qt.PointingHandCursor
+                                name: I18n.tr("Show All Workspaces")
+                                details: I18n.tr("Workspace %1").arg(WorkspaceOverviewState.label)
                                 onActivated: workspacesWidget.showAll()
                             }
                         }
@@ -898,7 +912,11 @@ Scope {
                                 kind: PanelToggle.Focus
                                 active: NotifService.dndEnabled
                             }
-                            PressArea { onActivated: focusFace.activate() }
+                            PressArea {
+                                toggles: true
+                                on: focusFace.active
+                                onActivated: focusFace.activate()
+                            }
                         }
                     }
                     Tiles {
@@ -916,9 +934,6 @@ Scope {
                         Tile {
                             id: mirrorButton
                             radius: width / 2
-                            Accessible.role: Accessible.Button
-                            Accessible.name: I18n.tr("Screen Mirroring")
-                            Accessible.onPressAction: openOutputs()
                             function openOutputs() {
                                 root.closing()
                                 SettingsLauncher.open("displays")
@@ -983,8 +998,6 @@ Scope {
                         type: "darkWidget"
                         Tile {
                             hoverFx: !root.themeOpened
-                            Accessible.role: Accessible.Button
-                            Accessible.name: I18n.tr("Theme")
                             GalleryPngIcon { anchors.centerIn: parent; iconName: "contrast"; size: 27; foreground: root.primaryInk }
                             PressArea {
                                 enabled: !root.themeOpened
@@ -1029,6 +1042,7 @@ Scope {
                             GalleryPngIcon { anchors.centerIn: parent; size: 30; iconName: 'game'; foreground: gameModeWidget.lit ? '#ffffff' : root.primaryInk }
                             PressArea {
                                 stillUnderPanel: true
+                                toggles: true
                                 onActivated: GameMode.toggle()
                             }
                         }
@@ -1056,8 +1070,7 @@ Scope {
                             }
                             PressArea {
                                 objectName: "controller-tile"
-                                Accessible.role: Accessible.Button
-                                Accessible.name: Controllers.devices.length + " " + I18n.tr("Connected controllers")
+                                name: Controllers.devices.length + " " + I18n.tr("Connected controllers")
                                 stillUnderPanel: true
                                 onActivated: root.controllerExpanded=true
                             }
@@ -1076,6 +1089,7 @@ Scope {
                             }
                             PressArea {
                                 stillUnderPanel: true
+                                toggles: true
                                 onActivated: KeepAwake.toggle()
                             }
                         }
@@ -1094,6 +1108,7 @@ Scope {
                             }
                             PressArea {
                                 stillUnderPanel: true
+                                toggles: true
                                 onActivated: NightShift.toggle()
                             }
                         }
@@ -1105,10 +1120,6 @@ Scope {
                             lit: Hotspot.active || Hotspot.starting
                             shownOpacity: Hotspot.available || Hotspot.active ? 1 : 0.45
                             objectName: "control-hotspot"
-                            Accessible.role: Accessible.Button
-                            Accessible.name: I18n.tr("Mobile Hotspot")
-                            Accessible.description: Hotspot.summary
-                            Accessible.onPressAction: hotspotWidget.activate()
                             Component.onCompleted: Hotspot.refresh()
                             function openSettings() {
                                 root.closing()
@@ -1134,6 +1145,17 @@ Scope {
                                 onPressed: if (!root.subOpened) hotspotWidget.isPressed = true
                                 onReleased: hotspotWidget.isPressed = false
                                 onCanceled: hotspotWidget.isPressed = false
+                            }
+                            KeyTarget {
+                                name: I18n.tr("Mobile Hotspot")
+                                details: Hotspot.summary
+                                toggles: true
+                                on: hotspotWidget.lit
+                                radius: hotspotWidget.radius
+                                ring: hotspotWidget.lit ? "#ffffff" : Theme.accent
+                                enabled: !ControlCatalog.galleryOpen
+                                onActivated: hotspotWidget.activate()
+                                onMenuRequested: hotspotWidget.openSettings()
                             }
                         }
                     }

@@ -9,19 +9,21 @@ var CATCH_UP_MINUTES = 10;
 // Minutes count from the epoch. `lastMinute` < 0: only the current minute.
 function due(alarms, lastMinute, now) {
     var current = Math.floor(now / 60000);
-    var found = [];
     var first = lastMinute < 0 || lastMinute > current ? current : Math.max(lastMinute + 1, current - CATCH_UP_MINUTES);
-    for (var minute = current; minute >= first; minute--) {
-        var at = new Date(minute * 60000);
+    var today = new Date(now);
+    var found = [];
+    // The moment of each day's alarm: when the clocks change, an hour comes twice or not at all.
+    for (var back = 0; back < 2; back++) {
         for (var i = 0; i < alarms.length; i++) {
             var a = alarms[i];
-            if (!a || !a.enabled || a.hour !== at.getHours() || a.minute !== at.getMinutes()) continue;
+            if (!a || !a.enabled) continue;
             var days = a.repeatDays || [];
-            if (days.length > 0 && days.indexOf(at.getDay()) === -1) continue;
-            if (found.indexOf(a) === -1) found.push(a);
+            if (days.length > 0 && days.indexOf(new Date(today.getFullYear(), today.getMonth(), today.getDate() - back).getDay()) === -1) continue;
+            var minute = Math.floor(new Date(today.getFullYear(), today.getMonth(), today.getDate() - back, a.hour, a.minute).getTime() / 60000);
+            if (minute >= first && minute <= current) found.push({ alarm: a, minute: minute });
         }
     }
-    return found;
+    return found.sort(function(x, y) { return y.minute - x.minute }).map(function(x) { return x.alarm });
 }
 
 // Milliseconds until just after the next full minute.

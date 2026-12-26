@@ -44,6 +44,8 @@ class FileOperations(MediaOperations):
         else:raise ValueError('Unsupported file type')
         for item in self.items:
             if item['path']==str(src):item['path']=str(dst)
+            # Or a watched folder takes all of its files for new ones.
+            if item.get('seen'):item['seen']=[str(dst/Path(p).relative_to(src)) if Path(p).is_relative_to(src) else p for p in item['seen']]
         self.save()
     def rename_many(self,event):
         paths=self.managed(event.get('paths',[]));pattern=str(event.get('pattern','{name}-{index}{ext}'));plans=[]
@@ -131,7 +133,7 @@ class FileOperations(MediaOperations):
     def thumbnail(self,p,mime):
         if not getattr(self,'defer_previews',False):return self.make_thumbnail(p,mime)
         if not p.is_file() or not (mime.startswith(('image/','video/')) or mime=='application/pdf'):return ''
-        key=hashlib.sha256((str(p)+str(p.stat().st_mtime_ns)).encode()).hexdigest();out=self.root/'previews'/(key+'.png')
+        key=hashlib.sha256(os.fsencode(str(p)+str(p.stat().st_mtime_ns))).hexdigest();out=self.root/'previews'/(key+'.png')
         if out.exists():return out.as_uri()
         if key not in self.preview_pending:
             self.preview_pending.add(key)
@@ -148,7 +150,7 @@ class FileOperations(MediaOperations):
     def make_thumbnail(self,p,mime):
         cache=self.root/'previews';cache.mkdir(exist_ok=True)
         if not p.is_file() or p.stat().st_size>100*1024**2:return ''
-        key=hashlib.sha256((str(p)+str(p.stat().st_mtime_ns)).encode()).hexdigest()
+        key=hashlib.sha256(os.fsencode(str(p)+str(p.stat().st_mtime_ns))).hexdigest()
         out=cache/(key+'.png')
         if out.exists():return out.as_uri()
         try:

@@ -101,12 +101,12 @@ Item{
   ControlsImpl.IconImage{visible:root.kind==='navigate';source:Quickshell.shellDir+'/assets/icons/settings-png/history-chevron.png';mirror:true;Layout.preferredWidth:12;Layout.preferredHeight:12;fillMode:Image.PreserveAspectFit;mipmap:true;color:Theme.textSecondary}
  }}
  Component{id:button;TahoeButton { settingsAction:true;font.pixelSize:Math.round(12*root.controllerFont);text:I18n.tr(root.buttonText);onClicked:root.activated()}}
- Component{id:time;SettingsTime{value:root.value;onEdited:time=>root.edited(time)}}
+ Component{id:time;SettingsTime{label:I18n.tr(root.label);value:root.value;onEdited:time=>root.edited(time)}}
  Component{id:shortcut;ShortcutRecorder{value:root.value;onRecorded:chord=>root.edited(chord)}}
  Component{id:apps;SettingsAppPicker{value:root.value;onEdited:value=>root.edited(value)}}
  Component{id:color;ColorSetting{label:root.label;compact:true;value:root.value;onPicked:value=>root.edited(String(value))}}
- Component{id:field;TahoeField{font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:root.controllerPage ? I18n.tr(root.label):'';onTextChanged:if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)root.edited(text);Keys.onEscapePressed:{text=root.value;focus=false}}}
- Component{id:choice;TahoeCombo{literalChoices:root.controllerLiteral;font.pixelSize:Math.round(13*root.controllerFont);implicitHeight:root.controllerPresentation ? 32:26;model:root.choices;currentIndex:root.selection;displayText:currentIndex<0 ? I18n.tr('Not selected'):currentText;onActivated:index=>root.picked(index)}}
+ Component{id:field;TahoeField{font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:I18n.tr(root.label);onTextChanged:if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)root.edited(text);Keys.onEscapePressed:{text=root.value;focus=false}}}
+ Component{id:choice;TahoeCombo{Accessible.name:I18n.tr(root.label);literalChoices:root.controllerLiteral;font.pixelSize:Math.round(13*root.controllerFont);implicitHeight:root.controllerPresentation ? 32:26;model:root.choices;currentIndex:root.selection;displayText:currentIndex<0 ? I18n.tr('Not selected'):currentText;onActivated:index=>root.picked(index)}}
  Component{id:toggle;Switch{
   id:control
   Accessible.name:I18n.tr(root.label)
@@ -121,7 +121,7 @@ Item{
   RowLayout{anchors.fill:parent;spacing:10
    Text{objectName:'settings-slider-value';visible:root.livePercentage || !!root.value;Layout.preferredWidth:visible ? Math.max(44,implicitWidth):0;text:root.livePercentage ? Math.round(control.value*100)+'%':root.value;color:Theme.textSecondary;font.pixelSize:Math.round((root.controllerPresentation ? 12:11)*root.controllerFont);horizontalAlignment:Text.AlignRight;elide:Text.ElideRight}
    TahoeSlider{
-    id:control;objectName:'settings-slider-control';Layout.fillWidth:true;fillColor:Theme.accent;from:root.minimum;to:root.maximum;stepSize:root.step
+    id:control;objectName:'settings-slider-control';Accessible.name:I18n.tr(root.label);Layout.fillWidth:true;fillColor:Theme.accent;from:root.minimum;to:root.maximum;stepSize:root.step
     property bool pending:false
     property string gestureIdentity:''
     function finish(pointer){
