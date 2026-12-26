@@ -37,17 +37,16 @@ Singleton{
   Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.global("' + action + '")' : "global " + action)
  }
  Timer{id:save;interval:150;onTriggered:root.store()}
- property var shape:({})
- property var agreed:({})
- function isNode(value){return value instanceof QtObject}
- function agree(raw,loaded){const good=raw && raw.trim() && !Saved.damaged(raw);if(good)root.shape=JSON.parse(raw);root.agreed=Saved.snapshot(adapter,root.shape,root.isNode,loaded && good)}
+ readonly property var side:Saved.side(adapter,value=>value instanceof QtObject)
+ function parsed(view){const raw=view.text();return raw && raw.trim() && !Saved.damaged(raw) ? JSON.parse(raw):null}
  function store(){
   // The other process may have saved a change of its own since; do not put its old value back.
   onDisk.reload();onDisk.waitForJob()
-  const raw=onDisk.text()
-  if(raw && raw.trim() && !Saved.damaged(raw))Saved.adopt(adapter,root.agreed,JSON.parse(raw),root.isNode)
+  const disk=root.parsed(onDisk)
+  if(!disk)DamagedFile.keep(onDisk)
+  root.side.merge(disk)
   file.writeAdapter() // written when it returns (blockWrites), or the next one would take the old value for the other's change
-  root.agree(raw,false)
+  root.side.agree(disk)
  }
  FileView{id:onDisk;path:file.path;blockLoading:true;printErrors:false}
  // A notification from the previous write can arrive during a rapid
@@ -56,7 +55,7 @@ Singleton{
  FileView{
   id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/settings-preferences.json';watchChanges:true;blockWrites:true
   onFileChanged:reload.restart()
-  onLoaded:{DamagedFile.keep(file);root.agree(text(),true);root.ready=true;root.renamed('misc:vfr','debug:vfr')}
+  onLoaded:{DamagedFile.keep(file);root.side.loaded(root.parsed(file));root.ready=true;root.renamed('misc:vfr','debug:vfr')}
   onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;file.writeAdapter()}}
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{

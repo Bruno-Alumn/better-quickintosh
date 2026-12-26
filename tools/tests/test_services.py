@@ -1309,6 +1309,23 @@ adopt(mine, base, {a: 1, b: 9, l: [], m: {k: 1, j: 3}, n: {x: 1, y: 8}, gone: 4}
 adopt(mine, {}, {a: 0}, isNode); adopt(mine, base, null, isNode); adopt(mine, base, {n: 4}, isNode);
 return mine; })()"""), {"a": 2, "b": 9, "l": [3], "m": {"k": 1, "j": 3}, "n": {"node": True, "x": 5, "y": 8}})
 
+    def test_two_writes_in_the_same_moment(self):
+        """The other side wrote what it had read before this one's write: only that change comes back."""
+        self.assertEqual(js("SavedJson.js", """(() => {
+const isNode = v => !!v && v.node === true, out = [];
+const mine = {a: 1, b: 1, n: {node: true, l: ["x"], deep: {node: true, k: {node: true}}}}, one = side(mine, isNode);
+const load = disk => { mine.a = disk.a; mine.b = disk.b; mine.n.l = disk.n.l; one.loaded(disk); out.push(JSON.parse(JSON.stringify([mine.a, mine.b, mine.n.l]))); };
+const old = {a: 1, b: 1, n: {l: ["x"], deep: {k: {}}}};
+one.loaded(old);
+mine.a = 2; mine.n.l = [];
+one.merge(old); one.agree(old);
+load({a: 1, b: 7, n: {l: ["x"]}});               // b is the other's, a and l are lost
+one.merge({a: 1, b: 7, n: {l: ["x"]}}); one.agree({});
+load({a: 5, b: 1, n: {l: []}});                  // a third value is a wish, and b was never changed here
+one.at -= 1000;
+load({a: 1, b: 1, n: {l: ["x"]}});               // later it is one too
+return out; })()"""), [[2, 7, []], [5, 1, []], [1, 1, ["x"]]])
+
 
 class DamagedStores(unittest.TestCase):
     """The Python programs that keep the user's text."""
