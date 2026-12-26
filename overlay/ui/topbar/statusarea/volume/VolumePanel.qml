@@ -185,6 +185,7 @@ Item {
                     onClicked: padActivate()
                     function padActivate() { root.toggleMute() }
                 }
+                KeyTarget { name: I18n.tr("Mute"); toggles: true; on: root.muted; radius: 6; onActivated: root.toggleMute() }
             }
 
             CFSlider {
@@ -297,6 +298,7 @@ Item {
                             onClicked: padActivate()
                             function padActivate() { root.setDefaultOutput(outputRow.modelData) }
                         }
+                        KeyTarget { name: root.outputLabel(outputRow.modelData); toggles: true; on: !!outputRow.isActive; radius: 6; onActivated: root.setDefaultOutput(outputRow.modelData) }
                     }
                 }
             }
@@ -341,6 +343,7 @@ Item {
                     root.closeRequested()
                 }
             }
+            KeyTarget { name: I18n.tr("Sound Settings…"); radius: 6; onActivated: soundSettingsMouse.padActivate() }
         }
     }
 }

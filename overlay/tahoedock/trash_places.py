@@ -15,14 +15,20 @@ def read(path):
 
 def drives(mountinfo,fstab=''):
  """The folders where other drives are, from the text of /proc/self/mountinfo and /etc/fstab."""
- hidden={plain(line.split()[1]) for line in fstab.splitlines() if not line.lstrip().startswith('#') and len(line.split())>3 and 'x-gvfs-notrash' in line.split()[3].split(',')}
+ options={}
+ for line in fstab.split('\n'):
+  fields=re.split('[ \t]+',line.strip(' \t'))
+  if len(fields)>3 and not fields[0].startswith('#'):options[plain(fields[1])]=fields[3].split(',')
  found=[]
- for line in mountinfo.splitlines():
+ for line in mountinfo.split('\n'): # a name can have any other kind of space in it
   left,_,right=line.partition(' - ')
-  left=left.split();right=right.split()
-  if len(left)<5 or not right or right[0] not in LOCAL:continue
-  top=plain(left[4])
-  if top not in SYSTEM and not top.startswith('/boot/') and top not in hidden and top not in found:found.append(top)
+  left=left.split(' ');right=right.split(' ')
+  if len(left)<5 or right[0] not in LOCAL:continue
+  top=plain(left[4]);wanted=options.get(top,[])
+  # A part of a drive (a subvolume, a bind mount) belongs to the system for GLib.
+  system=left[3]!='/' or top in SYSTEM or top.startswith('/boot/')
+  if 'x-gvfs-trash' not in wanted and (system or 'x-gvfs-notrash' in wanted):continue
+  if top not in found:found.append(top)
  return found
 
 def folders(tops,uid=None):

@@ -105,7 +105,9 @@ Item{
  Component{id:shortcut;ShortcutRecorder{value:root.value;onRecorded:chord=>root.edited(chord)}}
  Component{id:apps;SettingsAppPicker{value:root.value;onEdited:value=>root.edited(value)}}
  Component{id:color;ColorSetting{label:root.label;compact:true;value:root.value;onPicked:value=>root.edited(String(value))}}
- Component{id:field;TahoeField{font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:I18n.tr(root.label);onTextChanged:if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)root.edited(text);Keys.onEscapePressed:{text=root.value;focus=false}}}
+ Component{id:field;TahoeField{id:entry;function send(){root.edited(text);if(SettingsState.error)restore()}function restore(){if(!activeFocus || acceptableInput)text=Qt.binding(()=>root.value)}
+  Connections{target:SettingsState;function onFailed(){if(!entry.activeFocus)entry.restore()}}
+  font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:I18n.tr(root.label);onTextChanged:if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)send();Keys.onEscapePressed:{text=root.value;focus=false}}}
  Component{id:choice;TahoeCombo{Accessible.name:I18n.tr(root.label);literalChoices:root.controllerLiteral;font.pixelSize:Math.round(13*root.controllerFont);implicitHeight:root.controllerPresentation ? 32:26;model:root.choices;currentIndex:root.selection;displayText:currentIndex<0 ? I18n.tr('Not selected'):currentText;onActivated:index=>root.picked(index)}}
  Component{id:toggle;Switch{
   id:control
@@ -114,6 +116,8 @@ Item{
   focusPolicy:Qt.StrongFocus
   implicitWidth:46;implicitHeight:26;padding:0;checked:root.checked
   onToggled:root.toggled(checked)
+  // It did not work: show again what is true.
+  Connections{target:SettingsState;function onFailed(){control.checked=Qt.binding(()=>root.checked)}}
   indicator:Tahoe.TahoeIndicator{owner:control;width:Math.min(46,control.width)}
  }}
  Component{id:slider;Item{

@@ -16,7 +16,7 @@ RowLayout {
             required property var modelData
             id: _item
 
-            property real  _pct:      modelData.battery ? modelData.battery.percentage * 100 : -1
+            property real  _pct:      modelData.batteryAvailable ? modelData.battery * 100 : -1
             property bool  _hasBatt:  _pct >= 0
             property bool  _hovered:  false
 
@@ -71,10 +71,14 @@ RowLayout {
                 onEntered:    _item._hovered = true
                 onExited:     _item._hovered = false
                 onClicked: {
+                    const x = _item.mapToItem(null, _item.width / 2, 0).x
+                    const other = _popup._visible && Math.abs(_popup.xPos - x) > 2
+                    _popup.xPos = x
                     _popup.deviceName = modelData.name || I18n.tr("Device")
                     _popup.pct        = _item._hasBatt ? Math.round(_item._pct) : -1
                     _popup.isCharging = false
-                    _popup.toggle()
+                    if (other) _popup.show()
+                    else _popup.toggle()
                 }
             }
         }

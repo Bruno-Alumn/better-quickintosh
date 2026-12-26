@@ -250,6 +250,7 @@ Item {
                             onClicked: padActivate()
                             function padActivate() { root.setProfile(profileRow.modelData.id) }
                         }
+                        KeyTarget { name: profileRow.modelData.label; toggles: true; on: profileRow.isActive; radius: 6; onActivated: root.setProfile(profileRow.modelData.id) }
                     }
                 }
             }
@@ -406,6 +407,7 @@ Item {
                     root.closeRequested()
                 }
             }
+            KeyTarget { name: I18n.tr("Battery Settings…"); radius: 6; onActivated: settingsMouse.padActivate() }
         }
     }
 }

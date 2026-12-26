@@ -144,10 +144,15 @@ class Watcher:
  def add(self,folder,recent_only=False):
   path=Path(folder).expanduser()
   if not recent_only:self.explicit.add(str(path))
-  if str(path) not in list(self.paths.values()) and path.is_dir():
-   wd=self.libc.inotify_add_watch(self.fd,os.fsencode(path),0x8|0x80|0x100|0x200|0x40)
-   if wd>=0:self.paths[wd]=str(path);return True
-  return False
+  if not path.is_dir():return False
+  # The same number for a folder that is watched already, also under another name (~/Downloads linked to a drive).
+  wd=self.libc.inotify_add_watch(self.fd,os.fsencode(path),0x8|0x80|0x100|0x200|0x40)
+  if wd<0 or str(path) in self.paths.get(wd,()):return False
+  # Another folder is there now: the drive was pulled out while something still had it open.
+  for old,names in list(self.paths.items()):
+   if str(path) in names:self.paths[old]=names-{str(path)}
+  self.paths[wd]=self.paths.get(wd,frozenset())|{str(path)}
+  return True
  def again(self):
   # Folders that were away (an unplugged drive, a folder made anew) are watched again.
   return [folder for folder in list(self.explicit) if self.add(folder)]
@@ -158,26 +163,28 @@ class Watcher:
    offset=0;changed=set()
    while offset+16<=len(data):
     wd,mask,cookie,length=struct.unpack_from('iIII',data,offset);name=os.fsdecode(data[offset+16:offset+16+length].split(bytes([0]),1)[0]);offset+=16+length
-    if mask & 0x4000:changed.update(list(self.paths.values()));continue # the queue overflowed
-    folder=self.paths.pop(wd,None) if mask & 0x8000 else self.paths.get(wd)
-    if folder in self.drives: # the Trash of another drive, or the top of one that may get a Trash
-     if name.startswith('.Trash') or Path(folder).name in ('files','info'):_drives.wake()
-     if folder not in self.explicit:continue
-    if folder and mask & 0x8000:changed.add(folder);continue # the folder or its drive is gone
-    if not folder or name.startswith('.'):continue
-    if Path(folder)==HOME/'.local/share' and folder not in self.explicit and name not in ('recently-used.xbel','Trash'):continue
-    path=Path(folder)/name
-    if mask & (0x8|0x80) and Path(folder)!=HOME/'.local/share' and trash_root() not in Path(folder).parents and path.is_file() and not name.endswith('.xbel'):
-     try:record_recent(path)
-     except OSError:pass # a full disk must not end the watch
-    changed.add(folder)
+    if mask & 0x4000:changed.update(*self.paths.values());_drives.wake();continue # the queue overflowed
+    folders=self.paths.pop(wd,()) if mask & 0x8000 else self.paths.get(wd,())
+    for folder in folders:self.event(folder,name,mask,changed)
    for folder in changed:
     emit('changed',folder=folder)
     if folder==str(HOME/'.local/share') and self.watch_trash() or folder==str(trash_root()/'files'):emit('trash',count=trashcount())
    # A download or an emptied Trash comes in many small events: take the rest together.
    time.sleep(.05)
+ def event(self,folder,name,mask,changed):
+  if folder in self.drives: # the Trash of another drive, or the top of one that may get a Trash
+   if name.startswith('.Trash') or Path(folder).name in ('files','info','.Trash'):_drives.wake()
+   if folder not in self.explicit:return
+  if mask & 0x8000:changed.add(folder);return # the folder or its drive is gone
+  if name.startswith('.'):return
+  if Path(folder)==HOME/'.local/share' and folder not in self.explicit and name not in ('recently-used.xbel','Trash'):return
+  path=Path(folder)/name
+  if mask & (0x8|0x80) and Path(folder)!=HOME/'.local/share' and trash_root() not in Path(folder).parents and path.is_file() and not name.endswith('.xbel'):
+   try:record_recent(path)
+   except OSError:pass # a full disk must not end the watch
+  changed.add(folder)
  def watch_drives(self,tops,trash):
-  folders=[str(top) for top in tops]+[str(folder/part) for folder in trash for part in ('files','info')]
+  folders=[str(top) for top in tops]+[str(Path(top)/'.Trash') for top in tops]+[str(folder/part) for folder in trash for part in ('files','info')]
   self.drives=set(folders)
   for folder in folders:self.add(folder,recent_only=True)
  def watch_trash(self):
@@ -220,17 +227,18 @@ def trashfiles(sort='modified',limit=100):
    preview=fileitem(Path(item['path']),name_hint=item['name']);item['thumbnail']=preview['thumbnail'];item['image']=preview['image']
   except OSError:pass
  return selected
-def trashed_from(uri):
- """Where the item with this trash:/// address was."""
- same=lambda a,b:file_name(urllib.parse.urlsplit(a).path)==file_name(urllib.parse.urlsplit(str(b)).path) # quoted in more than one way
- for top,root in [(None,trash_root())]+_drives.places:
-  try:names=[path for path in (root/'files').iterdir() if same(trash_places.address(path,top is None),uri)]
-  except OSError:continue
-  for path in names:
-   original,_=trash_places.original(root,path.name,top)
-   if original:return original
-   raise ValueError('Missing Trash metadata')
- raise ValueError('Invalid Trash location')
+def trashed_from(uri,known=None):
+ """Where the item with this trash:/// address was. `known` keeps the list for the next one."""
+ known={} if known is None else known
+ name=lambda address:file_name(urllib.parse.urlsplit(str(address)).path) # quoted in more than one way
+ if not known:
+  for top,root in [(None,trash_root())]+_drives.places:
+   try:known.update({name(trash_places.address(path,top is None)):(root,path.name,top) for path in (root/'files').iterdir()})
+   except OSError:continue
+ if name(uri) not in known:raise ValueError('Invalid Trash location')
+ original,_=trash_places.original(*known[name(uri)])
+ if not original:raise ValueError('Missing Trash metadata')
+ return original
 def trashcount():
  return trash_places.count(trash_root())+_drives.total
 _drives=trash_places.Drives(lambda:emit('trash',count=trashcount()))
@@ -284,10 +292,11 @@ def main():
      try:emit('preview',folder=folder,items=listfiles(folder,r.get('sort','modified'),limit=3))
      except (OSError,ValueError):emit('preview',folder=folder,items=[])
    elif action=='recentDrop':
+    known={}
     for value in r['urls']:
      parsed=urllib.parse.urlsplit(str(value))
      if parsed.scheme=='trash':
-      path=Path(trashed_from(value))
+      path=Path(trashed_from(value,known))
       subprocess.run(['gio','trash','--restore','--',value],check=True,timeout=20)
      elif parsed.scheme=='file' and parsed.netloc in ('','localhost'):path=Path(file_name(parsed.path))
      else:continue
@@ -332,7 +341,7 @@ def main():
    elif action=='empty':
     threading.Thread(target=empty_trash,daemon=True).start()
    elif action=='refresh':
-    watcher.watch_trash()
+    watcher.watch_trash();_drives.wake()
     for folder in watcher.again():emit('changed',folder=folder)
     emit('trash',count=trashcount())
   except Exception as e:emit('error',message=str(e)[:200])

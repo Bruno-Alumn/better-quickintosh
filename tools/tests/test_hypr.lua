@@ -1053,6 +1053,64 @@ test("closing the lid with a display connected switches the panel off, opening i
     eq(mock.state.reloads, 0)
 end)
 
+test("zoomed window, lid closed and opened, un-zoom", function()
+  local w = openAt({class="app"}, 100, 100, 900, 700)
+  MACOS_WINDOWS.toggle_zoom(w); mock.advance(500)
+  mock.press("switch:on:Lid Switch"); mock.advance(1000)
+  mock.press("switch:off:Lid Switch"); mock.advance(1000)
+  MACOS_WINDOWS.toggle_zoom(w); mock.advance(500)
+  eq(frame(w), "100,100 900x700", "un-zoomed")
+end)
+test("zoomed window, lid closed and opened, app closed: remembered size", function()
+  local w = openAt({class="app"}, 100, 100, 900, 700); MACOS_WINDOWS.toggle_zoom(w); mock.advance(500)
+  mock.press("switch:on:Lid Switch"); mock.advance(1000); mock.press("switch:off:Lid Switch"); mock.advance(1000)
+  mock.close(w)
+  local f = io.open(home .. "/.local/state/quickintosh/window-geometry.tsv"); local got = f and f:read("a") or ""
+  assert(not got:find("1580\t845"), "saved as the app's size: " .. got)
+end)
+
+test("maximized at the unplug, placed by the user, display back", function()
+  local w = openAt({class="app",workspace="5"}, 1700, 300, 900, 700); local s = "address:"..w.address
+  hl.dispatch(hl.dsp.window.fullscreen({mode="maximized",action="set",window=s})); place(w, 1600, 35, 1440, 2525)
+  mock.unplug(rotated); mock.advance(1000)
+  hl.dispatch(hl.dsp.window.fullscreen({mode="maximized",action="unset",window=s}))
+  place(w, 300, 150, 800, 600); mock.advance(1000)
+  mock.plug(rotated); mock.advance(1000)
+  eq(frame(w), "1900,150 800x600", "after the replug")
+end)
+
+test("fullscreen at the unplug, then left", function()
+  local w = openAt({class="app",workspace="5"}, 2000, 300, 900, 700); local s = "address:"..w.address
+  hl.dispatch(hl.dsp.window.fullscreen({mode="fullscreen",action="set",window=s}))
+  mock.unplug(rotated); mock.advance(1000)
+  place(w, 2000, 300, 900, 700) -- as Hyprland does: the last box, in global coordinates
+  hl.dispatch(hl.dsp.window.fullscreen({mode="fullscreen",action="unset",window=s})); mock.advance(2000)
+  assert(w.at.x < 1520, "off the 1600x900 display: " .. frame(w))
+end)
+
+test("a reload with the lid closed", function()
+  local w = openAt({ class = "a", workspace = "5" }, 1700, 300)
+  mock.press("switch:on:Lid Switch"); mock.advance(1000); eq(#hl.get_monitors(), 1)
+  local real = io.open
+  io.open = function(p, ...)
+    if p:find("^/proc/acpi/button/lid/LID/") then return { read=function() return "state: closed" end, close=function() end } end
+    if p:find("^/proc/acpi") then return nil end
+    return real(p, ...) end
+  mock.emit("config.unload"); mock.state.monitor_rules = {}; boot(true)
+  local on, off = 0, 0
+  hl.on("monitor.added", function(m) if m.name == "eDP-1" then on = on + 1 end end)
+  hl.on("monitor.removed", function(m) if m.name == "eDP-1" then off = off + 1 end end)
+  hl.config({ general = { border_size = 0 } }); mock.advance(3000)
+  io.open = real
+  eq(on .. " on, " .. off .. " off", "0 on, 0 off", "panel under the closed lid")
+end)
+
+test("Control-F3 gives the Dock the keyboard", function()
+    openAt({ class = "a" }, 100, 100)
+    mock.press("CTRL + F3")
+    eq(table.concat(mock.state.globals, " "), "quickintosh:dock-focus")
+end)
+
 test("the panel comes back when the last display is unplugged with the lid closed", function()
     mock.press("switch:on:Lid Switch"); mock.advance(1000)
     mock.unplug(rotated); mock.advance(1000)
