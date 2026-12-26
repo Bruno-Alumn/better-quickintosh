@@ -190,7 +190,7 @@ class Case(unittest.TestCase):
         shutil.copytree(TREE / AI, cls.tree / AI)
         shutil.copytree(TREE / "assets/i18n", cls.tree / "assets/i18n")
         (cls.tree / "services").mkdir()
-        for name in ("I18n.qml", "ShellConfig.qml"):
+        for name in ("I18n.qml", "ShellConfig.qml", "BoundedRun.js"):
             shutil.copy(TREE / "services" / name, cls.tree / "services")
         shutil.copy(HERE / "assistant-test.qml", cls.tree)
         provider = cls.tree / AI / "AiProvider.qml"

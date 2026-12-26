@@ -120,6 +120,12 @@ What starts the shell comes along with an update of Quickintosh.
 - Quick Look shows text in UTF-16 and Windows-1252, long texts that are not English, TypeScript files, and items of
   the Trash; a pipe no longer blocks it; and trimmed or rotated copies can be saved on a USB stick.
 - The Dock keeps a change made while the one before was being saved, and an empty Dock stays empty.
+- Search: a command typed after ">" that never ends or prints without end no longer fills the memory, and stops when
+  you type on; a failed one says so. Deleted files are not listed, new and renamed ones are found sooner, and an
+  excluded folder is left out at once. "3 × 4", "7 − 2" and "2e3*2" are sums, "5 GB to Mb" is right, and names with
+  "#" or "%" get their preview.
+- Settings: "Icon tint" colours the icons. Rows that did nothing are gone from the pages for the Dock, the menu
+  bar and the screen capture.
 
 ### Added
 

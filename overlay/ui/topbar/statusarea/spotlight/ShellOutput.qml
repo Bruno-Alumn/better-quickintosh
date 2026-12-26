@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.services
+import "../../../../services/BoundedRun.js" as BoundedRun
 
 // Runs the command typed after ">$" and shows what it wrote. One that needs a password goes to a terminal.
 ColumnLayout {
@@ -24,7 +25,8 @@ ColumnLayout {
         }
         if (capture.running) capture.running = false
         command = awaited = text
-        capture.command = ["timeout", "15", "bash", "-c", text]
+        // Nobody reads more than that, and `yes` would fill the memory.
+        capture.command = ["timeout", "--kill-after=2", "15", "bash", "-c", BoundedRun.script(100000, 20000), "bash", text]
         capture.running = true
     }
     function cancel() {
@@ -53,11 +55,14 @@ ColumnLayout {
         onStarted: startedFor = root.awaited
         stdout: StdioCollector { id: written }
         stderr: StdioCollector { id: complaints }
-        onExited: {
+        onExited: code => {
             if (root.awaited === "" || startedFor !== root.awaited) return
             let text = written.text
             if (complaints.text.trim() !== "") text += (text.trim() !== "" ? "\n\n--- errors ---\n" : "") + complaints.text
-            root.output = text.trim() === "" ? I18n.tr("(no output)") : text
+            if (text.trim() === "") text = I18n.tr("(no output)")
+            if (code === 124) text += "\n\n" + I18n.tr("(stopped after 15 seconds)")
+            else if (code !== 0) text += "\n\n" + I18n.tr("(exit status %1)").arg(code)
+            root.output = text
             root.showing = true
         }
     }
@@ -90,7 +95,8 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: I18n.tr("$ ") + root.command
+            text: "$ " + root.command
+            textFormat: Text.PlainText
             color: Theme.textPrimary
             font.family: "SF Pro Text"
             font.pixelSize: 13

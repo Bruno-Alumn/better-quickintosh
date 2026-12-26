@@ -915,6 +915,69 @@ class Languages(unittest.TestCase):
         self.assertEqual([name for name, title in known if name != title], [])
 
 
+class Search(unittest.TestCase):
+    FOLDER = REPO / "overlay/ui/topbar/statusarea/spotlight"
+
+    def units(self, *texts):
+        number = "(t => ({ok: true, value: Number(t)}))"
+        return js("SpotlightUnits.js", f"{json.dumps(texts)}.map(t => (convert(t, {number}) || {{}}).text || null)", folder=self.FOLDER)
+
+    def test_bits_and_bytes(self):
+        """As in Tinycast: only a B on the other side says that the b was meant."""
+        self.assertEqual(self.units("100 Mb to MB", "1 GB to Mb", "800 Kb in KB", "1 Tb to GB", "5000 kb to MB"),
+                         ["12.5 MB", "8000 Mbit", "100 KB", "125 GB", "5 MB"])
+        self.assertEqual(self.units("5 gb to mb", "5 GB to MB", "5 Gb to mb", "1 gbit to mb"), ["5000 MB"] * 3 + ["125 MB"])
+
+    def query(self, expression):
+        """SpotlightQuery.js without the services that it imports."""
+        text = (self.FOLDER / "SpotlightQuery.js").read_text(encoding="utf-8")
+        text = "\n".join(line for line in text.split("\n") if not line.startswith((".import", ".pragma")))
+        fakes = ("const I18n = {tr: t => t, localeName: 'en'}; const Qt = {locale: () => ''}; const Rank = {has: (a, b) => a.toLowerCase().includes(b)};"
+                 "const Library = {formatNumber: String}; const Calc = {evaluate: t => ({ok: true, value: t})};"
+                 "const Services = {ShellConfig: {options: {spotlight: {aliases: {sh: 'Run ', calc: '='}}}}};\n")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "q.js").write_text(fakes + re.sub(r"^const I18n\b.*$", "", text, flags=re.M), encoding="utf-8")
+            return js("q.js", expression, folder=Path(folder))
+
+    def test_what_is_a_sum(self):
+        yes = ["2+2", "3 × 4", "9 ÷ 3", "7 − 2", "2e3*2", "1.5E-3 + 1", "sqrt(2)", "2*pi", "1,5+2"]
+        self.assertEqual(self.query(f"{json.dumps(yes)}.map(isExpression)"), [True] * len(yes))
+        no = ["one", "2 e", "e2e tests", "3d print", "mp3"]
+        self.assertEqual(self.query(f"{json.dumps(no[2:] + no[:1])}.map(isExpression)"), [False] * 4)
+        self.assertEqual(js("SpotlightCalc.js", "['7 − 2', '3 × 4 ÷ 2', '2e3*2'].map(t => evaluate(t).value)", folder=self.FOLDER), [5, 6, 4000])
+
+    def test_an_alias_with_a_capital_letter(self):
+        self.assertEqual(self.query("['>Run ls', '>run ls', '>sh ls'].map(t => (commandRows(t, {actions: []})[0] || {}).value)"), ["ls"] * 3)
+
+    def test_deleted_files_are_not_found(self):
+        tool = load(REPO / "overlay/tools/spotlight_search.py", "spotlight_search")
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [str(Path(folder) / f"note {n}.txt") for n in range(60)]
+            for path in paths[50:]:
+                Path(path).touch()
+            rows = [(path, path.lower(), path.rsplit("/", 1)[-1]) for path in paths]
+            self.assertEqual(tool.search(rows, "note"), paths[50:])
+
+    @unittest.skipUnless(sys.platform == "linux", "bash 5")
+    def test_a_command_ends(self):
+        script = js("BoundedRun.js", "script(1000, 100)", folder=REPO / "overlay/services")
+        def run(command):
+            began = time.monotonic()
+            out = subprocess.run(["timeout", "--kill-after=2", "2", "bash", "-c", script, "bash", command], capture_output=True, text=True, timeout=20)
+            return out.returncode, out.stdout, out.stderr, time.monotonic() - began
+        self.assertEqual(run("echo a; echo b >&2; exit 3")[:3], (3, "a\n", "b\n"))
+        code, out, _, took = run("yes")
+        self.assertEqual((len(out), took < 1.9), (1000, True))
+        self.assertNotEqual(code, 0)
+        code, out, _, took = run("echo so far; sleep 30")
+        self.assertEqual((code, out, took < 4), (124, "so far\n", True))
+        self.assertEqual(run("echo 'it'\\''s'; # note")[1], "it's\n")
+
+    def test_names_of_files_in_addresses(self):
+        for name in ("SpotlightResults.qml", "SpotlightCategoryGrid.qml"):
+            self.assertNotRegex((self.FOLDER / name).read_text(encoding="utf-8"), r"[\"']file://[\"'] *\+", "a # or a % in the name ends the address")
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

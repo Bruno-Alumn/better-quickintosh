@@ -676,6 +676,7 @@ Scope {
                                         win.currentIdx = 0
                                         root.queueFileSearch(text.startsWith(">") || nav.apps ? "" : text)
                                         var t = text
+                                        shellOutput.cancel() // or it would come up over the next search
                                         if (win.showingShellOutput) win.showingShellOutput = false
                                         if (t.startsWith(">")) {
                                             if (win.selectedAction !== "actions") {
