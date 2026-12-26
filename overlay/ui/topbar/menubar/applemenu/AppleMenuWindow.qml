@@ -21,6 +21,7 @@ Scope {
     property bool warmed: false
     Timer { interval: 400; running: RenderingState.prewarm; onTriggered: root.warmed = true }
     signal closeRequested()
+    signal stepRequested(int direction)
     signal openAbout()
     signal lockRequested()
     signal powerRequested(string action)
@@ -51,7 +52,7 @@ Scope {
                 exclusiveZone: -1
                 WlrLayershell.layer: WlrLayer.Overlay
                 WlrLayershell.namespace: "quickshell:applemenu"
-                WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+                WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
                 MouseArea {
                     anchors.fill: parent
@@ -75,12 +76,8 @@ PadUI.ControllerScope {
                     y: MenuBarMetrics.panelTop
                     z: 1
                     focus: true
-                    Keys.onEscapePressed: root.closeRequested()
-                    Keys.onDownPressed: appleMenu.step(1)
-                    Keys.onUpPressed: appleMenu.step(-1)
-                    Keys.onReturnPressed: appleMenu.activateCurrent()
-                    Keys.onEnterPressed: appleMenu.activateCurrent()
-                    Keys.onSpacePressed: appleMenu.activateCurrent()
+                    Keys.onPressed: event => appleMenu.keyPressed(event)
+                    onStepRequested: direction => root.stepRequested(direction)
                     opened: root.opened && panel.entered
                     onCloseRequested: root.closeRequested()
                     onOpenAbout: root.openAbout()

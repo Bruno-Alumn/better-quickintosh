@@ -8,6 +8,7 @@ import Quickshell
 import Quickshell.Io
 import qs.components.glass
 import qs.services
+import "AppleMenuKeys.js" as AppleMenuKeys
 
 Item {
     id: root
@@ -15,6 +16,7 @@ Item {
 
     property bool opened: false
     signal closeRequested()
+    signal stepRequested(int direction)
     signal openAbout()
     signal lockRequested()
     signal powerRequested(string action)
@@ -46,16 +48,28 @@ Item {
     }
     function highlight(row) {
         for (const candidate of rows()) candidate._hovered = candidate === row
+        root.recentIndex = -1
     }
-    function step(direction) {
+    // The chosen line of Recent Items, by either of the two; -1 outside of it.
+    property int recentIndex: -1
+    function keyPressed(event) {
+        const key = ({ [Qt.Key_Escape]: "escape", [Qt.Key_Up]: "up", [Qt.Key_Down]: "down", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
+            [Qt.Key_Return]: "enter", [Qt.Key_Enter]: "enter", [Qt.Key_Space]: "enter" })[event.key]
+        event.accepted = key !== undefined
+        if (!event.accepted) return
         const list = rows()
-        if (!list.length) return
-        const current = list.findIndex(row => row._hovered)
-        highlight(list[current < 0 ? (direction > 0 ? 0 : list.length - 1) : (current + direction + list.length) % list.length])
+        const next = AppleMenuKeys.press(key, { row: root.recentIndex >= 0 ? list.indexOf(recentRow) : list.findIndex(row => row._hovered),
+            rows: list.length, submenu: list.indexOf(recentRow), item: root.recentIndex, items: recentSub.items.length })
+        root.highlight(list[next.row] || null)
+        root.recentIndex = next.item
+        if (next.action === "activate") list[next.row].activated()
+        else if (next.action === "open") root.openRecent(recentSub.items[next.item])
+        else if (next.action === "close") root.closeRequested()
+        else if (next.action !== "") root.stepRequested(next.action === "next" ? 1 : -1)
     }
-    function activateCurrent() {
-        const row = rows().find(candidate => candidate._hovered)
-        if (row) row.activated()
+    function openRecent(path) {
+        Quickshell.execDetached(["xdg-open", path])
+        root.closeRequested()
     }
 
     function openSettingsApp() {
@@ -294,7 +308,7 @@ function padActivate() { if (!_mr.dimmed) _mr.activated() }
         Item { height: 4; width: 1 }
     }
 
-    readonly property bool recentOpen: recentRow._hovered || recentSub.hovered
+    readonly property bool recentOpen: recentRow._hovered || recentSub.hovered || recentIndex >= 0
     property bool recentShown: false
 
     onRecentOpenChanged: {
@@ -333,6 +347,7 @@ PadUI.ControllerScope {
     }
         readonly property bool hovered: subHover.hovered
         readonly property var items: RecentFiles.files.slice(0, 10)
+        onItemsChanged: root.recentIndex = -1
         x: root.menuWidth - 4
         y: menuCol.y + recentRow.y - 5
         width: 236
@@ -387,7 +402,8 @@ PadUI.ControllerScope {
                 delegate: Item {
                     id: recentItem
                     required property string modelData
-                    property bool hovered: false
+                    required property int index
+                    readonly property bool hovered: root.recentIndex === index
 
                     width: recentSub.width
                     height: root.rowHeight
@@ -430,13 +446,11 @@ PadUI.ControllerScope {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onEntered: recentItem.hovered = true
-                        onExited: recentItem.hovered = false
+                        onEntered: root.recentIndex = recentItem.index
+                        onPositionChanged: root.recentIndex = recentItem.index
+                        onExited: if (recentItem.hovered) root.recentIndex = -1
                         onClicked: padActivate()
-function padActivate() {
-                            Quickshell.execDetached(["xdg-open", recentItem.modelData])
-                            root.closeRequested()
-                        }
+function padActivate() { root.openRecent(recentItem.modelData) }
                     }
                 }
             }
