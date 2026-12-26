@@ -190,7 +190,7 @@ class Case(unittest.TestCase):
         shutil.copytree(TREE / AI, cls.tree / AI)
         shutil.copytree(TREE / "assets/i18n", cls.tree / "assets/i18n")
         (cls.tree / "services").mkdir()
-        for name in ("I18n.qml", "ShellConfig.qml", "BoundedRun.js"):
+        for name in ("I18n.qml", "ShellConfig.qml", "DamagedFile.qml", "SavedJson.js", "BoundedRun.js"):
             shutil.copy(TREE / "services" / name, cls.tree / "services")
         shutil.copy(HERE / "assistant-test.qml", cls.tree)
         provider = cls.tree / AI / "AiProvider.qml"
@@ -472,7 +472,7 @@ class Talk(Case):
 
     def test_files(self):
         path = self.place / "a file.txt"
-        text = "one\n" + "é" * 150000 + "\n$HOME `id` 'q' \"d\"\n\n"
+        text = "one \U0001f600\n" + "é" * 150000 + "\n$HOME `id` 'q' \"d\"\n\n"
         self.service.replies += [Reply(anthropic("W.", calls=[("write", {"path": str(path), "content": text})])), Reply(anthropic("Written.")),
                                  Reply(anthropic("E.", calls=[("edit", {"path": str(path), "old_text": "one", "new_text": "two"})])), Reply(anthropic("Edited."))]
         self.one.call("send", "write")

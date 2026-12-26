@@ -281,7 +281,10 @@ Scope {
                     if (data.hiddenDestinations) dockRoot.hiddenDestinations=data.hiddenDestinations
                     if (data.pinnedFiles) dockRoot.pinnedFiles = data.pinnedFiles
                     dockRoot._launchpadSeeded = data.launchpadSeeded === true
-                } catch (e) {}
+                } catch (e) {
+                    // The next change saves the Dock as it is now, without what was pinned.
+                    Quickshell.execDetached(["sh", "-c", "f=" + dockRoot._statePath + "; set -- \"$f\"; " + DamagedFile.copier])
+                }
             }
             var needSave = false
             if (text !== "" && !dockRoot._launchpadSeeded) {

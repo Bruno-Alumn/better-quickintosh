@@ -105,6 +105,13 @@ check("Expose shows every window", lambda: holds("MACOS_EXPOSE.is_active()") and
 shot("expose")
 lua("MACOS_EXPOSE.exit(nil)")
 check("and puts them back", lambda: all(near(frame(n), f) for n, f in frames.items()), frames_now)
+seen = len(clicks_of("rig.One"))
+lua("MACOS_EXPOSE.toggle()")
+thumb = still("rig.One")
+hands.click(thumb[0] + thumb[2] / 2, thumb[1] + thumb[3] / 2)
+check("a click on a window there chooses it", lambda: not holds("MACOS_EXPOSE.is_active()") and focused() == "rig.One", focused)
+check("and the app gets nothing of it", lambda: len(clicks_of("rig.One")) == seen, lambda: clicks_of("rig.One"))
+check("which leaves the windows as they were", lambda: all(near(frame(n), f) for n, f in frames.items()), frames_now)
 
 lua("MACOS_REVEAL.toggle()")
 check("Show Desktop puts them aside", lambda: all(str(space(n)).startswith("special:") for n in frames), frames_now)

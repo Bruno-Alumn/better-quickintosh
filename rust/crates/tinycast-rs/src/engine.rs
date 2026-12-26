@@ -605,7 +605,10 @@ impl Engine {
     }
 
     pub fn refresh_clients(&mut self) {
-        self.clients = hypr_clients();
+        // No answer in time: the windows as they were, rather than none.
+        if let Some(clients) = hypr_clients() {
+            self.clients = clients;
+        }
     }
 
     pub fn remove_client_by_addr(&mut self, addr: &str) {
@@ -782,10 +785,9 @@ impl Engine {
         }
     }
 
-    pub fn load_notes(&self) -> String {
-        fs::read(config_dir().join("notes.md"))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default()
+    /// An error is a file that is there and cannot be read.
+    pub fn load_notes(&self) -> std::io::Result<String> {
+        read_notes(&config_dir().join("notes.md"))
     }
 
     pub fn save_notes(&self, text: &str) -> std::io::Result<()> {
@@ -2262,8 +2264,23 @@ fn write_json<T: Serialize>(path: &Path, val: &T) {
     }
 }
 
+fn read_notes(path: &Path) -> std::io::Result<String> {
+    match fs::read(path) {
+        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Replace a file in one step, so a crash or a full disk never leaves half of
 /// it. Follows a symlink (dotfiles repo) and keeps the permissions.
+/// The notes, when their own place is full or read-only and the program has to end.
+pub fn rescue_notes(text: &str) -> std::io::Result<PathBuf> {
+    let path = runtime_dir().join("quickintosh-notes.md");
+    write_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut name = target.file_name().unwrap_or_default().to_os_string();
@@ -2297,7 +2314,9 @@ pub fn hypr_ipc_cmd(cmd: &str) -> Option<String> {
     let rt = runtime_dir().to_string_lossy().into_owned();
     let sock_path = format!("{}/hypr/{}/.socket.sock", rt, sig);
     let mut stream = UnixStream::connect(&sock_path).ok()?;
-    let timeout = Some(Duration::from_millis(150));
+    // Lists are for the picture on screen; a command that was sent is worth waiting for, or it
+    // counts as failed although Hyprland does it.
+    let timeout = Some(Duration::from_millis(if cmd.starts_with("j/") { 150 } else { 1000 }));
     let _ = stream.set_read_timeout(timeout);
     let _ = stream.set_write_timeout(timeout);
     stream.write_all(cmd.as_bytes()).ok()?;
@@ -2375,6 +2394,10 @@ fn toggle_caffeine() {
     spawn_detached_cmd("notify-send", &["-a", "Quickintosh", "-t", "2500", "Caffeine", msg]);
 }
 
+pub fn notify(title: &str, body: &str) {
+    spawn_detached_cmd("notify-send", &["-a", "Quickintosh", title, body]);
+}
+
 fn hypr_dispatch_lua(expr: &str) -> bool {
     hypr_reply_ok(hypr_ipc_cmd(&format!("dispatch {expr}")))
 }
@@ -2383,10 +2406,8 @@ fn hypr_eval_lua(code: &str) -> bool {
     hypr_reply_ok(hypr_ipc_cmd(&format!("eval {code}")))
 }
 
-fn hypr_clients() -> Vec<Value> {
-    hypr_ipc_cmd("j/clients")
-        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
-        .unwrap_or_default()
+fn hypr_clients() -> Option<Vec<Value>> {
+    hypr_ipc_cmd("j/clients").and_then(|s| serde_json::from_str(&s).ok())
 }
 
 fn read_total_cpu_ticks() -> u64 {
@@ -5288,6 +5309,9 @@ mod tests {
         assert!(fs::symlink_metadata(d.join("notes.md")).unwrap().is_symlink());
         assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
         write_atomic(&d.join("fresh"), b"x").unwrap();
+        assert_eq!(read_notes(&d.join("notes.md")).unwrap(), "new");
+        assert_eq!(read_notes(&d.join("none.md")).unwrap(), "", "no notes yet");
+        assert!(read_notes(&d).is_err(), "unreadable is not empty: it would be written over");
         assert!(write_atomic(&d.join("no/dir"), b"x").is_err());
         assert_eq!(fs::read_dir(&d).unwrap().count(), 3, "temporary file left behind");
         let _ = fs::remove_dir_all(&d);

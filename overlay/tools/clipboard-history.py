@@ -195,7 +195,8 @@ class Store:
             except ValueError:
                 # What was pinned is not known any more. Set aside, or nothing is ever recorded again; an entry
                 # without a record is not removed for its age.
-                self.meta.replace(self.meta.with_suffix('.broken'))
+                kept = (self.meta.with_suffix('.broken' + (f'-{n}' if n > 1 else '')) for n in range(1, 100))
+                self.meta.replace(next((path for path in kept if not path.exists()), self.meta.with_suffix('.broken')))
                 self.items = {}
             before = json.dumps(self.items)
             self.options = read_json(self.config).get('spotlight', {}).get('clipboard', {})

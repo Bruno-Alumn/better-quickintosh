@@ -299,6 +299,7 @@ local function rememberWindow(w)
     if not w.floating or (w.fullscreen and w.fullscreen ~= 0) then return end
     if zoomRecord(w) then return end
     if MACOS_SNAP and MACOS_SNAP.is_snapped and MACOS_SNAP.is_snapped(w.address) then return end
+    if MACOS_APPS.in_pip and MACOS_APPS.in_pip(w.address) then return end
     if isSystemModal(w) or isDialogTitle(w.title) or MACOS_APPS.is_popup(w) or MACOS_APPS.is_game(w) then return end
     local cls = classOf(w)
     if not cls then return end
@@ -594,12 +595,17 @@ MACOS_REVEAL = {
 -- ============================================================================
 -- Native macOS Mission Control / Exposé (3-finger swipe up or Ctrl+Up)
 -- ============================================================================
-local exposeEscape -- the Escape key, taken from the apps only while Exposé is open
+local exposeEscape, exposeClick -- Escape and the mouse button, taken from the apps only while Exposé is open
 exitExpose = function(focusAddr)
     if not expose.active then return false end
     if exposeEscape then exposeEscape:set_enabled(false) end
+    if exposeClick then exposeClick:set_enabled(false) end
     local saved = expose.saved
     local order = expose.order
+    local display = nil -- the one it was on, as long as that is there
+    for _, m in ipairs(hl.get_monitors()) do
+        if m.name == expose.monitorName then display = m.name end
+    end
     expose.active = false
     expose.workspaceName = nil
     expose.monitorName = nil
@@ -608,7 +614,7 @@ exitExpose = function(focusAddr)
 
     local existing = {}
     for _, w in ipairs(hl.get_windows()) do
-        if w and w.address then existing[w.address] = true end
+        if w and w.address then existing[w.address] = w end
     end
     for _, addr in ipairs(order) do
         local g = saved[addr]
@@ -616,8 +622,14 @@ exitExpose = function(focusAddr)
             local sel = "address:" .. addr
             restoring[addr] = true
             if g.w and g.h and g.x and g.y then
-                hl.dispatch(hl.dsp.window.resize({ x = g.w, y = g.h, exact = true, window = sel }))
-                hl.dispatch(hl.dsp.window.move({ x = g.x, y = g.y, exact = true, window = sel }))
+                local x, y, gw, gh = g.x, g.y, g.w, g.h
+                -- Sent to another display meanwhile: its old place is on this one.
+                local on = monitorOf(existing[addr])
+                if display and on and on.name ~= display then
+                    x, y, gw, gh = MACOS_SNAP.frame_here(existing[addr], g)
+                end
+                hl.dispatch(hl.dsp.window.resize({ x = gw, y = gh, exact = true, window = sel }))
+                hl.dispatch(hl.dsp.window.move({ x = x, y = y, exact = true, window = sel }))
             end
             if not g.floating then
                 hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))
@@ -738,6 +750,7 @@ local function enterExpose(onlyAddrs)
         restoring[w.address] = nil
     end
     if exposeEscape then exposeEscape:set_enabled(true) end
+    if exposeClick then exposeClick:set_enabled(true) end
     return true
 end
 
@@ -757,6 +770,19 @@ MACOS_EXPOSE = {
     -- { x, y, w, h } of a window that is a thumbnail now, or nil
     frame_of = function(addr) return expose.active and expose.saved[addr] or nil end,
 }
+
+-- With its last window closed, minimized, hidden or sent away, Exposé would only keep Escape and the next
+-- click. Deferred like the one below: a closing window is still in the list.
+local function endEmptyExpose()
+    if not expose.active then return end
+    hl.timer(function()
+        if not expose.active then return end
+        for _, w in ipairs(hl.get_windows()) do
+            if expose.saved[w.address] and not w.hidden and w.workspace and w.workspace.name == expose.workspaceName then return end
+        end
+        exitExpose(nil)
+    end, { timeout = 15, type = "oneshot" })
+end
 
 -- Leaving the Space (swipe, Ctrl+arrow, Dock click) ends Exposé / Show Desktop. Deferred: the
 -- event fires in the middle of the switch, where moving windows is not safe.
@@ -882,6 +908,21 @@ hl.bind("mouse:272", function()
     end
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "macOS: desktop & titlebar click down" })
 
+-- A click that chooses a window in Exposé is not one for the app: it pressed whatever button was under
+-- the pointer. Hyprland keeps the release from the app too, so what is not on a thumbnail (the menu bar,
+-- the Dock, a panel, a window on another display, a password dialog) gets both from here.
+exposeClick = hl.bind("mouse:272", function()
+    clickTrack.passed = clickTrack.hadPopup or not expose.saved[clickTrack.hitWinAddr or ""]
+    if not clickTrack.passed then return end
+    local mods = {} -- Ctrl+click opens a menu
+    for _, m in ipairs({ { "CTRL", "Control_L", "Control_R" }, { "SHIFT", "Shift_L", "Shift_R" }, { "ALT", "Alt_L", "Alt_R" } }) do
+        if hl.is_key_down(m[2]) or hl.is_key_down(m[3]) then mods[#mods + 1] = m[1] end
+    end
+    clickTrack.mods = table.concat(mods, " ")
+    hl.dispatch(hl.dsp.send_key_state({ mods = clickTrack.mods, key = "mouse:272", state = "down" }))
+end, { transparent = true, ignore_mods = true, description = "Mac: Choose a window in Exposé" })
+if exposeClick then exposeClick:set_enabled(false) end
+
 -- Cmd+drag moves a window (hyprland.lua), and that binding keeps the press from the app. Let go where it
 -- went down, it was a click: hand it over with the Ctrl that Linux apps expect where a Mac has Cmd: a link
 -- in a new tab, one more selected file. (`click` bindings need binds.drag_threshold, and that leaves every
@@ -907,6 +948,10 @@ for shift, mods in pairs({ [""] = "CTRL", ["SHIFT + "] = "CTRL SHIFT" }) do
 end
 
 hl.bind("mouse:272", function()
+    if clickTrack.passed then
+        clickTrack.passed = false
+        hl.dispatch(hl.dsp.send_key_state({ mods = clickTrack.mods, key = "mouse:272", state = "up" }))
+    end
     if clickTrack.ignored or clickTrack.hadPopup or hasPopupLayerOpen() then
         return
     end
@@ -1026,6 +1071,12 @@ local function placePip(w)
     }))
 end
 
+-- Is `w` where Show Desktop put the windows away? On another display it goes on.
+local function onRevealedSpace(w)
+    local name = w.workspace and w.workspace.name
+    return name == reveal.workspaceName or name == "special:desktop_reveal"
+end
+
 -- Hyprland keeps the keyboard from a window that opens while a layer has it: the desktop after a
 -- click, or Spotlight, still closing, that started the app. A new window gets it on a Mac, unless
 -- the user went to another one meanwhile.
@@ -1041,7 +1092,7 @@ local function focusOpened(w)
         local active = hl.get_active_window()
         active = active and active.address
         if active == addr or (active and active ~= before) then return end
-        if reveal.active or hasPopupLayerOpen() then
+        if (reveal.active and onRevealedSpace(new)) or hasPopupLayerOpen() then
             if tries < 12 then hl.timer(try, { timeout = 100, type = "oneshot" }) end
             return
         end
@@ -1055,7 +1106,7 @@ hl.on("window.open", function(w)
     if MACOS_APPS.is_popup(w) then return end
     if MACOS_APPS.is_pip(w) then placePip(w) return end
     focusOpened(w)
-    if reveal.active and not isSystemModal(w) then
+    if reveal.active and not isSystemModal(w) and onRevealedSpace(w) then
         exitRevealDesktop(w.address)
     end
     if isSystemModal(w) then return end
@@ -1171,10 +1222,7 @@ hl.on("window.minimize", function(w, minimized)
             if targetWs ~= activeWs then
                 hl.dispatch(hl.dsp.focus({ workspace = targetWs }))
             end
-            hl.dispatch(hl.dsp.window.move({ workspace = targetWs, window = "address:" .. addr, follow = false }))
-            hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:" .. addr }))
-            hl.dispatch(hl.dsp.focus({ window = "address:" .. addr }))
-            hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = "address:" .. addr }))
+            MACOS_MINIMIZE.restore(w) -- all of the app, if it was hidden
         end
         return
     end
@@ -1207,6 +1255,7 @@ hl.on("window.move_to_workspace", function(w, ws)
     if w and w.address and ws and not ws.special then
         minimizedOriginWs[w.address] = nil
     end
+    endEmptyExpose()
 end)
 
 hl.on("window.fullscreen", function(w)
@@ -1222,6 +1271,8 @@ hl.on("window.fullscreen", function(w)
         hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-maximized", window = sel }))
         if fs == 0 and wasMaximized[addr] then
             wasMaximized[addr] = nil
+            local snap = MACOS_SNAP.get_pre_snap(addr)
+            local zone = snap and snap.zone
             -- If a floating window's pre-maximize size already covered the entire workarea,
             -- give it a crisp macOS unmaximized size so clicking Restore always visibly unmaximizes.
             hl.timer(function()
@@ -1230,6 +1281,9 @@ hl.on("window.fullscreen", function(w)
                     if win and win.address == addr then cur = win; break end
                 end
                 if not cur or not cur.floating or (cur.fullscreen and cur.fullscreen ~= 0) then return end
+                -- Un-maximized by Fill or a snap, to be that size.
+                local now = MACOS_SNAP.get_pre_snap(addr)
+                if now and now.zone ~= zone then return end
                 local bw, bh = vecXY(cur.size)
                 local wx, wy, ww, wh = workArea(monitorOf(cur))
                 if bw and bh and ww > 200 and wh > 200 and bw >= (ww - 24) and bh >= (wh - 24) then
@@ -1255,6 +1309,7 @@ hl.on("window.close", function(w)
         zoomedPrev[w.address] = nil
         minimizedOriginWs[w.address] = nil
         wasMaximized[w.address] = nil
+        endEmptyExpose()
         if lastFocused and lastFocused.address == w.address then
             lastFocused = nil
         end

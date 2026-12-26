@@ -1015,7 +1015,7 @@ end)
 
 -- Noctalia colour templates must not override Caelestia while it is active.
 if activeShell == "noctalia" or activeShell == "noctalia-legacy" then
-    require("noctalia").apply_theme()
+    pcall(function() require("noctalia").apply_theme() end) -- also when `active-shell` is missing
 end
 
 -- These panels already animate in QML before unmapping. Avoid a second
@@ -1108,7 +1108,12 @@ if shellActions["switcher-next"] then
     local state = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
     local materialPath = state .. "/quickintosh/settings/native-glass-config.lua"
     local materialFile = io.open(materialPath, "r")
-    if materialFile then materialFile:close();dofile(materialPath) end
+    -- Settings writes this one. An error in it would end the config here, and take the Mac shortcuts along.
+    if materialFile then
+        materialFile:close()
+        local ok, err = pcall(dofile, materialPath)
+        if not ok then hl.timer(function() error(err, 0) end, { timeout = 1, type = "oneshot" }) end -- shown, but later
+    end
 end
 
 -- A regular movable About window, never a full-screen input layer.

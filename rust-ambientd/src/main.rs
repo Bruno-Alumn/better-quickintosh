@@ -427,8 +427,23 @@ fn save_config(cfg: &Config) {
         cfg.user_bias,
         cfg.floor_pct
     );
-    // Write in-place to preserve inode for Quickshell FileView watchChanges.
-    let _ = fs::write(&path, body);
+    if let Err(e) = replace_file(&path, &body) {
+        eprintln!("quickintosh-ambientd: cannot save {}: {e}", path.display());
+    }
+}
+
+/// In one step: half a file would be read as the defaults, which turn the camera and the automatic
+/// brightness on. Follows a symlink.
+fn replace_file(path: &Path, body: &str) -> std::io::Result<()> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let tmp = target.with_extension("json.tmp");
+    let done = File::create(&tmp)
+        .and_then(|mut f| f.write_all(body.as_bytes()).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&tmp, &target));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
 }
 
 fn write_state(cfg: &Config, st: &LiveState) {
@@ -1475,6 +1490,21 @@ fn run_sample_cycle(cfg: &mut Config, st: &mut LiveState, force_apply: bool) -> 
     true
 }
 
+/// The screen does not have the colour it should: hyprsunset was busy, or not there.
+fn colour_owed(cfg: &Config, st: &LiveState) -> bool {
+    let want = effective_display_temp(cfg, st.true_tone_k).clamp(2500, 6500);
+    let neutral = |k: i32| k >= 6480;
+    if neutral(want) || neutral(st.applied_temp_k) {
+        return neutral(want) != neutral(st.applied_temp_k);
+    }
+    (want - st.applied_temp_k).abs() >= 25
+}
+
+/// Seconds until the colour is tried again, after `tries` that did not help.
+fn colour_pause(tries: u32) -> f64 {
+    f64::from(15 * (1u32 << tries.min(5))).min(300.0)
+}
+
 fn apply_config_only(cfg: &Config, st: &mut LiveState) {
     let target_k = effective_display_temp(cfg, st.true_tone_k);
     animate_color_temp(&mut st.applied_temp_k, target_k);
@@ -1719,6 +1749,8 @@ fn main() {
     animate_color_temp(&mut st.applied_temp_k, init_k);
     write_state(&cfg, &st);
 
+    let mut colour_tries = 0;
+    let mut next_colour = f64::INFINITY;
     let mut next_sample = boot_secs();
     let mut next_probe = next_sample + 60.0;
     let mut skips = 0;
@@ -1726,6 +1758,17 @@ fn main() {
     let mut session_end = compositor_end();
     while !stopping() {
         let now = boot_secs();
+        if !colour_owed(&cfg, &st) {
+            colour_tries = 0;
+            next_colour = f64::INFINITY;
+        } else if next_colour.is_infinite() {
+            next_colour = now + colour_pause(colour_tries);
+        } else if now >= next_colour {
+            colour_tries += 1;
+            next_colour = f64::INFINITY;
+            apply_config_only(&cfg, &mut st);
+            continue;
+        }
         if now >= next_sample {
             cfg = load_config(cfg);
             let done = run_sample_cycle(&mut cfg, &mut st, false);
@@ -1761,6 +1804,10 @@ fn main() {
         if end_fd < 0 {
             wait = Some(wait.unwrap_or(60.0).min((next_probe - now).max(0.05)));
         }
+        if next_colour.is_finite() {
+            let left = (next_colour - now).max(0.05);
+            wait = Some(wait.map_or(left, |w| w.min(left)));
+        }
         let mut quit = false;
         for cmd in wait_commands(&sock, signal_fd, [alarm_fd, end_fd], wait) {
             let mut sampled = false;
@@ -1786,6 +1833,38 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colour_that_was_not_set_is_owed() {
+        let mut st = LiveState::new("");
+        let mut cfg = Config { true_tone: false, night_shift: false, ..Config::default() };
+        st.applied_temp_k = 6500;
+        assert!(!colour_owed(&cfg, &st));
+        cfg.night_shift = true;
+        cfg.night_temperature = 4000;
+        assert!(colour_owed(&cfg, &st));
+        st.applied_temp_k = 4010;
+        assert!(!colour_owed(&cfg, &st));
+        cfg.night_shift = false;
+        assert!(colour_owed(&cfg, &st), "warm, and it should be neutral");
+        assert_eq!((colour_pause(0), colour_pause(1), colour_pause(9)), (15.0, 30.0, 300.0));
+    }
+
+    #[test]
+    fn settings_are_replaced_in_one_step() {
+        let d = env::temp_dir().join(format!("ambientd-replace-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (real, link) = (d.join("real.json"), d.join("ambient.json"));
+        fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let before = fs::metadata(&real).unwrap().ino();
+        replace_file(&link, "new").unwrap();
+        assert_eq!(fs::read_to_string(&real).unwrap(), "new");
+        assert_ne!(fs::metadata(&real).unwrap().ino(), before, "a new file, not the old one emptied");
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2, "nothing left behind");
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_camera_can_be_left_alone() {

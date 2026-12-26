@@ -5,10 +5,25 @@ import qs.components
 import qs.services
 
 ColumnLayout {
+    id: root
     spacing: 8
+
+    // The panel takes the keyboard back, or Escape does nothing any more.
+    signal editingDone()
+    property bool editing: false
+    function done() {
+        editing = false
+        editingDone()
+    }
+    // Every change makes the rows anew, the one being typed in too.
+    Connections {
+        target: AlarmState
+        function onAlarmsChanged() { if (root.editing) Qt.callLater(root.done) }
+    }
 
     RowLayout {
         Layout.fillWidth: true
+        Layout.rightMargin: 28 // the close button of the panel
 
         CFText {
             text: I18n.tr("Alarmes")
@@ -62,12 +77,38 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    CFText {
-                        text: [row.modelData.hour, row.modelData.minute].map(n => String(n).padStart(2, "0")).join(":")
+                    // Click the time to type another one.
+                    TextInput {
+                        id: time
+                        readonly property string shown: [row.modelData.hour, row.modelData.minute].map(n => String(n).padStart(2, "0")).join(":")
+                        text: shown
+                        font.family: "SF Pro Display"
                         font.pixelSize: 16
                         font.weight: Font.Bold
                         color: Theme.ink(row, !row.modelData.enabled)
+                        selectionColor: AppearanceState.highlight
+                        selectByMouse: true
+                        maximumLength: 5
+                        inputMethodHints: Qt.ImhTime
+                        Accessible.name: I18n.tr("Alarm")
                         Layout.fillWidth: true
+                        // Return takes "7" for 7:00. Clicking elsewhere saves only a whole time.
+                        function finish(typed) {
+                            const at = AlarmState.parseTime(typed), alarm = row.modelData
+                            text = Qt.binding(() => shown)
+                            if (at && (at[0] !== alarm.hour || at[1] !== alarm.minute)) AlarmState.setAlarmTime(alarm.id, at[0], at[1])
+                        }
+                        onActiveFocusChanged: {
+                            if (activeFocus) { root.editing = true; selectAll() }
+                            else finish(/^\s*\d\d?\D\d\d\s*$/.test(text) ? text : "")
+                        }
+                        Keys.onEscapePressed: { text = Qt.binding(() => shown); root.done() }
+                        onAccepted: {
+                            const typed = text
+                            text = Qt.binding(() => shown)
+                            root.done()
+                            finish(typed)
+                        }
                     }
 
                     Rectangle {

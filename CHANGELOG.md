@@ -133,6 +133,38 @@ What starts the shell comes along with an update of Quickintosh.
   back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
 - Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
 - Quick Look plays films named .ts, .mts and .m2ts on Arch, which takes those names for other kinds of files.
+- Clicking a window in Mission Control only chooses it. The click also went to the app, and pressed whatever button was under the pointer.
+- Mission Control ends when its last window is closed, minimized or hidden, and when Spotlight opens. It used to keep Escape for itself.
+- A window sent to another display during Mission Control stays on that display.
+- During Show Desktop, an app that opens on another display stays there and gets the keyboard.
+- "Fill" on a maximized window makes it that size. It used to come out smaller.
+- A snapped window that you resize with Cmd and the right mouse button no longer counts as snapped, so dragging it does not change its size.
+- Cmd+Option+M still brings back the last minimized window after a setting was changed. It opened the shelf of all minimized windows.
+- An app that was hidden and shows one of its windows itself comes back with all of them.
+- The size of a window made small with Cmd+Option+P is not remembered as the app's own.
+- The app switcher also works with a shortcut without Cmd. It used to stay open.
+- A damaged glass settings file or a missing `active-shell` file no longer switches off all Mac shortcuts.
+- Night Shift follows the schedule in Settings only. A second one switched it on at 20:30 and off at 7:00 whatever was set there.
+- Quick notes: a note is saved while you type, also when Spotlight is restarted, and notes that cannot be read are not replaced by an empty page.
+- The settings of True Tone and automatic brightness survive a crash in the middle of saving.
+- A colour change that failed (Night Shift, True Tone) is tried again.
+- An audio server that does not answer no longer pauses the music.
+- The fan control goes on after a moment in which it could not get at the hardware.
+- Changes of the sleep and lock times apply also after the settings folder was replaced.
+- Spotlight keeps showing the open windows while the desktop is busy.
+- Notes, tasks, alarms, reminders, timers, widgets, the Dock and all settings: a file with an error in it is kept beside the new one as `….broken` (the next one as `….broken-2`). It used to be replaced by an empty one at the next change.
+- Tasks are kept in `~/.local/state/quickintosh/tasks.json`. They were in `~/.cache`, where "Clean up" offered to remove them together with the pinned clipboard entries; it leaves the shell's folder alone now.
+- The Settings app and the shell no longer undo each other's changes to notifications, Focus, accessibility, Spaces and the other settings in `settings-preferences.json`.
+- A settings file that cannot be read no longer leaves the screen without a desktop, and is not written over.
+- The assistant replaces a file only once all of the new text is there, and keeps its permissions.
+- "Lock at startup" applies to each session, not only to the first one after the computer started.
+- The menus of the Dock, the desktop, the widgets and the menu bar icons can be used with the arrow keys, Return and Escape. A long menu scrolls along.
+- The time of an alarm in Control Center can be changed: click it and type another one. "+" there was under the close button.
+- "Other network…" in the Wi-Fi settings can be filled in without the mouse, and a half-typed password no longer disappears when the list of networks changes.
+- Settings starts its background service again when that stops, instead of staying empty.
+- The name of a long audio output stays inside its button in Control Center.
+- File, song and network names with "<b>" and the like in them are shown as they are.
+- While nothing happens the shell starts almost no programs: it asked for the location service every 2.5 seconds, for Ollama's models twice a minute and cleaned the clipboard history each minute.
 
 ### Added
 

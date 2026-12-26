@@ -1,25 +1,23 @@
 //! quickintosh-helperd — Unified ultra-lean Rust background daemon + Native Menubar SNI Icons.
 //!
 //! Single ~2 MB native binary handling:
-//!   1. Auto Night Shift schedule (20:30..07:00, applied by quickintosh-ambientd)
-//!   2. Suspend-Lock (logind sleep delay inhibitor -> hyprlock before lid-close/sleep)
-//!   3. Zero-Fork Unix Datagram Brightness Engine ($XDG_RUNTIME_DIR/quickintosh-brightness.sock)
-//!   4. Low-Battery Alerts (15% & 7%) + Auto AC/Battery 60Hz<->40Hz + RAPL + tinycast-rs Watchdog
-//!   5. Native Top Menubar Icons (org.kde.StatusNotifierItem via zbus):
+//!  1. Suspend-Lock (logind sleep delay inhibitor -> hyprlock before lid-close/sleep)
+//!  2. Zero-Fork Unix Datagram Brightness Engine ($XDG_RUNTIME_DIR/quickintosh-brightness.sock)
+//!  3. Low-Battery Alerts (15% & 7%) + Auto AC/Battery 60Hz<->40Hz + RAPL + tinycast-rs Watchdog
+//!  4. Native Top Menubar Icons (org.kde.StatusNotifierItem via zbus):
 //!        - TailClip Universal Clipboard (click: Hub, middle-click: Clipboard History)
 //!        - Power & 60Hz/40Hz Refresh (click: Toggle 60/40Hz, middle-click: Notes)
 //!        - Audio Output Switcher (click: Cycle B&O Speakers <-> Bluetooth/USB)
-//!   6. AirPods-Style Auto-Pause Media on Headphones Disconnect
-//!   7. Tinycast Countdown Timer Watcher
-//!   8. Native Fan Curve & Set-Speed Controller (EC PWM + hp-wmi + RAPL + Debounced Failsafe)
-//!   9. Indestructible Touch ID Lock Watchdog
-//!  10. Clean shutdown: SIGTERM / SIGINT / SIGHUP (and panics) hand the fan back to the BIOS
+//!  5. AirPods-Style Auto-Pause Media on Headphones Disconnect
+//!  6. Tinycast Countdown Timer Watcher
+//!  7. Native Fan Curve & Set-Speed Controller (EC PWM + hp-wmi + RAPL + Debounced Failsafe)
+//!  8. Indestructible Touch ID Lock Watchdog
+//!  9. Clean shutdown: SIGTERM / SIGINT / SIGHUP (and panics) hand the fan back to the BIOS
 //!
 //! Hardware is found by looking in /sys, with the names of the HP ENVY 13 first. Threads
 //! wait in poll() for what they need (inotify, uevents, pidfds, timerfds) and use a period
 //! only for values that send no event: the CPU temperature and the battery level.
 
-use chrono::{Local, Timelike};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -32,7 +30,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, Once, TryLockError};
+use std::sync::{Mutex, MutexGuard, Once, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::blocking::Connection;
@@ -423,82 +421,13 @@ fn spawn_detached(prog: &str, args: &[&str]) -> bool {
     }
 }
 
-// ============================================================================
-// 1. Auto Night Shift (20:30 - 07:00 -> 4300K warm tint)
-// ============================================================================
-// quickintosh-ambientd is the only owner of hyprsunset (AGENTS.md rule 7). We
-// only tell it about the 20:30 / 07:00 schedule transitions.
-fn send_ambientd_cmd(cmd: &str) -> bool {
-    let sock_path = runtime_dir().join("quickintosh-ambient").join("cmd.sock");
-    if !sock_path.exists() {
-        return false;
-    }
-    UnixDatagram::unbound()
-        .and_then(|s| s.send_to(cmd.as_bytes(), &sock_path))
-        .is_ok()
-}
-
-fn is_night_minute(mins: u32) -> bool {
-    !(7 * 60..20 * 60 + 30).contains(&mins)
-}
-
-/// Time until the schedule may change next: the 20:30 / 07:00 transition itself, but
-/// at most half an hour, in case somebody sets the clock.
-fn until_night_check(sec_of_day: u32) -> Duration {
-    const DAY: u32 = 24 * 3600;
-    let left = [7 * 3600, 20 * 3600 + 1800]
-        .map(|t| (t + DAY - 1 - sec_of_day % DAY) % DAY + 1)
-        .into_iter()
-        .min()
-        .unwrap_or(1800);
-    Duration::from_secs(left.min(1800) as u64)
-}
-
-/// Tell ambientd about real sunset / sunrise transitions. No temperature: the
-/// user's own warmth setting stays.
-fn run_nightshift_loop() {
-    // At startup ambientd / NightShift.qml keep the user's persisted state.
-    let mut last_night: Option<bool> = None;
-    let mut seen_resume = RESUME_GEN.load(Ordering::SeqCst);
-    loop {
-        let now = Local::now();
-        let is_night = is_night_minute(now.hour() * 60 + now.minute());
-        let mut pause = until_night_check(now.num_seconds_from_midnight());
-        // Not delivered (ambientd restarting): try again soon.
-        if last_night.is_none_or(|last| {
-            last != is_night
-                && send_ambientd_cmd(if is_night { "nightshift:1" } else { "nightshift:0" })
-        }) {
-            last_night = Some(is_night);
-        }
-        if last_night != Some(is_night) {
-            pause = pause.min(Duration::from_secs(300));
-        }
-        sleep_or_resume(pause, &mut seen_resume);
-    }
-}
-
 static RESUME_GEN: AtomicU64 = AtomicU64::new(0);
-static RESUME_LOCK: Mutex<()> = Mutex::new(());
-static RESUME_WAKE: Condvar = Condvar::new();
 
 fn announce_resume() {
     RESUME_GEN.fetch_add(1, Ordering::SeqCst);
     for waker in [&FAN_WAKE, &LOCK_WAKE, &POWER_WAKE] {
         waker.wake();
     }
-    let _guard = RESUME_LOCK.lock();
-    RESUME_WAKE.notify_all();
-}
-
-/// Sleep for `total`, or less if the system resumes from suspend: thread::sleep
-/// does not count the time asleep, so a long pause would run on after a wake-up.
-fn sleep_or_resume(total: Duration, seen_resume: &mut u64) {
-    let guard = RESUME_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let _ = RESUME_WAKE.wait_timeout_while(guard, total, |_| {
-        RESUME_GEN.load(Ordering::SeqCst) == *seen_resume
-    });
-    *seen_resume = RESUME_GEN.load(Ordering::SeqCst);
 }
 
 // ============================================================================
@@ -1256,12 +1185,14 @@ fn run_headphone_autopause_loop() {
             .args(["list", "short", "sinks"])
             .stderr(Stdio::null())
             .output()
-            .map(|o| {
+            .ok()
+            .filter(|o| o.status.success())
+            // No answer says nothing about the headphones: never pause the music for that.
+            .is_none_or(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .lines()
                     .any(|l| l.split_whitespace().nth(1) == Some(name))
             })
-            .unwrap_or(false)
     };
 
     let mut state = AutoPause::new(get_default_sink());
@@ -2090,8 +2021,9 @@ fn run_fan_curve_loop() {
         }
 
         let Some(gate) = lock_fan_gate(Duration::from_secs(1)) else {
-            // Only a shutdown keeps the gate: helperd is exiting.
-            return;
+            // A shutdown keeps the gate until helperd is gone. Anything else that held it so
+            // long is over soon, and the fan must not stay as it is then.
+            continue;
         };
         if gate.stopping {
             return;
@@ -2787,7 +2719,6 @@ fn main() {
         PathBuf::from(&runtime).join("quickintosh-fan-state.json"),
     ]);
 
-    thread::spawn(run_nightshift_loop);
     thread::spawn(run_suspend_lock_loop);
     thread::spawn(run_power_and_battery_loop);
     thread::spawn(run_headphone_autopause_loop);
@@ -2953,21 +2884,6 @@ mod tests {
         assert_eq!(undo.get(), None);
         undo.set(0, 0);
         assert_eq!(undo.get(), Some((0, 0)));
-    }
-
-    #[test]
-    fn a_resume_ends_a_long_sleep() {
-        let mut seen = RESUME_GEN.load(Ordering::SeqCst);
-        let started = Instant::now();
-        thread::spawn(|| {
-            thread::sleep(Duration::from_millis(50));
-            announce_resume();
-        });
-        sleep_or_resume(Duration::from_secs(20), &mut seen);
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(seen, RESUME_GEN.load(Ordering::SeqCst));
-        sleep_or_resume(Duration::from_millis(20), &mut seen);
-        assert!(started.elapsed() >= Duration::from_millis(60));
     }
 
     #[test]
@@ -3221,15 +3137,6 @@ mod tests {
     }
 
     #[test]
-    fn night_window_wraps_midnight() {
-        assert!(is_night_minute(20 * 60 + 30));
-        assert!(is_night_minute(0));
-        assert!(is_night_minute(6 * 60 + 59));
-        assert!(!is_night_minute(7 * 60));
-        assert!(!is_night_minute(20 * 60 + 29));
-    }
-
-    #[test]
     fn mains_adapter_is_found_by_type() {
         let d = temp_dir("mains");
         let add = |name: &str, kind: &str, online: &str| {
@@ -3406,16 +3313,6 @@ mod tests {
         assert!(!r.step(false, at(100)) && !r.step(false, at(110)));
         assert!(!r.step(true, at(111)));
         assert!(!r.step(false, at(200)) && r.step(false, at(215)));
-    }
-
-    #[test]
-    fn night_checks_hit_the_transition() {
-        let at = |h: u32, m: u32, s: u32| until_night_check(h * 3600 + m * 60 + s).as_secs();
-        assert_eq!(at(20, 29, 50), 10);
-        assert_eq!(at(6, 59, 59), 1);
-        assert_eq!(at(20, 30, 0), 1800);
-        assert_eq!(at(12, 0, 0), 1800);
-        assert_eq!(at(23, 59, 60), 1800);
     }
 
     #[test]

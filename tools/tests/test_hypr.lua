@@ -1207,6 +1207,138 @@ test("what the shell keeps on screen all the time is not an open panel", functio
     mock.open_layer({ namespace = "quickintosh-island-dashboard" }); eq(MACOS_WINDOWS.has_popup(), true)
 end)
 
+test("the click that chooses a window in Exposé is not one for the app", function()
+    local a = openAt({ class = "a" }, 50, 60)
+    openAt({ class = "b" }, 700, 90)
+    MACOS_EXPOSE.enter()
+    mock.state.cursor = { x = a.at.x + 100, y = a.at.y + 100 }
+    eq(mock.press("mouse:272"), false); eq(mock.press("mouse:272", true), false)
+    assert(not MACOS_EXPOSE.is_active()); eq(active(), a); eq(#mock.state.shortcuts, 0)
+    eq(mock.press("mouse:272"), true, "the next click"); eq(mock.press("mouse:272", true), true)
+    MACOS_EXPOSE.enter() -- the menu bar still gets its clicks
+    mock.state.cursor = { x = 300, y = 10 }
+    mock.press("mouse:272"); mock.press("mouse:272", true)
+    eq(table.concat(mock.state.shortcuts, ","), "+mouse:272 down,+mouse:272 up"); assert(MACOS_EXPOSE.is_active())
+    mock.key(37, true, "Control_L"); mock.press("mouse:272"); mock.key(37, false, "Control_L"); mock.press("mouse:272", true)
+    eq(table.concat(mock.state.shortcuts, ",", 3), "CTRL+mouse:272 down,CTRL+mouse:272 up", "Ctrl+click opens a menu")
+end)
+
+test("during Exposé a window that is no thumbnail gets its clicks", function()
+    local a, other = openAt({ class = "a" }, 50, 60), openAt({ class = "b" }, 700, 90)
+    hl.dispatch(hl.dsp.window.move({ workspace = 5, follow = false, window = "address:" .. other.address })); mock.advance(50)
+    hl.dispatch(hl.dsp.focus({ window = "address:" .. a.address })); MACOS_EXPOSE.enter()
+    eq(MACOS_EXPOSE.frame_of(other.address), nil)
+    mock.state.cursor = { x = other.at.x + 100, y = other.at.y + 100 }
+    mock.press("mouse:272"); mock.press("mouse:272", true)
+    eq(table.concat(mock.state.shortcuts, ","), "+mouse:272 down,+mouse:272 up")
+end)
+
+test("Exposé ends when its last window is minimized", function()
+    local a, b = openAt({ class = "a" }, 50, 60), openAt({ class = "b" }, 700, 90)
+    MACOS_EXPOSE.enter()
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. b.address })); mock.advance(50)
+    assert(MACOS_EXPOSE.is_active())
+    mock.close(a); mock.advance(50)
+    assert(not MACOS_EXPOSE.is_active(), "only a minimized one is left")
+end)
+
+test("Exposé ends with its last window, and for a panel that opens", function()
+    local a, b = openAt({ class = "a" }, 50, 60), openAt({ class = "b" }, 700, 90)
+    MACOS_EXPOSE.enter()
+    mock.close(a); assert(MACOS_EXPOSE.is_active())
+    mock.close(b); mock.advance(50); assert(not MACOS_EXPOSE.is_active())
+    assert(not pcall(mock.press, "Escape"), "Escape is given back")
+    local c = openAt({ class = "c" }, 50, 60)
+    MACOS_EXPOSE.enter(); TRIGGER_TINYCAST("root")
+    assert(not MACOS_EXPOSE.is_active()); eq(frame(c), "50,60 800x600")
+end)
+
+test("a window sent to another display during Exposé stays there", function()
+    local a = openAt({ class = "a" }, 200, 200)
+    openAt({ class = "b" }, 900, 200)
+    MACOS_EXPOSE.enter()
+    hl.dispatch(hl.dsp.window.move({ workspace = 5, follow = false, window = "address:" .. a.address })); mock.advance(50)
+    MACOS_EXPOSE.exit(nil)
+    assert(a.at.x >= 1600 and a.at.x + a.size.x <= 3040, frame(a)); eq(a.size.x, 800); eq(a.size.y, 600)
+end)
+
+test("Show Desktop goes on when an app opens on another display", function()
+    local a = openAt({ class = "a" }, 200, 200)
+    mock.press("F11")
+    mock.state.cursor = { x = 1700, y = 500 }; mock.state.focusedMonitor = rotated._
+    local n = mock.open({ class = "b", focus = false }); mock.advance(200)
+    eq(wsOf(n), "5"); eq(wsOf(a), "special:desktop_reveal"); assert(MACOS_REVEAL.is_active()); eq(active(), n)
+end)
+
+test("Fill makes a maximized window that size, and not smaller", function()
+    local w = openAt({ class = "a" }, 200, 200)
+    hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "set", window = "address:" .. w.address }))
+    mock.press("CTRL + ALT + Return")
+    local filled = frame(w)
+    mock.advance(200); eq(frame(w), filled); assert(w.size.x > 1500, filled)
+end)
+
+test("a snapped window that is resized with Cmd and the right button is no longer snapped", function()
+    local w = openAt({ class = "a" }, 200, 200)
+    mock.press("CTRL + ALT + left"); mock.advance(200)
+    mock.state.cursor = { x = 300, y = 300 }
+    mock.press("mouse:273"); mock.press("mouse:273", true)
+    assert(MACOS_SNAP.is_snapped(w.address), "a click changes nothing")
+    mock.press("mouse:273"); place(w, 10, 45, 1100, 700); mock.press("mouse:273", true)
+    assert(not MACOS_SNAP.is_snapped(w.address))
+end)
+
+test("the order of the minimized windows survives a reload", function()
+    local all = {}
+    for i, class in ipairs({ "a", "b", "c" }) do all[i] = mock.open({ class = class }) end
+    for _, i in ipairs({ 2, 3, 1 }) do MACOS_APP.minimize(all[i].address) end
+    mock.emit("config.unload"); boot(true)
+    for _, i in ipairs({ 1, 3, 2 }) do
+        mock.press("SUPER + ALT + M"); eq(wsOf(all[i]), "1", "window " .. i); eq(active(), all[i])
+    end
+    eq(laptop.active_special_workspace, nil)
+end)
+
+test("a hidden app that shows one of its windows itself comes back whole", function()
+    mock.open({ class = "x" })
+    local a, b = mock.open({ class = "a" }), mock.open({ class = "a" })
+    mock.press("SUPER + H")
+    mock.emit("window.minimize", b, false)
+    eq(wsOf(a), "1"); eq(wsOf(b), "1"); eq(#a.tags + #b.tags, 0); eq(active(), b)
+end)
+
+test("the size of a small floating picture is not the app's", function()
+    local w = openAt({ class = "a" }, 200, 200, 900, 700)
+    mock.press("SUPER + ALT + P")
+    place(w, 900, 300, 640, 500)
+    local z = mock.open({ class = "z" }); mock.focus(z)
+    mock.press("SUPER + ALT + M")
+    local f = io.open(home .. "/.local/state/quickintosh/window-geometry.tsv")
+    local text = f and f:read("a") or ""
+    if f then f:close() end
+    assert(not text:find("640"), text)
+end)
+
+test("the app switcher ends on any modifier its shortcut has, and at once without one", function()
+    local a, b = mock.open({ class = "a" }), mock.open({ class = "b" })
+    local fn
+    for _, bind in ipairs(mock.binds) do if bind.opts.description == "Mac: Switch apps (next)" then fn = bind.fn end end
+    mock.key(37, true, "Control_L"); fn(); eq(active(), b)
+    mock.key(37, false, "Control_L"); mock.advance(20); eq(active(), a)
+    fn(); eq(active(), b); assert(not MACOS_SWITCHER.is_visual())
+end)
+
+test("a damaged file of the shell's does not take the Mac shortcuts along", function()
+    local glass = home .. "/.local/state/quickintosh/settings/native-glass-config.lua"
+    local shell = home .. "/.local/state/quickintosh-arch/rice/active-shell"
+    os.execute("mkdir -p '" .. home .. "/.local/state/quickintosh/settings'")
+    local function write(path, text) local f = assert(io.open(path, "w")); f:write(text); f:close() end
+    write(glass, "hl.config({ plug"); write(shell, "")
+    local ok, err = pcall(boot)
+    os.remove(glass); write(shell, "quickintosh\n")
+    assert(ok, err); assert(MACOS_EXPOSE and hl._quickintoshWM, "the Mac parts are loaded")
+end)
+
 local failed = 0
 for _, t in ipairs(tests) do
     local ok, err = xpcall(function() boot(); t.fn() end, debug.traceback)
