@@ -176,6 +176,9 @@ fn current_plan() -> Plan {
     plan(env.as_deref(), fs::read_to_string(settings_path()).ok().as_deref())
 }
 
+/// The directory itself went away or got another name: a new one needs a new watch.
+const WATCH_ENDS: u32 = libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
+
 /// Becomes readable when a file in `dir` is written or replaced. The directory, not the
 /// file: the settings are saved by renaming a new file over the old one.
 fn watch_dir(dir: &Path) -> Option<OwnedFd> {
@@ -186,14 +189,29 @@ fn watch_dir(dir: &Path) -> Option<OwnedFd> {
             return None;
         }
         let fd = OwnedFd::from_raw_fd(fd);
-        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_ONLYDIR;
+        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | WATCH_ENDS | libc::IN_ONLYDIR;
         (libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) >= 0).then_some(fd)
     }
 }
 
-fn drain(fd: &OwnedFd) {
+/// Read all events of a directory watch. False when it does not follow the directory any more.
+fn drain_watch(fd: &OwnedFd) -> bool {
+    const HEADER: usize = std::mem::size_of::<libc::inotify_event>();
     let mut buf = [0u8; 4096];
-    while unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+    let mut alive = true;
+    loop {
+        let n = unsafe { libc::read(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        let Ok(n) = usize::try_from(n) else { return alive };
+        let mut at = 0;
+        while at + HEADER <= n {
+            let ev: libc::inotify_event = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(at).cast()) };
+            alive &= ev.mask & (WATCH_ENDS | libc::IN_IGNORED) == 0;
+            at += HEADER + ev.len as usize;
+        }
+        if n == 0 {
+            return alive;
+        }
+    }
 }
 
 fn parse_timeouts(spec: &str) -> Vec<(Stage, u32)> {
@@ -717,8 +735,7 @@ fn event_loop(
             rearm_clock_jump_alarm(a);
         }
         if let Some(fd) = saved.as_ref().filter(|_| pfds[5].revents != 0) {
-            drain(fd);
-            if pfds[5].revents & libc::POLLIN != 0 && settings.parent().is_some_and(|d| d.is_dir()) {
+            if drain_watch(fd) && pfds[5].revents & libc::POLLIN != 0 && settings.parent().is_some_and(|d| d.is_dir()) {
                 reload_plan(app, &mut active, &qh);
             } else {
                 saved = None;
@@ -914,12 +931,16 @@ mod tests {
         assert!(!ready(&fd));
         fs::write(d.join("new"), "{}").unwrap();
         assert!(ready(&fd));
-        drain(&fd);
+        assert!(drain_watch(&fd));
         fs::rename(d.join("new"), d.join("settings-preferences.json")).unwrap();
         assert!(ready(&fd));
-        drain(&fd);
+        assert!(drain_watch(&fd));
         assert!(!ready(&fd));
-        let _ = fs::remove_dir_all(&d);
+        let old = d.with_extension("old");
+        fs::rename(&d, &old).unwrap();
+        assert!(ready(&fd));
+        assert!(!drain_watch(&fd), "the directory of that name is another one now");
+        let _ = fs::remove_dir_all(&old);
     }
 
     #[test]

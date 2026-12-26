@@ -144,6 +144,14 @@ What starts the shell comes along with an update of Quickintosh.
 - The size of a window made small with Cmd+Option+P is not remembered as the app's own.
 - The app switcher also works with a shortcut without Cmd. It used to stay open.
 - A damaged glass settings file or a missing `active-shell` file no longer switches off all Mac shortcuts.
+- Night Shift follows the schedule in Settings only. A second one switched it on at 20:30 and off at 7:00 whatever was set there.
+- Quick notes: a note is saved while you type, also when Spotlight is restarted, and notes that cannot be read are not replaced by an empty page.
+- The settings of True Tone and automatic brightness survive a crash in the middle of saving.
+- A colour change that failed (Night Shift, True Tone) is tried again.
+- An audio server that does not answer no longer pauses the music.
+- The fan control goes on after a moment in which it could not get at the hardware.
+- Changes of the sleep and lock times apply also after the settings folder was replaced.
+- Spotlight keeps showing the open windows while the desktop is busy.
 
 ### Added
 
