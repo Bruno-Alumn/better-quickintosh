@@ -68,8 +68,7 @@ Item {
         if (draft && draft.path === root.filePath) {
             renameInput.text = draft.text
             renameInput.forceActiveFocus()
-            if (draft.selected) renameInput.select(draft.start, draft.end)
-            else renameInput.cursorPosition = draft.cursor
+            renameInput.cursorPosition = draft.cursor
             return
         }
         renameInput.text = root.fileName
@@ -158,12 +157,12 @@ Item {
             font.pixelSize: 12
             font.family: "SF Pro Text"
             renderType: Text.NativeRendering
+            // Only once something is typed: until then the whole name is selected.
             function keep() {
-                if (activeFocus && root.editing) DesktopFiles.renameDraft = { path: root.filePath, text: text, cursor: cursorPosition, selected: selectedText !== "", start: selectionStart, end: selectionEnd }
+                if (activeFocus && root.editing) DesktopFiles.renameDraft = { path: root.filePath, text: text, cursor: cursorPosition }
             }
-            onTextChanged: keep()
-            onCursorPositionChanged: keep()
-            onSelectedTextChanged: keep()
+            onTextEdited: keep()
+            onCursorPositionChanged: if (DesktopFiles.renameDraft?.path === root.filePath) keep()
             onAccepted: {
                 DesktopFiles.rename(root.filePath, renameInput.text)
                 DesktopFiles.renaming = ""
