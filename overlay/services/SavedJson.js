@@ -59,3 +59,52 @@ function adopt(node, base, disk, isNode) {
         }
     }
 }
+
+// What this side changed since `base`, as { key: [old text, new text] }.
+function changes(node, base, isNode) {
+    const out = {}
+    for (const key of Object.keys(base || {})) {
+        if (isNode(node[key])) out[key] = changes(node[key], base[key], isNode)
+        else if (text(node[key]) !== base[key]) out[key] = [base[key], text(node[key])]
+    }
+    return out
+}
+
+// The two can also write within the same few milliseconds, the second one without the change of the
+// first. Where `node` has the old value of `mine` again, put the new one back.
+function redo(node, mine, isNode) {
+    for (const key of Object.keys(mine || {})) {
+        if (isNode(node[key])) redo(node[key], mine[key], isNode)
+        else if (Array.isArray(mine[key]) && mine[key][1] !== "" && text(node[key]) === mine[key][0]) node[key] = JSON.parse(mine[key][1])
+    }
+}
+
+function join(old, now) {
+    if (!old) return now
+    const out = Object.assign({}, old)
+    for (const key of Object.keys(now)) out[key] = Array.isArray(now[key]) ? now[key] : join(old[key], now[key])
+    return out
+}
+
+// One side of a file that two programs keep. `disk` is the parsed file, or null for a damaged one.
+// Before writing: merge(); after writing: agree(); when it was loaded: loaded(), before any change.
+const AGAIN = 250 // ms in which the old value on the disk is no wish of the other side
+function side(node, isNode) {
+    return {
+        base: {}, mine: {}, at: 0,
+        recent() { return Date.now() - this.at < AGAIN ? this.mine : {} },
+        merge(disk) {
+            this.mine = join(this.recent(), changes(node, this.base, isNode))
+            adopt(node, this.base, disk, isNode)
+            redo(node, this.mine, isNode)
+        },
+        agree(disk) {
+            this.base = snapshot(node, disk, isNode, false)
+            this.at = Date.now()
+        },
+        loaded(disk) {
+            this.base = snapshot(node, disk, isNode, !!disk)
+            redo(node, this.recent(), isNode)
+        }
+    }
+}

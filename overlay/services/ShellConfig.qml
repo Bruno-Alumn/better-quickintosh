@@ -23,18 +23,17 @@ Singleton {
     // The file is there and cannot be read: go on with the defaults, and do not write them over it.
     property bool unreadable: false
     // The Settings app has this file too, and each writes all of it: see SavedJson.js.
-    property var _agreed: ({})
-    function _isNode(value) { return value instanceof QtObject }
+    readonly property var _side: Saved.side(configAdapter, value => value instanceof QtObject)
     function _parsed(view) { const raw = view.text(); return raw && raw.trim() && !Saved.damaged(raw) ? JSON.parse(raw) : null }
     function _store() {
         if (root.unreadable) return
         onDisk.reload()
         onDisk.waitForJob()
         const disk = root._parsed(onDisk)
-        if (disk) Saved.adopt(configAdapter, root._agreed, disk, root._isNode)
-        else DamagedFile.keep(onDisk)
+        if (!disk) DamagedFile.keep(onDisk)
+        root._side.merge(disk)
         configFileView.writeAdapter()
-        root._agreed = Saved.snapshot(configAdapter, disk, root._isNode, false)
+        root._side.agree(disk)
     }
     FileView { id: onDisk; path: root.filePath; blockLoading: true; printErrors: false }
 
@@ -57,7 +56,7 @@ Singleton {
             root.unreadable = false
             DamagedFile.keep(configFileView)
             // First: what is migrated below is a change of this side.
-            root._agreed = Saved.snapshot(configAdapter, root._parsed(configFileView), root._isNode, true)
+            root._side.loaded(root._parsed(configFileView))
             const backgrounds = configAdapter.wallpaper
             if (!backgrounds.independentLockBackground) {
                 if (!backgrounds.lockscreenPath) backgrounds.lockscreenPath = backgrounds.path
