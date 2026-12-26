@@ -982,6 +982,8 @@ class Cli(unittest.TestCase):
         keys.write_text(made[0] + "\n")
         out = self.run_it("bash", REPO / "scripts/ssh-authorize-key", "\n".join(made))
         self.assertEqual((out.returncode, keys.read_text().splitlines()), (0, made), out.stderr)
+        out = self.run_it("bash", REPO / "scripts/ssh-authorize-key", made[0] + "\ngarbage")
+        self.assertEqual((out.returncode, keys.read_text().splitlines()), (1, made))
 
     def test_release_finds_one_private_address_among_many(self):
         self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
@@ -1892,6 +1894,9 @@ class FinderDuplicate(unittest.TestCase):
                 Path(tools, name).write_text(f"#!/bin/sh\n{text}\n")
                 Path(tools, name).chmod(0o755)
             subprocess.run([REPO / "scripts/finder/Duplicate"], check=True, env={
+                **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": f"{d}/a.txt\n"})
+            Path(tools, "cp").write_text('#!/bin/sh\nfor o; do :; done; printf wh > "$o"; kill -TERM $PPID; sleep .2\n')
+            subprocess.run([REPO / "scripts/finder/Duplicate"], env={
                 **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "NAUTILUS_SCRIPT_SELECTED_FILE_PATHS": f"{d}/a.txt\n"})
             self.assertEqual((os.listdir(d), Path(tools, "said").read_text().strip()), (["a.txt"], "-a Finder -- Could not duplicate a.txt"))
 

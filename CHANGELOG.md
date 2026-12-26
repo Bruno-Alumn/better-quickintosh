@@ -214,7 +214,7 @@ What starts the shell comes along with an update of Quickintosh.
 - **Two alarms at the same time both ring.** The second was switched off without a sound.
 - **A timer that ends while the shell restarts rings afterwards**, if that was less than an hour ago. It just went.
 - **A note of the vault stays as it was written.** Rich text joined its lines, put a backslash before a tag and broke
-  long lines. A note that it would change opens as text. What was typed and not saved is still there
+  long lines, and took bullets under a number out of their list. A note that it would change opens as text. What was typed and not saved is still there
   after the tray was closed, and a note that cannot be opened no longer stops the typing in the one before from being saved.
 - Renaming on the desktop goes on when a new file arrives. The name began anew, and the rest was typed over it.
 - Without a Desktop folder the desktop showed the home folder. The folder is made.
@@ -223,10 +223,10 @@ What starts the shell comes along with an update of Quickintosh.
 - The tray can pin, rename, copy and open files whose name is not UTF-8.
 - A mirrored display is saved as one. Hyprland tells the number of the other display, and it was taken for a name.
 - The Dock goes on noticing new files after the disk was full once or its list of recent files was damaged.
-- The copies of the themes from before each change of wallpaper: only the last five stay.
+- The copies of the themes from before each change of wallpaper: the first and the newest four stay. All did.
 - A wallpaper video that is being made stops with the shell and leaves no half file.
-- Duplicate in Finder leaves no half copy when it fails, and `ssh-authorize-key` with several keys adds the new ones
-  when one of them is known already.
+- Duplicate in Finder leaves no half copy when it fails or is stopped. `ssh-authorize-key` with several keys adds the
+  new ones when one of them is known already, and nothing when a line is no key.
 - Spotlight: notes that are not UTF-8 are not opened, as saving would damage them. With a mistake in `config.json`
   a question is not sent to another AI service than the chosen one. A command that takes too long is
   asked to end first. Of two timers that end together only the chosen one is cancelled. Two

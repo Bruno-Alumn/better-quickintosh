@@ -110,7 +110,10 @@ ColumnLayout {
                         }
                         onActiveFocusChanged: {
                             if (activeFocus) { root.editing = true; selectAll() }
-                            else finish(/^\s*\d\d?\D\d\d\s*$/.test(text) ? text : "")
+                            else {
+                                finish(/^\s*\d\d?\D\d\d\s*$/.test(text) ? text : "")
+                                root.editing = false
+                            }
                         }
                         Keys.onEscapePressed: { text = Qt.binding(() => shown); root.done() }
                         onAccepted: {

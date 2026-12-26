@@ -180,7 +180,7 @@ class AlarmSchedule(unittest.TestCase):
 class SeveralAlarms(unittest.TestCase):
     CODE = """const I18n = {tr: t => t}; let due = []; const Schedule = {due: () => due}, _alarmSoundProc = {running: false};
 const root = {alarms: ["a", "b", "c"].map(id => ({id, enabled: true})), firingAlarmId: "", _waiting: [], _rings: 0,
-    addAlarm() {}, setAlarmEnabled() {}};
+    addAlarm() {}};
 %s
 for (const f of ["_ring", "_ringNext"]) if (!root[f]) throw f;
 const ring = ids => { due = root.alarms.filter(a => ids.includes(a.id)); root._checkAlarms(); };
@@ -188,11 +188,15 @@ const seen = [], stop = f => { seen.push(root.firingAlarmId); root[f](root.firin
 """
 
     def run_it(self, steps):
-        return run_qml(self.CODE % qml("services/AlarmState.qml", "removeAlarm", "_dropFiredSnooze", "_ring", "_ringNext",
+        return run_qml(self.CODE % qml("services/AlarmState.qml", "removeAlarm", "_dropFiredSnooze", "setAlarmEnabled", "_ring", "_ringNext",
                                        "dismissFiringAlarm", "snoozeFiringAlarm", "_checkAlarms"), f"(() => {{{steps}; return [seen, root.firingAlarmId]}})()")
 
     def test_each_rings(self):
         self.assertEqual(self.run_it('ring(["a", "b", "c"]); stop("dismissFiringAlarm"); stop("snoozeFiringAlarm"); stop("removeAlarm")'), [["a", "b", "c"], ""])
+
+    def test_one_switched_off_or_long_past_does_not_ring(self):
+        self.assertEqual(self.run_it('ring(["a", "b", "c"]); root.setAlarmEnabled("b", false); stop("dismissFiringAlarm")'), [["a"], "c"])
+        self.assertEqual(self.run_it('ring(["a", "b"]); const now = Date.now(); Date.now = () => now + 4e6; stop("dismissFiringAlarm")'), [["a"], ""])
 
     def test_one_nobody_stopped_does_not_hold_the_next(self):
         self.assertEqual(self.run_it('ring(["a"]); ring(["b"]); stop("dismissFiringAlarm")'), [["b"], ""])
@@ -206,9 +210,11 @@ class TimersAfterARestart(unittest.TestCase):
         code = """const now = Date.now(), min = 60000, fired = [];
 const row = (id, ends, running = true, left = 0) => ({id, label: "t" + id, total: 60, endsAt: now + ends * min, left, running});
 const adapter = {live: JSON.stringify([row(1, -5), row(2, 5), row(3, -90), row(4, -5, false, 30), row(5, -5, false, 0)])};
-const root = {seq: 0, localItems: [], fire: t => fired.push(t.id), commit() {}};
-""" + qml("rosa/services/Timers.qml", "restore")
-        self.assertEqual(run_qml(code, "(() => { root.restore(); return [root.localItems.map(t => t.id), fired] })()"), [[1, 2, 4], [1]])
+const Prefs = {loaded: false};
+const root = {seq: 0, localItems: [], fire: t => { fired.push(t.id); t.ringing = true }, commit() {}};
+""" + qml("rosa/services/Timers.qml", "restore", "pulse")
+        self.assertEqual(run_qml(code, "(() => { root.restore(); root.pulse(); const early = fired.slice(); Prefs.loaded = true; root.pulse(); root.pulse(); "
+                                       "return [root.localItems.map(t => t.id), early, fired] })()"), [[1, 2, 4], [], [1]])
 
 
 class NotesOfAVault(unittest.TestCase):
@@ -223,13 +229,19 @@ class NotesOfAVault(unittest.TestCase):
         # What Qt 6.12 makes of each note.
         changed = [("Milk\nEggs\n", "Milk Eggs\n\n"), ("#todo buy\n", "\\#todo buy\n\n"), ("one  \ntwo\n", "one\n\ntwo\n\n"), ("a\\\nb", "a\n\nb\n")]
         kept = [("# T\nText\n", "# T\n\nText\n\n"), ("1. a\n2. b\n", "1.  a\n2.  b\n"), ("| a | b |\n|---|---|\n| 1 | 2 |\n", "\n|a|b|\n|-|-|\n|1|2|\n\n"),
-                ("- [ ] a\n    - b\n", "- [ ] a\n  - b\n"), ("long line cut\n", "long line\ncut\n\n"), ("- long item\n- b\n", "- long\n  item\n- b\n")]
+                ("- [ ] a\n    - b\n", "- [ ] a\n  - b\n"), ("w " * 60 + "\n", "w " * 40 + "\n" + "w " * 20 + "\n\n"), ("- " + "w " * 50 + "\n- b\n", "- " + "w " * 39 + "\n  " + "w " * 11 + "\n- b\n")]
         self.assertEqual(self.ask(f"{json.dumps(changed + kept)}.map(n => same(...n))"), [False] * len(changed) + [True] * len(kept))
 
     def test_only_the_lines_that_rich_text_broke_are_joined(self):
-        text = "a\nb\n\n```\nc\nd\n```\n- e\n  f\n- g\n> h\n> i\n\n|j|\n|-|\n# k\nl\n"
+        a, b = "a" * 70, "b" * 20
+        text = f"{a}\n{b}\n{b}\n\n```\n{a}\n{b}\n```\n- {a} \n  {b}\n- {a}\n> {a}\n> {b}\n\n|{a}|\n|-|\n# {a}\n{b}\n"
         self.assertEqual(self.ask(f"(() => {{ editor.text = {json.dumps(text)}; return written() }})()"),
-                         "a b\n\n```\nc\nd\n```\n- e f\n- g\n> h\n> i\n\n|j|\n|-|\n# k\nl\n")
+                         f"{a} {b}\n{b}\n\n```\n{a}\n{b}\n```\n- {a} {b}\n- {a}\n> {a}\n> {b}\n\n|{a}|\n|-|\n# {a}\n{b}\n")
+
+    def test_lists_that_rich_text_takes_apart(self):
+        notes = ["1. a\n   - b\n", "10. a\n\n    more\n\n    * b\n", "- a\n    ```\n    x\n    ```\n", "1. a\n   1. b\n", "- a\n  1. b\n- c\n", "1. a\n2. b\n\n- c\n", "- a\n    - b\n"]
+        self.assertEqual(run_qml("const root = {};\n" + qml("island-shelf/VaultShelf.qml", "needsSource"), f"{json.dumps(notes)}.map(root.needsSource)"),
+                         [True] * 3 + [False] * 4)
 
 
 class ResourceParse(unittest.TestCase):
@@ -1541,6 +1553,8 @@ class TrayFiles(unittest.TestCase):
         shelf.items = [{"id": "1", "path": odd, "pinned": False}]
         said = str(self.home / "a\ufffdo")
         self.assertEqual(shelf.known([said, "/other"]), [odd, "/other"])
+        with mock.patch.object(Path, "exists", lambda _: True):
+            self.assertEqual(shelf.managed([said]), [Path(odd)])
         shelf.items.append({"id": "2", "path": twin, "pinned": False})
         self.assertEqual(shelf.known([said, twin]), [said, twin])  # which of the two is not certain
         shelf.items.append({"id": "3", "path": said, "pinned": False})
@@ -1718,6 +1732,8 @@ class RecentFiles(unittest.TestCase):
             (self.dock.STATE / "recent-removed.json").write_text(text)
             self.assertEqual(self.dock.journal(), {}, text)
             self.assertIsInstance(self.dock.recent_policy().get("paths", {}), dict, text)
+        (self.dock.STATE / "recent-removed.json").write_text('{"clearBefore": null, "paths": {"/a": "x", "/b": 3}}')
+        self.assertEqual(self.dock.recent_policy(), {"clearBefore": 0, "paths": {"/a": 0, "/b": 3}})
         self.dock._recent_file.write_text('{"/a": 5}')
         self.assertEqual(self.dock.journal(), {"/a": 5})
 
@@ -1953,6 +1969,16 @@ class Capture(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Recording microphone.wav", "Recording.mp4"])
         self.assertEqual(self.events, [("saving", {}), ("recorded", {"path": str(self.home / "Recording.mp4")})])
 
+    def test_the_video_is_saved_when_the_shell_is_gone(self):
+        source = self.home / ".Recording.mp4"
+        source.write_bytes(b"v" * 1000)
+        self.worker.recorder, self.worker.record_output = self.program(), self.home / "Recording.mp4"
+        self.worker.record_config = {"source": str(source)}
+        with mock.patch.object(self.module, "emit", side_effect=BrokenPipeError), self.assertRaises(BrokenPipeError):
+            self.worker.stop_record()
+        self.assertEqual([p.name for p in self.home.iterdir()], ["Recording.mp4"])
+        self.module.notify.assert_called_once()
+
     def test_a_number_left_by_a_crash_stops_no_recording(self):
         self.worker.record_pidfile.parent.mkdir(parents=True)
         self.worker.record_pidfile.write_text(str(os.getpid()))
@@ -2121,11 +2147,13 @@ class ThemeBackups(unittest.TestCase):
             (home / "w.png").write_text("w")
             for n in range(1, 9):
                 (state / f"backup-2025010{n}-000000").mkdir(parents=True)
+                os.utime(state / f"backup-2025010{n}-000000", (n, n))
+            os.rename(state / "backup-20250108-000000", state / "backup-29990108-000000")  # the clock was wrong
             (state / "backup-mine").mkdir()
             done = subprocess.run([sys.executable, REPO / "overlay/theming/apply.py", source, home / "w.png", "dark"], capture_output=True, text=True, timeout=30,
                                   env=dict(os.environ, HOME=str(home), PYTHONPATH=str(home), PATH=f"{home / 'bin'}:{os.environ['PATH']}"))
             names = sorted(p.name for p in state.glob("backup-*"))
-            self.assertEqual((names[:4], names[5:], len(names)), ([f"backup-2025010{n}-000000" for n in range(5, 9)], ["backup-mine"], 6), done.stderr)
+            self.assertEqual((names[:4], names[5:]), ([f"backup-2025010{n}-000000" for n in (1, 5, 6, 7)], ["backup-29990108-000000", "backup-mine"]), done.stderr)
             self.assertEqual((state / names[4] / "0").read_text(), "mine")
 
 

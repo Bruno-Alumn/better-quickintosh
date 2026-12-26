@@ -286,6 +286,8 @@ Item {
     onIconRowsChanged: stage.relayout()
     Component.onCompleted: stage.relayout()
 
+    // It comes full when the folder was read before it was shown.
+    Connections { target: DesktopFiles; function onModelChanged() { Qt.callLater(stage.relayout) } }
     Connections {
         target: DesktopFiles.model
 

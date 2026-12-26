@@ -9,40 +9,45 @@ Item{
  property string note:''
  property string modified:''
  property bool dirty:false
+ property string sent:'' // what is being saved
  property bool loading:false
  property bool held:false
  property bool sourceMode:false
  readonly property bool compact:width<480 || height<260
- function needsSource(text){return /\[\[|<!--[\s\S]*|<\/?[A-Za-z][^>]*>|^>\s*\[!|\^[-\w]+\s*$|^---\s*$|\$[^\n]+\$|\[\^[^\]]+\]/m.test(text)}
- // Rich text also breaks each paragraph after 80 letters: those lines are one again.
+ // Bullets under a number lose their place in rich text, and code in a list its end.
+ function needsSource(text){return /^[ \t]*\d+[.)][ \t].*\n(?:[ \t]+[^\s*+\-\d].*\n|[ \t]*\n)*[ \t]+[-*+][ \t]|^[ \t]+(?:```|~~~)|\[\[|<!--[\s\S]*|<\/?[A-Za-z][^>]*>|^>\s*\[!|\^[-\w]+\s*$|^---\s*$|\$[^\n]+\$|\[\^[^\]]+\]/m.test(text)}
+ // Rich text also breaks each paragraph before the 80th letter: those lines are one again.
  function written(){
   if(sourceMode)return editor.text
-  const out=[];let code=false
+  const out=[];let code=false,width=0
   for(const line of editor.text.split('\n')){
    const last=out.length ? out[out.length-1]:'',fence=/^\s*(```|~~~)/.test(line)
-   if(!code && !fence && line.trim() && last.trim() && !/^\s*(```|~~~|\||#{1,6}\s|>)|(  |\\)$/.test(last) && !/^\s*(([-*+]|\d+[.)]|#{1,6})(\s|$)|[|>]|[-*_=]{3,}\s*$)/.test(line))out[out.length-1]=last+' '+line.trim()
+   if(!code && !fence && line.trim() && last.trim() && width+1+line.trim().match(/^!?\[[^\]]*\]\([^)]*\)|^\S+/)[0].length>=80 && !/^\s*(```|~~~|\||#{1,6}\s|>)|(  |\\)$/.test(last) && !/^\s*(([-*+]|\d+[.)]|#{1,6})(\s|$)|[|>]|[-*_=]{3,}\s*$)/.test(line))out[out.length-1]=last.replace(/ $/,'')+' '+line.trim()
    else out.push(line)
+   width=line.replace(/ +$/,'').length
    if(fence)code=!code
   }
   return out.join('\n')
  }
  // Without what may differ: empty lines, spaces (two of them break a line), the lines of a table.
  function plain(text){return text.replace(/( {2,}|\\)\n(?=\S)/g,'\\\n').split('\n').map(line=>line.replace(/\s+/g,' ').replace(/ ?\| ?/g,'|').replace(/-{2,}/g,'-').trim()).filter(line=>line).join('\n')}
- function loadText(text){loading=true;formatting.resetDocument();sourceMode=needsSource(text);editor.text=text
+ property string textOnly:'' // what rich text would change
+ function loadText(text,asText){loading=true;formatting.resetDocument();sourceMode=!!asText || needsSource(text);editor.text=text
   // Rich text writes a note its own way: lines run together, tags get a backslash. Such a note stays as it is.
-  if(!sourceMode && plain(written())!==plain(text)){formatting.resetDocument();sourceMode=true;editor.text=text}
+  if(!sourceMode && plain(written())!==plain(text)){formatting.resetDocument();sourceMode=true;editor.text=text;textOnly=text}
   loading=false}
- function switchMode(){const text=written();if(sourceMode && needsSource(text))return;loading=true;formatting.resetDocument();sourceMode=!sourceMode;editor.text=text;loading=false}
+ function switchMode(){const text=written();loadText(text,!sourceMode)}
  function saveNote(){
   if(!sourceMode && needsSource(editor.getText(0,editor.length))){
-   const text=editor.text.replace(/\\(?=\[\[|!\[\[|<!--|<\/?[A-Za-z])/g,'')
-   loadText(text);return
+   const text=written().replace(/\\(?=\[\[|!\[\[|<!--|<\/?[A-Za-z])/g,'')
+   loadText(text,true);return
   }
-  ShelfState.send({action:'vaultSave',name:note,text:written(),modified:modified})
+  sent=written()
+  ShelfState.send({action:'vaultSave',name:note,text:sent,modified:modified})
  }
  MarkdownEditor{id:formatting;editor:root.sourceMode && !root.loading ? null:editor;onEdited:if(root.note && !root.loading)root.dirty=true}
  onDirtyChanged:{if(held!==dirty){held=dirty;ShelfState.interaction(held)}}
- Component.onDestruction:{if(dirty)ShelfState.vaultDraft={name:note,text:written(),modified:modified,source:sourceMode};if(held)ShelfState.interaction(false)}
+ Component.onDestruction:{if(dirty)ShelfState.vaultDraft={name:note,text:written(),sent:sent,modified:modified,source:sourceMode};if(held)ShelfState.interaction(false)}
  function open(name){if(dirty)return;loading=true;ShelfState.send({action:'vaultRead',name:name})}
  Component.onCompleted:{ShelfState.send({action:'vaultList'})
   const draft=ShelfState.vaultDraft // typed before the screen was locked, for one
@@ -51,7 +56,11 @@ Item{
   loading=true;formatting.resetDocument();sourceMode=draft.source;editor.text=draft.text;loading=false;dirty=true
  }
  Connections{target:ShelfState;function onFailed(){root.loading=false}
-  function onVaultNote(name,text,modified){root.note=name;root.modified=modified;root.loadText(text);root.dirty=false;root.loading=false}
+  function onVaultNote(name,text,modified){
+   // Typed while the answer was on its way.
+   if(root.dirty && name!==root.note){root.loading=false;return}
+   if(root.dirty && text===root.sent && root.written()!==text){root.modified=modified;return}
+   root.note=name;root.modified=modified;root.loadText(text);root.dirty=false;root.loading=false}
   function onVaultUpdate(name,text,modified){if(root.dirty || root.loading || root.note!==name)return;root.modified=modified;root.loadText(text);root.dirty=false}
  }
  Timer{interval:2000;repeat:true;running:root.visible && !!root.note && !root.dirty && !root.loading && ShelfState.ready;onTriggered:ShelfState.send({action:'vaultPoll',name:root.note,modified:root.modified})}
@@ -61,7 +70,7 @@ Item{
    Text{Layout.fillWidth:true;text:root.note || I18n.tr('Obsidian · Markdown vault');elide:Text.ElideMiddle;color:'white';font.family:ShelfStyle.displayFamily;font.pixelSize:root.compact ? 14:16;font.weight:Font.DemiBold}
    ShelfButton{visible:!root.compact || !root.note;flat:true;text:I18n.tr('Choose vault');enabled:!root.dirty;onClicked:folder.open()}
    ShelfButton{visible:root.compact && !!root.note;flat:true;text:I18n.tr('Back');enabled:!root.dirty;onClicked:{root.note='';formatting.clearTypingStyle()}}
-   ShelfButton{visible:root.note!=='';flat:true;text:root.sourceMode ? I18n.tr('Rich text'):I18n.tr('Source');enabled:!root.sourceMode || !root.needsSource(editor.text);onClicked:root.switchMode()}
+   ShelfButton{visible:root.note!=='';flat:true;text:root.sourceMode ? I18n.tr('Rich text'):I18n.tr('Source');enabled:!root.sourceMode || (editor.text!==root.textOnly && !root.needsSource(editor.text));onClicked:root.switchMode()}
    ShelfButton{visible:root.note!=='';text:I18n.tr('Save');selected:true;enabled:root.dirty;onClicked:root.saveNote()}
   }
   RowLayout{Layout.fillWidth:true;Layout.fillHeight:true;spacing:12

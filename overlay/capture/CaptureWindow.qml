@@ -62,6 +62,7 @@ PanelWindow {
  property bool itemMoved:false // a click alone is no change to undo
  // An area that has no pixels gets no patch, and the picture would wait for it.
  function hasArea(a){if(a.tool!=='mosaic' && a.tool!=='blur')return true;const b=Draw.bounds(a);return Math.round(b.w*factor)>=1 && Math.round(b.h*factor)>=1}
+ function withPath(list,id,path){return list.map(a=>a.id===id ? Object.assign({},a,{path:path}):a)} // Undo can bring it back
  function clone(value){return JSON.parse(JSON.stringify(value))}
  function history(){undoStack=undoStack.concat([clone(items)]).slice(-100);redoStack=[]}
  function redraw(){annotations.requestPaint();exportCanvas.requestPaint()}
@@ -103,7 +104,7 @@ PanelWindow {
    else CaptureState.error(I18n.tr('No clear edges. Drag to select an area.'))
   }
  }
- Connections {target:CaptureState;function onImagePatch(id,path,box){const list=items.slice();const i=list.findIndex(a=>a.id===id);if(i>=0){list[i]=Object.assign({},list[i],{path:path});items=list;annotations.loadImage(path);exportCanvas.loadImage(path);redraw()}}}
+ Connections {target:CaptureState;function onImagePatch(id,path,box){const list=items.slice();const i=list.findIndex(a=>a.id===id);undoStack=undoStack.map(l=>withPath(l,id,path));redoStack=redoStack.map(l=>withPath(l,id,path));if(i>=0){list[i]=Object.assign({},list[i],{path:path});items=list;annotations.loadImage(path);exportCanvas.loadImage(path);redraw()}}}
  Timer {id:pixelTimer;interval:35;onTriggered:if(!win.chosen)CaptureState.sample(win.cursorX*win.factor,win.cursorY*win.factor)}
  Timer {interval:5000;running:win.exporting;onTriggered:{win.exportToken++;win.exporting=false;win.grabPending=false;CaptureState.error('Screenshot rendering timed out. Please try again.')}}
  FrameAnimation {running:win.exporting;onTriggered:{if(win.exportReady()){if(++win.renderFrames>=2)win.exportNow()}else win.renderFrames=0}}

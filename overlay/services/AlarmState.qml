@@ -15,7 +15,7 @@ Singleton {
     property alias alarms: alarmAdapter.list
 
     property string firingAlarmId: ""
-    property var _waiting: [] // due as well: each rings when the one before it is stopped
+    property var _waiting: [] // { id, at }, due as well: each rings when the one before it is stopped, within an hour
     property int _lastCheckedMinute: -1
 
     // Keep ringing until dismissed, like macOS. The stop button lives in the
@@ -85,10 +85,12 @@ Singleton {
     // "7:30", "07.30" or "730" as [hour, minute], or null.
     function parseTime(text) { return Schedule.parseTime(text) }
     function setAlarmTime(id, hour, minute) {
+        root._waiting = root._waiting.filter(w => w.id !== id)
         root.alarms = root.alarms.map(a => a.id === id ? Object.assign({}, a, { hour: hour, minute: minute, enabled: true, at: 0 }) : a)
     }
 
     function setAlarmEnabled(id, enabled) {
+        root._waiting = root._waiting.filter(w => w.id !== id)
         var list = root.alarms.slice()
         for (var i = 0; i < list.length; i++) {
             if (list[i].id === id) {
@@ -111,9 +113,9 @@ Singleton {
         _alarmSoundProc.running = true
     }
     function _ringNext() {
-        const left = root._waiting.filter(id => root.alarms.some(a => a.id === id))
+        const left = root._waiting.filter(w => Date.now() - w.at < 3600000 && root.alarms.some(a => a.id === w.id))
         root._waiting = left.slice(1)
-        if (left.length > 0) root._ring(left[0])
+        if (left.length > 0) root._ring(left[0].id)
     }
 
     function dismissFiringAlarm() {
@@ -136,11 +138,12 @@ Singleton {
         root._lastCheckedMinute = Math.floor(now / 60000)
         if (due.length === 0) return
         const ids = due.map(a => a.id)
-        root._waiting = ids.slice(1).concat(root._waiting.filter(id => !ids.includes(id)))
-        root._ring(ids[0])
+        const before = root._waiting.filter(w => !ids.includes(w.id))
         due.forEach(function(a) {
             if (!a.repeatDays || a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
         })
+        root._waiting = ids.slice(1).map(id => ({ id: id, at: now })).concat(before)
+        root._ring(ids[0])
     }
 
     Process {

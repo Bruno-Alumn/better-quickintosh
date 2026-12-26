@@ -26,6 +26,13 @@ if [ -z "$KEY" ]; then
     exit 1
 fi
 
+# ssh-keygen is content with one good line among others.
+printf '%s\n' "$KEY" | while IFS= read -r line; do
+    [ -z "$line" ] || printf '%s\n' "$line" | ssh-keygen -lf - >/dev/null 2>&1 || exit 1
+done || {
+    echo "Error: input is not a valid OpenSSH public key." >&2
+    exit 1
+}
 FP="$(printf '%s\n' "$KEY" | ssh-keygen -lf - 2>/dev/null)" || {
     echo "Error: input is not a valid OpenSSH public key." >&2
     exit 1

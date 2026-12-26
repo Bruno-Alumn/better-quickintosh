@@ -50,12 +50,13 @@ Item {
  property bool listMode:false
  readonly property string isoDay:I18n.date(selectedDay,'yyyy-MM-dd')
  function refresh(){if(!worker.running){request={operation:'query'};worker.running=true}}
- property var queued:null
+ property var queued:[]
  readonly property bool saving:worker.running && request.operation!=='query'
- function mutate(value){if(saving)return;if(worker.running){queued=value;return}request=value;worker.running=true}
+ function mutate(value){if(saving)return;if(worker.running){queued=queued.concat([value]);return}request=value;worker.running=true}
+ function next(){if(worker.running || !queued.length)return;const value=queued[0];queued=queued.slice(1);mutate(value)}
  function capture(){if(quickTask.text.trim())mutate({operation:'capture',text:quickTask.text})}
  function begin(item){if(!detailView){ShelfState.openDetail('calendar');return}edited=item || {};editing=true;listMode=false}
- Process{id:worker;onExited:if(root.queued)Qt.callLater(()=>{const value=root.queued;root.queued=null;if(value)root.mutate(value)});stdinEnabled:true;command:[ShelfState.pythonExecutable,Quickshell.shellPath('island-shelf/calendar_store.py')]
+ Process{id:worker;onExited:if(root.queued.length)Qt.callLater(root.next);stdinEnabled:true;command:[ShelfState.pythonExecutable,Quickshell.shellPath('island-shelf/calendar_store.py')]
   onStarted:write(JSON.stringify(root.request)+'\n')
   stdout:StdioCollector{onStreamFinished:{try{const result=JSON.parse(text);if(result.error){root.error=result.error;return}root.managedEventUids=result.managedEventUids || [];root.canSync=result.canSync;if(root.request.operation==='sync')CalendarState.refresh();root.localEntries=result.entries;root.lists=result.lists;root.error='';if(root.request.operation==='save' || root.request.operation==='delete')root.editing=false;if(root.request.operation==='capture'){quickTask.clear();if(result.capturedDay){const parts=result.capturedDay.split('-').map(Number);root.selectedDay=new Date(parts[0],parts[1]-1,parts[2]);root.monthDate=new Date(parts[0],parts[1]-1,1)}}}catch(_){root.error=I18n.tr('Calendar is unavailable')}}}
  }

@@ -29,7 +29,9 @@ def journal():
 def recent_policy():
  try:data=json.loads((STATE/'recent-removed.json').read_text())
  except (OSError,ValueError):data=None
- return data if isinstance(data,dict) and isinstance(data.get('paths',{}),dict) else {'clearBefore':0,'paths':{}}
+ if not isinstance(data,dict):data={}
+ number=lambda v:v if isinstance(v,(int,float)) else 0;paths=data.get('paths')
+ return {'clearBefore':number(data.get('clearBefore')),'paths':{k:number(v) for k,v in paths.items()} if isinstance(paths,dict) else {}}
 def remove_recent(paths,clear=False):
  with _recent_lock:
   policy=recent_policy();now=time.time()

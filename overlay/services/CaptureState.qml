@@ -150,7 +150,7 @@ Singleton {
                 else if(event.type==="result"){root.resultTitle=event.title;if(event.title==="Text Capture")root.rememberText(event.text);root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
                 else if(event.type==="recording"){root.recordingSince=Date.now();root.recordingEnded=0;root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
                 else if(event.type==="saving")root.recordingEnded=Date.now()
-                else if(event.type==="recorded"){root.recording=false;if(!root.opened){root.resultTitle="Recording saved";root.resultText=event.path}}
+                else if(event.type==="recorded"){root.recording=false;if(!root.opened && !root.busy){root.resultTitle="Recording saved";root.resultText=event.path}}
                 else if(event.type==="complete"){root.quietClipboardUntil=Date.now()+800;if(event.saved && ["copy","save","fullscreen"].includes(event.action))root.screenshotSaved(event.saved);root.busy=false;root.opened=false;root.frame=({});if(event.flash){root.flashMonitor=event.monitor;root.flash=true;flashEnd.restart()}}
                 else if(event.type==="emptyOcr"){root.busy=false;root.opened=true;root.error("No text was found. Select another area or change the OCR language.")}
                 else if(event.type==="error"){if(event.recording===false){root.recording=false;if(root.opened || root.busy){root.error(event.message);return}}root.abort(event.message)}
