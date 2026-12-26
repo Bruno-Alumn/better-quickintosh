@@ -77,6 +77,15 @@ Singleton {
     }
     Component.onCompleted: monitorQuery.running = true
 
+    // The pixels a display really has. `screen.devicePixelRatio` is a whole number of Wayland's times our own
+    // scale: 2.2 at a scale of 1.2, where a wallpaper would be blown up to 3201x1800 for a display of 1920x1080.
+    function pixels(screen) {
+        if (!screen) return Qt.size(1, 1)
+        const m = root.monitorSnapshots.find(m => m.name === screen.name)
+        if (!m || !m.width) return Qt.size(Math.round(screen.width * screen.devicePixelRatio), Math.round(screen.height * screen.devicePixelRatio))
+        return m.transform % 2 ? Qt.size(m.height, m.width) : Qt.size(m.width, m.height)
+    }
+
     function refreshMonitorSnapshot() {
         if (!monitorQuery.running) monitorQuery.running = true;else root.monitorQueryAgain=true
         Hyprland.refreshMonitors()

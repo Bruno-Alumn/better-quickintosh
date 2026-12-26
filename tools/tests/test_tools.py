@@ -729,6 +729,9 @@ class Cli(unittest.TestCase):
         start, launcher = root / "bin/quickintosh-overlay", root / "launcher.py"
         self.assertTrue(os.access(start, os.X_OK) and os.access(launcher, os.X_OK))
         self.assertEqual(start.read_text().count(f'qs -p {live} "$@"'), 2)
+        # Memory settings for the shell, not for each `list` and `log`.
+        self.assertRegex(start.read_text(), r'esac\nexport MALLOC_CONF="\$\{MALLOC_CONF:-narenas:2,[^"]*"\nexec /nix/store/q-shell/bin/qs -p ')
+        self.assertEqual(start.read_text().count("export MALLOC_CONF"), 1)
         for gone in ("BOOT_QS", "BootScreen", "/s-quickintosh-source"):
             self.assertNotIn(gone, start.read_text())
         for ours_now in ("hyprland-macos-scroll", "macos-polkit-agent", "bin/quickintosh-overlay", "no KDE Connect"):

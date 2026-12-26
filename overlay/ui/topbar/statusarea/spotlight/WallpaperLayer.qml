@@ -169,8 +169,8 @@ Scope {
                     asynchronous: true
 
                     cache: true
-                    sourceSize: Qt.size(bgWin.width * (bgWin.screen?.devicePixelRatio ?? 1),
-                                         bgWin.height * (bgWin.screen?.devicePixelRatio ?? 1))
+                    retainWhileLoading: true
+                    sourceSize: GlassTracker.pixels(bgWin.screen)
                     opacity: 0
 
                     onStatusChanged: if (status === Image.Ready) { fadeAnim.start(); if (bgWin.currentImg === img) GlassWallpaper.settle(path) }

@@ -400,7 +400,7 @@ RowLayout {
                 anchors.right:parent.right; anchors.rightMargin:MenuBarMetrics.controlPadding
                 anchors.verticalCenter:parent.verticalCenter
                 visible:MediaCaptureState.locationShown
-                source:Quickshell.shellDir+"/assets/icons/location-active.png"
+                source:Quickshell.shellDir+"/assets/icons/location-active.png";sourceSize:Qt.size(64,64)
                 width:9;height:9;mipmap:true
                 Accessible.name:I18n.tr("Location")
                 layer.enabled:true
