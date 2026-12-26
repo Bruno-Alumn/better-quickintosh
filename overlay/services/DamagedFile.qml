@@ -13,7 +13,7 @@ Singleton {
     // good one. `list`: the file holds a list, not an object.
     function keep(view, list) {
         const raw = view.text()
-        if (!Saved.damaged(raw, list)) return false
+        if (!Saved.damaged(raw, list) && !(raw.includes("\ufffd") && Saved.notText(new Uint8Array(view.data())))) return false
         for (let n = 1; n < 100; n++) {
             const path = view.path + ".broken" + (n > 1 ? "-" + n : "")
             const copy = writer.createObject(root, { path: path })
@@ -21,7 +21,7 @@ Singleton {
             let failed = false
             if (!old) {
                 copy.saveFailed.connect(() => failed = true)
-                copy.setText(raw)
+                copy.setData(view.data())
             }
             copy.destroy()
             if (old && old !== raw) continue

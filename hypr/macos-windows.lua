@@ -913,7 +913,13 @@ end, { non_consuming = true, transparent = true, ignore_mods = true, description
 -- the Dock, a panel, a window on another display, a password dialog) gets both from here.
 exposeClick = hl.bind("mouse:272", function()
     clickTrack.passed = clickTrack.hadPopup or not expose.saved[clickTrack.hitWinAddr or ""]
-    if clickTrack.passed then hl.dispatch(hl.dsp.send_key_state({ mods = "", key = "mouse:272", state = "down" })) end
+    if not clickTrack.passed then return end
+    local mods = {} -- Ctrl+click opens a menu
+    for _, m in ipairs({ { "CTRL", "Control_L", "Control_R" }, { "SHIFT", "Shift_L", "Shift_R" }, { "ALT", "Alt_L", "Alt_R" } }) do
+        if hl.is_key_down(m[2]) or hl.is_key_down(m[3]) then mods[#mods + 1] = m[1] end
+    end
+    clickTrack.mods = table.concat(mods, " ")
+    hl.dispatch(hl.dsp.send_key_state({ mods = clickTrack.mods, key = "mouse:272", state = "down" }))
 end, { transparent = true, ignore_mods = true, description = "Mac: Choose a window in Exposé" })
 if exposeClick then exposeClick:set_enabled(false) end
 
@@ -944,7 +950,7 @@ end
 hl.bind("mouse:272", function()
     if clickTrack.passed then
         clickTrack.passed = false
-        hl.dispatch(hl.dsp.send_key_state({ mods = "", key = "mouse:272", state = "up" }))
+        hl.dispatch(hl.dsp.send_key_state({ mods = clickTrack.mods, key = "mouse:272", state = "up" }))
     end
     if clickTrack.ignored or clickTrack.hadPopup or hasPopupLayerOpen() then
         return

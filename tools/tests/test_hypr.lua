@@ -1219,6 +1219,8 @@ test("the click that chooses a window in Exposé is not one for the app", functi
     mock.state.cursor = { x = 300, y = 10 }
     mock.press("mouse:272"); mock.press("mouse:272", true)
     eq(table.concat(mock.state.shortcuts, ","), "+mouse:272 down,+mouse:272 up"); assert(MACOS_EXPOSE.is_active())
+    mock.key(37, true, "Control_L"); mock.press("mouse:272"); mock.key(37, false, "Control_L"); mock.press("mouse:272", true)
+    eq(table.concat(mock.state.shortcuts, ",", 3), "CTRL+mouse:272 down,CTRL+mouse:272 up", "Ctrl+click opens a menu")
 end)
 
 test("during Exposé a window that is no thumbnail gets its clicks", function()
