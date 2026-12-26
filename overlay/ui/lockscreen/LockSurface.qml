@@ -98,6 +98,7 @@ WlSessionLockSurface {
             id: wallpaperImage
             anchors.fill: parent
             source: GlassWallpaper.lockSource(root.context)
+            retainWhileLoading: true
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true

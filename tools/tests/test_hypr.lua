@@ -307,6 +307,7 @@ test("Cmd+click reaches the app as Ctrl+click, a drag and Mission Control do not
     eq(cmdClick("SUPER + SHIFT + mouse:272", 500, 400), "CTRL SHIFT+mouse:272 down, CTRL SHIFT+mouse:272 up")
     eq(cmdClick("SUPER + mouse:272", 500, 400, true), "", "after a drag")
     eq(hl.get_config("binds.drag_threshold") > 0, true, "a press can be told from a drag")
+    eq(cmdClick("SUPER + mouse:272", 1400, 800), "", "beside the window: the desktop has the click already")
     MACOS_EXPOSE.toggle()
     eq(cmdClick("SUPER + mouse:272", 500, 400), "", "in Mission Control")
 end)

@@ -44,7 +44,8 @@ def overlay(text, tree):
     # Who comes first still decides between "login" and "restart"; only the picture is left out.
     text = swap_re(text, r"^( *)splash=\(.*BootScreen\.qml.*\)$", r"\1splash=(true)", "the boot picture")
     # The shell has some 60 threads, and jemalloc keeps freed memory apart for four times as many arenas as
-    # there are processors, up to ten seconds each. Only for the shell itself, not for what a command starts.
+    # there are processors, up to ten seconds each. Apps inherit it; those that bring a jemalloc of their own mostly read
+    # another variable, and for the rest it only means fewer arenas.
     text = swap_re(text, r"^(exec /\S+/bin/qs -p )", rf'export MALLOC_CONF="${{MALLOC_CONF:-{MALLOC}}}"\n\1', "the start of the shell")
     # Running the shell, and asking about it (`list`, `log`).
     return swap_re(text, r'^( *exec /\S+/bin/qs -p )/nix/store/\S+-quickintosh-source-\S+( "\$@")$',
