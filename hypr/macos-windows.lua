@@ -886,8 +886,9 @@ end, { non_consuming = true, transparent = true, ignore_mods = true, description
 for shift, mods in pairs({ [""] = "CTRL", ["SHIFT + "] = "CTRL SHIFT" }) do
     hl.bind("SUPER + " .. shift .. "mouse:272", function()
         if clickTrack.overview then return end -- it chose a window, and that is all it does
+        -- With no window there, the desktop or the Dock got the press itself; see DesktopIcon.qml.
         local w = clickTrack.hitWinAddr and hl.get_window("address:" .. clickTrack.hitWinAddr)
-        if w and MACOS_APPS.is_game(w) then return end
+        if not w or MACOS_APPS.is_game(w) then return end
         hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "down" }))
         hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "up" }))
     end, { click = true, non_consuming = true, transparent = true, description = "Cmd+click for the app" .. (shift ~= "" and " (Shift)" or "") })

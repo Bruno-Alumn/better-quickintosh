@@ -719,6 +719,7 @@ class Languages(unittest.TestCase):
                         r"vider|fichier|nouvelle|sans titre|réglages|fermer|ouvrir|annuler|supprimer|ajouter|introuvable|extinction|"
                         r"vous|votre|avec|pour|dans|est|les|des|une)\b", re.I)
     # Names of languages, titles of windows by which an app is known, words to search for, other languages chosen by hand.
+    IDS = re.compile(r"_systemActions: \[.*?\]", re.S)
     MEANT = re.compile(r"Português|Français|Türkçe|México|.Fenêtre.|I18n\.lang ===|\.indexOf\(c\.title|^\s*//|RegExp|win:.*title|gnome")
 
     def test_no_text_is_left_in_french(self):
@@ -727,10 +728,10 @@ class Languages(unittest.TestCase):
         for path in sorted((REPO / "overlay").rglob("*.[qj][ms]*")):
             if path.suffix not in (".qml", ".js"):
                 continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            for number, line in enumerate(self.IDS.sub(lambda m: "\n" * m[0].count("\n"), path.read_text(encoding="utf-8")).split("\n"), 1):
                 if self.MEANT.search(line):
                     continue
-                for found in self.TEXT.finditer(re.sub(r"\s//\s.*|keywords: \[.*?\]", "", line)):
+                for found in self.TEXT.finditer(re.sub(r"\s//\s.*|keywords: \[.*?\]|\{id: \".*?\"", "", line)):
                     text = found.group(1) or found.group(2) or ""
                     translated = re.search(r"\b(tr|t)\(\s*$", found.string[:found.start()])
                     plain = text.replace("\\n", "\n").replace("\\\"", "\"").replace("\\'", "'")
@@ -739,14 +740,14 @@ class Languages(unittest.TestCase):
         self.assertEqual(left, [])
 
     def test_the_actions_in_the_settings_are_those_of_spotlight(self):
-        """The switch of an action is found by its title, in the language in use."""
+        """The switch of an action is found by its id, and the page translates the id for its title."""
         page = (REPO / "overlay/ui/settings/pages/SpotlightPage.qml").read_text(encoding="utf-8")
-        titles = re.search(r"_systemActionTitles: \[(.*?)\]", page, re.S).group(1)
         query = (REPO / "overlay/ui/topbar/statusarea/spotlight/SpotlightQuery.js").read_text(encoding="utf-8")
-        known = set(re.findall(r'\{title: (I18n\.tr\(".*?"\)|".*?")', query))
-        wanted = set(re.findall(r'I18n\.tr\(".*?"\)|"[^"]*"', titles))
-        self.assertGreater(len(wanted), 10)
-        self.assertEqual(wanted - known, set())
+        ids = re.findall(r'"([^"]*)"', re.search(r"_systemActions: \[(.*?)\]", page, re.S).group(1))
+        known = re.findall(r'\{id: "(.*?)", title: I18n\.tr\("(.*?)"\)', query)
+        self.assertGreater(len(ids), 10)
+        self.assertEqual(sorted(ids), sorted(name for name, _ in known))
+        self.assertEqual([name for name, title in known if name != title], [])
 
 
 class DesktopKeys(unittest.TestCase):

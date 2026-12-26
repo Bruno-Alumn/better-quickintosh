@@ -26,8 +26,8 @@ Singleton {
  function plural(one,many,n,context){return root.tr(Math.abs(n)===1 ? one:many,context)}
  function accept(code,text){try{const parsed=JSON.parse(text);if(!parsed || Array.isArray(parsed) || typeof parsed!=='object')throw new Error('Invalid catalog');const next=Object.assign({},tables);next[code]=parsed;tables=next}catch(error){console.warn('Invalid '+code+' UI catalog')}}
  // English, where missing translations come from, and the language in use: a catalog is several MB
- // in memory. text() waits for the file, so that switching never paints a key or another language.
- FileView{id:file;preload:false;blockLoading:true}
+ // in memory. text() waits for the file (with blockLoading, only for the first), so that switching never paints a key or another language.
+ FileView{id:file;preload:false;blockAllReads:true}
  function load(code){if(tables[code]!==undefined)return;file.path=Quickshell.shellPath('assets/i18n/'+code+'.json');accept(code,file.text())}
  onLangChanged:load(lang)
  Component.onCompleted:{load('en');load(lang)}

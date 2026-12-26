@@ -116,7 +116,10 @@ Scope {
     readonly property size primaryPixels: GlassTracker.pixels(root.primaryScreen)
 
     // Once the displays are known: each new size makes one more scaled copy on the disk.
-    readonly property bool sizeKnown: !!root.primaryScreen && GlassTracker.monitorSnapshots.length > 0
+    readonly property bool sizeKnown: !!root.primaryScreen
+        && (root.waited || GlassTracker.monitorSnapshots.some(m => m.name === root.primaryScreen.name))
+    property bool waited: false
+    Timer { interval: 5000; running: !root.sizeKnown; onTriggered: root.waited = true }
     function prepareWallpaper() {
         if (root.sizeKnown) lockContext.setWallpaperTargetSize(root.primaryPixels.width, root.primaryPixels.height)
     }

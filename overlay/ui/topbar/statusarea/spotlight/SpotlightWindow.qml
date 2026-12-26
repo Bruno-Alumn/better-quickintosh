@@ -125,7 +125,7 @@ Scope {
     readonly property var wallpapers: WallpaperLibrary.personal.map(item => Query.wallpaperRow(item, WallpaperLibrary.thumbnails[item.path]))
     readonly property var tasks: TasksState.tasks
     readonly property var actions: Query.systemActions().concat(userActions)
-        .filter(action => ShellConfig.options.spotlight.disabledActions.indexOf(action.title) === -1)
+        .filter(action => Query.isOn(action, ShellConfig.options.spotlight.disabledActions))
     property var userActions: []
 
     Process {

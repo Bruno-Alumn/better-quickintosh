@@ -164,7 +164,7 @@ Scope {
                     id: img
                     property string path
                     anchors.fill: parent
-                    source: path !== "" ? "file://" + path : ""
+                    source: GlassWallpaper.sourceUrl(path)
                     fillMode: ShellConfig.options.wallpaper.fit==='fit' ? Image.PreserveAspectFit:ShellConfig.options.wallpaper.fit==='stretch' ? Image.Stretch:ShellConfig.options.wallpaper.fit==='center' ? Image.Pad:Image.PreserveAspectCrop
                     asynchronous: true
 
@@ -173,7 +173,7 @@ Scope {
                     sourceSize: GlassTracker.pixels(bgWin.screen)
                     opacity: 0
 
-                    onStatusChanged: if (status === Image.Ready) { fadeAnim.start(); if (bgWin.currentImg === img) GlassWallpaper.settle(path) }
+                    onStatusChanged: if (status === Image.Ready) { if (opacity === 0) fadeAnim.start(); if (bgWin.currentImg === img) GlassWallpaper.settle(path) }
 
                     NumberAnimation on opacity {
                         id: fadeAnim

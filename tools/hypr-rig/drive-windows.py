@@ -94,6 +94,7 @@ hands.hold("cmd", False)
 check("Cmd+click reaches the app as Ctrl+click, with Shift too", lambda: clicks_of("rig.One")[seen:] == ["4", "5"], lambda: clicks_of("rig.One"))
 check("and leaves the window where it is", lambda: near(frame("rig.One"), put), lambda: frame("rig.One"))
 hands.drag(*middle, middle[0] + 60, middle[1] + 40)
+still("rig.One")
 check("Cmd+drag is not a click", lambda: clicks_of("rig.One")[seen:] == ["4", "5"] and not near(frame("rig.One"), put), lambda: clicks_of("rig.One"))
 
 # --- overviews

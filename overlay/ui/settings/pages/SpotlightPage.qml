@@ -12,23 +12,21 @@ import qs.ui.settings.widgets
 ContentPage {
     id: root
 
-    readonly property var _systemActionTitles: [
-        I18n.tr("Screenshot région"), I18n.tr("Screenshot écran"), I18n.tr("Screenshot fenêtre"),
-        I18n.tr("Sélecteur de couleur"), I18n.tr("Google Lens"), I18n.tr("Lock"), I18n.tr("Sleep"), I18n.tr("Hibernate"),
-        I18n.tr("Reboot"), I18n.tr("Redémarrer vers le BIOS"), I18n.tr("Shutdown"), I18n.tr("Déconnexion"),
-        I18n.tr("Vider le presse-papier"), I18n.tr("Fond d'écran aléatoire"), I18n.tr("Réindexer les fichiers")
+    // The ids of SpotlightQuery.js, whose translations are the titles.
+    readonly property var _systemActions: [
+        "Screenshot région", "Screenshot écran", "Screenshot fenêtre", "Sélecteur de couleur", "Google Lens",
+        "Lock", "Sleep", "Hibernate", "Reboot", "Redémarrer vers le BIOS", "Shutdown",
+        "Déconnexion", "Vider le presse-papier", "Fond d'écran aléatoire", "Réindexer les fichiers"
     ]
 
-    function _isActionEnabled(title) {
-        return ShellConfig.options.spotlight.disabledActions.indexOf(title) === -1
+    function _isActionEnabled(id) {
+        const off = ShellConfig.options.spotlight.disabledActions
+        return off.indexOf(id) === -1 && off.indexOf(I18n.tr(id)) === -1
     }
 
-    function _setActionEnabled(title, enabled) {
-        var list = ShellConfig.options.spotlight.disabledActions.slice()
-        var idx = list.indexOf(title)
-        if (enabled && idx !== -1) list.splice(idx, 1)
-        if (!enabled && idx === -1) list.push(title)
-        ShellConfig.options.spotlight.disabledActions = list
+    function _setActionEnabled(id, enabled) {
+        const others = Array.from(ShellConfig.options.spotlight.disabledActions).filter(off => off !== id && off !== I18n.tr(id))
+        ShellConfig.options.spotlight.disabledActions = enabled ? others : others.concat([id])
     }
 
     ContentSection {
@@ -483,13 +481,13 @@ ContentPage {
         title: I18n.tr("Actions système")
 
         Repeater {
-            model: root._systemActionTitles
+            model: root._systemActions
 
             ConfigSwitch {
                 id: _actionRow
                 required property string modelData
                 Layout.fillWidth: true
-                text: modelData
+                text: I18n.tr(modelData)
                 checked: root._isActionEnabled(modelData)
                 onToggled: function(v) { root._setActionEnabled(_actionRow.modelData, v) }
             }
