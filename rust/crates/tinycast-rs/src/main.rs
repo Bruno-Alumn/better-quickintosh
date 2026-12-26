@@ -949,8 +949,8 @@ impl App {
         }
         if self.ui.calc_focused || self.ui.rows.is_empty() {
             if let Some(ref c) = self.ui.calc {
-                let raw = c.raw.clone();
-                let out = self.engine.execute("calc:copy", &raw);
+                let (action, raw) = (c.action(), c.raw.clone());
+                let out = self.engine.execute(action, &raw);
                 if out.close {
                     self.close_palette();
                 }
@@ -1126,8 +1126,8 @@ impl App {
                 }
                 ClickTarget::CalcCopy => {
                     if let Some(ref c) = self.ui.calc {
-                        let raw = c.raw.clone();
-                        self.engine.execute("calc:copy", &raw);
+                        let (action, raw) = (c.action(), c.raw.clone());
+                        self.engine.execute(action, &raw);
                         self.close_palette();
                     }
                 }
@@ -1712,8 +1712,10 @@ impl App {
                 }
             } else if self.ui.calc_focused {
                 if let Some(ref c) = self.ui.calc {
-                    copy_to_clipboard(&c.raw);
-                    self.show_toast(format!("Copied {}", c.raw));
+                    let (action, raw) = (c.action(), c.raw.clone());
+                    if let Some(toast) = self.engine.execute(action, &raw).toast {
+                        self.show_toast(toast);
+                    }
                 }
             } else if self.ui.rows.get(self.ui.selected).is_some_and(|r| r.id.starts_with("snip:")) {
                 self.run_selected("", qh);

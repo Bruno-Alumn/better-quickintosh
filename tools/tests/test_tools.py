@@ -468,6 +468,57 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_it("bash", fan, "101").returncode, 1)
         self.assertEqual([p.name for p in cfg.parent.glob("fan-curve.json.*")], [])
 
+    @unittest.skipIf(subprocess.run(["bash", "-c", "((BASH_VERSINFO[0] >= 4))"]).returncode, "the bash of macOS is too old")
+    def test_cooler_boost_gives_the_mode_back(self):
+        folder = self.home / ".config/quickintosh"
+        cfg, state = folder / "fan-curve.json", self.home / "quickintosh-power-mode"
+        (folder / "hypr").mkdir(exist_ok=True)
+        for name in ("fan-control.sh", "fan-boost.sh", "power-profile.sh"):
+            if not (folder / "hypr" / name).exists():
+                (folder / "hypr" / name).symlink_to(REPO / "hypr" / name)
+
+        def run(name, *args):
+            out = self.run_it("bash", folder / "hypr" / name, *args)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout.strip()
+
+        def mode():
+            data = json.loads(cfg.read_text())
+            return data["mode"], data["manual_percent"]
+
+        cfg.write_text('{"mode": "auto", "manual_percent": null, "ec": {"enabled": false}}')
+        run("power-profile.sh", "set", "power-saver")
+        for turn in ("toggle", "max"):
+            run("fan-boost.sh", turn)
+            run("fan-boost.sh", "max")  # twice is no other mode to go back to
+            self.assertEqual(mode(), ("max", 100))
+            run("fan-boost.sh", "off")
+            self.assertEqual((mode(), run("power-profile.sh", "get")), (("silent", None), "power-saver"))
+        run("fan-control.sh", "35")
+        run("fan-boost.sh", "toggle")
+        run("fan-boost.sh", "toggle")
+        self.assertEqual(mode(), ("manual", 35))
+        # Another energy mode ends it: nothing is left to go back to.
+        run("fan-boost.sh", "max")
+        run("power-profile.sh", "set", "performance")
+        run("fan-boost.sh", "off")
+        self.assertEqual((mode(), "before_boost" in json.loads(cfg.read_text())), (("performance", None), False))
+        # A configuration from before this was written down.
+        cfg.write_text('{"mode": "max", "manual_percent": 100, "ec": {"enabled": false}}')
+        run("fan-boost.sh", "off")
+        self.assertEqual(mode(), ("auto", None))
+        # The energy mode after a restart is the one in force.
+        for fan, wanted in (("silent", "power-saver"), ("performance", "performance"), ("balanced", "balanced"), ("40", "balanced"), ("silent", "power-saver")):
+            state.unlink(missing_ok=True)
+            run("fan-control.sh", fan)
+            self.assertEqual((run("power-profile.sh", "get"), state.read_text().strip()), (wanted, wanted))
+        state.unlink()
+        run("fan-boost.sh", "max")
+        self.assertEqual(run("power-profile.sh", "get"), "power-saver")
+        state.unlink()
+        cfg.unlink()
+        self.assertEqual(run("power-profile.sh", "get"), "balanced")
+
     def lock(self, hyprlock, shell_locks=True, locked=True):
         """Run lock-screen.sh with a fake hyprlock. Returns (result, hyprlock runs, shell lock calls)."""
         log = self.home / "calls"

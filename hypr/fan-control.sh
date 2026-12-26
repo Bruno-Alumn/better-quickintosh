@@ -23,7 +23,11 @@ update_cfg() {
     # Same directory for an atomic rename; unique name because the menu bar, Tinycast and
     # power-profile.sh can all call this at once.
     tmp="$(mktemp "${CFG}.XXXXXX")"
-    if jq --arg m "$mode" --argjson p "$pct" '.mode = $m | .manual_percent = $p' "$CFG" > "$tmp" && [ -s "$tmp" ]; then
+    if jq --arg m "$mode" --argjson p "$pct" '
+        # What Cooler Boost interrupts comes back when it ends (fan-boost.sh).
+        if $m != "max" then del(.before_boost)
+        elif .mode != "max" then .before_boost = {mode, manual_percent} else . end
+        | .mode = $m | .manual_percent = $p' "$CFG" > "$tmp" && [ -s "$tmp" ]; then
         chmod 644 "$tmp"
         mv -f "$tmp" "$CFG"
     else

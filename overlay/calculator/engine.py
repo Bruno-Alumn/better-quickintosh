@@ -5,7 +5,7 @@ D=decimal.Decimal
 decimal.getcontext().prec=34
 class MathError(ValueError):pass
 class Evaluator:
- def __init__(self,degrees=True,bits=64,variables=None):self.degrees=degrees;self.bits=bits;self.variables=variables or {};self.nodes=0
+ def __init__(self,degrees=True,bits=64,variables=None,integers=False):self.integers=integers;self.degrees=degrees;self.bits=bits;self.variables=variables or {};self.nodes=0
  def run(self,text):
   if len(text)>4096:raise MathError('Expression too long')
   text=text.replace('×','*').replace('÷','/').replace('−','-').replace('π','pi').replace('^','**').replace('⊕','@')
@@ -13,6 +13,7 @@ class Evaluator:
   text=re.sub(r'\)\s*(?=\()',')*',text)
   text=re.sub(r'(\d+(?:\.\d+)?|\([^()]*\))%',r'percent(\1)',text)
   text=re.sub(r'(\d+(?:\.\d+)?|\([^()]*\))!',r'factorial(\1)',text)
+  text=re.sub(r'(?<![\w.])0+(?=\d)','',text) # 07 is 7
   self.text=text
   try:return self.visit(ast.parse(text,mode='eval').body)
   except (ArithmeticError,OverflowError,TypeError,SyntaxError) as e:raise MathError('Invalid calculation') from e
@@ -36,6 +37,7 @@ class Evaluator:
     if abs(b)>10000 or abs(a.adjusted())*abs(b)>10000:raise MathError('Exponent too large')
     return a**b
    operations={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.Mod:operator.mod,ast.FloorDiv:operator.floordiv}
+   if self.integers and isinstance(n.op,ast.Div):return D(int(a/b))
    if type(n.op) in operations:return operations[type(n.op)](a,b)
    if isinstance(n.op,(ast.LShift,ast.RShift)):
     if not 0<=b<=self.bits:raise MathError('Shift exceeds word size')
@@ -66,6 +68,16 @@ def number(x):
  if not x:return '0'
  if x.adjusted()>18 or x.adjusted()<-9:return format(x,'.14E').replace('E+','e+').replace('E-','e-')
  return format(x,'f').rstrip('0').rstrip('.') if '.' in format(x,'f') else format(x,'f')
+TOKEN=re.compile(r'0[xob][\dA-Fa-f]+|\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?|[A-Za-z_]\w*|<<|>>|\*\*|\S')
+OPERATORS=set('+-−*×/÷^&|⊕')|{'<<','>>','**'}
+def last_operation(text):
+ """What another press of = does again: the last operator outside brackets, and what follows it."""
+ depth=0;before=None;at=None
+ for token in TOKEN.finditer(text):
+  t=token[0]
+  if t in OPERATORS and before is not None and before not in OPERATORS and before!='(' and not depth:at=token.start()
+  depth+=(t=='(')-(t==')');before=t
+ return text[at:] if at is not None else None
 # Values are base-unit factors. Temperature and fuel economy are affine/reciprocal.
 UNITS={
  'Length':{'m':1,'km':1000,'cm':.01,'mm':.001,'µm':1e-6,'in':.0254,'ft':.3048,'yd':.9144,'mi':1609.344,'nmi':1852},
@@ -112,7 +124,12 @@ class Engine:
    os.replace(tmp,self.path)
   finally:
    if os.path.exists(tmp):os.unlink(tmp)
- def evaluate(self,text):return Evaluator(self.degrees,self.bits).run(text)
+ def evaluate(self,text):return Evaluator(self.degrees,self.bits,integers=self.mode=='programmer').run(text)
+ # Whole numbers in programmer mode, with all their digits.
+ def number(self,x):
+  if self.mode!='programmer' or not x.is_finite():return number(x)
+  n=int(x)
+  return str(n if abs(n)<1<<self.bits else n&((1<<self.bits)-1))
  def state(self):
   try:
    n=int(self.evaluate(self.value));unsigned=n&((1<<self.bits)-1)
@@ -135,7 +152,7 @@ class Engine:
     self.value=str((int(self.evaluate(self.value))^(1<<bit))&((1<<self.bits)-1));self.expression=self.value;self.done=True
    elif action=='clearHistory':self.history=[];self.save()
    elif action=='deleteHistory':self.history=[item for item in self.history if item.get('time')!=r.get('time')];self.save()
-   elif action=='restore':self.expression=str(r['expression']);self.value=number(self.evaluate(self.expression));self.done=False
+   elif action=='restore':self.expression=str(r['expression']);self.value=self.number(self.evaluate(self.expression));self.done=False
    elif action=='convert':return {'conversion':number(convert(self.value,r['category'],r['source'],r['target']))}
    elif action=='notes':
     self.notes=str(r.get('text',''))[:16000];variables={};lines=[]
@@ -161,7 +178,7 @@ class Engine:
     elif key=='down' and self.stack:self.stack=self.stack[-1:]+self.stack[:-1]
     self.value=self.stack[-1] if self.stack else '0';self.expression='';self.done=True
    elif action=='paste':
-    value=str(r.get('text','')).strip();self.value=number(self.evaluate(value));self.expression=value;self.done=False
+    value=str(r.get('text','')).strip();self.value=self.number(self.evaluate(value));self.expression=value;self.done=False
    elif action=='key':
     self.undo=(self.undo+[(self.expression,self.value,self.done,self.repeat)])[-100:];self.redo=[];self.key(key)
   except (ValueError,KeyError,ArithmeticError) as e:self.error=str(e) or 'Invalid calculation'
@@ -174,22 +191,21 @@ class Engine:
    if k=='mc':self.memory=D(0)
    elif k=='m+':self.memory+=self.evaluate(self.value)
    elif k=='m−':self.memory-=self.evaluate(self.value)
-   else:self.expression=number(self.memory);self.value=self.expression;self.done=True
+   else:self.expression=self.number(self.memory);self.value=self.expression;self.done=True
    return
   elif k=='±':
    match=re.search(r'(?:\d+(?:\.\d*)?|\.\d+)$',self.expression) if not self.done else None
-   if match:self.expression=self.expression[:match.start()]+'(-'+match[0]+')';self.value=number(self.evaluate(self.expression));self.done=False
-   else:self.value=number(-self.evaluate(self.value));self.expression=self.value;self.done=True
+   if match:self.expression=self.expression[:match.start()]+'(-'+match[0]+')';self.value=self.number(self.evaluate(self.expression));self.done=False
+   else:self.value=self.number(-self.evaluate(self.value));self.expression=self.value;self.done=True
    return
   elif k in ('=','Enter'):
    if self.rpn:
-    self.stack=(self.stack+[number(self.evaluate(self.expression or self.value))])[-128:];self.expression='';self.done=True;return
+    self.stack=(self.stack+[self.number(self.evaluate(self.expression or self.value))])[-128:];self.expression='';self.done=True;return
    expr=self.expression or self.value
    expr+=')'*max(0,expr.count('(')-expr.count(')'))
-   if self.done and self.repeat:expr=self.value+self.repeat
-   value=number(self.evaluate(expr));self.record(expr,value)
-   match=re.search(r'([+*/−-](?:[^+*/−]*))$',expr)
-   if not self.done:self.repeat=match[1] if match else None
+   if self.done and self.repeat:expr=(f'({self.value})' if self.value[0]=='-' and self.repeat[0]=='^' else self.value)+self.repeat
+   value=self.number(self.evaluate(expr));self.record(expr,value)
+   if not self.done:self.repeat=last_operation(expr)
    self.value=value;self.expression=expr;self.done=True;return
   elif k=='Rand':self.value=str(secrets.randbelow(10**15)/10**15);self.expression=self.value;self.done=True;return
   elif k=='EE':self.expression=(self.value if self.done else self.expression)+'e';self.done=False;return
@@ -197,13 +213,13 @@ class Engine:
   elif k in ('sqrt','square','cube','reciprocal','factorial','sin','cos','tan','asin','acos','atan','sinh','cosh','tanh','asinh','acosh','atanh','log','log10','log2','exp','pow10','pow2','cbrt','abs','NOT'):
    x=self.expression if self.expression and not self.done else self.value
    expr={'square':f'({x})^2','cube':f'({x})^3','reciprocal':f'1/({x})','pow10':f'10^({x})','pow2':f'2^({x})','cbrt':f'cbrt({x})','NOT':f'~({x})'}.get(k,f'{k}({x})')
-   self.value=number(self.evaluate(expr));self.expression=self.value;self.done=True;return
+   self.value=self.number(self.evaluate(expr));self.expression=self.value;self.done=True;return
   elif k in ('+','−','×','÷','^','&','|','<<','>>','⊕','%'):
    op={'−':'-','×':'*','÷':'/'}.get(k,k)
    if self.rpn and op!='%':
-    if self.expression:self.stack.append(number(self.evaluate(self.expression)))
+    if self.expression:self.stack.append(self.number(self.evaluate(self.expression)))
     if len(self.stack)<2:raise MathError('Two stack values required')
-    b,a=self.stack[-1],self.stack[-2];value=number(self.evaluate(f'({a}){op}({b})'));self.stack=self.stack[:-2]+[value];self.value=value;self.expression='';self.done=True;return
+    b,a=self.stack[-1],self.stack[-2];value=self.number(self.evaluate(f'({a}){op}({b})'));self.stack=self.stack[:-2]+[value];self.value=value;self.expression='';self.done=True;return
    if self.done or self.mode=='programmer':self.expression=self.value
    if op!='%' and self.expression.endswith(('+','-','*','/','^','&','|')):self.expression=self.expression[:-1]
    self.expression+=op;self.done=False
@@ -219,9 +235,10 @@ class Engine:
     value=int(digits,self.base)
     if value>=(1<<self.bits):raise MathError('Value exceeds word size')
     self.expression=self.expression[:match.start()]+prefix+digits
-    self.value=number(self.evaluate(self.expression));return
+    self.value=self.number(self.evaluate(self.expression));return
+   if k.isdigit():self.expression=re.sub(r'(?<![\w.])0$','',self.expression)
    if len(self.expression)<4096:self.expression+=k
-  try:self.value=number(self.evaluate(self.expression)) if self.expression else '0'
+  try:self.value=self.number(self.evaluate(self.expression)) if self.expression else '0'
   except (ValueError,ArithmeticError):pass
 if __name__=='__main__':
  engine=Engine(shelf='--shelf' in sys.argv)

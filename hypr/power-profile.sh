@@ -6,6 +6,7 @@ set -euo pipefail
 
 HYPRCTL="$HOME/.local/share/quickintosh/bin/hyprctl"
 FANCTL="$HOME/.config/quickintosh/hypr/fan-control.sh"
+FANCFG="$HOME/.config/quickintosh/fan-curve.json"
 STATE_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickintosh-power-mode"
 CMD="${1:-toggle}"
 ARG="${2:-}"
@@ -15,7 +16,12 @@ current_profile() {
     if [ -r "$STATE_FILE" ]; then
         v="$(tr -d '[:space:]' < "$STATE_FILE" 2>/dev/null || echo balanced)"
     else
-        echo "balanced" > "$STATE_FILE" 2>/dev/null || true
+        # After a restart: the fan mode is what stays, and what the power limits follow.
+        case "$(jq -r 'if .mode == "max" then .before_boost.mode else .mode end' "$FANCFG" 2>/dev/null || true)" in
+            silent)      v="power-saver" ;;
+            performance) v="performance" ;;
+        esac
+        echo "$v" > "$STATE_FILE" 2>/dev/null || true
     fi
     case "$v" in
         eco|power-saver) echo "power-saver" ;;
