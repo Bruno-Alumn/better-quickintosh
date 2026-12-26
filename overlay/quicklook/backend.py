@@ -136,7 +136,7 @@ def transfer_trash(value,dest,action):
  elif info.get_file_type()==Gio.FileType.DIRECTORY:
   # GIO copy is not recursive. The physical home-trash directory is safe to
   # copy while retaining its trash metadata; moves use GIO to clean metadata.
-  name=urllib.parse.unquote(urllib.parse.urlsplit(str(value)).path).lstrip('/')
+  name=os.fsdecode(urllib.parse.unquote_to_bytes(urllib.parse.urlsplit(str(value)).path)).lstrip('/')
   if '/' in name or name in ['.','..']:raise ValueError('Unsupported Trash directory')
   physical=Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'Trash/files'/name
   if not physical.is_dir():raise ValueError('This Trash directory must be restored in Finder')
@@ -146,13 +146,20 @@ def transfer_trash(value,dest,action):
 
 # What was copied halfway (a full disk) does not stay behind looking like the real thing.
 # A folder in which only some file cannot be read keeps the others, unless it is `whole` or nothing.
+def remove_copy(target):
+ # A folder may not be emptied while it is read-only, as the one it was copied from.
+ for folder,_,_ in os.walk(target):
+  try:os.chmod(folder,0o700)
+  except OSError:pass
+ shutil.rmtree(target,ignore_errors=True)
+
 def copy_path(source,target,whole=False):
  if source.is_dir():
   target.mkdir()
   try:shutil.copytree(source,target,symlinks=True,dirs_exist_ok=True)
   except BaseException as e:
    full=any(os.strerror(n) in str(e) for n in (errno.ENOSPC,errno.EDQUOT))
-   if whole or full or not isinstance(e,shutil.Error):shutil.rmtree(target,ignore_errors=True)
+   if whole or full or not isinstance(e,shutil.Error):remove_copy(target)
    raise
   return
  with source.open('rb') as inp:
@@ -170,6 +177,7 @@ def move_path(source,target):
  except OSError as e:
   if e.errno!=errno.EXDEV:raise
   if source.is_symlink() or not (source.is_dir() or source.is_file()):shutil.move(str(source),str(target));return
+  if not os.access(source.parent,os.W_OK):raise PermissionError(errno.EACCES,os.strerror(errno.EACCES),str(source))
   copy_path(source,target,whole=True)
   if source.is_dir():shutil.rmtree(source)
   else:source.unlink()

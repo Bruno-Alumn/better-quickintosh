@@ -192,7 +192,7 @@ def trashfiles(sort='modified',limit=100):
   try:
    item=fileitem(path,generate=False);meta=configparser.ConfigParser(interpolation=None);meta.read(root/'info'/(path.name+'.trashinfo'))
    original=file_name(meta.get('Trash Info','Path',fallback=str(path)))
-   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']='trash:///'+urllib.parse.quote(path.name,safe='')
+   item['name']=Path(original).name;item['original']=original;item['trash']=True;item['trashUri']='trash:///'+urllib.parse.quote(os.fsencode(path.name),safe='')
    try:item['added']=datetime.fromisoformat(meta.get('Trash Info','DeletionDate',fallback='')).timestamp()
    except ValueError:pass
    items.append(item)

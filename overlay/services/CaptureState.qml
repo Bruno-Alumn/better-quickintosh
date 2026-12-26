@@ -148,10 +148,10 @@ Singleton {
                 else if(event.type==="pinned"){root.pins=root.pins.concat([event]);root.busy=false;root.frame=({})}
                 else if(event.type==="result"){root.resultTitle=event.title;if(event.title==="Text Capture")root.rememberText(event.text);root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
                 else if(event.type==="recording"){root.recordingSince=Date.now();root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
-                else if(event.type==="recorded"){root.recording=false;root.resultTitle="Recording saved";root.resultText=event.path;root.busy=false}
+                else if(event.type==="recorded"){root.recording=false;if(!root.opened){root.resultTitle="Recording saved";root.resultText=event.path}}
                 else if(event.type==="complete"){root.quietClipboardUntil=Date.now()+800;if(event.saved && ["copy","save","fullscreen"].includes(event.action))root.screenshotSaved(event.saved);root.busy=false;root.opened=false;root.frame=({});if(event.flash){root.flashMonitor=event.monitor;root.flash=true;flashEnd.restart()}}
                 else if(event.type==="emptyOcr"){root.busy=false;root.opened=true;root.error("No text was found. Select another area or change the OCR language.")}
-                else if(event.type==="error"){if(event.recording===false)root.recording=false;root.abort(event.message)}
+                else if(event.type==="error"){if(event.recording===false){root.recording=false;if(root.opened || root.busy){root.error(event.message);return}}root.abort(event.message)}
             } catch(e) {console.warn("Capture worker event:",e)}
         }}
         onExited:{const wasRecording=root.recording;root.scrolling=false;root.workerReady=false;root.recording=false;root.busy=Boolean(root.pendingMode || root.pendingEditPath);root.opened=false;root.frame=({});if(wasRecording)root.error("Screen recording stopped unexpectedly.");if(root.enabled && root.workerWanted){root.restartReady=false;restart.restart()}}

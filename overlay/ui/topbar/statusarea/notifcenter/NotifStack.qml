@@ -33,6 +33,7 @@ Item{
  // Every notification gives all stacks a new items array. Collapsing here would
  // throw away a reply being typed to an app's only notification.
  property bool replyActive:false
+ property bool focusFirst:false // opened with Return
  onItemsChanged:if(!items.length || (items.length<2 && !replyActive && !pendingReply))expanded=false
  onExpandedChanged:if(!expanded)pendingReply=null
  Item{anchors.fill:parent;enabled:!root.expanded;opacity:root.expanded ? 0:1;visible:opacity>.001;Behavior on opacity{NumberAnimation{duration:ShellMotion.effects(.65)}}
@@ -40,7 +41,7 @@ Item{
    delegate:BoxGlass{required property int index;z:-(index+1);width:parent.width-(index+1)*12;height:topCard.height;x:(index+1)*6;y:(index+1)*7;radius:23;color:Theme.isLight && Theme.themed(root) ? Qt.rgba(0.96,0.96,0.98,0.48):Qt.rgba(0.10,0.11,0.13,0.44);rimStrength:.7}
   }
   NotifItem{id:topCard;width:parent.width;notification:root.items[0] || null;showClose:true;isStack:root.items.length>1;managedReply:true;stackItems:root.items
-   onStackExpansionRequested:root.expanded=true
+   onStackExpansionRequested:{root.focusFirst=keyboardInside;root.expanded=true}
    onStackDismissRequested:root.dismissAnimated()
    onReplyRequested:notification=>root.requestReply(notification)
   }
@@ -84,7 +85,7 @@ Item{
     Loader{id:cardLoader;width:parent.width
      active:((slot.y+expandedBody.y+slot.measuredHeight>=root.viewportTop-200) && (slot.y+expandedBody.y<=root.viewportTop+root.viewportHeight+200)) || slot.keepAlive
      sourceComponent:NotifItem{width:slot.width;notification:slot.modelData}
-     onLoaded:{slot.measuredHeight=item.height;if(root.pendingReply===slot.modelData){slot.keepAlive=true;root.replyActive=true;item.beginReply();root.pendingReply=null}}
+     onLoaded:{slot.measuredHeight=item.height;if(root.focusFirst && slot.modelData===root.items[0]){root.focusFirst=false;Qt.callLater(item.focusCard)}if(root.pendingReply===slot.modelData){slot.keepAlive=true;root.replyActive=true;item.beginReply();root.pendingReply=null}}
     }
     Connections{target:cardLoader.item;function onHeightChanged(){if(cardLoader.item)slot.measuredHeight=cardLoader.item.height}
      function onReplyingChanged(){slot.keepAlive=!!cardLoader.item?.replying;root.replyActive=slot.keepAlive}}

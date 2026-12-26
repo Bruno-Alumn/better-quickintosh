@@ -71,14 +71,16 @@ local function saveGeometry(map)
     table.sort(keys)
     local tmp = STATE_FILE .. ".tmp"
     local f = io.open(tmp, "w")
-    if not f then return end
+    if not f then return false end
     local ok = true
     for _, k in ipairs(keys) do
         local g = map[k]
         ok = f:write(string.format("%s\t%d\t%d\t%d\t%d\n", k, g.w, g.h, g.x, g.y)) and ok
     end
     -- On a full disk the old file is better than half of the new one.
-    if f:close() and ok then os.rename(tmp, STATE_FILE) else os.remove(tmp) end
+    if f:close() and ok then return (os.rename(tmp, STATE_FILE)) end
+    os.remove(tmp)
+    return false
 end
 
 local function loadDesktopWidgetBoxes()
@@ -238,6 +240,7 @@ local function nowMs()
 end
 
 local geomMap = loadGeometry()
+local geomSaved = true -- false after a full disk: try again with the next window
 local restoring = {}
 local zoomedPrev = MACOS_APPS.kept("zoomed") -- [addr] = { x, y, w, h, zx, zy, zw, zh } (frame before / after zoom)
 local lastFocused = hl.get_active_window and hl.get_active_window() or nil
@@ -318,11 +321,11 @@ local function rememberWindow(w)
     if by < my + topH then by = my + topH end
 
     local prev = geomMap[cls]
-    if prev and prev.w == bw and prev.h == bh and prev.x == bx and prev.y == by then
+    if geomSaved and prev and prev.w == bw and prev.h == bh and prev.x == bx and prev.y == by then
         return
     end
     geomMap[cls] = { w = bw, h = bh, x = bx, y = by }
-    saveGeometry(geomMap)
+    geomSaved = saveGeometry(geomMap)
 end
 
 local function hasSiblingAt(w, cls, tx, ty)
@@ -1308,6 +1311,7 @@ hl.on("window.close", function(w)
     rememberWindow(w)
     if w and w.address then
         MACOS_SNAP.clear_snap(w.address)
+        MACOS_APPS.forget_pip(w.address)
         restoring[w.address] = nil
         zoomedPrev[w.address] = nil
         minimizedOriginWs[w.address] = nil
@@ -1388,9 +1392,11 @@ MACOS_WINDOWS = {
         return z
     end,
     -- A zoomed window whose display changed: fill the new one. False if `w` is not zoomed.
-    refit_zoomed = function(w)
+    -- `was`: the frame it had when that was not its frame of now.
+    refit_zoomed = function(w, was)
         local z = w and w.address and zoomedPrev[w.address]
         local aw, ah = vecXY(w and w.size)
+        if was then aw, ah = was.w, was.h end
         if not z or not aw or math.abs(aw - z.zw) > 24 or math.abs(ah - z.zh) > 24 then return false end
         local sel = "address:" .. w.address
         local wx, wy, ww, wh = workArea(monitorOf(w))

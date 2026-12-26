@@ -30,14 +30,16 @@ class DashboardTools:
         self.root=Path(root or Path.home()/'.local/state/quickintosh/dashboard-tools')
         self.path=self.root/'preferences.json'
         self.deadline=time.monotonic()+45
-    def load(self):
+    def load(self,repair=False):
         try:
             value=json.loads(self.path.read_text())
             if isinstance(value,dict):return value
         except OSError:return {}
         except ValueError:pass
-        from file_ops import keep_broken
-        keep_broken(self.path);return {} # the next save would write over the list of licenses
+        if repair: # the save that follows would write over the list of licenses
+            from file_ops import keep_broken
+            keep_broken(self.path)
+        return {}
     def save(self, data):
         self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
         descriptor,name=tempfile.mkstemp(prefix='.preferences-',dir=self.root)
@@ -51,7 +53,7 @@ class DashboardTools:
         self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
         fd=os.open(self.root/'.preferences.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'r+') as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX);data=self.load();result=operation(data);self.save(data);return result
+            fcntl.flock(lock,fcntl.LOCK_EX);data=self.load(repair=True);result=operation(data);self.save(data);return result
     def plane_local(self,event):
         action=event.get('action');identifier=str(event.get('id',''))
         if action=='pinTask' and not re.fullmatch('[A-Za-z0-9_-]{1,128}',identifier):raise ValueError('Choose a task.')

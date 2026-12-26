@@ -271,6 +271,11 @@ Scope {
                     }
                     visible: !root.controllerExpanded
                     property var currentBack: null
+                    // Not where Tab was the last time: Space would press that.
+                    Connections {
+                        target: root
+                        function onOpenedChanged() { if (root.opened) ccContent.forceActiveFocus() }
+                    }
                     Keys.onShortcutOverride: event => {
                         if (currentBack?.visible && event.key === Qt.Key_Escape) event.accepted = true
                     }
@@ -407,6 +412,12 @@ Scope {
                             onClicked: padActivate()
                             function padActivate() { ControlCatalog.galleryOpen = true }
                         }
+                        KeyTarget {
+                            name: _editControlsLabel.text
+                            radius: editPill.radius
+                            ring: Theme.accent
+                            onActivated: ControlCatalog.galleryOpen = true
+                        }
                     }
 
                     MouseArea {
@@ -456,7 +467,8 @@ Scope {
                             on: parent.parent.lit
                             radius: parent.parent.radius
                             ring: parent.parent.lit ? "#ffffff" : Theme.accent
-                            enabled: !ControlCatalog.galleryOpen
+                            // `enabled` of a MouseArea does not reach what is in it.
+                            enabled: parent.enabled && !ControlCatalog.galleryOpen
                             onActivated: parent.activated()
                             onMenuRequested: parent.held()
                         }
@@ -613,6 +625,12 @@ Scope {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: padActivate()
                                     function padActivate() { clock.panel.opened = false }
+                                }
+                                KeyTarget {
+                                    name: I18n.tr("Close")
+                                    radius: 13
+                                    ring: Theme.accent
+                                    onActivated: clock.panel.opened = false
                                 }
                             }
                         }

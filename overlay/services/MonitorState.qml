@@ -98,7 +98,10 @@ Singleton{
      root.pending=e.pending || null
      root.baseline=e.pending?.before || e.monitors.map(root.spec)
      if(root.pending)root.setDrafts(root.pending.after)
+     // Changes that were not applied stay when a display was only gone for a moment.
+     else if(hotplug.asked && root.dirty && e.monitors.length===root.drafts.length && root.drafts.every(s=>e.monitors.some(m=>m.name===s.output)))root.setDrafts(root.drafts)
      else root.reset()
+     hotplug.asked=false
      tick.triggered()
     }
    } catch(err){root.loading=false;root.error=String(err)}
@@ -108,11 +111,11 @@ Singleton{
  Timer{id:tick;interval:500;running:root.pending!==null;repeat:true;onTriggered:{if(!root.pending){root.secondsLeft=0;return}root.secondsLeft=Math.max(0,Math.ceil(root.pending.deadline-Date.now()/1000));if(root.secondsLeft===0 && !root.loading)root.refresh()}}
  // Without it a display that is plugged in later does not get its place.
  Timer{id:again;interval:2000;onTriggered:{interval=Math.min(interval*2,60000);worker.running=true}}
- Timer{id:hotplug;property bool arrived:false;interval:700;onTriggered:{
-  // Changes that were not applied are for displays that are not the same any more.
+ Timer{id:hotplug;property bool arrived:false;property bool asked:false;interval:700;onTriggered:{
   if(root.pending)return
   // The arrangement saved for these displays: a rule of Hyprland does not know where the others are.
   if(root.loading){restart();return}
+  asked=true
   if(arrived)root.send({action:'restore'});else root.refresh()
   arrived=false
  }}
