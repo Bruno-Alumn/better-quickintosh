@@ -48,8 +48,8 @@ end
 
 local known = geometry() -- display name -> geometry the windows were last fitted to
 local movedSpaces = {}   -- Spaces that changed display since then
--- [address] = { display, x, y, w, h (relative frame there), now = relative frame since }
-local away = {}
+-- [address] = { display, x, y, w, h (relative frame there), nx, ny, nw, nh (relative frame since) }
+local away = MACOS_APPS.kept("away")
 
 -- Fit one floating window to the display it is on.
 local function refit(w, m)
@@ -93,13 +93,14 @@ local function settle()
             if a and a.display == m.name then
                 away[w.address] = nil
                 -- Hyprland carries a window over by the difference of the two corners.
-                if not a.now or sameFrame(w, m.x + a.now.x, m.y + a.now.y, a.now.w, a.now.h) then
+                if not a.nx or sameFrame(w, m.x + a.nx, m.y + a.ny, a.nw, a.nh) then
                     setFrame(w, m.x + a.x, m.y + a.y, a.w, a.h)
                 end
             end
             refit(w, m)
-            if away[w.address] then
-                away[w.address].now = { x = w.at.x - m.x, y = w.at.y - m.y, w = w.size.x, h = w.size.y }
+            a = away[w.address]
+            if a then
+                a.nx, a.ny, a.nw, a.nh = w.at.x - m.x, w.at.y - m.y, w.size.x, w.size.y
             end
         end
     end

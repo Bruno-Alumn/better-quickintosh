@@ -72,12 +72,13 @@ local function saveGeometry(map)
     local tmp = STATE_FILE .. ".tmp"
     local f = io.open(tmp, "w")
     if not f then return end
+    local ok = true
     for _, k in ipairs(keys) do
         local g = map[k]
-        f:write(string.format("%s\t%d\t%d\t%d\t%d\n", k, g.w, g.h, g.x, g.y))
+        ok = f:write(string.format("%s\t%d\t%d\t%d\t%d\n", k, g.w, g.h, g.x, g.y)) and ok
     end
-    f:close()
-    os.rename(tmp, STATE_FILE)
+    -- On a full disk the old file is better than half of the new one.
+    if f:close() and ok then os.rename(tmp, STATE_FILE) else os.remove(tmp) end
 end
 
 local function loadDesktopWidgetBoxes()
@@ -297,9 +298,10 @@ local function rememberWindow(w)
     if not w or not w.address or restoring[w.address] then return end
     if expose.active or reveal.active then return end
     if not w.floating or (w.fullscreen and w.fullscreen ~= 0) then return end
+    -- Before zoomRecord, which forgets a zoomed window that has another frame now.
+    if MACOS_APPS.in_pip and MACOS_APPS.in_pip(w.address) then return end
     if zoomRecord(w) then return end
     if MACOS_SNAP and MACOS_SNAP.is_snapped and MACOS_SNAP.is_snapped(w.address) then return end
-    if MACOS_APPS.in_pip and MACOS_APPS.in_pip(w.address) then return end
     if isSystemModal(w) or isDialogTitle(w.title) or MACOS_APPS.is_popup(w) or MACOS_APPS.is_game(w) then return end
     local cls = classOf(w)
     if not cls then return end
@@ -1305,6 +1307,7 @@ end)
 hl.on("window.close", function(w)
     rememberWindow(w)
     if w and w.address then
+        MACOS_SNAP.clear_snap(w.address)
         restoring[w.address] = nil
         zoomedPrev[w.address] = nil
         minimizedOriginWs[w.address] = nil
