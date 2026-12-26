@@ -1,0 +1,12 @@
+singleton AiChats AiChats.qml
+singleton AiCommands AiCommands.qml
+singleton AiConfig AiConfig.qml
+AiConversation AiConversation.qml
+AiProvider AiProvider.qml
+AiSession AiSession.qml
+AiSpeech AiSpeech.qml
+AiFiles AiFiles.qml
+singleton AiToolSchema AiToolSchema.qml
+AiTools AiTools.qml
+AiWindow AiWindow.qml
+SlashMenu SlashMenu.qml
