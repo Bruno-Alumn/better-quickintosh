@@ -359,7 +359,8 @@ fn read_battery(dir: &Path) -> Option<(String, i32)> {
     // With two batteries only one is in use at a time.
     let state = states.iter().find(|s| *s == "Discharging").or(states.first())?.clone();
     let caps: Vec<i32> = found.iter().filter_map(cap).collect();
-    let level = if caps.is_empty() { 100 } else { caps.iter().sum::<i32>() / caps.len() as i32 };
+    // Not a guess: a full battery would have all warnings come again.
+    let level = caps.iter().sum::<i32>().checked_div(caps.len() as i32)?;
     Some((state, level))
 }
 
@@ -874,12 +875,13 @@ enum BatteryAlert {
 }
 
 /// One alert per threshold per discharge. External power re-arms them, not the
-/// "Unknown" / "Not charging" that the firmware reports for a moment on battery; and a much
+/// "Unknown" / "Not charging" that the firmware reports for a moment on battery; and a
 /// higher charge does, because a laptop can be charged and unplugged while it sleeps.
 #[derive(Default)]
 struct BatteryAlerts {
     warned_low: bool,
     warned_critical: bool,
+    last: i32,
 }
 
 impl BatteryAlerts {
@@ -890,8 +892,10 @@ impl BatteryAlerts {
             }
             return None;
         }
-        self.warned_low &= cap < 25;
-        self.warned_critical &= cap < 15;
+        if cap >= self.last + 3 {
+            *self = Self::default();
+        }
+        self.last = cap;
         if cap <= 7 && !self.warned_critical {
             self.warned_critical = true;
             self.warned_low = true;
@@ -2985,6 +2989,11 @@ mod tests {
         assert_eq!(a.step(false, "Discharging", 100), None);
         assert_eq!(a.step(false, "Discharging", 15), Some(BatteryAlert::Low));
         assert_eq!(a.step(false, "Discharging", 7), Some(BatteryAlert::Critical));
+        // Also when that was not much; but a level that wavers is no charge.
+        assert_eq!(a.step(false, "Discharging", 14), Some(BatteryAlert::Low));
+        assert_eq!(a.step(false, "Discharging", 7), Some(BatteryAlert::Critical));
+        assert_eq!(a.step(false, "Discharging", 8), None);
+        assert_eq!(a.step(false, "Discharging", 7), None);
         // Straight to critical skips the low warning.
         let mut b = BatteryAlerts::default();
         assert_eq!(b.step(false, "Discharging", 5), Some(BatteryAlert::Critical));
@@ -3183,6 +3192,9 @@ mod tests {
         assert_eq!(read_battery(&d), Some(("Discharging".into(), 50)));
         put(d.join("BAT1"), &[("present", "0\n")]);
         assert_eq!(read_battery(&d), Some(("Full".into(), 80)));
+        // Its level cannot be read for a moment.
+        put(d.join("BAT0"), &[("capacity", "")]);
+        assert_eq!(read_battery(&d), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

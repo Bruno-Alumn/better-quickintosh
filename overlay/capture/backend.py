@@ -411,5 +411,8 @@ def main():
             for line in sys.stdin:
                 try:worker.command(json.loads(line))
                 except Exception as error:emit('error',message=str(error)[:300]) # Pillow has its own for a huge picture
-        finally:worker.stop_record()
+        finally:
+            # The end of the shell is a SIGTERM right after the end of the input: neither may cut off the video.
+            signal.signal(signal.SIGTERM,signal.SIG_IGN);worker.stop_record()
+            with worker.record_lock:pass
 if __name__=='__main__':main()

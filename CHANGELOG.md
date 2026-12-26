@@ -187,20 +187,20 @@ What starts the shell comes along with an update of Quickintosh.
 - Escape in "Other network…" closes that sheet first, also with a search in Settings.
 - An app whose window was closed while it was snapped or filled opens at its own size again, not at half a screen from then on. A zoomed window keeps its size through Picture in Picture.
 - The remembered window sizes survive a full disk, and the places on an unplugged display a change of a shortcut.
-- The low battery warnings come also after the laptop was charged and unplugged while it slept.
+- The low battery warnings come also after the laptop was charged and unplugged while it slept, even when it was charged only a little.
 - Spotlight: "1h30 tea" is a timer of an hour and a half, very small results are not 0, and a window that cannot be small enough for its half stays on the screen.
-- Control Center can be used from the keyboard: Tab goes from control to control, Space or Return presses one, and Shift+F10 opens the Wi-Fi or Bluetooth list. A screen reader hears the name of each and whether it is on.
+- The buttons and switches of Control Center can be used from the keyboard: Tab goes from one to the next, Space or Return presses it, and Shift+F10 opens the Wi-Fi or Bluetooth list. A screen reader hears the name of each and whether it is on.
 - Notifications can be reached with Tab too: Return opens one, and its buttons, which only showed under the pointer, show.
 - A screen reader hears the names of the fields, choices, sliders and times in Settings.
-- Moving a folder to the Trash that may not be moved no longer copies it there and deletes a part of the original.
-- Files whose names are not UTF-8 work in Quick Look, the Trash, the Dock's recent files, the tray, wallpapers and screen captures.
+- Moving a file or folder to the Trash that may not be moved no longer leaves copies there or deletes a part of the original.
+- One file whose name is not UTF-8 no longer empties the lists of the Trash, the tray and the wallpapers, and Quick Look opens it.
 - The tray stays readable when one of its folders cannot be read, never drops what is pinned or watched to make room, does not report every file of a watched folder it renamed as new, and archives files from before 1980.
 - A damaged list of product keys is kept aside instead of written over, and two changes at once no longer lose one.
-- Stopping a screen recording no longer freezes captures while a GIF is made. When the conversion fails, the video is kept where it can be seen, instead of in a hidden file.
+- Stopping a screen recording no longer freezes captures while a GIF is made. When the conversion fails or the shell is restarted, the video is kept where it can be seen, instead of in a hidden file.
 - Screen recording no longer refuses to start because of a number left behind by a crash, and the microphone does not stay on when the recorder is missing.
 - App menus follow quick switches between windows, and they, saved display arrangements and Quick Look's "Save" come back after their helper program has ended.
 - A display that is plugged in gets its saved place also while Settings shows changes that were not applied.
-- An alarm in the hour that comes twice in autumn rings once, and one in the hour that is skipped in spring rings an hour later instead of never.
+- An alarm in the hour that comes twice in autumn rings once, one in the hour that is skipped in spring rings an hour later instead of never, and a snooze lasts its nine minutes on those nights.
 
 ### Added
 

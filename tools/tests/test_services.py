@@ -128,16 +128,25 @@ class AlarmSchedule(unittest.TestCase):
         self.assertEqual(self.due(4, dict(wednesday, repeatDays=[4])), [])
         self.assertEqual(self.due(4, dict(wednesday, enabled=False)), [])
 
-    def on(self, now, hour, minute, asleep=1, **more):
+    def on(self, now, hour, minute, asleep=1, tz="Europe/Madrid", **more):
         """Whether an alarm rings at a moment, last looked at some minutes ago."""
         alarm = {"id": "a", "enabled": True, "hour": hour, "minute": minute, "repeatDays": [], **more}
-        return js("AlarmSchedule.js", f"(()=>{{const now=Date.parse('{now}');return due([{json.dumps(alarm)}],Math.floor(now/60000)-{asleep},now).length}})()")
+        return js("AlarmSchedule.js", f"(()=>{{const now=Date.parse('{now}');return due([{json.dumps(alarm)}],Math.floor(now/60000)-{asleep},now).length}})()", tz)
 
     def test_the_nights_when_the_clocks_change(self):
         # Madrid, 2026-10-25: 2:30 comes twice, at 0:30 and 1:30 UTC.
         self.assertEqual([self.on(f"2026-10-25T0{h}:30:10Z", 2, 30) for h in (0, 1)], [1, 0])
         # 2027-03-28: after 1:59 comes 3:00, and there is no 2:30.
         self.assertEqual([self.on(f"2027-03-28T{t}:10Z", 2, 30) for t in ("00:30", "01:00", "01:30")], [0, 0, 1])
+
+    def test_a_night_without_midnight(self):
+        # Santiago, Sunday 2027-09-05: 23:59 is followed by 1:00 (UTC-3).
+        self.assertEqual(self.on("2027-09-05T10:00:10Z", 7, 0, repeatDays=[0], tz="America/Santiago"), 1)
+        self.assertEqual(self.on("2027-09-05T04:30:10Z", 0, 30, repeatDays=[0], tz="America/Santiago"), 1)
+
+    def test_a_snooze_goes_by_its_minute(self):
+        at = 1792892100 // 60  # 2026-10-25, the second 2:35 of the night in Madrid
+        self.assertEqual([self.on(f"2026-10-25T0{h}:35:10Z", 2, 35, at=at + 60 * back) for h, back in ((0, 0), (1, 0), (1, -60))], [0, 1, 0])
 
     def test_an_alarm_just_before_midnight(self):
         self.assertEqual(self.on("2026-12-23T23:02:10Z", 23, 58, 6), 1)  # a Wednesday, seen on Thursday
@@ -1453,6 +1462,10 @@ class TrayFiles(unittest.TestCase):
             shelf.add([str(self.file(f"many/{part}-{n}")) for n in range(150)])
         names = [Path(item["path"]).name for item in shelf.items]
         self.assertEqual((len(names), names[0], "old" in names, names[-1]), (256, "pinned", False, "1-149"))
+        for item in shelf.items:
+            item["pinned"] = True
+        with self.assertRaisesRegex(ValueError, "full"):
+            shelf.handle({"action": "add", "paths": [str(self.file("late"))]})
 
     def test_a_name_that_is_not_utf8(self):
         self.assertEqual(os.fsencode(self.whole_shelf().path("file:///tmp/a%F1o%C3%B1")), b"/tmp/a\xf1o\xc3\xb1")
@@ -1477,6 +1490,7 @@ class TrayFiles(unittest.TestCase):
         with mock.patch.dict(sys.modules, file_ops=self.ops):
             tools = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools").DashboardTools(self.home / "tools")
             damaged = self.file("tools/preferences.json", '{"keys": [{"id"')
+            self.assertEqual((tools.load(), damaged.exists()), ({}, True))  # reading changes nothing
             tools.mutate(lambda data: data.update(keys=[]))
         self.assertEqual(json.loads(damaged.read_text()), {"keys": []})
         self.assertEqual((self.home / "tools/preferences.json.broken").read_text(), '{"keys": [{"id"')
@@ -1624,6 +1638,23 @@ class DesktopFiles(unittest.TestCase):
         with mock.patch.object(self.backend.os, "rename", side_effect=PermissionError(13, "Permission denied")), self.assertRaises(OSError):
             self.ops.trash_file(str(tree))
         self.assertEqual([p.name for p in tree.iterdir()], ["inside"])
+        self.assertEqual([p for p in self.ops.trash.rglob("*") if p.is_file()], [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may change everything")
+    def test_trash_of_another_drive_leaves_no_copies(self):
+        def other_drive(_a, _b):
+            raise OSError(self.backend.errno.EXDEV, "Invalid cross-device link")
+        tree = self.desk / "Tree"
+        (tree / "closed").mkdir(parents=True)
+        self.file("Tree/closed/inside")
+        self.file("Tree/secret")
+        (tree / "secret").chmod(0)
+        (tree / "closed").chmod(0o500)
+        self.addCleanup((tree / "closed").chmod, 0o700)
+        with mock.patch.object(self.backend.os, "rename", other_drive):
+            self.assertRaises(OSError, self.ops.trash_file, str(tree))
+            self.assertRaises(OSError, self.ops.trash_file, str(tree / "closed/inside"))
+        self.assertTrue((tree / "closed/inside").exists())
         self.assertEqual([p for p in self.ops.trash.rglob("*") if p.is_file()], [])
 
     def test_a_name_that_is_not_utf8(self):
@@ -1854,6 +1885,22 @@ class Capture(unittest.TestCase):
             self.module.main()
         self.assertEqual((command.call_count, self.events[-1]), (2, ("error", {"message": "huge"})))
 
+    def test_the_end_of_the_shell_waits_for_the_video(self):
+        import threading
+        saved = threading.Event()
+
+        def save(worker):
+            if worker.record_lock.acquire(blocking=False):
+                time.sleep(.3)
+                saved.set()
+                worker.record_lock.release()
+        with mock.patch.object(self.module.Worker, "stop_record", save), mock.patch.object(self.module.sys, "stdin", ['{"action": "stopRecord"}']), \
+                mock.patch.object(self.module.ctypes, "CDLL"), mock.patch.object(self.module.os, "getppid", return_value=5), \
+                mock.patch.object(self.module.signal, "signal") as handler:
+            self.module.main()
+        self.assertTrue(saved.is_set())
+        self.assertEqual(handler.call_args.args, (self.module.signal.SIGTERM, self.module.signal.SIG_IGN))
+
 
 class AppMenuBroker(unittest.TestCase):
     def test_lines_that_come_together(self):
@@ -1870,6 +1917,20 @@ class AppMenuBroker(unittest.TestCase):
                 pipe.write(text)
                 self.assertTrue(registrar.stdin(None, None))
                 self.assertEqual(seen, wanted)
+
+
+class LateRecording(unittest.TestCase):
+    def test_a_saved_video_leaves_an_open_editor_alone(self):
+        source = (SERVICES / "CaptureState.qml").read_text(encoding="utf-8")
+        chain = re.search(r'if\(event\.type==="recorded"\)\{.*\}', source)[0]
+        end = re.search(r'if\(event\.type==="error"\)\{.*\}', source)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "none.js").write_text("")
+            for text, event in ((chain, {"type": "recorded", "path": "/v.mp4"}), (end, {"type": "error", "message": "no", "recording": False})):
+                for opened in (True, False):
+                    state = js("none.js", f"""(()=>{{const root={{opened:{json.dumps(opened)},busy:false,recording:true,resultTitle:"",error(){{}},abort(){{this.opened=false}}}},
+                        event={json.dumps(event)};(()=>{{{text}}})();return [root.opened,root.recording,root.resultTitle]}})()""", folder=Path(folder))
+                    self.assertEqual(state, [opened, False, "Recording saved" if event["type"] == "recorded" and not opened else ""])
 
 
 class Restarts(unittest.TestCase):

@@ -189,7 +189,9 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             text=str(event.get('text',''))
             if len(text)>1024*1024:raise ValueError('Text is too large')
             subprocess.run(['wl-copy','--type','text/plain;charset=utf-8'],input=text.encode(),check=True,timeout=4)
-        elif action=='add':self.add(values)
+        elif action=='add':
+            self.add(values);known={x['path'] for x in self.items};wanted=[self.path(str(v)) for v in values[:256]]
+            if any(p.exists() and str(p) not in known for p in wanted):raise ValueError('The tray is full of pinned files. Unpin some first.')
         elif action=='remove':self.items=[x for x in self.items if x['path'] not in values];self.save()
         elif action=='clear':self.items=[x for x in self.items if x.get('pinned')];self.save()
         elif action=='pin':

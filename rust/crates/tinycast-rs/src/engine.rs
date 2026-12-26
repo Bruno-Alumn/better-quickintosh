@@ -3041,9 +3041,9 @@ fn parse_number(s: &str) -> Option<f64> {
     plain.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// 0.1 + 0.2 - 0.3 and sin(pi) are 0: what is left is the rounding of `from`.
+/// 0.1 + 0.2 - 0.3 and sin(pi) are 0: what is left is the rounding of `from`. Whole numbers have none.
 fn without_noise(val: f64, from: f64) -> f64 {
-    if val.abs() < from * 1e-15 { 0.0 } else { val }
+    if val.fract() != 0.0 && val.abs() < from * 1e-15 { 0.0 } else { val }
 }
 
 /// Whole numbers up to rounding noise, but 1e-20 is not zero.
@@ -4112,6 +4112,7 @@ impl<'a> ExprParser<'a> {
     fn parse_expr(&mut self) -> Option<f64> {
         let start = self.pos;
         let mut lhs = self.parse_term()?;
+        let mut largest = lhs.abs(); // its rounding stays in the sum
         // "10% + 5%" adds two percentages.
         let share = is_plain_percentage(&self.bytes[start..self.pos]);
         while let Some(c) = self.peek() {
@@ -4123,7 +4124,9 @@ impl<'a> ExprParser<'a> {
                 if !share && is_plain_percentage(&self.bytes[from..self.pos]) {
                     rhs *= lhs;
                 }
-                lhs = without_noise(if c == b'+' { lhs + rhs } else { lhs - rhs }, lhs.abs().max(rhs.abs()));
+                largest = largest.max(rhs.abs());
+                lhs = without_noise(if c == b'+' { lhs + rhs } else { lhs - rhs }, largest);
+                largest = largest.max(lhs.abs());
             } else {
                 break;
             }
@@ -4337,9 +4340,9 @@ impl<'a> ExprParser<'a> {
                 "round" if args.len() == 1 => Some(args[0].round()),
                 "floor" if args.len() == 1 => Some(args[0].floor()),
                 "ceil" if args.len() == 1 => Some(args[0].ceil()),
-                "sin" if args.len() == 1 => Some(without_noise(args[0].sin(), args[0].abs())),
-                "cos" if args.len() == 1 => Some(without_noise(args[0].cos(), args[0].abs())),
-                "tan" if args.len() == 1 => Some(without_noise(args[0].tan(), args[0].abs())),
+                "sin" if args.len() == 1 => Some(without_noise(args[0].sin(), args[0].abs().min(1e3))),
+                "cos" if args.len() == 1 => Some(without_noise(args[0].cos(), args[0].abs().min(1e3))),
+                "tan" if args.len() == 1 => Some(without_noise(args[0].tan(), args[0].abs().min(1e3))),
                 "log" | "log10" if args.len() == 1 => Some(args[0].log10()),
                 "log2" if args.len() == 1 => Some(args[0].log2()),
                 "ln" if args.len() == 1 => Some(args[0].ln()),
@@ -5110,6 +5113,9 @@ mod tests {
         assert_eq!(calc("1 / 10^10"), "1e-10");
         assert_eq!(calc("0.1 + 0.2 - 0.3 + 1"), "1");
         assert_eq!(calc("sin(pi) * 1"), "0");
+        assert_eq!(calc("10.1 - 10 - 0.1"), "0");
+        assert_eq!(without_noise(1e15 + 1.0 - 1e15, 1e15), 1.0);
+        assert_ne!(calc("sin(10^15)"), "0");
         assert_eq!(calc("cos(pi/2)"), "0");
         assert_eq!(calc("0.1 + 0.2 - 0.3"), "0");
         assert_eq!(calc("1.6e-19 * 2"), "3.2e-19");

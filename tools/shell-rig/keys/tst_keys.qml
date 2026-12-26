@@ -27,6 +27,14 @@ Item {
             keyClick(Qt.Key_Menu); keyClick(Qt.Key_F10, Qt.ShiftModifier); keyClick(Qt.Key_F10)
             compare(page.presses, ["first", "first", "first", "menu", "menu"])
         }
+        function test_a_hidden_one_is_not_pressed() {
+            page.presses = []
+            first.visible = false
+            keyClick(Qt.Key_Space)
+            first.visible = true
+            keyClick(Qt.Key_Space)
+            compare(page.presses, [])
+        }
         function test_what_a_screen_reader_hears() {
             compare([first.Accessible.name, first.Accessible.role, first.Accessible.checked], ["Wi-Fi", Accessible.CheckBox, true])
             compare([last.Accessible.role, last.Accessible.checkable], [Accessible.Button, false])

@@ -15,6 +15,7 @@ Item {
 
     anchors.fill: parent
     activeFocusOnTab: true
+    onVisibleChanged: if (!visible) focus = false // or the keys would still press it
     Accessible.role: key.toggles ? Accessible.CheckBox : Accessible.Button
     Accessible.name: key.name
     Accessible.description: key.details

@@ -27,4 +27,10 @@ Rectangle {
         onClicked: padActivate()
         function padActivate() { button.activated() }
     }
+    KeyTarget {
+        name: button.text
+        radius: button.radius
+        ring: Theme.accent
+        onActivated: button.activated()
+    }
 }

@@ -261,3 +261,12 @@ for state, closed in pairs({ on = true, off = false }) do
 end
 
 checkLid(true) -- a reload forgets the rule that switched the panel off
+
+-- Reloaded before the windows of an unplugged display were fitted.
+for _, w in ipairs(hl.get_windows()) do
+    local a = away[w.address]
+    if a and not a.nx and w.workspace then
+        movedSpaces[w.workspace.name] = true
+        later()
+    end
+end

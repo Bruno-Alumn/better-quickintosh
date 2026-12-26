@@ -1243,6 +1243,7 @@ _G.TRIGGER_TINYCAST = triggerTinycast
 -- macOS Floating Picture-in-Picture (Cmd+Option+P): pin & float active window in bottom-right corner across all workspaces
 local pipSaved = MACOS_APPS.kept("pip")
 MACOS_APPS.in_pip = function(addr) return pipSaved[addr] ~= nil end
+MACOS_APPS.forget_pip = function(addr) pipSaved[addr] = nil end -- macos-windows.lua, once a closed window's size is dealt with
 local function togglePictureInPicture()
     leaveExpose()
     local w = hl.get_active_window()
@@ -1258,6 +1259,8 @@ local function togglePictureInPicture()
             local x, y, sw, sh = MACOS_SNAP.frame_here(w, saved)
             hl.dispatch(hl.dsp.window.resize({ x = sw, y = sh, exact = true, window = sel }))
             hl.dispatch(hl.dsp.window.move({ x = x, y = y, exact = true, window = sel }))
+            -- Zoomed, and its display went away meanwhile: it fills this one.
+            if sw ~= saved.w or sh ~= saved.h or x ~= saved.x or y ~= saved.y then MACOS_WINDOWS.refit_zoomed(w, saved) end
         end
         if saved.tiled then
             hl.dispatch(hl.dsp.window.float({ action = "disable", window = sel }))
@@ -1299,7 +1302,6 @@ end
 
 hl.on("window.close", function(w)
     if w and w.address then
-        pipSaved[w.address] = nil
         forgetMinimized(w.address)
     end
 end)
