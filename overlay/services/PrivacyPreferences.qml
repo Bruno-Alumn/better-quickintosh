@@ -24,7 +24,10 @@ Singleton{
  FileView{id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/privacy-indicators.json';watchChanges:true
   onFileChanged:reload.restart()
   onLoaded:{DamagedFile.keep(file);root.ready=true}
-  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;file.writeAdapter()}}
+  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;created=true;file.writeAdapter()}}
+  // There was no folder to watch either: start again, or the other process is not heard until a restart.
+  property bool created:false
+  onSaved:if(created){created=false;watchChanges=false;watchChanges=true}
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{id:adapter
    property bool enabled:true

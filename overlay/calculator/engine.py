@@ -40,15 +40,16 @@ class Evaluator:
      if y>=0:return D(pow(x,y,word))
     else:
      x=x+y if isinstance(n.op,ast.Add) else x-y if isinstance(n.op,ast.Sub) else x*y
-     return D(x if abs(x)<word else x&(word-1))
+     return D(x&(word-1))
    if isinstance(n.op,ast.Pow):
     if abs(b)>10000 or abs(a.adjusted())*abs(b)>10000:raise MathError('Exponent too large')
     return a**b
    operations={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.Mod:operator.mod,ast.FloorDiv:operator.floordiv}
-   if self.integers and isinstance(n.op,ast.Div):return D(int(a/b))
+   if self.integers and isinstance(n.op,ast.Div):return D((int(a)&((1<<self.bits)-1))//(int(b)&((1<<self.bits)-1)))
    if type(n.op) in operations:return operations[type(n.op)](a,b)
    if isinstance(n.op,(ast.LShift,ast.RShift)):
     if not 0<=b<=self.bits:raise MathError('Shift exceeds word size')
+    if self.integers:a=D(int(a)&((1<<self.bits)-1)) # no sign, as it is shown
     return D((int(a)<<int(b) if isinstance(n.op,ast.LShift) else int(a)>>int(b))&((1<<self.bits)-1))
    bitops={ast.BitAnd:operator.and_,ast.BitOr:operator.or_,ast.BitXor:operator.xor,ast.MatMult:operator.xor}
    if type(n.op) in bitops:return D(bitops[type(n.op)](int(a),int(b))&((1<<self.bits)-1))
@@ -133,11 +134,10 @@ class Engine:
   finally:
    if os.path.exists(tmp):os.unlink(tmp)
  def evaluate(self,text):return Evaluator(self.degrees,self.bits,integers=self.mode=='programmer').run(text)
- # Whole numbers in programmer mode, with all their digits.
+ # Whole numbers of one word without a sign in programmer mode, with all their digits.
  def number(self,x):
   if self.mode!='programmer' or not x.is_finite():return number(x)
-  n=int(x)
-  return str(n if abs(n)<1<<self.bits else n&((1<<self.bits)-1))
+  return str(int(x)&((1<<self.bits)-1))
  def state(self):
   try:
    n=int(self.evaluate(self.value));unsigned=n&((1<<self.bits)-1)
