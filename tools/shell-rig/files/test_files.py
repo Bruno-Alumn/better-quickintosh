@@ -116,8 +116,11 @@ class Files(unittest.TestCase):
         self.write(TASKS, '[{"id": 1')
         self.write(TASKS + ".broken", "the good one")
         self.write(CORE + "/notes.json", "[]")  # JSON, but nothing that notes could come from
-        self.shell()
+        latin = '{"list": [{"id": "a", "hour": 7, "minute": 5, "label": "caf\xe9"}]}'.encode("latin-1")
+        (self.home / (CORE + "/alarms.json")).write_bytes(latin)
+        self.shell().until(lambda state: state["alarms"] is not None and state["notes"] is not None)
         self.wait(lambda: (self.home / (CORE + "/notes.json.broken")).read_text() == "[]")
+        self.wait(lambda: (self.home / (CORE + "/alarms.json.broken")).read_bytes() == latin)
         self.wait(lambda: (self.home / (TASKS + ".broken-2")).read_text() == '[{"id": 1')
         self.assertEqual((self.home / (TASKS + ".broken")).read_text(), "the good one")
 

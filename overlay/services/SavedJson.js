@@ -10,6 +10,17 @@ function damaged(raw, list) {
     } catch (e) { return true }
 }
 
+// Bytes that are not UTF-8, which JSON has to be? The text of such a file reads well, with U+FFFD in it.
+function notText(bytes) {
+    for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i]
+        const more = b < 0x80 ? 0 : b >= 0xc2 && b < 0xe0 ? 1 : b >= 0xe0 && b < 0xf0 ? 2 : b >= 0xf0 && b < 0xf5 ? 3 : -1
+        if (more < 0) return true
+        for (let n = 0; n < more; n++) if ((bytes[++i] & 0xc0) !== 0x80) return true
+    }
+    return false
+}
+
 function sorted(value) {
     if (Array.isArray(value)) return value.map(sorted)
     if (!value || typeof value !== "object") return value

@@ -304,7 +304,8 @@ Item {
     }
 
     function _doWrite(path, content, message) {
-        content = content.replace(/[\ud800-\udfff]/gu, "\ufffd") // half a character: Qt would send another length
+        // Half a character: Qt would send another length. (Not with /u, which takes whole ones too in QML.)
+        content = content.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, c => c.length === 2 ? c : "\ufffd")
         _start(["sh", "-c", root.writer, "sh", path, message || I18n.tr("Fichier écrit : ") + path, String(_bytes(content))], content)
     }
 

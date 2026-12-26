@@ -472,7 +472,7 @@ class Talk(Case):
 
     def test_files(self):
         path = self.place / "a file.txt"
-        text = "one\n" + "é" * 150000 + "\n$HOME `id` 'q' \"d\"\n\n"
+        text = "one \U0001f600\n" + "é" * 150000 + "\n$HOME `id` 'q' \"d\"\n\n"
         self.service.replies += [Reply(anthropic("W.", calls=[("write", {"path": str(path), "content": text})])), Reply(anthropic("Written.")),
                                  Reply(anthropic("E.", calls=[("edit", {"path": str(path), "old_text": "one", "new_text": "two"})])), Reply(anthropic("Edited."))]
         self.one.call("send", "write")

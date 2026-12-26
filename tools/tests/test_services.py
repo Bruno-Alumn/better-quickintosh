@@ -1265,6 +1265,11 @@ class SavedJson(unittest.TestCase):
         self.assertEqual(js("SavedJson.js", f"{json.dumps(texts)}.map(raw => damaged(raw, true))"), [False, False, True, False, True, True])
         self.assertEqual(js("SavedJson.js", '["null", "5"].map(raw => damaged(raw))'), [True, True])
 
+    def test_bytes_that_are_no_text(self):
+        good = "a\u00e9\u20ac\U0001f600\ufffd".encode()
+        cases = [list(good), [0x63, 0xe9], [0xe9, 0x20, 0x20], [0xff], list(good[:-1])]
+        self.assertEqual(js("SavedJson.js", f"{cases}.map(notText)"), [False, True, True, True, True])
+
     def test_a_change_made_while_the_file_loads(self):
         """What was agreed is what the file holds, or the newer value here counts as the other one's old one."""
         self.assertEqual(js("SavedJson.js", """(() => {
