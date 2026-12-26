@@ -1,6 +1,6 @@
 """Local Quick Look data, native Nautilus preview protocol and file transfers."""
-import tempfile,time,functools,importlib.util
-import concurrent.futures, errno, hashlib, json, mimetypes, os, shutil, subprocess, sys, tarfile, threading, urllib.parse, zipfile
+import codecs,contextlib,tempfile,time,functools,importlib.util
+import concurrent.futures, errno, hashlib, json, mimetypes, os, shutil, subprocess, sys, stat as modes, tarfile, threading, urllib.parse, zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 MAX_TEXT=2*1024*1024
@@ -33,17 +33,46 @@ def opener_type(path):
   return Gio.content_type_guess(str(path),None)[0]
  except ImportError:return mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
 
+def readable(data,whole):
+ """The text of a file, or None: UTF-8, UTF-16 with its mark, or one byte a letter (old Windows files)."""
+ if data[:2] in (b'\xff\xfe',b'\xfe\xff'):return data.decode('utf-16',errors='replace')
+ try:
+  # What is cut at the limit may end in the middle of a letter.
+  text=codecs.getincrementaldecoder('utf-8-sig')().decode(data,final=whole)
+  return None if '\0' in text else text
+ except UnicodeError:pass
+ return None if any(byte<32 and byte not in b'\t\n\r\f\x1b' for byte in data[:65536]) or b'\0' in data else data.decode('cp1252',errors='replace')
+
+def file_type(p):
+ mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+ if mime=='video/mp2t' and p.is_file(): # a film, or TypeScript
+  with p.open('rb') as f:
+   if b'\x47' not in f.read(5)[::4]:return 'text/plain'
+ return mime
+
+def resolved(uri):
+ """The local file behind what the Finder shows: an item of the Trash or of a mounted server has an address of its own."""
+ if urllib.parse.urlsplit(uri).scheme=='file':return local_path(uri).as_uri()
+ from gi.repository import Gio
+ file=Gio.File.new_for_uri(uri)
+ path=file.get_path()
+ if not path:
+  target=file.query_info('standard::target-uri',Gio.FileQueryInfoFlags.NONE,None).get_attribute_string('standard::target-uri')
+  path=Gio.File.new_for_uri(target).get_path() if target else None
+ return Path(path).as_uri() if path else uri
+
 def describe(value,page=1):
  p=local_path(value);st=p.stat()
  return cached_description(str(p),page,st.st_mtime_ns,st.st_size)
 
 @functools.lru_cache(maxsize=24)
 def cached_description(value,page,mtime,size):
- p=local_path(value);stat=p.stat();mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+ p=local_path(value);stat=p.stat();regular=modes.S_ISREG(stat.st_mode);mime=file_type(p) if regular else 'application/octet-stream'
  result={'path':str(p),'url':p.as_uri(),'name':p.name,'size':stat.st_size,'mime':mime,'kind':'info','page':page,'pages':1,'text':'','preview':''}
  result['application']=application_name(opener_type(p))
  if p.is_dir():
   result['kind']='directory';result['entries']=[{'name':f.name,'directory':f.is_dir(),'path':str(f)} for f in sorted(p.iterdir(),key=lambda f:(not f.is_dir(),f.name.casefold())) if not f.name.startswith('.')][:500]
+ elif not regular:pass # reading a pipe or a device would wait for ever
  elif mime.startswith('image/') or p.suffix.lower() in ['.svg','.avif','.heic','.heif']:
   result['kind']='image';result['preview']=p.as_uri()
   try:
@@ -84,11 +113,9 @@ def cached_description(value,page,mtime,size):
  elif p.suffix.lower() in ['.ttf','.otf','.woff','.woff2']:result['kind']='font'
  else:
   with p.open('rb') as f:data=f.read(MAX_TEXT+1)
-  try:
-   text=data[:MAX_TEXT].decode('utf-8-sig')
-   if '\0' in text:raise UnicodeError()
-   result.update(kind='text',text=text+('\n… Preview truncated at 2 MiB.' if len(data)>MAX_TEXT else ''))
-  except UnicodeError:result.update(kind='binary',text='\n'.join(f'{i:08x}  '+data[i:i+16].hex(' ') for i in range(0,min(4096,len(data)),16)))
+  text=readable(data[:MAX_TEXT],len(data)<=MAX_TEXT)
+  if text is not None:result.update(kind='text',text=text+('\n… Preview truncated at 2 MiB.' if len(data)>MAX_TEXT else ''))
+  else:result.update(kind='binary',text='\n'.join(f'{i:08x}  '+data[i:i+16].hex(' ') for i in range(0,min(4096,len(data)),16)))
  return result
 
 def trash_file(value):
@@ -205,6 +232,12 @@ def delete_trash_entry(file):
  # perform the operation rather than trying to mutate them one by one.
  file.delete(None)
 
+def prune(folder,days=30):
+ """Pictures made for previews and the Dock: a file that changes gets a new one each time."""
+ for path in folder.glob('*.png'):
+  with contextlib.suppress(OSError):
+   if path.stat().st_mtime<time.time()-days*86400:path.unlink()
+
 def focus_preview(address):
  if not isinstance(address,str) or not address.startswith('0x') or not address[2:] or any(c not in '0123456789abcdefABCDEF' for c in address[2:]):raise ValueError('Invalid window address')
  # The preview is already on the opening workspace. Do not import the Dock
@@ -233,10 +266,16 @@ def saved_copy(source,tag,suffix,producer):
  source=local_path(source);fd,temp=tempfile.mkstemp(prefix='.'+source.stem+'-',suffix=suffix,dir=source.parent);os.close(fd);temp=Path(temp)
  try:
   producer(temp)
+  with contextlib.suppress(OSError):os.chmod(temp,source.stat().st_mode & 0o666 | 0o600) # mkstemp made it private
   target=source.with_name(source.stem+' '+tag+suffix);index=2
   while True:
    try:os.link(temp,target);break
-   except FileExistsError:target=source.with_name(source.stem+' '+tag+' '+str(index)+suffix);index+=1
+   except FileExistsError:pass
+   except OSError as e: # USB sticks (FAT) know no second name for a file
+    if e.errno not in (errno.EPERM,errno.ENOTSUP,errno.EOPNOTSUPP,errno.ENOSYS):raise
+    try:target.open('xb').close();temp.replace(target);break
+    except FileExistsError:pass
+   target=source.with_name(source.stem+' '+tag+' '+str(index)+suffix);index+=1
   return str(target)
  finally:temp.unlink(missing_ok=True)
 
@@ -276,7 +315,9 @@ def main():
    nonlocal sender
    sender=sender_name
    if method=='ShowFile':
-    uri,handle,toggle,token=args.unpack();emit('request',uri=uri,toggle=toggle,owner=handle)
+    uri,handle,toggle,token=args.unpack()
+    with contextlib.suppress(GLib.Error,ValueError):uri=resolved(uri)
+    emit('request',uri=uri,toggle=toggle,owner=handle)
    elif method=='Close':emit('close')
    invocation.return_value(GLib.Variant('()',()))
   connection.register_object('/org/gnome/NautilusPreviewer',Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0],call,lambda *args:GLib.Variant('b',visible),None)
@@ -340,5 +381,5 @@ def main():
    try:GLib.idle_add(dispatch,json.loads(line))
    except (ValueError,KeyError):pass
   GLib.idle_add(loop.quit)
- threading.Thread(target=stdin,daemon=True).start();emit('ready',ownerPid=os.getppid());loop.run();thumb_pool.shutdown(wait=False,cancel_futures=True);pool.shutdown(wait=False,cancel_futures=True)
+ threading.Thread(target=stdin,daemon=True).start();pool.submit(lambda:[prune(CACHE),prune(CACHE.parent/'dock-thumbnails')]);emit('ready',ownerPid=os.getppid());loop.run();thumb_pool.shutdown(wait=False,cancel_futures=True);pool.shutdown(wait=False,cancel_futures=True)
 if __name__=='__main__':main()

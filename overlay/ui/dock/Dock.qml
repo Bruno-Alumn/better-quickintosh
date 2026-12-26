@@ -63,6 +63,7 @@ Scope {
         var escaped = data.replace(/'/g, "'\\''")
         _stateSave.command = ["sh", "-c",
             "mkdir -p " + dockRoot._stateDir + " && printf '%s' '" + escaped + "' > " + dockRoot._statePath + ".tmp && mv -f " + dockRoot._statePath + ".tmp " + dockRoot._statePath]
+        _stateSave.again = _stateSave.running // it starts with the command it has: once more after it
         _stateSave.running = true
     }
 
@@ -262,7 +263,9 @@ Scope {
 
     Process {
         id: _stateSave
+        property bool again: false
         command: ["true"]
+        onExited: if (again) { again = false; Qt.callLater(dockRoot.saveState) }
     }
 
     Process {
@@ -274,7 +277,7 @@ Scope {
             if (text !== "") {
                 try {
                     var data = JSON.parse(text)
-                    if (data.pinnedApps && data.pinnedApps.length > 0) dockRoot.pinnedApps = data.pinnedApps
+                    if (Array.isArray(data.pinnedApps)) dockRoot.pinnedApps = data.pinnedApps
                     if (data.hiddenDestinations) dockRoot.hiddenDestinations=data.hiddenDestinations
                     if (data.pinnedFiles) dockRoot.pinnedFiles = data.pinnedFiles
                     dockRoot._launchpadSeeded = data.launchpadSeeded === true

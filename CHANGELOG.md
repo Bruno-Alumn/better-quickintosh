@@ -102,6 +102,24 @@ What starts the shell comes along with an update of Quickintosh.
   key set in Settings works at once in the assistant, no key shows up in the list of processes or in an address,
   and a damaged settings file is set aside, not overwritten. Conversations and settings are readable by you only.
 - The assistant knows the time and the app in front of each question; it had those of the moment the shell started.
+- **A display arrangement saved in Settings while the lid was closed left the laptop without a picture** once the
+  other display was unplugged. The panel under a closed lid is no longer saved as "off", and it is switched on
+  when no other display is left. The saved arrangement also comes back when a display is plugged in again.
+- Windows and displays: un-zooming a window or ending picture-in-picture after an unplug stays on the display that
+  is left, windows come back at their real size when a display goes during Mission Control, a window sent to a Space
+  of a smaller display fits there, and a snapped window that cannot get as small as its half stays on the screen.
+- Clicks beside a desktop icon count as clicks on the desktop with a Shell Scale other than 100% too.
+- Lock screen: a video or HEIC wallpaper shows its first picture, the message of Settings > Lock Screen is shown,
+  and the switches for the player and the network do something. Settings no longer offers what hyprlock cannot do.
+  Quickintosh's own lock screen is sharp on the largest display and has a background when the picture is missing.
+- Text of notifications is never read as HTML. A picture in it would have been fetched from the internet, on the
+  lock screen too. There, notifications show when they came, newest first; at most five banners are up at once; and
+  an app learns that you clicked its notification.
+- Clipboard history: cells of a spreadsheet are kept as text, not as a picture; pinned entries do not vanish with
+  their age; a damaged state file no longer stops the history.
+- Quick Look shows text in UTF-16 and Windows-1252, long texts that are not English, TypeScript files, and items of
+  the Trash; a pipe no longer blocks it; and trimmed or rotated copies can be saved on a USB stick.
+- The Dock keeps a change made while the one before was being saved, and an empty Dock stays empty.
 
 ### Added
 
