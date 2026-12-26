@@ -237,12 +237,16 @@ Scope {
   keyTo(keyStep(-1,1))
  }
  // Hyprland alone would give it to the window under the pointer, on another display too.
- function giveKeysBack(){leaveKeys();keyBack.restart()}
+ function giveKeysBack(){
+  // Which Space is in front is asked now: with two displays the answer changes with the window under the pointer.
+  const here=keyHome?.space===Hyprland.focusedWorkspace?.id
+  leaveKeys();if(here)keyBack.restart()
+ }
  Timer{
   id:keyBack;interval:80
   onTriggered:{
    const home=root.keyHome
-   if(/^0x[0-9a-f]+$/i.test(home?.address || '') && home.space===Hyprland.focusedWorkspace?.id)
+   if(/^0x[0-9a-f]+$/i.test(home?.address || ''))
     Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:'+home.address+'"})':'focuswindow address:'+home.address)
   }
  }

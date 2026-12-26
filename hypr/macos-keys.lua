@@ -799,9 +799,9 @@ local function hasHiddenTag(w)
     return false
 end
 
-local function quickSwitchApp(dir)
-    local apps = buildAppMru()
-    local activeCls = winClass(hl.get_active_window())
+local function quickSwitchApp(dir, apps, activeCls)
+    apps = apps or buildAppMru()
+    activeCls = activeCls or winClass(hl.get_active_window())
     -- Previous app for a tap, least recent one for Shift. With no focused window (everything
     -- minimized) the most recent app itself is the target.
     local target = nil
@@ -834,6 +834,44 @@ end
 -- hl.is_key_down(). Raw evdev numbers name other keys (56 is "b", 28 is "t").
 local XKB_ESCAPE, XKB_RETURN = 9, 36
 local XKB_CMD = { [64] = true, [133] = true, [134] = true } -- physical Left Alt, Left/Right Win
+
+-- Hyprland refuses to focus a window while the Dock has the keyboard (Control-F3), and gives it to the one under the
+-- pointer after that. The Dock lets go when Cmd goes down: back to the window from before, then what Cmd was for.
+local dockHome, dockLeaving = nil, nil
+
+local function dockHasKeys()
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.namespace == "quickshell:dock" and l.mapped and l.keyboard_interactivity == 1 then return true end
+    end
+    return false
+end
+
+local dockTimer
+dockTimer = hl.timer(function()
+    local from = dockLeaving
+    if from then
+        from.ticks = from.ticks + 1
+        if dockHasKeys() and from.ticks < 50 then return end
+    end
+    dockTimer:set_enabled(false)
+    dockLeaving = nil
+    if not from then return end
+    local sel = "address:" .. from.addr
+    if hl.get_window(sel) then hl.dispatch(hl.dsp.focus({ window = sel })) end
+    if from.dir then quickSwitchApp(from.dir, from.apps, from.cls) end
+end, { timeout = 10, type = "repeat" })
+dockTimer:set_enabled(false)
+
+local function leaveDock()
+    if dockLeaving or not dockHome or not dockHasKeys() or dockHome.ws ~= activeWorkspaceSelector() then return end
+    dockLeaving = { addr = dockHome.addr, cls = dockHome.cls, apps = buildAppMru(), ticks = 0 }
+    dockTimer:set_enabled(true)
+end
+
+local function tapSwitch(dir)
+    if dockLeaving then dockLeaving.dir = dir else quickSwitchApp(dir) end
+end
 
 -- The modifiers that are down: Cmd, or what else the shortcut was given in Settings.
 local function snapshotModifiers()
@@ -875,7 +913,7 @@ local function finishSwitcher()
     if wasVisual then
         hl.dispatch(hl.dsp.global("quickshell:switcher-commit"))
     else
-        quickSwitchApp(dir)
+        tapSwitch(dir)
     end
 end
 
@@ -906,7 +944,7 @@ local function onCmdTab(dir)
     if not switcher.active then
         local keys = snapshotModifiers()
         if #keys == 0 then -- nothing to let go of
-            quickSwitchApp(dir)
+            tapSwitch(dir)
             return
         end
         switcher.active = true
@@ -937,6 +975,7 @@ local windowCycle = nil
 -- Immediate 0ms key-release hook.
 hl.on("input.keyboard.key", function(keycode, _time, state)
     if state == 0 and XKB_CMD[keycode] then windowCycle = nil end
+    if state == 1 and XKB_CMD[keycode] then leaveDock() end
     if state == 1 then switcher.escaped = switcher.active and keycode == XKB_ESCAPE end
     if not switcher.active then return end
     if switcher.escaped and switcher.visualShown then hl.dispatch(hl.dsp.global("quickshell:switcher-cancel")) end
@@ -1043,7 +1082,13 @@ hl.bind("SUPER + ALT + D", hl.dsp.global("quickintosh:dock-autohide"), { descrip
 
 -- macOS Control-F3: the arrow keys move along the Dock, Return opens, Escape leaves
 hl.unbind("CTRL + F3")
-hl.bind("CTRL + F3", hl.dsp.global("quickintosh:dock-focus"), { description = "Mac: Move focus to the Dock" })
+hl.bind("CTRL + F3", function()
+    if not dockHasKeys() then
+        local w = hl.get_active_window()
+        dockHome = w and w.address and { addr = w.address, cls = winClass(w), ws = activeWorkspaceSelector() } or nil
+    end
+    hl.dispatch(hl.dsp.global("quickintosh:dock-focus"))
+end, { description = "Mac: Move focus to the Dock" })
 
 -- macOS Cmd+M (minimize active window), Cmd+H (hide all windows of active app),
 -- Cmd+Option+M (LIFO restore to current workspace, or toggle shelf if empty).

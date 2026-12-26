@@ -1473,6 +1473,25 @@ test("a snapped window that was zoomed and is dragged to the other edge", functi
     eq(frame(w):match("%S+$"), own:match("%S+$"), "its own size")
 end)
 
+test("Cmd+Tab out of the Dock goes to the app before, not to the window under the pointer", function()
+    local c, b, a = mock.open({ class = "c" }), mock.open({ class = "b" }), mock.open({ class = "a" })
+    mock.advance(200) -- a new window gets the keyboard a moment later
+    local function tap()
+        mock.key(64, true, "Alt_L"); mock.press("SUPER + Tab"); mock.key(64, false, "Alt_L"); mock.advance(20)
+        mock.state.layers = {}; mock.focus(c) -- the Dock lets go, and Hyprland looks under the pointer
+        mock.advance(20)
+    end
+    local function dock()
+        mock.press("CTRL + F3"); eq(mock.state.globals[#mock.state.globals], "quickintosh:dock-focus")
+        mock.state.layers = { { namespace = "quickshell:dock", mapped = true, keyboard_interactivity = 1 } }
+    end
+    dock(); tap(); eq(active(), b)
+    mock.focus(a); dock(); mock.key(64, true, "Alt_L"); mock.state.layers = {}; mock.focus(c); mock.advance(20)
+    eq(active(), a, "Cmd alone goes back to the window"); mock.key(64, false, "Alt_L")
+    mock.focus(b); mock.focus(a); mock.key(64, true, "Alt_L"); mock.press("SUPER + Tab"); mock.key(64, false, "Alt_L"); mock.advance(20)
+    eq(active(), b, "without the Dock as ever")
+end)
+
 test("arrows and Escape belong to the open app switcher", function()
     mock.open({ class = "a" }); mock.open({ class = "b" })
     local function sent() local n = {}; for _, g in ipairs(mock.state.globals) do n[#n + 1] = g:match("[^:]+$") end; mock.state.globals = {}; return table.concat(n, " ") end

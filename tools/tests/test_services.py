@@ -367,6 +367,7 @@ class DockByKeyboard(unittest.TestCase):
         self.assertEqual(self.ask(back + "takeKeys(); scope.controller.focusedAddress = ''; go('Escape'); back(); return log"), wanted)
         self.assertEqual(self.ask(back + "takeKeys(); takeKeys(); back(); return log"), wanted, "the same shortcut")
         self.assertEqual(self.ask(back + "takeKeys(); Hyprland.focusedWorkspace = {id: 2}; go('Escape'); back(); return log"), [], "not from another Space")
+        self.assertEqual(self.ask(back + "takeKeys(); go('Escape'); Hyprland.focusedWorkspace = {id: 2}; back(); return log"), wanted, "the pointer is on another display")
         self.assertEqual(self.ask(back + "scope.controller.focusedAddress = ''; takeKeys(); go('Escape'); back(); return log"), [], "an empty desktop")
         self.assertEqual(self.ask(back + "takeKeys(); leaveKeys(); back(); return log"), [], "a click elsewhere")
 
