@@ -1,5 +1,5 @@
 """Prepare optional wallpaper playback copies; never rewrite source media."""
-import fcntl, hashlib, json, os, signal, subprocess, sys, tempfile
+import fcntl, hashlib, json, os, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 if __name__ == "__main__" and not Path(__file__).with_name("wallpaper_cache.py").exists():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experience"))
@@ -42,8 +42,12 @@ def prepare(request, cache=None, maintenance=None):
                 filters.append(f'fps={fps}')
         if not filters:
             return str(source)
-        for left in directory.glob(key+'-*.mp4'):  # by one that was killed: the lock is ours
-            left.unlink(missing_ok=True)
+        for left in directory.glob('*-*.mp4'):  # by one that was killed: the lock is ours, and none takes a day
+            try:
+                if left.name.startswith(key) or time.time()-left.stat().st_mtime > 86400:
+                    left.unlink()
+            except OSError:
+                pass
         fd, temporary = tempfile.mkstemp(prefix=key+'-',suffix='.mp4',dir=directory)
         os.close(fd)
         try:

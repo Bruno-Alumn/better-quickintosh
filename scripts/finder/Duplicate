@@ -3,6 +3,8 @@
 # Nautilus lists what is selected in NAUTILUS_SCRIPT_SELECTED_FILE_PATHS, one path a line.
 set -u
 printf '%s' "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" | while IFS= read -r src || [ -n "$src" ]; do
+    part=""
+    trap 'rm -rf -- "$part"; exit 1' HUP INT TERM
     [ -e "$src" ] || [ -L "$src" ] || continue
     dir="${src%/*}"
     name="${src##*/}"

@@ -394,7 +394,11 @@ Singleton {
    else if(e.type==='preview'){const next=Object.assign({},root.filePreviews);next[e.path]=e.preview;root.filePreviews=next}
    else if(e.type==='renamed'){root.items=e.items;root.transformPaths=root.transformPaths.map(p=>{const i=e.before.indexOf(p);return i>=0 ? e.after[i]:p})}
    else if(e.type==='vault')root.vaultInfo=e
-   else if(e.type==='vaultNote')root.vaultNote(e.name,e.text,e.modified)
+   else if(e.type==='vaultNote'){
+    const draft=root.vaultDraft // saved while its editor was closed
+    if(draft && draft.name===e.name && draft.sent===e.text)root.vaultDraft=draft.text===e.text ? null:Object.assign({},draft,{modified:e.modified})
+    root.vaultNote(e.name,e.text,e.modified)
+   }
    else if(e.type==='vaultUpdate')root.vaultUpdate(e.name,e.text,e.modified)
    else if(e.type==='utilityPreferences'){root.utilityPreferences=e.values;if(!e.values.selectionActionsEnabled)root.clearSelection();root.updateBreaks()}
    else if(e.type==='breather')root.consumeBreaks(e)
@@ -413,6 +417,7 @@ Singleton {
   }catch(_) {}}}
   onExited:{
    root.ready=false
+   root.failed()
    root.queueReordering=false
    root.fileBusy=false
    root.queueData=({player:'',items:[],supported:false})

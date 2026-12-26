@@ -1662,6 +1662,7 @@ impl Engine {
                     let _ = fs::create_dir_all(&dl);
                     // Under its real name only once it is complete. Two clips can have the same name,
                     // and one clip can be asked for twice.
+                    remove_old_parts(&dl);
                     static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
                     let part = dl.join(format!(
                         ".{}-{}.part",
@@ -2202,6 +2203,20 @@ fn free_download_name(dir: &Path, name: &str, clip_id: &str) -> String {
     match name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) {
         Some((stem, ext)) => format!("{stem}-{id}.{ext}"),
         None => format!("{name}-{id}"),
+    }
+}
+
+/// Downloads that were cut off with the program: none takes ten minutes.
+fn remove_old_parts(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix('.').and_then(|n| n.strip_suffix(".part")).is_some_and(|n| {
+            n.split_once('-').is_some_and(|(pid, nr)| pid.parse::<u32>().is_ok() && nr.parse::<u64>().is_ok())
+        });
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if ours && age.is_some_and(|a| a > Duration::from_secs(600)) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 

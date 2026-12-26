@@ -109,8 +109,9 @@ with (STATE/'apply.lock').open('w') as lock:
   lines+=['','[templates.'+json.dumps(name)+']']+[key+' = '+json.dumps(value) for key,value in t.items() if key in ['input_path','output_path','post_hook','pre_hook']]
  config=STATE/'templates.toml';config.write_text('\n'.join(lines)+'\n')
  paths=list(valid.values());backup=STATE/('backup-'+time.strftime('%Y%m%d-%H%M%S'));backup.mkdir(exist_ok=True)
- old=sorted(p for p in STATE.glob('backup-*') if re.fullmatch(r'backup-\d{8}-\d{6}',p.name) and p.is_dir() and not p.is_symlink())
- for p in old[:-5]:shutil.rmtree(p,ignore_errors=True) # a copy of every theme for each change of wallpaper
+ old=sorted((p for p in STATE.glob('backup-*') if re.fullmatch(r'backup-\d{8}-\d{6}',p.name) and p!=backup and p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime_ns)
+ # A copy of every theme for each change of wallpaper: the first one, from before any of ours, and the newest stay.
+ for p in old[1:-4]:shutil.rmtree(p,ignore_errors=True)
  for i,t in enumerate(paths):
   p=Path(t['output_path']).expanduser()
   if p.is_file():(backup/str(i)).write_bytes(p.read_bytes())

@@ -74,7 +74,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         return [own(v) for v in values]
     def managed(self,values):
         allowed={x['path'] for x in self.items}
-        paths=[self.path(str(x)) for x in values]
+        paths=[self.path(str(x)) for x in self.known(values)]
         if not paths or any(str(p) not in allowed or not p.exists() for p in paths):raise ValueError('Select files currently in the tray')
         return paths
     def archive(self,values):

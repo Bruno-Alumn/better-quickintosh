@@ -215,6 +215,7 @@ Singleton {
     }
 
     function dismissAll() {
+        Native.AlarmState._waiting = [];
         for (const t of root.items.slice())
             if (t.ringing)
                 root.dismiss(t.id);
@@ -245,8 +246,12 @@ Singleton {
         onTriggered: root.pulse()
     }
 
+    property double restoredAt: 0
     function pulse() {
         root.now = Date.now();
+        // How to ring is in the settings.
+        if (!Prefs.loaded && root.now - root.restoredAt < 5000)
+            return;
 
         let changed = false;
         let structural = false;
@@ -431,30 +436,25 @@ Singleton {
             return;
 
         const now = Date.now();
-        const out = [], late = [];
+        const out = [];
         for (const r of rows) {
             const rest = r.running
                 ? Math.ceil((r.endsAt - now) / 1000)
                 : r.left;
-            // It ended while the shell was away: ring now, unless that is long ago.
+            // It ended while the shell was away: the next pulse rings it, unless that is long ago.
             if (rest <= 0 && !(r.running && now - r.endsAt < 3600000))
                 continue;
             out.push({
                 id: r.id, label: r.label || "", total: r.total,
                 endsAt: r.running ? r.endsAt : now + rest * 1000,
-                left: rest, running: !!r.running, ringing: false,
-                muted: false, lastSec: rest,
+                left: Math.max(0, rest), running: !!r.running, ringing: false,
+                muted: false, lastSec: rest > 0 ? rest : null,
                 halfDone: rest < r.total / 2, handle: -1
             });
-            if (rest <= 0)
-                late.push(out[out.length - 1]);
             root.seq = Math.max(root.seq, r.id + 1);
         }
         root.localItems = out;
-        if (late.length > 0) {
-            late.forEach(t => root.fire(t));
-            root.commit(true);
-        }
+        root.restoredAt = now;
     }
 
     FileView {

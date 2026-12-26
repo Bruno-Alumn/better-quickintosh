@@ -891,7 +891,7 @@ Scope {
                                     y: parent.height - 38
                                     spacing: 2
                                     PlayerBtn {
-                                        keyboard: true
+                                        keyboard: !ControlCatalog.galleryOpen
                                         width: 32
                                         height: 30
                                         gw: 22
@@ -901,7 +901,7 @@ Scope {
                                         onClicked: MprisState.previous()
                                     }
                                     PlayerBtn {
-                                        keyboard: true
+                                        keyboard: !ControlCatalog.galleryOpen
                                         width: 32
                                         height: 30
                                         gw: 22
@@ -911,7 +911,7 @@ Scope {
                                         onClicked: MprisState.togglePlaying()
                                     }
                                     PlayerBtn {
-                                        keyboard: true
+                                        keyboard: !ControlCatalog.galleryOpen
                                         width: 32
                                         height: 30
                                         gw: 22
