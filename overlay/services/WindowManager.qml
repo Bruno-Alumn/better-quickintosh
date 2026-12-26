@@ -7,6 +7,8 @@ import Quickshell.Wayland
 import qs.services
 Singleton {
     id: root
+    // The window that gave the keyboard to the Dock, until a window has it again.
+    property string keysFrom: ""
     readonly property var chrome: ShellConfig.options.terminalChrome
     readonly property bool opaqueChrome: SettingsPreferences.accessibility.reduceTransparency ||
         SettingsPreferences.accessibility.increaseContrast

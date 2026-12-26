@@ -233,7 +233,7 @@ Scope {
   // About is a window: it stays open without holding the keyboard.
   if(Panels.spotlightOpened || Panels.anyOpened && !Panels.aboutOpened || MenuCoordinator.owner || WorkspaceOverviewState.opened || trashConfirm || clearRecentConfirm
      || stackOpen || stackPending || controller.menuVisible || dockDragging)return
-  keyBack.stop();keyHome={address:controller.focusedAddress,space:Hyprland.focusedWorkspace?.id}
+  keyBack.stop();keyHome={address:controller.focusedAddress,space:Hyprland.focusedWorkspace?.id};WindowManager.keysFrom=keyHome.address
   keyTo(keyStep(-1,1))
  }
  // Hyprland alone would give it to the window under the pointer, on another display too.

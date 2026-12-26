@@ -133,8 +133,9 @@ property bool individual:false
             if (list.length === 0) return
             root.pending = ""
             root.apps = list
-            const active = ToplevelManager.activeToplevel
-            root.index = active && list[0].handle === active ? 0 : forward ? -1 : list.length
+            // No window is active while the Dock has the keyboard, but one still is where the user comes from.
+            const active = ToplevelManager.activeToplevel, dock = root.normalize(WindowManager.keysFrom)
+            root.index = (active ? list[0].handle === active : dock !== "" && list[0].addr === dock) ? 0 : forward ? -1 : list.length
             root.opened = true
             if(root.fromController) root.shown=true; else revealTimer.restart()
         }
@@ -152,7 +153,9 @@ property bool individual:false
 
     function commit() {
         if (!root.opened) return
-        const target = root.apps[root.index], grabbed = root.shown
+        const target = root.apps[root.index]
+        // Our own panel had the keyboard, or the Dock is only now letting go of it.
+        const grabbed = root.shown || WindowManager.keysFrom !== ""
         root.cancel()
         if (!target) return
         if (target.addr === "") { target.handle?.activate(); return }
@@ -242,6 +245,7 @@ property bool individual:false
 
     function activeChanged() {
         root.track()
+        if (ToplevelManager.activeToplevel) WindowManager.keysFrom = ""
         // Once the switch was attempted, a newer choice by the user wins.
         if (!settleTimer.running) root.pending = ""
     }
