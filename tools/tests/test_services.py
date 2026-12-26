@@ -1238,6 +1238,48 @@ class Search(unittest.TestCase):
             self.assertNotRegex((self.FOLDER / name).read_text(encoding="utf-8"), r"[\"']file://[\"'] *\+", "a # or a % in the name ends the address")
 
 
+class Calculator(unittest.TestCase):
+    """overlay/calculator/engine.py"""
+
+    def press(self, *keys, mode="basic", base=10):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        engine = load(REPO / "overlay/calculator/engine.py", "calculator_engine").Engine(Path(folder.name))
+        engine.dispatch({"action": "mode", "mode": mode})
+        engine.dispatch({"action": "base", "base": base})
+        for key in keys:
+            state = engine.dispatch(key if isinstance(key, dict) else {"key": key})
+        return state
+
+    def value(self, *keys, **options):
+        state = self.press(*keys, **options)
+        return state["error"] or state["value"]
+
+    def test_all_64_bits(self):
+        self.assertEqual(self.press("5", "NOT", mode="programmer")["rawValue"], "18446744073709551610")
+        self.assertEqual(self.value("5", "NOT", mode="programmer", base=16), "F" * 15 + "A")
+        self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", mode="programmer", base=16), "F" * 16)
+        self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", {"action": "toggleBit", "bit": 0}, "&", "F", "=", mode="programmer", base=16), "E")
+        self.assertEqual(self.value("5", "−", "7", "=", ">>", "1", "=", mode="programmer"), str((1 << 64) - 1))  # -2 >> 1
+        self.assertEqual(self.value("1", "<<", "6", "3", "=", "×", "2", "=", mode="programmer"), "0")
+
+    def test_whole_numbers_divide_as_such(self):
+        self.assertEqual(self.value("7", "÷", "2", "=", "×", "2", "=", mode="programmer"), "6")
+        self.assertEqual(self.press("7", "÷", "2", "=", mode="programmer")["rawValue"], "3")
+        self.assertEqual(self.value("7", "÷", "2", "=", "×", "2", "="), "7")
+
+    def test_equals_again(self):
+        for keys, wanted in (("2×(3+4)==", "98"), ("2+3==", "8"), ("1 0 − 2 − 3 = =".split(), "2"), ("2+3×4==", "56"), ("(2+1)×(1+1)==", "12"), ("9==", "9"),
+                             (["8", "root", "3", "=", "="], "1.259921049894873164767210607278228"), (["2", "^", "3", "=", "="], "512"), (["5", "×", "3", "±", "=", "="], "45")):
+            self.assertEqual(self.value(*keys), wanted, keys)
+
+    def test_zeros_in_front(self):
+        for keys, wanted in (("07=", "7"), ("1+07=", "8"), ("0.5=", "0.5"), ("1.05=", "1.05"), ("100+005=", "105"), ("0=", "0"), ("00.5=", "0.5"), ("10=", "10")):
+            self.assertEqual(self.value(*keys), wanted, keys)
+        run = load(REPO / "overlay/calculator/engine.py", "calculator_engine").Evaluator().run
+        self.assertEqual([int(run(text)) for text in ("0x0F", "0b0101", "1e05", "0o017", "0010")], [15, 5, 100000, 15, 10])
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

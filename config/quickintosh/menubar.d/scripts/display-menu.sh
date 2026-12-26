@@ -8,7 +8,7 @@ import json, os, subprocess
 home = os.path.expanduser("~")
 hyprctl = os.path.join(home, ".local/share/quickintosh/bin/hyprctl")
 power_sh = os.path.join(home, ".config/quickintosh/hypr/power-profile.sh")
-fan_sh = os.path.join(home, ".config/quickintosh/hypr/fan-control.sh")
+boost_sh = os.path.join(home, ".config/quickintosh/hypr/fan-boost.sh")
 tinycast = os.path.join(home, ".local/bin/tinycast")
 runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 
@@ -128,7 +128,7 @@ items += [
         "type": "item",
         "label": "Cooler Boost (Max Fan)",
         "checked": fan_max,
-        "command": [fan_sh, "auto" if fan_max else "max"]
+        "command": [boost_sh, "off" if fan_max else "max"]
     },
     {
         "type": "item",

@@ -64,23 +64,45 @@ fn which_or(bin: &str, fallback: &str) -> String {
 }
 
 pub fn copy_to_clipboard(text: &str) {
+    copy_with(text, &[&[]]);
+}
+
+/// A password: the hint keeps it out of the clipboard history. wl-copy knows it since 2.3,
+/// and an older one that refuses the option still has to copy.
+pub fn copy_secret(text: &str) {
+    copy_with(text, &[&["--sensitive"], &[]]);
+}
+
+/// One way after the other, until wl-copy accepts it.
+fn copy_with(text: &str, ways: &'static [&'static [&'static str]]) {
     let wl_copy = which_or("wl-copy", WL_COPY_FALLBACK);
-    if let Ok(mut child) = Command::new(wl_copy)
-        .args(["--type", "text/plain;charset=utf-8"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        // Large text does not fit the pipe buffer: never block the UI on wl-copy.
-        let text = text.to_string();
-        std::thread::spawn(move || {
+    // Large text does not fit the pipe buffer: never block the UI on wl-copy.
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        for way in ways {
+            let Ok(mut child) = Command::new(&wl_copy)
+                .args(*way)
+                .args(["--type", "text/plain;charset=utf-8"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                return;
+            };
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
-            let _ = child.wait();
-        });
-    }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return;
+            }
+        }
+    });
+}
+
+/// Text of /proc: the kernel cuts a process name at 15 bytes, also in the middle of a letter.
+fn read_lossy(path: impl AsRef<Path>) -> std::io::Result<String> {
+    fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// Waits for the application that owns the clipboard: not for the UI thread.
@@ -186,6 +208,18 @@ pub struct CalcResult {
     pub raw: String,
     pub subtitle: String,
     pub swatch: Option<[u8; 3]>,
+}
+
+const PASSWORD: &str = "Secure Password";
+
+impl CalcResult {
+    pub fn is_secret(&self) -> bool {
+        self.expr.starts_with(PASSWORD)
+    }
+    /// What copies it.
+    pub fn action(&self) -> &'static str {
+        if self.is_secret() { "calc:secret" } else { "calc:copy" }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1473,6 +1507,14 @@ impl Engine {
     }
 
     pub fn execute(&mut self, item_id: &str, extra: &str) -> ExecOutcome {
+        if item_id == "calc:secret" {
+            copy_secret(extra);
+            return ExecOutcome {
+                close: true,
+                toast: Some("Copied password".into()),
+                ..Default::default()
+            };
+        }
         if item_id == "calc:copy" {
             copy_to_clipboard(extra);
             return ExecOutcome {
@@ -1556,7 +1598,7 @@ impl Engine {
         if let Some(pid_s) = item_id.strip_prefix("kill:") {
             if let Ok(pid) = pid_s.parse::<u32>() {
                 // Killing the compositor or the shell ends the whole session.
-                let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+                let comm = read_lossy(format!("/proc/{pid}/comm")).unwrap_or_default();
                 let comm = comm.trim();
                 let listed = self.processes.iter().find(|p| p.pid == pid);
                 if comm.is_empty() || listed.is_some_and(|p| p.comm != comm) {
@@ -2516,7 +2558,7 @@ pub fn scan_processes(
         let pdir = entry.path();
 
         // Check UID & VmRSS via /proc/<pid>/status (skips other users & kernel threads!)
-        let Ok(status) = fs::read_to_string(pdir.join("status")) else {
+        let Ok(status) = read_lossy(pdir.join("status")) else {
             continue;
         };
         let mut euid: Option<u32> = None;
@@ -2540,7 +2582,7 @@ pub fn scan_processes(
         }
 
         // Parse /proc/<pid>/stat safely handling parentheses inside comm via rfind(')')
-        let Ok(stat) = fs::read_to_string(pdir.join("stat")) else {
+        let Ok(stat) = read_lossy(pdir.join("stat")) else {
             continue;
         };
         let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
@@ -3013,7 +3055,7 @@ fn is_self_or_ancestor(pid: u32, of: u32) -> bool {
         if cur == pid {
             return true;
         }
-        let parent = fs::read_to_string(format!("/proc/{cur}/status"))
+        let parent = read_lossy(format!("/proc/{cur}/status"))
             .ok()
             .and_then(|s| s.lines().find_map(|l| l.strip_prefix("PPid:")?.trim().parse().ok()));
         match parent {
@@ -3478,6 +3520,15 @@ fn fx_rate_from_usd(code: &str) -> Option<(f64, bool)> {
     Some((approx, false))
 }
 
+/// Two decimals, or as many as it takes to show two digits of a small amount.
+fn money(v: f64) -> String {
+    if v == 0.0 || v.abs() >= 0.1 || !v.is_finite() {
+        return format!("{v:.2}");
+    }
+    let digits = (1.0 - v.abs().log10().floor()).min(12.0) as usize;
+    format!("{v:.digits$}")
+}
+
 fn try_currency_convert(val: f64, u1: &str, u2: &str) -> Option<CalcResult> {
     let (r1, live1) = fx_rate_from_usd(u1)?;
     let (r2, live2) = fx_rate_from_usd(u2)?;
@@ -3492,14 +3543,14 @@ fn try_currency_convert(val: f64, u1: &str, u2: &str) -> Option<CalcResult> {
         _ => "",
     };
     let formatted = if sym.is_empty() {
-        format!("{:.2} {}", out, c2)
+        format!("{} {}", money(out), c2)
     } else {
-        format!("{}{:.2} {}", sym, out, c2)
+        format!("{}{} {}", sym, money(out), c2)
     };
     Some(CalcResult {
-        expr: format!("{:.2} {} -> {}", val, c1, c2),
+        expr: format!("{} {} -> {}", money(val), c1, c2),
         result: formatted,
-        raw: format!("{:.2}", out),
+        raw: money(out),
         subtitle: if live1 && live2 {
             "Currency (ECB) · Enter to copy".into()
         } else {
@@ -4219,9 +4270,6 @@ impl<'a> ExprParser<'a> {
         if self.peek() == Some(b'^') {
             self.pos += 1;
             let exp = self.parse_unary()?;
-            if exp.abs() > 500.0 {
-                return None;
-            }
             return Some(base.powf(exp));
         }
         Some(base)
@@ -4396,13 +4444,7 @@ impl<'a> ExprParser<'a> {
                 "exp" if args.len() == 1 => Some(args[0].exp()),
                 "min" if args.len() >= 2 => args.into_iter().reduce(f64::min),
                 "max" if args.len() >= 2 => args.into_iter().reduce(f64::max),
-                "pow" if args.len() == 2 => {
-                    if args[1].abs() > 500.0 {
-                        None
-                    } else {
-                        Some(args[0].powf(args[1]))
-                    }
-                }
+                "pow" if args.len() == 2 => Some(args[0].powf(args[1])),
                 _ => None,
             };
         }
@@ -4745,7 +4787,7 @@ fn try_dev_utility(s: &str) -> Option<CalcResult> {
             pw.extend(picks.take(len - pw.len()).map(|v| ALPHA[v % ALPHA.len()] as char));
         }
         return Some(CalcResult {
-            expr: format!("Secure Password ({} chars)", len),
+            expr: format!("{PASSWORD} ({len} chars)"),
             result: pw.clone(),
             raw: pw,
             subtitle: "Dev Tool · Enter to copy · Cmd+R regenerate".into(),
@@ -5840,6 +5882,41 @@ mod tests {
         assert_eq!(often.len(), 1);
         assert_eq!(often[0].id, "app:term");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_password_is_copied_as_a_secret() {
+        let c = try_calculate("pass 24").unwrap();
+        assert!(c.is_secret());
+        assert_eq!(c.action(), "calc:secret");
+        assert_eq!(try_calculate("2+2").unwrap().action(), "calc:copy");
+    }
+
+    #[test]
+    fn small_amounts_of_money() {
+        for (v, s) in [(0.0066, "0.0066"), (0.000724, "0.00072"), (0.05, "0.050"), (0.0999, "0.100"), (0.92, "0.92"), (152.0, "152.00"), (0.0, "0.00"), (-0.0066, "-0.0066"), (1e-300, "0.000000000000")] {
+            assert_eq!(money(v), s);
+        }
+    }
+
+    #[test]
+    fn powers_with_a_big_exponent() {
+        let near = |q: &str, want: f64| {
+            let got: f64 = calc(q).replace(',', "").parse().unwrap();
+            assert!((got / want - 1.0).abs() < 1e-3, "{q}: {got}");
+        };
+        near("1.01^1000", 20959.155);
+        near("1.0001^3650", 1.44049);
+        near("pow(1.01, 1000)", 20959.155);
+        assert!(try_calculate("2^9999").is_none());
+    }
+
+    #[test]
+    fn a_process_name_cut_inside_a_letter() {
+        let path = std::env::temp_dir().join(format!("tinycast-comm-{}", std::process::id()));
+        fs::write(&path, b"Reproductor 12\xc3\n").unwrap();
+        assert_eq!(read_lossy(&path).unwrap(), "Reproductor 12\u{fffd}\n");
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
