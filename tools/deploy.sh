@@ -668,6 +668,8 @@ shell_pid() { pgrep -f "$OV --no-duplicate" 2>/dev/null | head -n1 || true; }
 start_shell() {
     local old cur="" qs i
     old="$(shell_pid)"
+    # A restart waits 90 seconds for a shell that cannot start, and the next one waits for it.
+    pkill -f 'libexec/rice-shell/rice-shell\.py restart$' 2>/dev/null || true
     if [ -n "${SSH_CONNECTION:-}" ] || [ -z "${XDG_SEAT:-}" ]; then
         in_session "$HOME/.local/share/quickintosh/bin/rice-shell restart" || return 3
     else
@@ -678,8 +680,8 @@ start_shell() {
         sleep 0.5
         cur="$(shell_pid)"
         [ -n "$cur" ] && [ "$cur" != "$old" ] || continue
-        if [ ! -x "$qs" ] || "$qs" -p "$OV" ipc call rice status >/dev/null 2>&1; then
-            # Without the program to ask, being alive for a moment longer is the answer.
+        if [ ! -x "$qs" ] || "$qs" ipc --pid "$cur" call rice status >/dev/null 2>&1; then
+            # Ask the new one: the old one may still answer. Without the program to ask, being alive for a moment longer is the answer.
             sleep 1
             [ "$(shell_pid)" != "$cur" ] || return 0
         fi
