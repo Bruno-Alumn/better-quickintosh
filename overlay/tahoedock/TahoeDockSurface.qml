@@ -228,7 +228,7 @@ Scope {
  function keyStep(from,by,fits){return MenuKeys.step(entries.length,from,by,i=>entries[i].kind!=='separator' && (!fits || fits(entries[i])))}
  function takeKeys(){
   if(keyIndex>=0){leaveKeys();return}
-  if(stackOpen || stackPending || controller.menuVisible || dockDragging)return
+  if(Panels.spotlightOpened || stackOpen || stackPending || controller.menuVisible || dockDragging)return
   keyTo(keyStep(-1,1))
  }
  function leaveKeys(){
@@ -252,7 +252,7 @@ Scope {
   else if(key===Qt.Key_Home)keyTo(keyStep(-1,1))
   else if(key===Qt.Key_End)keyTo(keyStep(-1,-1))
   else if(key===away || key===Qt.Key_Menu || key===Qt.Key_F10 && (modifiers & Qt.ShiftModifier)){if(!repeated && entries[at].kind!=='pin'){leaveKeys();menu(entries[at],at)}}
-  else if(key===Qt.Key_Return || key===Qt.Key_Enter || key===Qt.Key_Space){if(!repeated){keyPress.entry=entries[at];keyPress.index=at;keyPress.modifiers=modifiers;leaveKeys();keyPress.restart()}}
+  else if(key===Qt.Key_Return || key===Qt.Key_Enter || key===Qt.Key_Space){if(!repeated)openAt(at,modifiers)}
   else if(text && text>' ' && !(modifiers & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier))){const typed=text.toLowerCase();keyTo(keyStep(at,1,e=>label(e).toLowerCase().startsWith(typed)))}
   else return false
   return true
@@ -575,6 +575,14 @@ Scope {
  // The worker watches the Trash; this finds what it cannot watch, such as a drive that came back.
  Timer {interval:120000;running:root.options.showTrash;repeat:true;onTriggered:root.send({action:'refresh'})}
  Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
+ // Where the keyboard is, or after a click on the Dock while it has the keyboard.
+ function openAt(index,modifiers){keyPress.entry=entries[index];keyPress.index=index;keyPress.modifiers=modifiers;leaveKeys();keyPress.restart()}
+ onDockDraggingChanged:if(dockDragging)leaveKeys()
+ Connections{target:root.controller;function onMenuVisibleChanged(){if(root.controller.menuVisible)root.leaveKeys()}}
+ // Hyprland ends every grab when a panel asks for the keyboard: take ours after that, or it would end our keys.
+ property bool keysGrabbed:false
+ onKeyIndexChanged:if(keyIndex<0){keysGrabbed=false;grabLater.stop()}else if(!keysGrabbed && !grabLater.running)grabLater.start()
+ Timer{id:grabLater;interval:160;onTriggered:root.keysGrabbed=root.keyIndex>=0}
  onStackOpenChanged:if(stackOpen){leaveKeys();hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
  Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
  // The Dock stays on one display, as on macOS, and moves when the pointer rests at the Dock's edge
@@ -665,7 +673,7 @@ PadUI.ControllerScope {
   Connections{target:Hyprland;function onRawEvent(event){if(event.name==='configreloaded')dock.republishGlassRegion()}}
 
   WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:dock.inOverview || root.keyIndex>=0 ? WlrLayer.Overlay : WlrLayer.Top;WlrLayershell.keyboardFocus:root.keyIndex>=0 ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
-  HyprlandFocusGrab{active:root.keyIndex>=0;windows:[dock];onCleared:root.leaveKeys()} // a click anywhere else
+  HyprlandFocusGrab{active:root.keysGrabbed;windows:[dock];onCleared:root.leaveKeys()} // a click anywhere else
   Item{focus:true;Keys.onPressed:event=>{if(root.keyIndex>=0)event.accepted=root.pressed(event.key,event.modifiers,event.text,event.isAutoRepeat)}}
   readonly property bool shown:root.keyIndex>=0 || PadServices.Controllers.desktopArea==="dock" || (WindowManager.current && (WindowManager.targets[WindowManager.current.address]?.monitor===dock.screen?.name)) || dock.inOverview || resizeArea.resizing || root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
   mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:dock.shown ? 24:0}Region{item:edge}Region{item:dock.shown && root.lensOverflow>0 ? overflowRegion:null}}
@@ -769,8 +777,8 @@ gap:tiles.spacing/2;visible:!slot.separator;iconSize:root.actualSize;vertical:ro
        thumbnailMap:root.thumbnails;dropTarget:stackDrop.containsDrag || trashDrop.containsDrag
        zoom:root.lensLayout.zooms[slot.index] || 1
        onHovered:on=>{if(on){root.revealed=true;hideDelay.stop()}if(root.dockDragging || root.stackOpen || root.stackPending)return;if(on){root.hoveredIndex=slot.index;root.hoverLabel=entry.name}else{if(root.hoveredIndex===slot.index){root.hoveredIndex=-1;root.hoverLabel=''}if(!root.lensHovered && !edgeHover.hovered && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
-       onActivated:modifiers=>root.activate(entry,modifiers,tile)
-       onContextRequested:root.menu(entry,slot.index)
+       onActivated:modifiers=>{if(root.keyIndex>=0)root.openAt(slot.index,modifiers);else root.activate(entry,modifiers,tile)}
+       onContextRequested:{root.leaveKeys();root.menu(entry,slot.index)}
        onDragMoved:(delta,outside)=>root.dragItem(entry,tile,delta,outside)
        onDragFinished:(delta,outside)=>root.finishDrag(tile,outside)
       }

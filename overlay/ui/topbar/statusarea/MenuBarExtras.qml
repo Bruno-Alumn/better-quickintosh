@@ -62,6 +62,15 @@ Item {
         return !!(item.command || item.settingsRoute)
     }
 
+    // The rows can change while one is chosen: stay on that one, or Return would run another.
+    function takeItems(items) {
+        const id = item => JSON.stringify([item.label, item.command, item.settingsRoute]), at = activeMenuItems[keyboardIndex]
+        const next = at ? items.findIndex(item => item && id(item) === id(at)) : -1
+        keyboardIndex = -1
+        activeMenuItems = items
+        keyboardIndex = next
+    }
+
     signal keyboardMoved(int index)
     MenuPointer { id: pointer }
     function moveKeyboardSelection(delta) {
@@ -186,6 +195,7 @@ Item {
     Process {
         id: menuLoaderProc
         property string targetPluginId: ""
+        onExited: if (targetPluginId === root.activePluginId) root.menuLoading = false
         stdout: StdioCollector {
             onStreamFinished: {
                 if (menuLoaderProc.targetPluginId !== root.activePluginId) return
@@ -195,9 +205,9 @@ Item {
                 try {
                     const parsed = JSON.parse(raw)
                     if (Array.isArray(parsed)) {
-                        root.activeMenuItems = parsed
+                        root.takeItems(parsed)
                     } else if (parsed && Array.isArray(parsed.items)) {
-                        root.activeMenuItems = parsed.items
+                        root.takeItems(parsed.items)
                     }
                 } catch (e) {
                     console.warn("MenuBarExtras: failed to parse dynamic menu:", e)
@@ -265,6 +275,7 @@ Item {
                     }
 
                     Text {
+                        textFormat: Text.PlainText
                         visible: slot.hasText
                         anchors.verticalCenter: parent.verticalCenter
                         text: slot.liveText
@@ -313,16 +324,7 @@ Item {
                 Shortcut { sequence: "Down"; onActivated: root.moveKeyboardSelection(1) }
                 Shortcut { sequence: "Up"; onActivated: root.moveKeyboardSelection(-1) }
                 Shortcut {
-                    sequence: "Return"
-                    onActivated: {
-                        if (root.keyboardIndex >= 0 && root.keyboardIndex < root.activeMenuItems.length) {
-                            const it = root.activeMenuItems[root.keyboardIndex]
-                            if (root.isItemInteractive(it)) root.runItemCommand(it)
-                        }
-                    }
-                }
-                Shortcut {
-                    sequence: "Enter"
+                    sequences: ["Return", "Enter", "Space"]
                     onActivated: {
                         if (root.keyboardIndex >= 0 && root.keyboardIndex < root.activeMenuItems.length) {
                             const it = root.activeMenuItems[root.keyboardIndex]
@@ -433,6 +435,7 @@ Item {
                                         anchors.fill: parent
 
                                         Text {
+                                            textFormat: Text.PlainText
                                             anchors.left: parent.left
                                             anchors.leftMargin: 10
                                             anchors.verticalCenter: parent.verticalCenter
@@ -445,6 +448,7 @@ Item {
                                         }
 
                                         Text {
+                                            textFormat: Text.PlainText
                                             visible: !!(entryRow.modelData.detail && String(entryRow.modelData.detail).length > 0)
                                             anchors.right: parent.right
                                             anchors.rightMargin: 10
@@ -461,6 +465,7 @@ Item {
 
                                     // Subtle info row
                                     Text {
+                                        textFormat: Text.PlainText
                                         visible: entryRow.isInfo
                                         anchors.left: parent.left
                                         anchors.right: parent.right
@@ -519,6 +524,7 @@ Item {
                                             spacing: 1
 
                                             Text {
+                                                textFormat: Text.PlainText
                                                 width: parent.width
                                                 text: String(entryRow.modelData.label || "")
                                                 elide: Text.ElideRight
@@ -532,6 +538,7 @@ Item {
                                             }
 
                                             Text {
+                                                textFormat: Text.PlainText
                                                 visible: entryRow.hasSub
                                                 width: parent.width
                                                 text: String(entryRow.modelData.subtitle || "")
@@ -545,6 +552,7 @@ Item {
                                         }
 
                                         Text {
+                                            textFormat: Text.PlainText
                                             id: rightHint
                                             visible: entryRow.hasRightBadge
                                             anchors.right: parent.right
@@ -576,11 +584,12 @@ Item {
 
                             // Subtle loading row only if no static/cached items exist yet
                             Text {
-                                visible: root.menuLoading && root.activeMenuItems.length === 0
+                                textFormat: Text.PlainText
+                                visible: root.activeMenuItems.length === 0
                                 leftPadding: 10
                                 topPadding: 4
                                 bottomPadding: 4
-                                text: I18n.tr("Loading…")
+                                text: root.menuLoading ? I18n.tr("Loading…") : I18n.tr("Not available")
                                 font.family: "SF Pro Text"
                                 font.pixelSize: 12
                                 color: Theme.textSecondary

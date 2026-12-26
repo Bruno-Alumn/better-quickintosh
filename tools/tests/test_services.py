@@ -258,7 +258,7 @@ class FirstStart(unittest.TestCase):
             source = (REPO / f"overlay/services/{name}Preferences.qml").read_text(encoding="utf-8")
             failed = re.search(r"onLoadFailed:(error=>{.*})", source)[1]
             saved = re.search(r"onSaved:(if\(created\).*)", source)[1]
-            code = "const FileViewError = {FileNotFound: 1}, root = {}, file = {writeAdapter() {}}, log = []; let created = false;\n" \
+            code = "const FileViewError = {FileNotFound: 1}, root = {folderMade() {}}, file = {writeAdapter() {}}, log = []; let created = false;\n" \
                    "const scope = {get watchChanges() { return true }, set watchChanges(on) { log.push(on) }};\n" \
                    f"with (scope) {{ var failed = {failed}, saved = () => {{ {saved} }} }}"
             self.assertEqual(run_qml(code, "(() => { saved(); failed(1); saved(); saved(); return log })()"), [False, True], name)
@@ -328,11 +328,11 @@ class DockByKeyboard(unittest.TestCase):
         keys = "Escape Up Down Left Right Tab Backtab Home End Menu F10 Return Enter Space A ShiftModifier ControlModifier AltModifier MetaModifier".split()
         code = (REPO / "overlay/components/MenuKeys.js").read_text(encoding="utf-8").replace(".pragma library", "") \
             + "\nconst MenuKeys = {step}, root = {}, log = [], Qt = {" + ", ".join(f"Key_{k}: {1 << i}, {k}: {1 << i}" for i, k in enumerate(keys)) + "};\n" \
-            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }};\n" \
+            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }}, Panels = {spotlightOpened: false};\n" \
             + "const scope = {keyIndex: -1, keyItem: '', revealed: false, stackOpen: false, stackPending: false, dockDragging: false, controller: {menuVisible: false}, options: {position: '%s'}, vertical: %s,\n" % (position, str(position != "bottom").lower()) \
             + " entries: [app('Finder'), app('Mail'), {kind: 'separator'}, app('\u00c9dition'), {kind: 'stack', path: '/d', name: 'Downloads'}, {kind: 'pin', name: 'Pin'}], label: e => e.name, menu: (e, i) => log.push('menu ' + e.name + ' ' + i)};\n" \
-            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "keepKeys", "pressed") \
-            + " var {entryId, keyTo, keyStep, takeKeys, leaveKeys, keepKeys, pressed} = root }\n" \
+            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "keepKeys", "openAt", "pressed") \
+            + " var {entryId, keyTo, keyStep, takeKeys, leaveKeys, keepKeys, openAt, pressed} = root }\n" \
             + "const at = () => scope.keyIndex < 0 ? '' : scope.entries[scope.keyIndex].name, go = (...keys) => keys.map(k => { pressed(Qt['Key_' + k], 0, '', false); return at() });"
         return run_qml(code, f"(() => {{ {steps} }})()")
 
@@ -348,6 +348,12 @@ class DockByKeyboard(unittest.TestCase):
         self.assertEqual(self.ask("scope.controller.menuVisible = true; takeKeys(); return at()"), "", "an open menu has the keys")
         self.assertEqual(self.ask("takeKeys(); takeKeys(); return at()"), "", "the same shortcut leaves")
 
+    def test_the_grab_comes_after_the_keyboard(self):
+        """Hyprland ends every grab when a panel asks for the keyboard."""
+        source = (REPO / "overlay/tahoedock/TahoeDockSurface.qml").read_text(encoding="utf-8")
+        self.assertIn("HyprlandFocusGrab{active:root.keysGrabbed;", source)
+        self.assertIn("onTriggered:root.keysGrabbed=root.keyIndex>=0", source)
+
     def test_letters(self):
         self.assertEqual(self.ask("takeKeys(); const a = pressed(Qt.Key_A, 0, '\u00e9', false), one = at(); pressed(Qt.Key_A, 0, 'x', false); const none = at(); return [a, one, none, pressed(Qt.Key_A, Qt.ControlModifier, 'm', false), at()]"),
                          [True, "\u00c9dition", "\u00c9dition", False, "\u00c9dition"])
@@ -355,6 +361,60 @@ class DockByKeyboard(unittest.TestCase):
     def test_items_that_come_and_go(self):
         self.assertEqual(self.ask("takeKeys(); go('Right'); scope.entries = [app('New'), ...scope.entries]; keepKeys(); const moved = at(); scope.entries = scope.entries.filter(e => e.name !== 'Mail'); keepKeys();"
                                   "const gone = at(); scope.entries = []; keepKeys(); return [moved, gone, scope.keyIndex]"), ["Mail", "\u00c9dition", -1])
+
+
+class PluginMenu(unittest.TestCase):
+    def test_the_chosen_row_stays_the_same(self):
+        code = "const root = {}, scope = {keyboardIndex: 1, activeMenuItems: [{kind: 'header'}, {label: 'one', command: 'a'}]};\nwith (scope) { " + qml("ui/topbar/statusarea/MenuBarExtras.qml", "takeItems") + " }"
+        self.assertEqual(run_qml(code, "(() => { root.takeItems([{label: 'new', command: 'b'}, null, {label: 'one', command: 'a'}]); const moved = scope.keyboardIndex; root.takeItems([{label: 'new'}]); return [moved, scope.keyboardIndex, scope.activeMenuItems.length] })()"), [2, -1, 1])
+
+
+class MissionControl(unittest.TestCase):
+    def test_a_removed_space_stays_on_its_display(self):
+        source = (REPO / "overlay/workspaceoverview/OverviewModel.js").read_text(encoding="utf-8")
+        code = "\n".join(line for line in source.splitlines() if not line.startswith("."))
+        rows = "const row = (id, monitor) => ({key: String(id), id, windows: monitor === undefined ? [] : [{monitor}]}), rows = [row(1, 0), row(2, 1), row(3, 1), row(4, 0), row(5)], to = id => neighbor(rows, String(id))?.id;"
+        self.assertEqual(run_qml(code + "\n" + rows, "[to(1), to(2), to(3), to(4), to(5), to(9) ?? null, neighbor([row(7, 1)], '7')]"), [4, 3, 2, 1, 4, None, None])
+
+
+class DoneSound(unittest.TestCase):
+    def test_plays_once(self):
+        for name in ("Pomodoro", "Timer"):
+            source = (REPO / f"overlay/services/{name}State.qml").read_text(encoding="utf-8")
+            command = "".join(re.findall(r'"([^"]*)"', re.search(r'"sh", "-c",(.*?)\]', source, re.S)[1]))
+            for there, wanted in ((("canberra-gtk-play", "paplay"), ["canberra-gtk-play"]), (("paplay",), ["paplay"]), ((), [])):
+                with tempfile.TemporaryDirectory() as folder:
+                    for player in there:
+                        (Path(folder) / player).write_text(f"#!/bin/sh\necho {player}\n")
+                        (Path(folder) / player).chmod(0o755)
+                    done = subprocess.run(["/bin/sh", "-c", command], env={"PATH": folder}, capture_output=True, text=True)
+                self.assertEqual(done.stdout.split(), wanted, name)
+
+
+class SyncedCalendar(unittest.TestCase):
+    """island-shelf/calendar_store.py"""
+    def test_times_other_calendars_understand(self):
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        event, put = {"DURATION": 1}, {}
+        component = type("Component", (dict,), {"add": lambda self, key, value: put.__setitem__(key, value)})(event)
+        zone = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", zone) if zone else os.environ.pop("TZ", None), time.tzset()))
+        for tz, hour in (("Europe/Madrid", 8), ("America/Sao_Paulo", 13)):
+            os.environ["TZ"] = tz
+            time.tzset()
+            store.set_event_dates(component, {"day": "2027-07-10", "time": "10:00", "endTime": "11:30"})
+            self.assertEqual([put[key].strftime("%H:%M %Z") for key in ("DTSTART", "DTEND")], [f"{hour:02}:00 UTC", f"{hour + 1:02}:30 UTC"])
+        store.set_event_dates(component, {"day": "2027-07-10", "allDay": True})
+        self.assertEqual([str(put[key]) for key in ("DTSTART", "DTEND")], ["2027-07-10", "2027-07-11"])
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_an_event_with_a_duration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+            (Path(folder) / "a.ics").write_text("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:x\r\nDTSTART:20270710T100000Z\r\nDURATION:PT1H30M\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+            row = store.synced_items({"p": Path(folder)})[0]
+        minutes = lambda text: int(text[:2]) * 60 + int(text[3:])
+        self.assertEqual((minutes(row["end_time"]) - minutes(row["time"])) % 1440, 90)
 
 
 class HalfTypedTask(unittest.TestCase):
@@ -2069,11 +2129,14 @@ class RecentFiles(unittest.TestCase):
         r"32 22 0:41 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw",
         r"33 22 8:1 / /run/media/me/Fotos\040für\134Oma rw shared:9 master:2 - fuseblk /dev/sda1 rw",
         r"34 22 8:2 / /run/media/me/Quiet rw - ext4 /dev/sda2 rw",
+        r"35 22 0:42 /@data /data rw - btrfs /dev/sdb1 rw",
+        r"36 22 0:42 /@wanted /srv rw - btrfs /dev/sdb1 rw",
+        "37 22 8:3 / /run/media/me/\u5199\u771f\u30002024\u00a0x rw - exfat /dev/sdc1 rw",
         "", "broken"))
 
     def test_the_drives_that_can_have_a_trash(self):
-        fstab = "# x\nUUID=1 /run/media/me/Quiet ext4 defaults,x-gvfs-notrash 0 0\n"
-        self.assertEqual(self.dock.trash_places.drives(self.MOUNTS, fstab), ["/run/media/me/Fotos für\\Oma"])
+        fstab = "# x\nUUID=1 /run/media/me/Quiet ext4 defaults,x-gvfs-notrash 0 0\nUUID=2\t/srv  btrfs  subvol=@wanted,x-gvfs-trash 0 0"
+        self.assertEqual(self.dock.trash_places.drives(self.MOUNTS, fstab), ["/run/media/me/Fotos für\\Oma", "/srv", "/run/media/me/\u5199\u771f\u30002024\u00a0x"])
 
     def drive(self, name, kind=".Trash-7", files=("a",)):
         top = self.dock.STATE / name

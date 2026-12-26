@@ -7,6 +7,8 @@ import "SavedJson.js" as Saved
 Singleton{
  id:root
  readonly property int displayNameLimit:32
+ // On a first start: ~/.config/quickintosh/core is there now and can be watched.
+ signal folderMade()
  property bool ready:false
  property bool locked:false
  property alias spaceOrder:adapter.spaceOrder
@@ -63,7 +65,7 @@ Singleton{
   onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;created=true;file.writeAdapter()}}
   // There was no folder to watch either: start again, or the other process is not heard until a restart.
   property bool created:false
-  onSaved:if(created){created=false;watchChanges=false;watchChanges=true}
+  onSaved:if(created){created=false;watchChanges=false;watchChanges=true;root.folderMade()}
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{
    id:adapter

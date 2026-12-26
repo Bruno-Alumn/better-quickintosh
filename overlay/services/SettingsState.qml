@@ -48,7 +48,7 @@ Singleton{
   const token=++serial;requests[token]={kind:kind,name:name,epoch:pageEpoch};worker.write(JSON.stringify({kind:kind,name:name,args:args || {},token:token})+'\n');return token
  }
  function query(name,force,args){if(args){queryArguments[name]=args;force=true}else args=queryArguments[name];if(!ready || loading[name] || (!force && updated[name] && Date.now()-updated[name]<15000))return;const next=Object.assign({},loading);next[name]=true;loading=next;send('query',name,args)}
- function change(name,args){if(!ready){error=I18n.tr('The settings service is not ready. Try again shortly.');return}error='';changing=true;send('action',name,args)}
+ function change(name,args){if(!ready){error=I18n.tr('The settings service is not ready. Try again shortly.');failed(name,error);return}error='';changing=true;send('action',name,args)}
  function refresh(){for(const name of Object.keys(data))if(name!=='update-check')root.query(name,true)}
  function bytes(value){if(value===null || value===undefined)return 'Not available';const units=['B','KB','MB','GB','TB'];let number=Number(value),index=0;while(number>=1024 && index<4){number/=1024;index++}return number.toFixed(index>1 ? 1:0)+' '+units[index]}
  function open(command){Quickshell.execDetached(command)}

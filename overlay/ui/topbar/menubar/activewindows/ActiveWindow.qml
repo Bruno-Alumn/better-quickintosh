@@ -8,6 +8,7 @@ import "../globalmenu/AppMenu.js" as AppMenu
 
 Text {
     id: activeWindowText
+    textFormat: Text.PlainText
 
     property string hostname: "Linux"
     readonly property var currentWayland:GlobalMenuService.currentWayland

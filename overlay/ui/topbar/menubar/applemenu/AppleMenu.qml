@@ -435,6 +435,7 @@ PadUI.ControllerScope {
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: RecentFiles.nameOf(recentItem.modelData)
+                        textFormat: Text.PlainText
                         elide: Text.ElideMiddle
                         color: recentItem.hovered ? root.hoverTextColor : root.textColor
                         font.family: "SF Pro Text"

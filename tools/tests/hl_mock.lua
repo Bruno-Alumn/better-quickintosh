@@ -1358,7 +1358,9 @@ function M.reset(reload)
         return handles("window", windowsOn(workspaceArg(ws)))
     end
     function hl.get_active_window() return handle.window(state.active) end
-    function hl.get_monitors() return handles("monitor", state.monitors) end
+    function hl.get_monitors(o) local l = copy(state.monitors)
+        if o and o.all then for _, m in ipairs(state.disabled) do l[#l + 1] = m end end
+        return handles("monitor", l) end
     function hl.get_active_monitor() return handle.monitor(state.focusedMonitor) end
     local function monitorAt(x, y)
         for _, m in ipairs(state.monitors) do

@@ -250,6 +250,17 @@ What starts the shell comes along with an update of Quickintosh.
 - Settings: Wi-Fi networks, Bluetooth devices, folders excluded from search, lock screen clock styles and the apps in Activity work with the keyboard and a screen reader.
 - The very first session after installing: what is changed in Settings (Focus, notifications, privacy dots and more) reaches the desktop right away, not only after a restart.
 - Calculator, programmer mode: a result below zero is one whole word in every step, so `5 − 7 = >> 1` and dividing it give what the display says.
+- Trash: what was thrown away on other drives counts too, shows in the Trash stack with its old place, and can be put back. Before, "Empty Trash" deleted it without it ever having been shown.
+- The Dock works from the keyboard: Control-F3, then the arrow keys, Return, Up for the menu, a letter to jump, Escape to leave.
+- Quick Look: the arrow keys, Home, End, Page Up and Page Down move along the index sheet, Return opens the chosen file, Escape goes back; Control-Return shows the sheet. Return held down no longer opens a file in its application.
+- Wi-Fi: the button beside the password says "Join", not "Attach".
+- Displays: a zoomed window keeps the way back to its real size when its display goes away and returns. One that was maximized or full screen when its display was unplugged keeps the place you gave it since, and cannot end up outside the screen. Reloading the settings with the lid closed leaves the built-in display off.
+- Mission Control: the windows of a removed Space stay on their display, and it closes when its display is unplugged.
+- Menu bar: the pop-up of a Bluetooth device opens under its icon instead of half outside the screen, and shows the battery. The volume and battery menus work from the keyboard. The menu of a plug-in stays on the chosen row when its rows arrive late, takes Space, and says so when it has nothing to show.
+- Settings: a switch goes back when the change did not work, and so does a name that was refused.
+- Calendar: events for a synchronized calendar are saved at a time that other devices understand (the zone was written as "CEST"). Events with a duration instead of an end can be changed.
+- On a first start, the colors of the wallpaper and the older keyboard profile apply at once, not after a restart.
+- Caps Lock shows for a keyboard plugged in later, the quote of the day changes every day, the sound at the end of a timer plays once, a half-typed note is kept when its widget goes, and file names with `<b>` in them show as they are.
 
 ### Added
 

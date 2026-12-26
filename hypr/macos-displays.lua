@@ -93,7 +93,7 @@ local function settle()
             if a and a.display == m.name then
                 away[w.address] = nil
                 -- Hyprland carries a window over by the difference of the two corners.
-                if not a.nx or sameFrame(w, m.x + a.nx, m.y + a.ny, a.nw, a.nh) then
+                if (not a.nx or sameFrame(w, m.x + a.nx, m.y + a.ny, a.nw, a.nh)) and not MACOS_WINDOWS.refit_zoomed(w) then
                     setFrame(w, m.x + a.x, m.y + a.y, a.w, a.h)
                 end
             end
@@ -175,6 +175,9 @@ function checkLid(loading)
         if isPanel(m.name) then panel = m.name else external = true end
     end
     if external then os.remove(CALLED) end
+    if loading and external and not panel and isLidClosed() then
+        for _, m in ipairs(hl.get_monitors({ all = true })) do if isPanel(m.name) then panel = m.name end end
+    end
     if external and panel and isLidClosed() then
         setPanel(panel, true)
     elseif panelOff and not (external and isLidClosed()) then
@@ -212,7 +215,7 @@ hl.on("monitor.removed", function(gone)
         known[gone.name] = nil
         for _, w in ipairs(hl.get_windows()) do
             local m, ws = w.monitor, w.workspace
-            if w.address and w.floating and m and ws and movedSpaces[ws.name] and not away[w.address] then
+            if w.address and w.floating and (w.fullscreen or 0) == 0 and m and ws and movedSpaces[ws.name] and not away[w.address] then
                 local real = MACOS_EXPOSE.frame_of(w.address) -- not that of its thumbnail
                 away[w.address] = real
                     and { display = gone.name, x = real.x - gone.x, y = real.y - gone.y, w = real.w, h = real.h }
@@ -224,6 +227,20 @@ hl.on("monitor.removed", function(gone)
 end)
 hl.on("monitor.added", later)
 hl.on("monitor.layout_changed", later)
+
+hl.on("window.fullscreen", function(w)
+    if not w or not w.address or (w.fullscreen or 0) ~= 0 then return end
+    local addr = w.address
+    hl.timer(function()
+        local win = hl.get_window("address:" .. addr)
+        local m = win and win.monitor
+        if not m or not win.floating or win.pinned or win.fullscreen ~= 0 or MACOS_EXPOSE.is_active() or MACOS_REVEAL.is_active()
+            or MACOS_SNAP.is_dragging() or MACOS_APPS.is_popup(win) or MACOS_APPS.is_game(win) then return end
+        local z = MACOS_SNAP.compute_zones(m)
+        local x, y = win.at.x - z.mx, win.at.y - z.my
+        if win.size.x > z.mw or win.size.y > z.mh - z.topBarH or x + win.size.x < 80 or x > z.mw - 80 or y < 0 or y > z.mh - 40 then refit(win, m) end
+    end, { timeout = 45, type = "oneshot" })
+end)
 
 hl.on("window.close", function(w)
     if w and w.address then away[w.address] = nil end

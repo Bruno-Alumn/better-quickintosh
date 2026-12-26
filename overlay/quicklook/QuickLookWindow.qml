@@ -132,7 +132,7 @@ FloatingWindow {
    else if(event.key===Qt.Key_Space && !(event.modifiers & Qt.ControlModifier)){window.closePreview();event.accepted=true}
    else if((event.key===Qt.Key_Return || event.key===Qt.Key_Enter) && (event.modifiers & (Qt.ControlModifier|Qt.MetaModifier)) && QuickLookState.paths.length>1){if(!event.isAutoRepeat)window.indexSheet=!window.indexSheet;event.accepted=true}
    else if(window.indexSheet){if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(!event.isAutoRepeat)window.openPicked(window.picked);event.accepted=true}else event.accepted=window.pick(event.key,sheet.columns,Math.max(1,Math.floor(sheet.height/sheet.cellHeight)))}
-   else if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(window.fileReady)QuickLookState.openDefault();event.accepted=true}
+   else if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter){if(window.fileReady && !event.isAutoRepeat)QuickLookState.openDefault();event.accepted=true}
    else if(event.key===Qt.Key_Left || event.key===Qt.Key_Up || event.key===Qt.Key_Right || event.key===Qt.Key_Down){QuickLookState.navigate(event.key===Qt.Key_Up ? 2:event.key===Qt.Key_Down ? 3:event.key===Qt.Key_Left ? 4:5);event.accepted=true}
    else if(event.key===Qt.Key_Plus || event.key===Qt.Key_Equal){window.zoom=Math.min(5,window.zoom+.25);event.accepted=true}
    else if(event.key===Qt.Key_Minus){window.zoom=Math.max(.25,window.zoom-.25);event.accepted=true}
@@ -201,13 +201,16 @@ anchors.margins:18;anchors.topMargin:6;anchors.bottomMargin:8;clip:true
     GridView{anchors.fill:parent;id:sheet;visible:window.indexSheet;model:visible ? QuickLookState.paths:null
      readonly property int columns:Math.max(1,Math.floor(width/146))
      cellWidth:width/columns;cellHeight:136;clip:true
-     currentIndex:window.picked
-     onVisibleChanged:if(visible)Qt.callLater(()=>sheet.positionViewAtIndex(QuickLookState.index,GridView.Contain))
+     // Not currentIndex: the grid has no tiles yet when the sheet opens, and forgets it.
+     function follow(){positionViewAtIndex(window.picked,GridView.Contain)}
+     onVisibleChanged:if(visible)Qt.callLater(follow)
+     Connections{target:window;function onPickedChanged(){if(sheet.visible)sheet.follow()}}
      ScrollBar.vertical:ScrollBar{}
      delegate:Rectangle{required property string modelData;required property int index;width:sheet.cellWidth-8;height:128;radius:14
-      Accessible.role:Accessible.Button;Accessible.name:window.displayName(modelData);Accessible.selected:GridView.isCurrentItem;Accessible.onPressAction:window.openPicked(index)
-      color:GridView.isCurrentItem ? '#307daaff':tile.containsMouse ? window.wash:'transparent'
-      border.width:GridView.isCurrentItem ? 2:0;border.color:'#508df8'
+      readonly property bool chosen:index===window.picked
+      Accessible.role:Accessible.Button;Accessible.name:window.displayName(modelData);Accessible.selected:chosen;Accessible.onPressAction:window.openPicked(index)
+      color:chosen ? '#307daaff':tile.containsMouse ? window.wash:'transparent'
+      border.width:chosen ? 2:0;border.color:'#508df8'
       Image{anchors.top:parent.top;anchors.topMargin:8;anchors.horizontalCenter:parent.horizontalCenter;width:110;height:75;fillMode:Image.PreserveAspectFit;source:/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(modelData) ? QuickLookState.urlFor(modelData):IconResolver.forFile(modelData);asynchronous:true;sourceSize:Qt.size(220,150)}
       Text{textFormat:Text.PlainText;anchors.bottom:parent.bottom;anchors.bottomMargin:8;width:parent.width-12;anchors.horizontalCenter:parent.horizontalCenter;text:window.displayName(modelData);color:window.foreground;elide:Text.ElideMiddle;horizontalAlignment:Text.AlignHCenter;font.pixelSize:11}
       MouseArea{id:tile;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:window.openPicked(index)}

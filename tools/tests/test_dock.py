@@ -331,9 +331,9 @@ class Worker(unittest.TestCase):
     def watcher(self, batches):
         """A Watcher fed with inotify records instead of a kernel."""
         watcher = self.backend.Watcher.__new__(self.backend.Watcher)
-        numbers = iter(range(1, 100))
-        watcher.libc = types.SimpleNamespace(inotify_add_watch=lambda fd, path, mask: next(numbers))
-        watcher.fd, watcher.paths, watcher.explicit, watcher.stop = -1, {}, set(), False
+        numbers = {}  # one for each folder, whatever name it goes by
+        watcher.libc = types.SimpleNamespace(inotify_add_watch=lambda fd, path, mask: numbers.setdefault(os.stat(path).st_ino, len(numbers) + 1))
+        watcher.fd, watcher.paths, watcher.explicit, watcher.drives, watcher.stop = -1, {}, set(), set(), False
         data = [b"".join(struct.pack("iIII", wd, mask, 0, 16) + name.ljust(16, b"\0") for wd, mask, name in batch) for batch in batches]
         reads = mock.patch.object(self.backend.os, "read", side_effect=data + [OSError()])
         reads.start()
@@ -350,6 +350,27 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.sent, [("changed", {"folder": str(drive)})])
         self.assertEqual(watcher.again(), [str(drive)])
         self.assertEqual(watcher.again(), [])
+
+    def test_downloads_linked_to_a_drive(self):
+        drive, link = self.home / "drive", self.home / "linked"
+        drive.mkdir()
+        link.symlink_to(drive)
+        watcher = self.watcher([[(1, 0x100, b"new")]])
+        watcher.add(link)
+        watcher.watch_drives([drive], [])
+        watcher.watch()
+        self.assertEqual(self.sent, [("changed", {"folder": str(link)})])
+
+    def test_a_drive_pulled_out_while_in_use(self):
+        drive = self.home / "drive"
+        drive.mkdir()
+        watcher = self.watcher([[(1, 0x100, b"old")], [(2, 0x100, b"new")]])
+        watcher.add(drive)
+        drive.rename(self.home / "still open")
+        drive.mkdir()
+        self.assertEqual(watcher.again(), [str(drive)])
+        watcher.watch()
+        self.assertEqual(self.sent, [("changed", {"folder": str(drive)})])
 
     def test_trash_count_follows_the_folder(self):
         share, trash = self.home / ".local/share", self.home / ".local/share/Trash"
