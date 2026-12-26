@@ -30,6 +30,7 @@ use std::fs::{self, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -463,6 +464,19 @@ impl App {
         });
     }
 
+    /// Save soon. Typing on does not put it off, or a long note would be saved only at its end.
+    fn note_changed(&mut self) {
+        self.notes_dirty_at.get_or_insert_with(|| Instant::now() + Duration::from_millis(400));
+    }
+
+    /// The palette goes away and its message with it: say in a notification that a note is not saved.
+    fn flush_notes_and_leave(&mut self) {
+        self.flush_notes();
+        if self.notes_unsaved {
+            engine::notify("Notes could not be saved", "Free some disk space, then open the notes again.");
+        }
+    }
+
     fn flush_notes(&mut self) {
         if self.notes_dirty_at.take().is_some() || self.notes_unsaved {
             self.store_notes();
@@ -572,7 +586,16 @@ impl App {
         if self.ui.mode == "notes" {
             // Text that could not be saved exists only here: never replace it.
             if !self.notes_unsaved {
-                self.ui.notes_text = self.engine.load_notes();
+                match self.engine.load_notes() {
+                    Ok(text) => self.ui.notes_text = text,
+                    Err(e) => {
+                        // An empty page here would be saved over the notes with the first key.
+                        eprintln!("tinycast-rs: cannot read the notes: {e}");
+                        self.ui.mode = "root".into();
+                        self.refresh_search();
+                        self.show_toast("Notes could not be opened".into());
+                    }
+                }
             }
         } else if self.ui.mode == "clipboard" {
             self.trigger_tailclip_refresh();
@@ -639,7 +662,7 @@ impl App {
     }
 
     fn close_palette(&mut self) {
-        self.flush_notes();
+        self.flush_notes_and_leave();
         // Nothing may keep the closed palette waking up: 0% CPU while hidden.
         self.reset_scroll();
         self.toast_until = None;
@@ -818,7 +841,7 @@ impl App {
                 }
                 insert_capped(&mut self.ui.notes_text, p.at, &text, MAX_NOTES);
                 self.ui.text_follow = true;
-                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.note_changed();
                 self.dirty = true;
             } else {
                 // Limit first: the clipboard may hold megabytes.
@@ -1697,17 +1720,17 @@ impl App {
                     self.ui.notes_text.pop();
                 }
                 self.ui.text_follow = true;
-                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.note_changed();
                 self.dirty = true;
             } else if matches!(sym, xkb::Keysym::Return | xkb::Keysym::KP_Enter) {
                 push_capped(&mut self.ui.notes_text, "\n", MAX_NOTES);
                 self.ui.text_follow = true;
-                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.note_changed();
                 self.dirty = true;
             } else if !super_down && !ctrl_down && !utf8.is_empty() && !utf8.chars().all(|c| c.is_control()) {
                 push_capped(&mut self.ui.notes_text, &utf8, MAX_NOTES);
                 self.ui.text_follow = true;
-                self.notes_dirty_at = Some(Instant::now() + Duration::from_millis(400));
+                self.note_changed();
                 self.dirty = true;
             }
             return;
@@ -2223,6 +2246,23 @@ fn acquire_lock(path: &Path) -> Option<fs::File> {
     if rc == 0 { Some(f) } else { None }
 }
 
+/// SIGTERM came (an update, the end of the session): save what was typed, then go.
+static STOP: AtomicBool = AtomicBool::new(false);
+static STOP_WAKE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_stop(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+    // Wakes poll() also when the signal comes just before it.
+    unsafe { libc::write(STOP_WAKE.load(Ordering::SeqCst), [1u8].as_ptr().cast(), 1) };
+}
+
+fn stop_on_signal(wake: i32) {
+    STOP_WAKE.store(wake, Ordering::SeqCst);
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        unsafe { libc::signal(sig, on_stop as *const () as libc::sighandler_t) };
+    }
+}
+
 fn close_inherited_fds() {
     unsafe {
         libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
@@ -2266,6 +2306,7 @@ fn main() {
     }
     let wake_read = pipe_fds[0];
     let wake_write = pipe_fds[1];
+    stop_on_signal(wake_write);
 
     let pending_cmd: Arc<Mutex<Option<CmdPayload>>> = Arc::new(Mutex::new(None));
     let ai_result: Arc<Mutex<Option<AiReply>>> = Arc::new(Mutex::new(None));
@@ -2366,7 +2407,12 @@ fn main() {
     loop {
         if let Err(e) = event_queue.dispatch_pending(&mut app) {
             eprintln!("tinycast-rs: Wayland dispatch failed: {e}");
+            app.flush_notes_and_leave();
             std::process::exit(1);
+        }
+        if STOP.load(Ordering::SeqCst) {
+            app.flush_notes_and_leave();
+            std::process::exit(0);
         }
         app.process_cmd_and_timers(&qh);
         app.redraw_if_needed(&qh);
@@ -2399,15 +2445,18 @@ fn main() {
                 // A closed socket reports POLLIN together with POLLHUP.
                 Err(e) if is_hangup(&e) => {
                     eprintln!("tinycast-rs: compositor hung up");
+                    app.flush_notes_and_leave();
                     std::process::exit(0);
                 }
                 Err(e) => {
                     eprintln!("tinycast-rs: Wayland read failed: {e}");
+                    app.flush_notes_and_leave();
                     std::process::exit(1);
                 }
             }
         } else if (pfds[0].revents & (libc::POLLHUP | libc::POLLERR)) != 0 {
             eprintln!("tinycast-rs: compositor hung up");
+            app.flush_notes_and_leave();
             std::process::exit(0);
         } else {
             drop(guard);

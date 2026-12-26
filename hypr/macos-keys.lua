@@ -988,7 +988,7 @@ hl.bind("SUPER + SHIFT + masculine", function() cycleSameApp(-1) end, { descript
 physicalBind("SUPER", 49, "Mac: Next window of active app", function() cycleSameApp(1) end)
 physicalBind("SUPER + SHIFT", 49, "Mac: Previous window of active app", function() cycleSameApp(-1) end)
 
--- Unified native Rust background daemon (BatteryOSD dismiss + Suspend-Lock + Auto Night Shift).
+-- Unified native Rust background daemon (BatteryOSD dismiss + Suspend-Lock).
 hl.exec_cmd(HOME .. "/.local/bin/quickintosh-helperd")
 
 -- Idle dim / lock / sleep (battery only, see battery-idle-action.sh). Supervised by systemd so a
