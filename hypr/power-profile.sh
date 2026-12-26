@@ -17,11 +17,12 @@ current_profile() {
         v="$(tr -d '[:space:]' < "$STATE_FILE" 2>/dev/null || echo balanced)"
     else
         # After a restart: the fan mode is what stays, and what the power limits follow.
-        case "$(jq -r 'if .mode == "max" then .before_boost.mode else .mode end' "$FANCFG" 2>/dev/null || true)" in
+        case "$(jq -r 'if .mode == "max" then .before_boost.mode else .mode end // "" | ascii_downcase' "$FANCFG" 2>/dev/null || true)" in
             silent)      v="power-saver" ;;
             performance) v="performance" ;;
         esac
-        echo "$v" > "$STATE_FILE" 2>/dev/null || true
+        # Not over a mode that was set in this moment.
+        (set -C; echo "$v" > "$STATE_FILE") 2>/dev/null || true
     fi
     case "$v" in
         eco|power-saver) echo "power-saver" ;;

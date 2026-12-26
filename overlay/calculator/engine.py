@@ -33,6 +33,14 @@ class Evaluator:
   if isinstance(n,ast.BinOp):
    a,b=self.visit(n.left),self.visit(n.right)
    if isinstance(n.op,(ast.Add,ast.Sub)) and isinstance(n.right,ast.Call) and isinstance(n.right.func,ast.Name) and n.right.func.id=='percent':b=a*b
+   if self.integers and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Pow)) and not (isinstance(n.right,ast.Call) and n.right.func.id=='percent'):
+    # Exact: the product of two words has more digits than a decimal keeps.
+    x,y=int(a),int(b);word=1<<self.bits
+    if isinstance(n.op,ast.Pow):
+     if y>=0:return D(pow(x,y,word))
+    else:
+     x=x+y if isinstance(n.op,ast.Add) else x-y if isinstance(n.op,ast.Sub) else x*y
+     return D(x if abs(x)<word else x&(word-1))
    if isinstance(n.op,ast.Pow):
     if abs(b)>10000 or abs(a.adjusted())*abs(b)>10000:raise MathError('Exponent too large')
     return a**b

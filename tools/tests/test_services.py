@@ -5,6 +5,7 @@ import importlib.util
 import io
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -220,7 +221,7 @@ const root = {seq: 0, localItems: [], fire: t => { fired.push(t.id); t.ringing =
         self.assertEqual(run_qml(code, "(() => { root.restore(); root.pulse(); const early = fired.slice(); Prefs.loaded = true; root.pulse(); root.pulse(); "
                                        "return [root.localItems.map(t => t.id), early, fired] })()"), [[1, 2, 4], [], [1]])
 
-    def ring(self, steps, prefs="", away=0):
+    def ring(self, steps, prefs="", away=0, after=""):
         """A timer rings, `steps` happen, the shell comes back `away` seconds later: what is left, the sounds and the commands run."""
         code = f"""let time = 1e12; const sounds = [], run = [], Date = {{now: () => time}};
 const adapter = {{live: ""}}, view = {{writeAdapter() {{}}}};
@@ -228,9 +229,9 @@ const Prefs = Object.assign({{loaded: true, timerSound: "bell", timerLoop: true,
 const Sfx = {{timerAlarmLoop: s => sounds.push(s), timerAlarm: s => sounds.push("once"), stop() {{}}}};
 const Quickshell = {{execDetached: c => run.push(c[0])}}, I18n = {{t: s => s}}, Native = {{AlarmState: {{}}}};
 const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => t.left, get items() {{ return root.localItems }}}};
-""" + qml("rosa/services/Timers.qml", "start", "find", "pulse", "fire", "silence", "hush", "cancel", "dismiss", "commit", "persist", "restore")
+""" + qml("rosa/services/Timers.qml", "start", "find", "pulse", "fire", "silence", "hush", "cancel", "dismiss", "snooze", "commit", "persist", "restore")
         return run_qml(code, f"(() => {{ root.start(5, 'Pasta'); time += 5000; root.pulse(); {steps}; root.localItems = []; sounds.length = run.length = 0; "
-                             f"time += {away * 1000}; root.restore(); root.pulse(); root.pulse(); return [root.localItems.map(t => t.label + t.ringing), sounds, run, root.seq] }})()")
+                             f"time += {away * 1000}; root.restore(); {after}; root.pulse(); root.pulse(); return [root.localItems.map(t => t.label + t.ringing), sounds, run, root.seq] }})()")
 
     def test_one_that_was_ringing_rings_on(self):
         # No second notification and no second command.
@@ -239,6 +240,10 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
         self.assertEqual(self.ring("time += 60000", away=70), [[], [], [], 2])
         self.assertEqual(self.ring("", "timerRingSec: 0", away=600), [["Pastatrue"], ["bell"], [], 2])
         self.assertEqual(self.ring("", "timerRingSec: 0", away=4000), [[], [], [], 2])
+
+    def test_snoozed_before_it_rang_on(self):
+        # Two sounds at once, of which only one could be stopped.
+        self.assertEqual(self.ring("", away=1, after="root.snooze(1, 5); time += 5000"), [["Pastatrue"], ["bell"], ["notify-send", "sh"], 2])
 
     def test_what_was_silenced_or_dismissed_stays_so(self):
         self.assertEqual(self.ring("root.hush()"), [["Pastatrue"], [], [], 2])
@@ -316,6 +321,14 @@ class NotesOfAVault(unittest.TestCase):
         rich = f"one {a}\ntwo\n{b}\n{b}\nthree\n\n- [x] [ x ] {a}\n  more\n"
         self.assertEqual(self.ask(f"(() => {{ editor.raw = {json.dumps(raw)}; editor.text = {json.dumps(rich)}; return written() }})()"),
                          f"one {a}\ntwo {b} {b}\nthree\n\n- [x] [ x ] {a}\n  more\n")
+
+    def test_typed_breaks_after_what_looks_like_something_else(self):
+        long = "words " * 13 + "more"
+        for raw, rich, wanted in (("Hallo|24. Dezember|Text dazu", "Hallo\n24. Dezember\nText dazu", None), ("Steps|3) milk|two|three", "Steps\n3) milk\ntwo\nthree", None),
+                                  (f"Said:|> {long} and so on|next|last", f"Said:\n> {long}\nand so on\nnext\nlast", f"Said:\n> {long}\nand so on\nnext\nlast"),
+                                  ("a@second|more", "- a\n\n  second\u2028more", "- a\n\n  second\n  more")):
+            raw = raw.replace("|", "\u2028").replace("@", "\u2029")
+            self.assertEqual(self.ask(f"(() => {{ editor.raw = {json.dumps(raw)}; editor.text = {json.dumps(rich)}; return written() }})()"), wanted or rich)
 
     def test_tags_have_no_backslash(self):
         pairs = {"\\#todo buy": "#todo buy", "\\##x": "##x", "\\# not a heading": "\\# not a heading", "\\### nor this": "\\### nor this", "\\#": "\\#",
@@ -1303,6 +1316,10 @@ class Calculator(unittest.TestCase):
         self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", mode="programmer", base=16), "F" * 16)
         self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", {"action": "toggleBit", "bit": 0}, "&", "F", "=", mode="programmer", base=16), "E")
         self.assertEqual(self.value("5", "−", "7", "=", ">>", "1", "=", mode="programmer"), str((1 << 64) - 1))  # -2 >> 1
+        self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", "×", *"FFFFFFFFFFFFFFFF", "=", mode="programmer", base=16), "1")
+        self.assertEqual(self.value(*"3039178916883432695", "×", *"89697656625375979", "=", mode="programmer"), str(3039178916883432695 * 89697656625375979 % 2 ** 64))
+        self.assertEqual(self.value("3", "^", *"100", "=", mode="programmer"), str(3 ** 100 % 2 ** 64))
+        self.assertEqual(self.value("2", "5", "factorial", mode="programmer"), str(math.factorial(25) % 2 ** 64))
         self.assertEqual(self.value("1", "<<", "6", "3", "=", "×", "2", "=", mode="programmer"), "0")
 
     def test_whole_numbers_divide_as_such(self):
@@ -1473,9 +1490,9 @@ class QuickLook(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_a_picture_for_print_can_be_turned(self):
         from PIL import Image
-        Image.new("CMYK", (4, 2)).save(self.folder / "a.jpg")
+        Image.new("CMYK", (4, 2)).save(self.folder / "a.jpg", icc_profile=b"for print")
         with Image.open(self.backend.rotate_copy(str(self.folder / "a.jpg"), 90)) as turned:
-            self.assertEqual((turned.size, turned.mode), ((2, 4), "RGB"))
+            self.assertEqual((turned.size, turned.mode, "icc_profile" in turned.info), ((2, 4), "RGB", False))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "no ffmpeg")
     def test_trim_with_a_cover(self):
@@ -2156,8 +2173,47 @@ class DesktopFiles(unittest.TestCase):
             self.ops.perform({"operation": "transfer", "paths": [str(self.desk / "Tree")], "destination": str(self.desk / "Drive"), "mode": "move"})
         self.assertEqual((caught.exception.paths, caught.exception.left), ([str(self.desk / "Drive/Tree")], []))
         self.assertIn("original could not be removed", str(caught.exception))
-        self.ops.perform({"operation": "undo"})  # the copy goes, not the original
-        self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive", "Tree"], []))
+        self.assertEqual(self.ops.undo_stack, [], "the copy may be the only complete one")
+        notes, unlink = [self.file("n1"), self.file("n2")], Path.unlink
+        def stuck(path, **options):
+            if str(path) in notes:
+                raise PermissionError(13, "Permission denied")
+            unlink(path, **options)
+        with self.other_drive(), mock.patch.object(Path, "unlink", stuck), self.assertRaises(self.backend.Partly) as caught:
+            self.ops.perform({"operation": "transfer", "paths": notes, "destination": str(self.desk / "Drive"), "mode": "move"})
+        self.assertTrue(str(caught.exception).startswith("2 of 2 items: "), caught.exception)
+        self.ops.perform({"operation": "undo"})  # the copies go, not the originals
+        self.assertEqual((self.names(), self.names(self.desk / "Drive")), (["Drive", "Tree", "n1", "n2"], ["Tree"]))
+
+    def test_a_name_taken_while_copying(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        self.file("Tree/inside")
+        source, real = self.file("a.iso", "mine"), self.backend.copy_bytes
+        def slow(inp, out):
+            real(inp, out)
+            for name in ("a.iso", "Tree"):
+                (self.desk / "Folder" / name).touch()
+        with mock.patch.object(self.backend, "copy_bytes", slow):
+            made = self.backend.transfer([source, str(self.desk / "Tree")], str(self.desk / "Folder"))
+        self.assertEqual([Path(p).name for p in made], ["a 2.iso", "Tree 2"])
+        self.assertEqual(((self.desk / "Folder/a.iso").read_text(), Path(made[0]).read_text()), ("", "mine"))
+
+    def test_links_copied_elsewhere_still_lead_somewhere(self):
+        (self.desk / "Folder").mkdir()
+        (self.desk / "Tree").mkdir()
+        note = self.file("Tree/note", "text")
+        for name, to in (("near", "Tree/note"), ("dir", "Tree"), ("far", note), ("up", ".")):
+            (self.desk / name).symlink_to(to)
+        self.backend.transfer([str(self.desk / n) for n in ("near", "dir", "far")], str(self.desk / "Folder"))
+        folder = self.desk / "Folder"
+        self.assertEqual([(folder / n).read_text() for n in ("near", "dir/note", "far")], ["text"] * 3)
+        self.assertEqual([(folder / n).is_symlink() for n in ("near", "dir", "far")], [False, False, True])
+        with self.assertRaises(ValueError):
+            self.backend.transfer([str(self.desk / "up")], str(folder))
+        with mock.patch.object(self.backend.os, "symlink", side_effect=PermissionError(1, "FAT")):
+            self.backend.transfer([str(self.desk / "far")], str(folder))
+        self.assertEqual(((folder / "far 2").read_text(), (folder / "far 2").is_symlink()), ("text", False))
 
     def paste(self, clipboard, then=None):
         """Paste with this clipboard, which is `then` afterwards: what was written to it."""

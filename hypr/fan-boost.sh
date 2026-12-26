@@ -16,11 +16,8 @@ fi
 
 case "$MODE" in
     max|boost|on) exec "$FANCTL" max ;;
-    auto|off)
-        # The mode from before: the energy mode sets it, and it decides the power limits as well.
-        [ "$(current_mode)" = max ] || exit 0
-        exec "$FANCTL" "$(jq -r '.before_boost // {} | if .mode == "manual" then .manual_percent // "auto" else .mode // "auto" end' "$CFG" 2>/dev/null || echo auto)"
-        ;;
+    # The mode from before: the energy mode sets it, and it decides the power limits as well.
+    auto|off)     exec "$FANCTL" unboost ;;
     status)
         if [ "$(current_mode)" = max ]; then echo "Max Boost"; else echo "Quiet Auto"; fi
         ;;

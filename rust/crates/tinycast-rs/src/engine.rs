@@ -3520,6 +3520,12 @@ fn fx_rate_from_usd(code: &str) -> Option<(f64, bool)> {
     Some((approx, false))
 }
 
+/// None when it is too big or too small for a number: 1/2^9999 is not 0.
+fn power(base: f64, exp: f64) -> Option<f64> {
+    let v = base.powf(exp);
+    (v.is_finite() && (v != 0.0 || base == 0.0)).then_some(v)
+}
+
 /// Two decimals, or as many as it takes to show two digits of a small amount.
 fn money(v: f64) -> String {
     if v == 0.0 || v.abs() >= 0.1 || !v.is_finite() {
@@ -4270,7 +4276,7 @@ impl<'a> ExprParser<'a> {
         if self.peek() == Some(b'^') {
             self.pos += 1;
             let exp = self.parse_unary()?;
-            return Some(base.powf(exp));
+            return power(base, exp);
         }
         Some(base)
     }
@@ -4444,7 +4450,7 @@ impl<'a> ExprParser<'a> {
                 "exp" if args.len() == 1 => Some(args[0].exp()),
                 "min" if args.len() >= 2 => args.into_iter().reduce(f64::min),
                 "max" if args.len() >= 2 => args.into_iter().reduce(f64::max),
-                "pow" if args.len() == 2 => Some(args[0].powf(args[1])),
+                "pow" if args.len() == 2 => power(args[0], args[1]),
                 _ => None,
             };
         }
@@ -5908,7 +5914,10 @@ mod tests {
         near("1.01^1000", 20959.155);
         near("1.0001^3650", 1.44049);
         near("pow(1.01, 1000)", 20959.155);
-        assert!(try_calculate("2^9999").is_none());
+        for q in ["2^9999", "1/2^9999", "10^-600", "min(5,2^9999)", "pow(2,9999)"] {
+            assert!(try_calculate(q).is_none(), "{q}");
+        }
+        assert_eq!(calc("0^3"), "0");
     }
 
     #[test]

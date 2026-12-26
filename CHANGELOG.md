@@ -236,7 +236,7 @@ What starts the shell comes along with an update of Quickintosh.
 - Moving a folder to another drive also works with a read-only folder in it. When the original cannot be removed, it says so, and Undo takes the copy away.
 - One file that fails no longer stops the others in a paste, drop, duplicate or Trash. After Cut and Paste only that one is still cut.
 - A copy has its real name only when it is complete: a restart of the shell in the middle leaves no cut-off file behind.
-- Copying or duplicating a link copies the link, also a broken one. A named pipe on the desktop no longer stops all file operations.
+- Duplicating a link makes another link, also of a broken one. A named pipe on the desktop no longer stops all file operations.
 - An Undo that is not allowed no longer blocks the older ones: it is given up the second time.
 - Quick Look: the next file replaces the one before at once, so that its error does not stay and its sound does not go on. Big archives show what was found in two seconds and no longer hold up other previews.
 - Quick Look: long Word documents show their beginning, turning a CMYK picture works, and trimming works with a cover picture, which music keeps.
