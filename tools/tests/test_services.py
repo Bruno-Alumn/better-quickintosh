@@ -256,7 +256,7 @@ class FocusProfiles(unittest.TestCase):
     CODE = """const root = {}, ShellConfig = {ready: true, options: {session: {focus: false}}}, SettingsPreferences = {ready: true, locked: false};
 let on = 'work', activeApp = '';
 const Policy = {scheduled: p => p.id === on, matches: () => false};
-const scope = {primary: false, restored: true, editedId: '', automation: '', suppressed: false, lastWanted: '', owned: false, changing: false, sharing: false,
+const scope = {primary: true, restored: true, editedId: '', automation: '', suppressed: false, lastWanted: '', owned: false, changing: false, sharing: false,
   prefs: {activeId: 'dnd', profileVersion: 1, autoDndSharing: true, profiles: ['dnd', 'work', 'sleep'].map(id => ({id, end: '07:00'}))},
   get profiles() { return this.prefs.profiles },
   get profile() { return this.profiles.find(p => p.id === this.prefs.activeId) || this.profiles[0] },
@@ -268,7 +268,7 @@ const {select, edit, remove, tick} = root;"""
 
     def ask(self, steps):
         source = (REPO / "overlay/services/FocusState.qml").read_text(encoding="utf-8")
-        chosen = re.sub(r"\b(automation|suppressed)\b", r"this.\1", re.search(r"readonly property bool chosen:(.*)", source)[1])
+        chosen = re.sub(r"(?<!')\b(automation|suppressed)\b", r"this.\1", re.search(r"readonly property bool chosen:(.*)", source)[1])
         code = self.CODE.replace("CHOSEN", chosen).replace("FUNCTIONS", qml("services/FocusState.qml", "select", "edit", "remove", "tick"))
         return run_qml(code, f"(() => {{ {steps} }})()")
 
@@ -279,6 +279,12 @@ const {select, edit, remove, tick} = root;"""
     def test_choosing_one_puts_it_in_force_when_nothing_else_does(self):
         self.assertEqual(self.ask("on = ''; tick(); select('sleep'); const free = scope.prefs.activeId; on = 'work'; tick(); select('dnd'); const held = scope.prefs.activeId; "
                                   "scope.suppressed = true; select('dnd'); return [free, held, scope.prefs.activeId]"), ["sleep", "work", "dnd"])
+
+    def test_settings_does_not_turn_it_on(self):
+        """The Settings app is another process: it does not know what was turned off by hand."""
+        self.assertEqual(self.ask("scope.primary = false; tick(); const free = [ShellConfig.options.session.focus, scope.prefs.activeId]; ShellConfig.options.session.focus = true; scope.prefs.activeId = 'work'; "
+                                  "select('sleep'); const held = scope.prefs.activeId; on = ''; tick(); return free.concat(held, scope.prefs.activeId, ShellConfig.options.session.focus)"),
+                         [False, "dnd", "work", "sleep", True])
 
     def test_the_edited_one_is_removed(self):
         self.assertEqual(self.ask("tick(); select('sleep'); remove(); const first = [scope.profiles.map(p => p.id).join(), scope.prefs.activeId]; on = ''; tick(); remove(); "

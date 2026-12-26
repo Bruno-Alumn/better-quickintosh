@@ -13,13 +13,14 @@ Singleton {
  // The profile open in Settings. While a schedule or an app has chosen one, that is not the one in force.
  property string editedId:''
  readonly property var edited:profiles.find(p=>p.id===editedId) || profile
- readonly property bool chosen:!!automation && automation!=='sharing' && !suppressed
+ readonly property bool chosen:!!automation && automation!=='sharing' && !suppressed && ShellConfig.options.session.focus
  readonly property bool sharing:MediaCaptureState.visibleDetails.some(e=>e.kind==='screen') || CaptureState.recording
  property string automation:''
  property bool owned:false
  // Only the shell process remembers, across a restart, that it turned Focus on itself.
  property bool primary:false
  property bool restored:false
+ onPrimaryChanged:{automation='';tick()}
  onOwnedChanged:if(primary && restored)ShellConfig.options.session.focusOwned=owned
  property bool changing:false
  property bool suppressed:false
@@ -50,6 +51,12 @@ Singleton {
   const now=new Date()
   const scheduled=profiles.find(p=>Policy.scheduled(p,now) || Policy.matches(p.triggerApps,activeApp))
   const wanted=prefs.autoDndSharing && sharing ? 'sharing':scheduled ? scheduled.id:''
+  if(!primary){
+   // Settings only looks: it does not know that a schedule was turned off by hand, for one.
+   if(automation && !wanted && editedId)prefs.activeId=editedId
+   automation=wanted
+   return
+  }
   if(wanted!==lastWanted){suppressed=false;lastWanted=wanted}
   if(wanted && !suppressed){
    if(!automation && !ShellConfig.options.session.focus){owned=true;changing=true;ShellConfig.options.session.focus=true;changing=false}

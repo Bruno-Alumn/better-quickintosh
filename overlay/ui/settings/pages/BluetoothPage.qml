@@ -149,6 +149,14 @@ ContentPage {
             Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
         }
 
+        KeyTarget {
+            name: _dr.dev ? _dr.dev.name : ""
+            details: _dr.dev ? BluetoothState.statusText(_dr.dev) : ""
+            radius: 10
+            onActivated: if (_dr.dev) BluetoothState.toggleConnection(_dr.dev)
+            onMenuRequested: _dr.openOptions()
+        }
+
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 10
@@ -261,13 +269,6 @@ ContentPage {
             if (!_dr.dev) return
             var pos = _optBtn.mapToItem(root, 0, _optBtn.height)
             root.openContextMenu(_dr.dev, pos.x, pos.y)
-        }
-        KeyTarget {
-            name: _dr.dev ? _dr.dev.name : ""
-            details: _dr.dev ? BluetoothState.statusText(_dr.dev) : ""
-            radius: 10
-            onActivated: if (_dr.dev) BluetoothState.toggleConnection(_dr.dev)
-            onMenuRequested: _dr.openOptions()
         }
     }
 

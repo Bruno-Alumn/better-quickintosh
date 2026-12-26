@@ -190,7 +190,7 @@ anchors.margins:18;anchors.topMargin:6;anchors.bottomMargin:8;clip:true
       border.width:GridView.isCurrentItem ? 2:0;border.color:'#508df8'
       Image{anchors.top:parent.top;anchors.topMargin:8;anchors.horizontalCenter:parent.horizontalCenter;width:110;height:75;fillMode:Image.PreserveAspectFit;source:/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(modelData) ? QuickLookState.urlFor(modelData):IconResolver.forFile(modelData);asynchronous:true;sourceSize:Qt.size(220,150)}
       Text{textFormat:Text.PlainText;anchors.bottom:parent.bottom;anchors.bottomMargin:8;width:parent.width-12;anchors.horizontalCenter:parent.horizontalCenter;text:window.displayName(modelData);color:window.foreground;elide:Text.ElideMiddle;horizontalAlignment:Text.AlignHCenter;font.pixelSize:11}
-      MouseArea{id:tile;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{QuickLookState.show(QuickLookState.paths,index,QuickLookState.context);window.indexSheet=false}}
+      MouseArea{id:tile;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{const i=index;window.indexSheet=false;QuickLookState.show(QuickLookState.paths,i,QuickLookState.context)}}
      }
     }
    }
