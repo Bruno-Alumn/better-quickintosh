@@ -771,6 +771,19 @@ MACOS_EXPOSE = {
     frame_of = function(addr) return expose.active and expose.saved[addr] or nil end,
 }
 
+-- With its last window closed, minimized, hidden or sent away, Exposé would only keep Escape and the next
+-- click. Deferred like the one below: a closing window is still in the list.
+local function endEmptyExpose()
+    if not expose.active then return end
+    hl.timer(function()
+        if not expose.active then return end
+        for _, w in ipairs(hl.get_windows()) do
+            if expose.saved[w.address] and not w.hidden and w.workspace and w.workspace.name == expose.workspaceName then return end
+        end
+        exitExpose(nil)
+    end, { timeout = 15, type = "oneshot" })
+end
+
 -- Leaving the Space (swipe, Ctrl+arrow, Dock click) ends Exposé / Show Desktop. Deferred: the
 -- event fires in the middle of the switch, where moving windows is not safe.
 hl.on("workspace.active", function(ws)
@@ -896,10 +909,10 @@ hl.bind("mouse:272", function()
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "macOS: desktop & titlebar click down" })
 
 -- A click that chooses a window in Exposé is not one for the app: it pressed whatever button was under
--- the pointer. Hyprland keeps the release from the app too, so what is not on a window (the menu bar,
--- the Dock, a panel) gets both from here.
+-- the pointer. Hyprland keeps the release from the app too, so what is not on a thumbnail (the menu bar,
+-- the Dock, a panel, a window on another display, a password dialog) gets both from here.
 exposeClick = hl.bind("mouse:272", function()
-    clickTrack.passed = clickTrack.hadPopup or not clickTrack.hitWinAddr
+    clickTrack.passed = clickTrack.hadPopup or not expose.saved[clickTrack.hitWinAddr or ""]
     if clickTrack.passed then hl.dispatch(hl.dsp.send_key_state({ mods = "", key = "mouse:272", state = "down" })) end
 end, { transparent = true, ignore_mods = true, description = "Mac: Choose a window in Exposé" })
 if exposeClick then exposeClick:set_enabled(false) end
@@ -1236,6 +1249,7 @@ hl.on("window.move_to_workspace", function(w, ws)
     if w and w.address and ws and not ws.special then
         minimizedOriginWs[w.address] = nil
     end
+    endEmptyExpose()
 end)
 
 hl.on("window.fullscreen", function(w)
@@ -1289,13 +1303,7 @@ hl.on("window.close", function(w)
         zoomedPrev[w.address] = nil
         minimizedOriginWs[w.address] = nil
         wasMaximized[w.address] = nil
-        if expose.active then
-            local left = false
-            for _, other in ipairs(hl.get_windows()) do
-                if other.address ~= w.address and expose.saved[other.address] then left = true end
-            end
-            if not left then exitExpose(nil) end -- or it kept Escape and the next click
-        end
+        endEmptyExpose()
         if lastFocused and lastFocused.address == w.address then
             lastFocused = nil
         end

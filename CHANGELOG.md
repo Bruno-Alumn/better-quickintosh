@@ -134,7 +134,7 @@ What starts the shell comes along with an update of Quickintosh.
 - Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
 - Quick Look plays films named .ts, .mts and .m2ts on Arch, which takes those names for other kinds of files.
 - Clicking a window in Mission Control only chooses it. The click also went to the app, and pressed whatever button was under the pointer.
-- Mission Control ends when its last window closes and when Spotlight opens. It used to keep Escape for itself.
+- Mission Control ends when its last window is closed, minimized or hidden, and when Spotlight opens. It used to keep Escape for itself.
 - A window sent to another display during Mission Control stays on that display.
 - During Show Desktop, an app that opens on another display stays there and gets the keyboard.
 - "Fill" on a maximized window makes it that size. It used to come out smaller.
@@ -152,9 +152,9 @@ What starts the shell comes along with an update of Quickintosh.
 - The fan control goes on after a moment in which it could not get at the hardware.
 - Changes of the sleep and lock times apply also after the settings folder was replaced.
 - Spotlight keeps showing the open windows while the desktop is busy.
-- Notes, tasks, alarms, reminders, timers, widgets, the Dock and all settings: a file with an error in it is kept beside the new one as `….broken`. It used to be replaced by an empty one at the next change.
+- Notes, tasks, alarms, reminders, timers, widgets, the Dock and all settings: a file with an error in it is kept beside the new one as `….broken` (the next one as `….broken-2`). It used to be replaced by an empty one at the next change.
 - Tasks are kept in `~/.local/state/quickintosh/tasks.json`. They were in `~/.cache`, where "Clean up" offered to remove them together with the pinned clipboard entries; it leaves the shell's folder alone now.
-- The Settings app and the shell no longer undo each other's changes to the same settings.
+- The Settings app and the shell no longer undo each other's changes to notifications, Focus, accessibility, Spaces and the other settings in `settings-preferences.json`.
 - A settings file that cannot be read no longer leaves the screen without a desktop, and is not written over.
 - The assistant replaces a file only once all of the new text is there, and keeps its permissions.
 - "Lock at startup" applies to each session, not only to the first one after the computer started.

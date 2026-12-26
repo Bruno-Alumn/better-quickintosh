@@ -63,7 +63,9 @@ Item {
     }
 
     signal keyboardMoved(int index)
+    MenuPointer { id: pointer }
     function moveKeyboardSelection(delta) {
+        pointer.byKeys = true
         const items = root.activeMenuItems
         if (!items || !items.length) return
         const n = items.length
@@ -562,10 +564,10 @@ Item {
                                             hoverEnabled: true
                                             enabled: entryRow.isInteractive
                                             cursorShape: entryRow.isInteractive ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                            onEntered: if (entryRow.isInteractive) root.keyboardIndex = entryRow.index
+                                            onEntered: if (pointer.moved(rowHit) && entryRow.isInteractive) root.keyboardIndex = entryRow.index
                                             // Moving the pointer takes the highlight back from the arrow keys.
-                                            onPositionChanged: if (entryRow.isInteractive) root.keyboardIndex = entryRow.index
-                                            onExited: if (root.keyboardIndex === entryRow.index) root.keyboardIndex = -1
+                                            onPositionChanged: if (pointer.moved(rowHit) && entryRow.isInteractive) root.keyboardIndex = entryRow.index
+                                            onExited: if (!pointer.byKeys && root.keyboardIndex === entryRow.index) root.keyboardIndex = -1
                                             onClicked: root.runItemCommand(entryRow.modelData)
                                         }
                                     }

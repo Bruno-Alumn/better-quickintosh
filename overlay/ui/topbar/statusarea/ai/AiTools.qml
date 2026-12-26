@@ -275,14 +275,25 @@ Item {
 
     // A new file in the place of the old one, once all of it has arrived: a full disk or a shell that
     // is restarted must not leave half of the user's file. Keeps its mode, and a link as a link.
-    readonly property string writer: "p=$(realpath -m -- \"$1\") && mkdir -p -- \"$(dirname -- \"$p\")\" || exit\n"
-        + "t=$(mktemp -- \"$(dirname -- \"$p\")/.write.XXXXXX\") || exit\n"
+    // Where a new one is not possible or not the same (a folder that is read-only, someone else's file, one
+    // with two names), the text goes into the old one.
+    readonly property string writer: "p=$(realpath -m -- \"$1\") && d=$(dirname -- \"$p\") && mkdir -p -- \"$d\" || exit\n"
+        + "into=\n"
+        + "if [ -e \"$p\" ]; then\n"
+        + "[ -f \"$p\" ] || { echo \"$p: not a file\" >&2; exit 1; }\n"
+        + "[ -w \"$p\" ] || { echo \"$p: read-only\" >&2; exit 1; }\n"
+        + "if [ ! -w \"$d\" ] || [ ! -O \"$p\" ] || [ \"$(stat -c %h -- \"$p\")\" -gt 1 ]; then into=1; fi\n"
+        + "fi\n"
+        + "if [ \"$into\" ]; then t=$(mktemp); else t=$(mktemp -- \"$d/.write.XXXXXX\"); fi || exit\n"
         + "trap 'rm -f -- \"$t\"' EXIT\n"
+        + "trap 'exit 143' TERM INT HUP\n"
         + "cat > \"$t\" || exit\n"
         + "[ \"$(wc -c < \"$t\")\" -eq \"$3\" ] || { echo 'incomplete, not written' >&2; exit 1; }\n"
-        + "if [ -e \"$p\" ]; then [ -w \"$p\" ] || { echo \"$p: read-only\" >&2; exit 1; }; chmod --reference=\"$p\" -- \"$t\"\n"
+        + "if [ \"$into\" ]; then cat \"$t\" > \"$p\" || exit; else\n"
+        + "if [ -e \"$p\" ]; then chmod --reference=\"$p\" -- \"$t\"\n"
         + "else chmod \"$(printf %o $((0666 & ~$(umask))))\" -- \"$t\"; fi || exit\n"
-        + "mv -f -- \"$t\" \"$p\" && printf '%s\\n' \"$2\""
+        + "mv -fT -- \"$t\" \"$p\" || exit; fi\n"
+        + "printf '%s\\n' \"$2\""
     function _bytes(text) {
         let n = 0
         for (const c of text) {
@@ -293,6 +304,7 @@ Item {
     }
 
     function _doWrite(path, content, message) {
+        content = content.replace(/[\ud800-\udfff]/gu, "\ufffd") // half a character: Qt would send another length
         _start(["sh", "-c", root.writer, "sh", path, message || I18n.tr("Fichier écrit : ") + path, String(_bytes(content))], content)
     }
 

@@ -1,10 +1,13 @@
 .pragma library
 
-// Is this the text of a damaged JSON file? An empty one holds nothing to lose.
-function damaged(raw) {
+// Is this the text of a damaged JSON file, or of one that holds something else than an object (a list, if
+// `list`)? An empty one holds nothing to lose.
+function damaged(raw, list) {
     if (!raw || raw.trim() === "") return false
-    try { JSON.parse(raw) } catch (e) { return true }
-    return false
+    try {
+        const value = JSON.parse(raw)
+        return !value || typeof value !== "object" || Array.isArray(value) !== !!list
+    } catch (e) { return true }
 }
 
 function sorted(value) {
@@ -19,13 +22,14 @@ function text(value) {
     return plain === undefined ? "" : JSON.stringify(sorted(JSON.parse(plain)))
 }
 
-// What a JsonAdapter holds now, as { key: text }, for the keys of `shape`, the parsed file.
-// isNode(value) tells a JsonObject from a plain value.
-function snapshot(node, shape, isNode) {
+// What a JsonAdapter holds now, as { key: text }, for the keys of `shape`, the parsed file; with `loaded`
+// what the file holds: the adapter may have a newer change already. isNode(value) tells a JsonObject
+// from a plain value.
+function snapshot(node, shape, isNode, loaded) {
     const out = {}
     for (const key of Object.keys(shape || {})) {
         if (node[key] === undefined) continue
-        out[key] = isNode(node[key]) ? snapshot(node[key], shape[key], isNode) : text(node[key])
+        out[key] = isNode(node[key]) ? snapshot(node[key], shape[key], isNode, loaded) : text((loaded ? shape : node)[key])
     }
     return out
 }

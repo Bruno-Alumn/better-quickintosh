@@ -79,7 +79,7 @@ Singleton {
             if (error === FileViewError.FileNotFound) {
                 root.ready = true
                 writeAdapter()
-            } else {
+            } else if (!root.ready) { // later the values in memory are the right ones
                 root.unreadable = true
                 root.ready = true
             }

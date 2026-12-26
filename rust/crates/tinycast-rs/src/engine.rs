@@ -2274,6 +2274,13 @@ fn read_notes(path: &Path) -> std::io::Result<String> {
 
 /// Replace a file in one step, so a crash or a full disk never leaves half of
 /// it. Follows a symlink (dotfiles repo) and keeps the permissions.
+/// The notes, when their own place is full or read-only and the program has to end.
+pub fn rescue_notes(text: &str) -> std::io::Result<PathBuf> {
+    let path = runtime_dir().join("quickintosh-notes.md");
+    write_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut name = target.file_name().unwrap_or_default().to_os_string();

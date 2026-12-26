@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import io
+import glob
 import json
 import os
 import re
@@ -832,6 +833,7 @@ class Cli(unittest.TestCase):
         self.assertIn("KDE Connect: found 0 times", out.stderr)
         self.assertEqual((launcher.read_text(), start.exists()), ("old launcher", False))
 
+    @unittest.skipIf(glob.glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell"), "deploy.sh would ask the real Quickshell of this machine")
     def test_a_shell_that_does_not_start_in_a_new_tree_gets_the_old_tree_back(self):
         self.session()
         live, ours = self.updated_quickintosh()
@@ -1102,6 +1104,7 @@ esac
         self.assertEqual((self.home / "hyprctl.log").read_text().splitlines()[-1], "--batch reload ; configerrors")
         self.assertEqual((self.home / "errors").read_text(), "")
 
+    @unittest.skipIf(glob.glob("/nix/store/*-quickshell-wrapped-*/bin/quickshell"), "deploy.sh would ask the real Quickshell of this machine")
     def test_a_shell_that_does_not_start_gets_its_old_files_back(self):
         self.session()
         live = self.home / ".local/share/quickintosh/overlay-quickintosh-source-custom"
@@ -1809,6 +1812,7 @@ esac
             self.stub("tlp", f'echo "$*" >> {self.home}/tlp.log\n')
         return self.run_it("bash", REPO / "system/apply-root-fixes.sh")
 
+    @unittest.skipIf(shutil.which("tlp"), "this machine has TLP")
     def test_root_fixes(self):
         etc = self.home / "root/etc"
         d = etc / "tlp.d"
