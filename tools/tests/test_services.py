@@ -986,8 +986,13 @@ class Search(unittest.TestCase):
         script = js("BoundedRun.js", "script(1000, 100)", folder=REPO / "overlay/services")
         def run(command):
             began = time.monotonic()
-            out = subprocess.run(["timeout", "--kill-after=2", "2", "bash", "-c", script, "bash", command], capture_output=True, text=True, timeout=20)
-            return out.returncode, out.stdout, out.stderr, time.monotonic() - began
+            # Files, not pipes: a pipe is read until the last program that holds it ends, and Quickshell does not do that.
+            with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+                code = subprocess.run(["timeout", "--kill-after=2", "2", "bash", "-c", script, "bash", command], stdout=out, stderr=err, timeout=20).returncode
+                took = time.monotonic() - began
+                out.seek(0)
+                err.seek(0)
+                return code, out.read(), err.read(), took
         self.assertEqual(run("echo a; echo b >&2; exit 3")[:3], (3, "a\n", "b\n"))
         code, out, _, took = run("yes")
         self.assertEqual((len(out), took < 1.9), (1000, True))
@@ -1125,6 +1130,7 @@ class QuickLook(unittest.TestCase):
         packet = b"\x47" + bytes(187)
         self.assertEqual(self.show("b.ts", packet * 3)["kind"], "video")
         self.assertEqual(self.show("b.m2ts", (bytes(4) + packet) * 3)["kind"], "video")
+        self.assertEqual(self.show("e.MTS", (bytes(4) + packet) * 3)["kind"], "video")
         self.assertEqual(self.show("d.ts", (bytes(4) + packet) * 3)["kind"], "video")
 
     def test_a_pipe_does_not_wait(self):
