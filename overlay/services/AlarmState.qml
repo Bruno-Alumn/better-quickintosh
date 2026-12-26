@@ -76,6 +76,12 @@ Singleton {
         root.alarms = root.alarms.filter(function(a) { return a.id !== id })
     }
 
+    // "7:30", "07.30" or "730" as [hour, minute], or null.
+    function parseTime(text) { return Schedule.parseTime(text) }
+    function setAlarmTime(id, hour, minute) {
+        root.alarms = root.alarms.map(a => a.id === id ? Object.assign({}, a, { hour: hour, minute: minute, enabled: true }) : a)
+    }
+
     function setAlarmEnabled(id, enabled) {
         var list = root.alarms.slice()
         for (var i = 0; i < list.length; i++) {

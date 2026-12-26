@@ -262,6 +262,7 @@ Item {
                     }
                     CFText {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, output.parent.width - 46)
                         text: root.speaker?.description || I18n.tr("Sortie audio")
                         font.pixelSize: 11
                         font.weight: Font.Bold

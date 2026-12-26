@@ -8,6 +8,7 @@ import Quickshell.Wayland
 import qs.components.glass
 import qs.services
 import qs.components
+import "../../components/MenuKeys.js" as MenuKeys
 
 Item {
     id: root
@@ -40,7 +41,29 @@ Item {
         root.entries = list
         panel.x = Math.max(8, Math.min(px, overlay.screen.width - panel.width - 8))
         panel.y = Math.max(8, Math.min(py, overlay.screen.height - root.heightOf(list) - 8))
+        panel.current = -1
         root.visible = true
+    }
+
+    // The keys go to the submenu once Right went into it.
+    property bool inside: false
+    onSubEntriesChanged: { subPanel.current = -1; if (!root.subEntries.length) root.inside = false }
+    function step(by) {
+        if (!root.inside) root.subEntries = []
+        const list = root.inside ? subPanel : panel
+        list.current = MenuKeys.step(list.items.length, list.current < 0 ? list.pointed : list.current, by,
+            i => !list.items[i].separator && !list.items[i].disabled)
+    }
+    function enter(only) {
+        const list = root.inside ? subPanel : panel
+        const at = list.current < 0 ? list.pointed : list.current
+        const item = list.items[at]
+        if (!item || item.separator || item.disabled || (only && item.children === undefined)) return
+        if (item.children === undefined) { list.picked(item.action); return }
+        list.current = at
+        list.rowHovered(item, list.rowY(at))
+        root.inside = true
+        root.step(1)
     }
 
     function close() {
@@ -53,6 +76,14 @@ Item {
 
         property var items: []
         signal picked(string action)
+        // The row the keys chose, and the one under the pointer. Only one of them is lit.
+        property int current: -1
+        property int pointed: -1
+        function rowY(index) {
+            let y = 0
+            for (let i = 0; i < index; i++) y += items[i].separator ? root.separatorHeight : root.rowHeight
+            return y
+        }
         signal rowHovered(var item, real rowY)
 
         width: 260
@@ -82,6 +113,8 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         else menuPanel.picked(modelData.action)
                     }
                     required property var modelData
+                    required property int index
+                    readonly property bool lit: !isSeparator && !isDisabled && (menuPanel.current < 0 ? area.containsMouse : menuPanel.current === index)
 
                     readonly property bool isSeparator: row.modelData.separator === true
                     readonly property bool isDisabled: row.modelData.disabled === true
@@ -105,7 +138,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         anchors.fill: parent
                         radius: 6
                         color: MenuBarMetrics.menuHighlight
-                        visible: !row.isSeparator && !row.isDisabled && area.containsMouse
+                        visible: row.lit
                     }
 
                     GalleryPngIcon {
@@ -114,7 +147,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         anchors.verticalCenter:parent.verticalCenter
                         visible:row.modelData.checked === true
                         iconName:"check";size:14
-                        foreground:area.containsMouse ? "white":Theme.textPrimary
+                        foreground:row.lit ? "white":Theme.textPrimary
                     }
 
                     Text {
@@ -126,7 +159,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         visible: !row.isSeparator
                         text: row.modelData.label !== undefined ? row.modelData.label : ""
                         elide: Text.ElideRight
-                        color: row.isDisabled ? Theme.textSecondary : area.containsMouse ? "white" : (row.modelData.danger === true && !area.containsMouse ? "#ff6961" : Theme.textPrimary)
+                        color: row.isDisabled ? Theme.textSecondary : row.lit ? "white" : (row.modelData.danger === true ? "#ff6961" : Theme.textPrimary)
                         font.pixelSize: 13
                         font.family: "SF Pro Text"
                         renderType: Text.NativeRendering
@@ -149,7 +182,13 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         anchors.fill: parent
                         hoverEnabled: true
                         enabled: !row.isSeparator
-                        onEntered: menuPanel.rowHovered(row.modelData, row.y)
+                        onEntered: {
+                            menuPanel.pointed = row.index
+                            menuPanel.current = -1
+                            menuPanel.rowHovered(row.modelData, row.y)
+                        }
+                        onPositionChanged: menuPanel.current = -1
+                        onExited: if (menuPanel.pointed === row.index) menuPanel.pointed = -1
                         onClicked: {
                             if (row.isDisabled || row.hasChildren) return
                             menuPanel.picked(row.modelData.action)
@@ -179,6 +218,11 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
         // Until this window has been shown once, Qt counts its shortcuts to the window around the
         // menu: enabled all the time, it swallowed Escape for Control Center and Notification Center.
         Shortcut{sequence:'Escape';enabled:root.visible;onActivated:root.close()}
+        Shortcut{sequence:'Down';enabled:root.visible;onActivated:root.step(1)}
+        Shortcut{sequence:'Up';enabled:root.visible;onActivated:root.step(-1)}
+        Shortcut{sequences:['Return','Enter','Space'];enabled:root.visible;onActivated:root.enter(false)}
+        Shortcut{sequence:'Right';enabled:root.visible;onActivated:root.enter(true)}
+        Shortcut{sequence:'Left';enabled:root.visible && root.inside;onActivated:root.subEntries=[]}
     GlassBackdrop{element:"menus";gateEnabled:false}
     MouseArea {
         anchors.fill: parent

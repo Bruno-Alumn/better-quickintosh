@@ -62,12 +62,29 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
-                    CFText {
-                        text: [row.modelData.hour, row.modelData.minute].map(n => String(n).padStart(2, "0")).join(":")
+                    // Click the time to type another one.
+                    TextInput {
+                        id: time
+                        readonly property string shown: [row.modelData.hour, row.modelData.minute].map(n => String(n).padStart(2, "0")).join(":")
+                        text: shown
+                        font.family: "SF Pro Display"
                         font.pixelSize: 16
                         font.weight: Font.Bold
                         color: Theme.ink(row, !row.modelData.enabled)
+                        selectionColor: AppearanceState.highlight
+                        selectByMouse: true
+                        maximumLength: 5
+                        inputMethodHints: Qt.ImhTime
+                        Accessible.name: I18n.tr("Alarm")
                         Layout.fillWidth: true
+                        onActiveFocusChanged: if (activeFocus) selectAll()
+                        Keys.onEscapePressed: { text = shown; focus = false }
+                        onEditingFinished: {
+                            const at = AlarmState.parseTime(text)
+                            text = Qt.binding(() => shown)
+                            focus = false
+                            if (at && (at[0] !== row.modelData.hour || at[1] !== row.modelData.minute)) AlarmState.setAlarmTime(row.modelData.id, at[0], at[1])
+                        }
                     }
 
                     Rectangle {

@@ -104,6 +104,11 @@ class SunTimes(unittest.TestCase):
 
 
 class AlarmSchedule(unittest.TestCase):
+    def test_a_typed_time(self):
+        texts = ["7:30", "07.30", "730", "2359", "7", " 6 05 ", "24:00", "7:60", "", "x", "7:3"]
+        self.assertEqual(js("AlarmSchedule.js", f"{json.dumps(texts)}.map(parseTime)"),
+                         [[7, 30], [7, 30], [7, 30], [23, 59], [7, 0], [6, 5], None, None, None, None, None])
+
     def due(self, last_ago, alarm=None):
         alarm = alarm or {"id": "a", "enabled": True, "hour": 7, "minute": 0, "repeatDays": []}
         return js("AlarmSchedule.js", f"(()=>{{const now=new Date(2026,11,23,7,3,20).getTime();return due([{json.dumps(alarm)}],{last_ago} < 0 ? -1:Math.floor(now/60000)-({last_ago}),now).map(a=>a.id)}})()")
@@ -1215,6 +1220,15 @@ class Notifications(unittest.TestCase):
         gone = text[text.index("Component.onDestruction:{"):][:400]
         self.assertIn("if(dismissAfter)NotifService.dismissSoon(notifObj)", gone)
         self.assertLess(text.index("wrap.dismissAfter=false;"), text.index("NotifService.finishPopup("), "once, not twice")
+
+
+class MenuKeys(unittest.TestCase):
+    def test_rows(self):
+        call = lambda script: js("MenuKeys.js", script, folder=REPO / "overlay/components")
+        usable = "(i => [1, 0, 1, 1][i])"
+        self.assertEqual(call(f"[step(4, -1, 1, {usable}), step(4, -1, -1, {usable}), step(4, 0, 1, {usable}), step(4, 3, 1, {usable}), step(4, 2, -1, {usable}), step(4, 0, 1, i => i === 0), step(3, 1, 1, () => false), step(0, -1, 1, () => true)]"),
+                         [0, 3, 2, 0, 0, 0, -1, -1])
+        self.assertEqual(call("[scroll(0, 90, 20, 100), scroll(50, 30, 20, 100), scroll(50, 60, 20, 100), scroll(0, 0, 200, 100)]"), [10, 30, 50, 100])
 
 
 class SavedJson(unittest.TestCase):
