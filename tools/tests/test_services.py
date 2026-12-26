@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,25 @@ def load(path, name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def qml(path, *names):
+    """Functions of a QML file, whose id is root, as JavaScript that puts them in an object of that name."""
+    source, out = (REPO / "overlay" / path).read_text(encoding="utf-8"), []
+    for name in names:
+        at = re.search(rf"function {name}\([^)]*\)\s*{{", source)
+        depth, end = 1, at.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(source[end], 0)
+            end += 1
+        out.append(f"root.{name} = {source[at.start():end]};")
+    return "\n".join(out)
+
+
+def run_qml(code, expression):
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "x.js").write_text(code, encoding="utf-8")
+        return js("x.js", expression, folder=Path(folder))
 
 
 class SunTimes(unittest.TestCase):
@@ -155,6 +175,61 @@ class AlarmSchedule(unittest.TestCase):
 
     def test_the_timer_wakes_just_after_the_minute(self):
         self.assertEqual(js("AlarmSchedule.js", "[untilNextMinute(120000),untilNextMinute(179999)]"), [60050, 51])
+
+
+class SeveralAlarms(unittest.TestCase):
+    CODE = """const I18n = {tr: t => t}; let due = []; const Schedule = {due: () => due}, _alarmSoundProc = {running: false};
+const root = {alarms: ["a", "b", "c"].map(id => ({id, enabled: true})), firingAlarmId: "", _waiting: [], _rings: 0,
+    addAlarm() {}, setAlarmEnabled() {}};
+%s
+for (const f of ["_ring", "_ringNext"]) if (!root[f]) throw f;
+const ring = ids => { due = root.alarms.filter(a => ids.includes(a.id)); root._checkAlarms(); };
+const seen = [], stop = f => { seen.push(root.firingAlarmId); root[f](root.firingAlarmId); };
+"""
+
+    def run_it(self, steps):
+        return run_qml(self.CODE % qml("services/AlarmState.qml", "removeAlarm", "_dropFiredSnooze", "_ring", "_ringNext",
+                                       "dismissFiringAlarm", "snoozeFiringAlarm", "_checkAlarms"), f"(() => {{{steps}; return [seen, root.firingAlarmId]}})()")
+
+    def test_each_rings(self):
+        self.assertEqual(self.run_it('ring(["a", "b", "c"]); stop("dismissFiringAlarm"); stop("snoozeFiringAlarm"); stop("removeAlarm")'), [["a", "b", "c"], ""])
+
+    def test_one_nobody_stopped_does_not_hold_the_next(self):
+        self.assertEqual(self.run_it('ring(["a"]); ring(["b"]); stop("dismissFiringAlarm")'), [["b"], ""])
+
+    def test_a_deleted_one_does_not_ring(self):
+        self.assertEqual(self.run_it('ring(["a", "b", "c"]); root.removeAlarm("b"); stop("dismissFiringAlarm"); stop("dismissFiringAlarm")'), [["a", "c"], ""])
+
+
+class TimersAfterARestart(unittest.TestCase):
+    def test_what_ended_meanwhile(self):
+        code = """const now = Date.now(), min = 60000, fired = [];
+const row = (id, ends, running = true, left = 0) => ({id, label: "t" + id, total: 60, endsAt: now + ends * min, left, running});
+const adapter = {live: JSON.stringify([row(1, -5), row(2, 5), row(3, -90), row(4, -5, false, 30), row(5, -5, false, 0)])};
+const root = {seq: 0, localItems: [], fire: t => fired.push(t.id), commit() {}};
+""" + qml("rosa/services/Timers.qml", "restore")
+        self.assertEqual(run_qml(code, "(() => { root.restore(); return [root.localItems.map(t => t.id), fired] })()"), [[1, 2, 4], [1]])
+
+
+class NotesOfAVault(unittest.TestCase):
+    """island-shelf/VaultShelf.qml: rich text that would write a note another way."""
+    CODE = "const root = {}; let sourceMode = false; const editor = {text: ''};\n%s\nconst {written, plain} = root;\n" \
+           "const same = (note, rich) => { editor.text = rich; return plain(written()) === plain(note) };"
+
+    def ask(self, expression):
+        return run_qml(self.CODE % qml("island-shelf/VaultShelf.qml", "written", "plain"), expression)
+
+    def test_which_notes_stay_text(self):
+        # What Qt 6.12 makes of each note.
+        changed = [("Milk\nEggs\n", "Milk Eggs\n\n"), ("#todo buy\n", "\\#todo buy\n\n"), ("one  \ntwo\n", "one\n\ntwo\n\n"), ("a\\\nb", "a\n\nb\n")]
+        kept = [("# T\nText\n", "# T\n\nText\n\n"), ("1. a\n2. b\n", "1.  a\n2.  b\n"), ("| a | b |\n|---|---|\n| 1 | 2 |\n", "\n|a|b|\n|-|-|\n|1|2|\n\n"),
+                ("- [ ] a\n    - b\n", "- [ ] a\n  - b\n"), ("long line cut\n", "long line\ncut\n\n"), ("- long item\n- b\n", "- long\n  item\n- b\n")]
+        self.assertEqual(self.ask(f"{json.dumps(changed + kept)}.map(n => same(...n))"), [False] * len(changed) + [True] * len(kept))
+
+    def test_only_the_lines_that_rich_text_broke_are_joined(self):
+        text = "a\nb\n\n```\nc\nd\n```\n- e\n  f\n- g\n> h\n> i\n\n|j|\n|-|\n# k\nl\n"
+        self.assertEqual(self.ask(f"(() => {{ editor.text = {json.dumps(text)}; return written() }})()"),
+                         "a b\n\n```\nc\nd\n```\n- e f\n- g\n> h\n> i\n\n|j|\n|-|\n# k\nl\n")
 
 
 class ResourceParse(unittest.TestCase):
@@ -406,7 +481,7 @@ class DisplayArrangement(unittest.TestCase):
         self.plug("DP-1", 1600, 2560, 1440)
 
     def plug(self, name, x, width=1920, height=1080, **more):
-        self.live[name] = {"name": name, "width": width, "height": height, "refreshRate": 60.0, "x": x, "y": 0, "scale": 1, "transform": 0, "disabled": False, **more}
+        self.live[name] = {"id": len(self.live), "name": name, "width": width, "height": height, "refreshRate": 60.0, "x": x, "y": 0, "scale": 1, "transform": 0, "disabled": False, **more}
 
     def ctl(self, *words):
         if words[0] == "monitors":
@@ -423,11 +498,11 @@ class DisplayArrangement(unittest.TestCase):
                 if key == "scale":
                     m["scale"] = float(value)
                 if key == "mirror":
-                    m["mirrorOf"] = value or "none"
+                    m["mirrorOf"] = str(self.live[value]["id"]) if value else "none"  # as Hyprland says it
         return "ok"
 
     def save(self, **change):
-        specs = [self.dm.spec(m) for m in self.live.values()]
+        specs = [self.dm.spec(m) for m in self.dm.monitors()]
         for s in specs:
             s.update(change.get(s["output"].replace("-", ""), {}))
         token = self.dm.command({"action": "preview", "specs": specs})["pending"]["token"]
@@ -438,6 +513,12 @@ class DisplayArrangement(unittest.TestCase):
         self.applied = 0
         self.dm.command({"action": "restore"})
         return self.applied
+
+    def test_a_mirror_is_known_by_the_name_of_the_other(self):
+        self.live["DP-1"]["mirrorOf"] = "0"
+        self.assertEqual({s["output"]: s["mirror"] for s in map(self.dm.spec, self.dm.monitors())}, {"eDP-1": "", "DP-1": "eDP-1"})
+        self.save()
+        self.assertEqual(self.live["DP-1"]["mirrorOf"], "0")
 
     def test_the_panel_under_a_closed_lid_is_not_saved_as_off(self):
         self.lid = self.live["eDP-1"]["disabled"] = True
@@ -1454,6 +1535,17 @@ class TrayFiles(unittest.TestCase):
         self.addCleanup(closed.chmod, 0o700)
         self.assertEqual(sorted((row["name"], row["count"]) for row in shelf.entries()), [("closed", 0), ("note", 0)])
 
+    def test_what_the_shell_calls_a_name_that_is_not_utf8(self):
+        shelf = self.whole_shelf()
+        odd, twin = (os.fsdecode(os.fsencode(self.home) + name) for name in (b"/a\xf1o", b"/a\xf2o"))
+        shelf.items = [{"id": "1", "path": odd, "pinned": False}]
+        said = str(self.home / "a\ufffdo")
+        self.assertEqual(shelf.known([said, "/other"]), [odd, "/other"])
+        shelf.items.append({"id": "2", "path": twin, "pinned": False})
+        self.assertEqual(shelf.known([said, twin]), [said, twin])  # which of the two is not certain
+        shelf.items.append({"id": "3", "path": said, "pinned": False})
+        self.assertEqual(shelf.known([said]), [said])
+
     def test_a_full_tray_keeps_what_is_pinned(self):
         shelf = self.whole_shelf()
         shelf.add([str(self.file("pinned")), str(self.file("old"))])
@@ -1607,6 +1699,27 @@ for (let i = 0; i < 50 && _stateSave.running; i++) _stateSave.exit();
             starts, last = js("d.js", "[starts, _stateSave.used]", folder=Path(folder))
         self.assertEqual(starts, 2)
         self.assertIn("[1,2,3]", last)
+
+
+class RecentFiles(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.dict(os.environ, {"HOME": folder.name}), mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in ("PIL", "window_identity", "window_navigation", "window_query")})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.dock = load(REPO / "overlay/tahoedock/backend.py", "dock_backend")
+        self.dock.STATE = Path(folder.name)
+        self.dock._recent_file = Path(folder.name) / "recent-files.json"
+
+    def test_files_with_something_else_in_them(self):
+        for text in ("[]", "null", "3", '{"/a": "x"}', "{"):
+            self.dock._recent_file.write_text(text)
+            (self.dock.STATE / "recent-removed.json").write_text(text)
+            self.assertEqual(self.dock.journal(), {}, text)
+            self.assertIsInstance(self.dock.recent_policy().get("paths", {}), dict, text)
+        self.dock._recent_file.write_text('{"/a": 5}')
+        self.assertEqual(self.dock.journal(), {"/a": 5})
 
 
 class DesktopFiles(unittest.TestCase):
@@ -1838,7 +1951,7 @@ class Capture(unittest.TestCase):
         with mock.patch.object(self.module, "run", side_effect=subprocess.CalledProcessError(1, "ffmpeg")):
             self.worker.stop_record()
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Recording microphone.wav", "Recording.mp4"])
-        self.assertEqual(self.events, [("recorded", {"path": str(self.home / "Recording.mp4")})])
+        self.assertEqual(self.events, [("saving", {}), ("recorded", {"path": str(self.home / "Recording.mp4")})])
 
     def test_a_number_left_by_a_crash_stops_no_recording(self):
         self.worker.record_pidfile.parent.mkdir(parents=True)
@@ -1933,6 +2046,16 @@ class LateRecording(unittest.TestCase):
                     self.assertEqual(state, [opened, False, "Recording saved" if event["type"] == "recorded" and not opened else ""])
 
 
+    def test_the_clock_stops_while_the_video_is_made(self):
+        source = (SERVICES / "CaptureState.qml").read_text(encoding="utf-8")
+        chain = re.search(r'if\(event\.type==="saving"\).*', source)[0]
+        seconds = re.search(r"recordSeconds:(.*)", source)[1]
+        self.assertEqual(run_qml(f"""const recordClock = {{date: new Date(99000)}}; const event = {{type: "saving"}};
+const root = {{recordingEnded: 0}}; const recordingSince = 9000, recording = true; Date.now = () => 21000;
+const seconds = () => {{ const recordingEnded = root.recordingEnded; return {seconds} }}; const before = seconds(); {chain}""",
+                                 "[before, seconds()]"), [90, 12])
+
+
 class Restarts(unittest.TestCase):
     """The shell starts a helper program again that has ended."""
 
@@ -1940,6 +2063,70 @@ class Restarts(unittest.TestCase):
         for name, wanted in (("NativeAppMenus", r"onExited:\{[^\n]*again\.restart\(\)"), ("MonitorState", r"onExited:code=>\{[^\n]*again\.start\(\)"),
                              ("QuickLookState", r"onExited:\{[^\n]*root\.saving=false;[^\n]*retry\.restart\(\)")):
             self.assertRegex((SERVICES / f"{name}.qml").read_text(encoding="utf-8"), wanted, name)
+
+
+class WallpaperVideos(unittest.TestCase):
+    def test_one_that_is_stopped_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "bin").mkdir()
+            (home / "wallpaper_cache.py").write_text("hit = lambda target: False\n")
+            for name, text in (("ffprobe", 'echo \'{"streams":[{"width":4000,"height":3000}]}\''),
+                               ("ffmpeg", 'for o; do :; done; echo part > "$o"; echo $$ > "$HOME/started"; exec sleep 20')):
+                (home / "bin" / name).write_text(f"#!/bin/sh\n{text}\n")
+                (home / "bin" / name).chmod(0o755)
+            (home / "v.mp4").write_text("v")
+            cache = home / ".cache/quickintosh/wallpaper-render"
+            env = dict(os.environ, HOME=folder, XDG_CACHE_HOME=str(home / ".cache"), PYTHONPATH=folder, PATH=f"{home / 'bin'}:{os.environ['PATH']}")
+            for sign in ("TERM", "KILL", "TERM"):  # after KILL, what is left goes the next time
+                (home / "started").unlink(missing_ok=True)
+                program = subprocess.Popen([sys.executable, REPO / "overlay/tools/wallpaper-video-render.py"], env=env,
+                                           stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+                program.stdin.write(json.dumps({"source": str(home / "v.mp4"), "height": 720}) + "\n")
+                program.stdin.flush()
+                for _ in range(200):
+                    if (home / "started").exists() and (home / "started").read_text().strip():
+                        break
+                    time.sleep(.05)
+                converter = int((home / "started").read_text())
+                program.send_signal(getattr(signal, f"SIG{sign}"))
+                program.wait(10)
+                program.stdin.close()
+                left = list(cache.glob("*.mp4"))
+                if sign == "KILL":
+                    os.kill(converter, signal.SIGKILL)
+                    self.assertEqual(len(left), 1)
+                else:
+                    self.assertEqual(left, [])
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(converter, 0)
+
+
+class ThemeBackups(unittest.TestCase):
+    def test_only_the_newest_stay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            state, source, themer = home / ".local/state/quickintosh/theming", home / "src", home / "src/Scripts/python/src/theming"
+            for path in (home / "bin", home / ".config/noctalia-legacy", home / ".cache/noctalia-legacy", home / ".config/kitty", source / "Assets/Templates", themer):
+                path.mkdir(parents=True)
+            (home / "bin/quickintosh-desktop-profile").write_text("#!/bin/sh\n")
+            (home / "bin/quickintosh-desktop-profile").chmod(0o755)
+            (home / "media_palette.py").write_text("palette_image = lambda image, folder: image\n")
+            (home / ".config/noctalia-legacy/settings.json").write_text('{"templates": {"activeTemplates": [{"id": "kitty", "enabled": true}]}}')
+            (source / "Assets/Templates/kitty.conf").write_text("x")
+            (home / ".config/kitty/out.conf").write_text("mine")
+            (home / ".cache/noctalia-legacy/theming.dynamic.toml").write_text(
+                f'[templates.kitty]\ninput_path="{source}/Assets/Templates/kitty.conf"\noutput_path="{home}/.config/kitty/out.conf"\n')
+            (themer / "template-processor.py").write_text("")
+            (home / "w.png").write_text("w")
+            for n in range(1, 9):
+                (state / f"backup-2025010{n}-000000").mkdir(parents=True)
+            (state / "backup-mine").mkdir()
+            done = subprocess.run([sys.executable, REPO / "overlay/theming/apply.py", source, home / "w.png", "dark"], capture_output=True, text=True, timeout=30,
+                                  env=dict(os.environ, HOME=str(home), PYTHONPATH=str(home), PATH=f"{home / 'bin'}:{os.environ['PATH']}"))
+            names = sorted(p.name for p in state.glob("backup-*"))
+            self.assertEqual((names[:4], names[5:], len(names)), ([f"backup-2025010{n}-000000" for n in range(5, 9)], ["backup-mine"], 6), done.stderr)
+            self.assertEqual((state / names[4] / "0").read_text(), "mine")
 
 
 class WallpaperNames(unittest.TestCase):

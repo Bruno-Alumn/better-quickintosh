@@ -21,10 +21,11 @@ Singleton {
     property string recordFormat:"mp4"
     property bool recording:false
     property double recordingSince:0
+    property double recordingEnded:0 // and its video is being made
     // The clock is truncated to whole seconds, so it can be behind recordingSince at first.
-    readonly property int recordSeconds:Math.max(0,Math.floor((recordClock.date.getTime()-recordingSince)/1000))
+    readonly property int recordSeconds:Math.max(0,Math.floor(((recordingEnded || recordClock.date.getTime())-recordingSince)/1000))
     readonly property string recordTime:Math.floor(recordSeconds/60)+":"+String(recordSeconds%60).padStart(2,"0")
-    SystemClock {id:recordClock;precision:SystemClock.Seconds;enabled:root.recording}
+    SystemClock {id:recordClock;precision:SystemClock.Seconds;enabled:root.recording && !root.recordingEnded}
     function launch(kind) {
         if (!opened) { open(kind); return }
         // Let the editor unmap before requesting a fresh frame.
@@ -95,14 +96,14 @@ Singleton {
         if(opened){cancel();return}
         if(busy || scrolling)return
         flash=false
-        quietClipboardUntil=Date.now()+1500;busy=true;resultText="";resultTitle="";palette=[];mode=kind || "region";keep=keeping || "";pendingEditPath=""
+        quietClipboardUntil=Date.now()+1500;busy=true;resultText="";resultTitle="";palette=[];mode=kind || "region";recordFormat="mp4";keep=keeping || "";pendingEditPath=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingMode=mode;return}
         prepare(mode)
     }
     function editFile(path){
         if(!enabled || busy || scrolling || !path)return
-        opened=false;busy=true;mode="annotate";keep="";pendingMode=""
+        opened=false;busy=true;resultText="";resultTitle="";palette=[];mode="annotate";keep="";pendingMode=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingEditPath=path;return}
         send({action:"editImage",path:path})
@@ -147,7 +148,8 @@ Singleton {
                 else if(event.type==="mosaic")root.imagePatch(event.id,event.path,event.box)
                 else if(event.type==="pinned"){root.pins=root.pins.concat([event]);root.busy=false;root.frame=({})}
                 else if(event.type==="result"){root.resultTitle=event.title;if(event.title==="Text Capture")root.rememberText(event.text);root.resultText=event.text || "";root.palette=event.palette || [];if(event.title==="Pixel color" && root.palette.length)root.pickedColor=root.palette[0];root.busy=false;root.opened=true;}
-                else if(event.type==="recording"){root.recordingSince=Date.now();root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
+                else if(event.type==="recording"){root.recordingSince=Date.now();root.recordingEnded=0;root.recording=true;root.busy=false;root.opened=false;root.frame=({})}
+                else if(event.type==="saving")root.recordingEnded=Date.now()
                 else if(event.type==="recorded"){root.recording=false;if(!root.opened){root.resultTitle="Recording saved";root.resultText=event.path}}
                 else if(event.type==="complete"){root.quietClipboardUntil=Date.now()+800;if(event.saved && ["copy","save","fullscreen"].includes(event.action))root.screenshotSaved(event.saved);root.busy=false;root.opened=false;root.frame=({});if(event.flash){root.flashMonitor=event.monitor;root.flash=true;flashEnd.restart()}}
                 else if(event.type==="emptyOcr"){root.busy=false;root.opened=true;root.error("No text was found. Select another area or change the OCR language.")}

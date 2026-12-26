@@ -15,6 +15,7 @@ Singleton {
     property alias alarms: alarmAdapter.list
 
     property string firingAlarmId: ""
+    property var _waiting: [] // due as well: each rings when the one before it is stopped
     property int _lastCheckedMinute: -1
 
     // Keep ringing until dismissed, like macOS. The stop button lives in the
@@ -75,8 +76,10 @@ Singleton {
     }
 
     function removeAlarm(id) {
-        if (id === root.firingAlarmId) root.firingAlarmId = ""
+        const ringing = id === root.firingAlarmId
+        if (ringing) root.firingAlarmId = ""
         root.alarms = root.alarms.filter(function(a) { return a.id !== id })
+        if (ringing) root._ringNext()
     }
 
     // "7:30", "07.30" or "730" as [hour, minute], or null.
@@ -102,9 +105,21 @@ Singleton {
             root.alarms = root.alarms.filter(function(a) { return a.id !== id })
     }
 
+    function _ring(id) {
+        root.firingAlarmId = id
+        root._rings = 0
+        _alarmSoundProc.running = true
+    }
+    function _ringNext() {
+        const left = root._waiting.filter(id => root.alarms.some(a => a.id === id))
+        root._waiting = left.slice(1)
+        if (left.length > 0) root._ring(left[0])
+    }
+
     function dismissFiringAlarm() {
         root._dropFiredSnooze(root.firingAlarmId)
         root.firingAlarmId = ""
+        root._ringNext()
     }
 
     function snoozeFiringAlarm(minutes) {
@@ -112,6 +127,7 @@ Singleton {
         root.firingAlarmId = ""
         var until = new Date(Date.now() + (minutes || 9) * 60000)
         root.addAlarm(until.getHours(), until.getMinutes(), I18n.tr("Snooze"), [], Math.floor(until.getTime() / 60000))
+        root._ringNext()
     }
 
     function _checkAlarms() {
@@ -119,9 +135,9 @@ Singleton {
         var due = Schedule.due(root.alarms, root._lastCheckedMinute, now)
         root._lastCheckedMinute = Math.floor(now / 60000)
         if (due.length === 0) return
-        root.firingAlarmId = due[0].id
-        root._rings = 0
-        _alarmSoundProc.running = true
+        const ids = due.map(a => a.id)
+        root._waiting = ids.slice(1).concat(root._waiting.filter(id => !ids.includes(id)))
+        root._ring(ids[0])
         due.forEach(function(a) {
             if (!a.repeatDays || a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
         })

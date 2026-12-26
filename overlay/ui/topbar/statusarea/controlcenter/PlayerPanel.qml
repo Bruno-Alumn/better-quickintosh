@@ -38,6 +38,17 @@ Item {
     component Slider: Item {
         id: slider
         property real value: 0
+        property string name: ""
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Slider
+        Accessible.name: name
+        Accessible.description: Math.round(value * 100) + " %"
+        Accessible.focusable: true
+        Accessible.onIncreaseAction: padStep(1)
+        Accessible.onDecreaseAction: padStep(-1)
+        Keys.onLeftPressed: padStep(-1)
+        Keys.onRightPressed: padStep(1)
+        onVisibleChanged: if (!visible) focus = false
         readonly property real trackHeight: 4
         signal moved(real value)
         height: 16
@@ -61,14 +72,14 @@ Item {
             width: Math.max(slider.trackHeight, slider.value * parent.width)
             height: slider.trackHeight
             radius: height / 2
-            color: Theme.pick("#007AFF", "#fff")
+            color: slider.activeFocus ? Theme.accent : Theme.pick("#007AFF", "#fff")
         }
         Rectangle {
             width: 12
             height: 12
             radius: 6
             color: Theme.pick("#007AFF", "#fff")
-            visible: area.pressed
+            visible: area.pressed || slider.activeFocus
             anchors.verticalCenter: parent.verticalCenter
             x: Math.min(Math.max(slider.value * parent.width - width / 2, 0), parent.width - width)
         }
@@ -84,6 +95,7 @@ Item {
 
     component Transport: CFVI {
         id: transport
+        property string name: ""
         signal activated()
         anchors.verticalCenter: parent?.verticalCenter
         width: 30
@@ -93,6 +105,13 @@ Item {
             anchors.margins: -10
             onClicked: padActivate()
             function padActivate() { transport.activated() }
+        }
+        KeyTarget {
+            anchors.margins: -6
+            name: transport.name
+            radius: 10
+            ring: Theme.accent
+            onActivated: transport.activated()
         }
     }
 
@@ -156,6 +175,7 @@ Item {
 
             Slider {
                 width: parent.width
+                name: I18n.tr("Position")
                 value: root.length > 0 ? root.position / root.length : 0
                 onMoved: value => {
                     if (!MprisState.canSeek || root.length <= 0) return
@@ -191,16 +211,19 @@ Item {
                 spacing: 42
                 Transport {
                     icon: "music/backward.svg"
+                    name: I18n.tr("Previous track")
                     onActivated: MprisState.previous()
                 }
                 Transport {
                     width: 40
                     height: 40
                     icon: MprisState.isPlaying ? "music/pause.svg" : "music/play.svg"
+                    name: MprisState.isPlaying ? I18n.tr("Pause") : I18n.tr("Play")
                     onActivated: MprisState.togglePlaying()
                 }
                 Transport {
                     icon: "music/forward.svg"
+                    name: I18n.tr("Next track")
                     onActivated: MprisState.next()
                 }
             }
@@ -223,6 +246,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 22
                 anchors.rightMargin: 22
+                name: I18n.tr("Volume")
                 value: root.speaker?.audio && !root.speaker.audio.muted ? root.speaker.audio.volume : 0
                 onMoved: value => {
                     if (!root.speaker?.audio) return
@@ -273,6 +297,13 @@ Item {
                     anchors.fill: parent
                     onClicked: padActivate()
                     function padActivate() { root.outputsRequested() }
+                }
+                KeyTarget {
+                    name: I18n.tr("Output")
+                    details: root.speaker?.description || ""
+                    radius: 15
+                    ring: Theme.accent
+                    onActivated: root.outputsRequested()
                 }
             }
         }

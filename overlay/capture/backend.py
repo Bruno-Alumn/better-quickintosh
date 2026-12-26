@@ -380,6 +380,7 @@ class Worker:
                 try:self.mic_recorder.wait(timeout=5)
                 except subprocess.TimeoutExpired:self.mic_recorder.kill();self.mic_recorder.wait()
                 self.mic_recorder=None
+            emit('saving') # the clock stops; a GIF takes a while from here
             settings=self.record_config;source=Path(settings['source']);target=self.record_output
             if not source.exists() or source.stat().st_size<512:raise ValueError('Screen recorder did not produce a video')
             try:self.convert(source,target,settings.get('mic'))

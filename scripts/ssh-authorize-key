@@ -31,13 +31,17 @@ FP="$(printf '%s\n' "$KEY" | ssh-keygen -lf - 2>/dev/null)" || {
     exit 1
 }
 
-if grep -qxF "$KEY" "$AUTH_KEYS"; then
+# One by one: grep takes several lines for alternatives, and one known key would hide a new one.
+NEW="$(printf '%s\n' "$KEY" | while IFS= read -r line; do
+    [ -z "$line" ] || grep -qxF -- "$line" "$AUTH_KEYS" || printf '%s\n' "$line"
+done)"
+if [ -z "$NEW" ]; then
     echo "Key already authorized: $FP"
     exit 0
 fi
 
 # Without a newline at its end, the last key and this one would become one line, and neither would work.
 [ -z "$(tail -c1 "$AUTH_KEYS")" ] || echo >> "$AUTH_KEYS"
-printf '%s\n' "$KEY" >> "$AUTH_KEYS"
+printf '%s\n' "$NEW" >> "$AUTH_KEYS"
 chmod 600 "$AUTH_KEYS"
 echo "Authorized key: $FP"

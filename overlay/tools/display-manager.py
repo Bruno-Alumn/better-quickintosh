@@ -19,7 +19,13 @@ def ctl(*args):
  if p.returncode or p.stdout.strip().lower().startswith('error'):raise ValueError(p.stderr.strip() or p.stdout.strip() or 'Hyprland rejected the configuration')
  return p.stdout
 
-def monitors():return json.loads(ctl('monitors','all','-j'))
+def monitors():
+ found=json.loads(ctl('monitors','all','-j'))
+ # Hyprland gives the number of the mirrored display; everything here goes by names.
+ names={str(m.get('id')):m['name'] for m in found}
+ for m in found:
+  if m.get('mirrorOf') not in ('none',None,''):m['mirrorOf']=names.get(str(m['mirrorOf']),m['mirrorOf'])
+ return found
 def spec(m):
  return dict(output=m['name'],mode=f"{m['width']}x{m['height']}@{m.get('refreshRate',60):.3f}" if m.get('width') else 'preferred',position=f"{m.get('x',0)}x{m.get('y',0)}",scale=m.get('scale',1),transform=m.get('transform',0),disabled=m.get('disabled',False),mirror=m.get('mirrorOf','') if m.get('mirrorOf') not in ('none',None) else '',vrr=int(bool(m.get('vrr',False))),bitdepth=10 if '2101010' in m.get('currentFormat','') else 8,cm=m.get('colorManagementPreset','auto'))
 
