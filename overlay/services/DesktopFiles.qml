@@ -105,7 +105,7 @@ Singleton {
         return path.slice(path.lastIndexOf("/") + 1)
     }
     property string renaming: ""
-    // The icons are made anew when a file arrives: { path, text, cursor, selected, start, end } of the name being typed.
+    // The icons are made anew when a file arrives: { path, text, cursor } of the name being typed.
     property var renameDraft: null
     onRenamingChanged: renameDraft = null
     property var infoTarget: null
