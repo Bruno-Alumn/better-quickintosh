@@ -17,6 +17,9 @@ import sys
 from pathlib import Path
 
 
+MALLOC = "narenas:2,background_thread:true,dirty_decay_ms:3000,muzzy_decay_ms:0"
+
+
 class Moved(Exception):
     """The original is no longer what a change was written for."""
 
@@ -40,6 +43,10 @@ def overlay(text, tree):
     text = swap_re(text, r"^export QUICKINTOSH_BOOT_QS=.*\n", "", "the program of the boot picture")
     # Who comes first still decides between "login" and "restart"; only the picture is left out.
     text = swap_re(text, r"^( *)splash=\(.*BootScreen\.qml.*\)$", r"\1splash=(true)", "the boot picture")
+    # The shell has some 60 threads, and jemalloc keeps freed memory apart for four times as many arenas as
+    # there are processors, up to ten seconds each. Apps inherit it; those that bring a jemalloc of their own mostly read
+    # another variable, and for the rest it only means fewer arenas.
+    text = swap_re(text, r"^(exec /\S+/bin/qs -p )", rf'export MALLOC_CONF="${{MALLOC_CONF:-{MALLOC}}}"\n\1', "the start of the shell")
     # Running the shell, and asking about it (`list`, `log`).
     return swap_re(text, r'^( *exec /\S+/bin/qs -p )/nix/store/\S+-quickintosh-source-\S+( "\$@")$',
                    rf"\g<1>{tree}\g<2>", "the shell directory", 2)

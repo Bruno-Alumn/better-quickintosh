@@ -823,6 +823,7 @@ local clickTrack = {
 
 hl.bind("mouse:272", function()
     clickTrack.ignored = true
+    clickTrack.overview = expose.active
     clickTrack.hitWinAddr = nil
     clickTrack.inTitlebar = false
     clickTrack.hadPopup = hasPopupLayerOpen()
@@ -842,6 +843,7 @@ hl.bind("mouse:272", function()
     local hitW = windowAtCursor(cx, cy, mon)
     if hitW and hitW.address then
         clickTrack.hitWinAddr = hitW.address
+        clickTrack.winX, clickTrack.winY = vecXY(hitW.at)
         -- Authentic macOS click-to-focus & raise ONLY on the exact clicked window
         local curActive = hl.get_active_window()
         -- (Hyprland itself does nothing for a click on the window it calls active.)
@@ -876,6 +878,30 @@ hl.bind("mouse:272", function()
         end
     end
 end, { non_consuming = true, transparent = true, ignore_mods = true, description = "macOS: desktop & titlebar click down" })
+
+-- Cmd+drag moves a window (hyprland.lua), and that binding keeps the press from the app. Let go where it
+-- went down, it was a click: hand it over with the Ctrl that Linux apps expect where a Mac has Cmd: a link
+-- in a new tab, one more selected file. (`click` bindings need binds.drag_threshold, and that leaves every
+-- dragged window behind the pointer by the first step it took.) `send_shortcut` would send only the
+-- release here, and a `window` would move the pointer to that window's corner. `transparent`, because
+-- the drag binding switches off every other one of the chord until the button is up.
+local CLICK_PX = 4
+for shift, mods in pairs({ [""] = "CTRL", ["SHIFT + "] = "CTRL SHIFT" }) do
+    hl.bind("SUPER + " .. shift .. "mouse:272", function()
+        if clickTrack.overview then return end -- it chose a window, and that is all it does
+        -- With no window there, the desktop or the Dock got the press itself; see DesktopIcon.qml.
+        local w = clickTrack.hitWinAddr and hl.get_window("address:" .. clickTrack.hitWinAddr)
+        local x, y = vecXY(hl.get_cursor_pos())
+        if not w or MACOS_APPS.is_game(w) or not x then return end
+        if math.abs(x - clickTrack.downX) > CLICK_PX or math.abs(y - clickTrack.downY) > CLICK_PX then return end
+        local wx, wy = vecXY(w.at)
+        if w.floating and clickTrack.winX and (wx ~= clickTrack.winX or wy ~= clickTrack.winY) then -- the hand shook
+            hl.dispatch(hl.dsp.window.move({ x = clickTrack.winX, y = clickTrack.winY, exact = true, window = "address:" .. w.address }))
+        end
+        hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "down" }))
+        hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = "mouse:272", state = "up" }))
+    end, { release = true, non_consuming = true, transparent = true, description = "Cmd+click for the app" .. (shift ~= "" and " (Shift)" or "") })
+end
 
 hl.bind("mouse:272", function()
     if clickTrack.ignored or clickTrack.hadPopup or hasPopupLayerOpen() then

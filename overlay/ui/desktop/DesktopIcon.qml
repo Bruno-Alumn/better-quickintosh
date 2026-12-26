@@ -208,7 +208,7 @@ onWheel: function(event) {
         }
                 onPressed: function(mouse) {
             area.pressModifiers=mouse.modifiers;area.moved=false
-            if (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier)) {
+            if (mouse.button === Qt.LeftButton && (mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
                 DesktopFiles.toggleSelected(root.filePath)
                 ctrlPressed = true
             } else if (!root.selected) {

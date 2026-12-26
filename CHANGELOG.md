@@ -74,6 +74,21 @@ What starts the shell comes along with an update of Quickintosh.
 - Recent Items opens files with "&" or an apostrophe in their name.
 - In the emoji panel, typing goes on after the arrow keys, and Up leads back to the search field.
 - `deploy.sh` runs on Linux only.
+- When a new shell does not start, `deploy.sh` says so and the old files run again at once. It could report
+  "restarted", because the old shell still answered, and the way back waited for the broken start.
+- Cmd+click and Cmd+Shift+click reach the app, as Ctrl+click: a link opens in a new tab, a second file is added to
+  the selection.
+- The keyboard gets into Recent Items of the Apple menu (Right or Return, then Up, Down and Return), and Left and
+  Right go through all the menus of the bar: the Apple menu, the one with the name of the app, and the others.
+- Cmd+click adds an icon of the desktop to the selection.
+- What the assistant says and is told about its tools is English; some of it was French. An error of its service
+  names that service; it always said "Anthropic".
+- Settings > Search: the switches for actions such as "Clear Clipboard" work. They were for the French names. An action
+  that was switched off stays off in another language.
+- A wallpaper with "#" or "?" in its name is shown.
+- The picture behind the lock screen is sharp. It was made for a smaller screen.
+- The shell needs less memory: pictures are read at the size of the display, the wallpaper once instead of up to
+  four times, and only the texts of the language in use are loaded.
 
 ### Added
 

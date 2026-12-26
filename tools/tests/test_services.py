@@ -658,6 +658,98 @@ class RecentItems(unittest.TestCase):
         self.assertEqual(out.stdout.splitlines(), ["/h/a&lt;b", "/h/it's.txt", "/h/R&D plan.pdf"], out.stderr)
 
 
+class AppleMenu(unittest.TestCase):
+    """Rows 0 to 4, of which 2 is Recent Items, with three files."""
+    FOLDER = REPO / "overlay/ui/topbar/menubar/applemenu"
+
+    def after(self, *keys, items=3, row=-1, item=-1):
+        """Where these keys lead, and what each of them does."""
+        return js("AppleMenuKeys.js", f"""(() => {{ let at = {{row: {row}, rows: 5, submenu: 2, item: {item}, items: {items}}}; const did = [];
+            for (const key of {json.dumps(keys)}) {{ const next = press(key, at); did.push(next.action); at = Object.assign({{}}, at, {{row: next.row, item: next.item}}); }}
+            return [at.row, at.item, did.filter(Boolean)]; }})()""", folder=self.FOLDER)
+
+    def test_rows(self):
+        self.assertEqual(self.after("down"), [0, -1, []])
+        self.assertEqual(self.after("up"), [4, -1, []])
+        self.assertEqual(self.after("down", "up"), [4, -1, []])
+        self.assertEqual(self.after("down", "enter"), [0, -1, ["activate"]])
+        self.assertEqual(self.after("enter"), [-1, -1, []])
+        self.assertEqual(self.after("escape"), [-1, -1, ["close"]])
+
+    def test_recent_items(self):
+        there = ("down", "down", "down")
+        for key in ("right", "enter"):
+            self.assertEqual(self.after(*there, key), [2, 0, []])
+        self.assertEqual(self.after(*there, "right", "down", "enter"), [2, 1, ["open"]])
+        self.assertEqual(self.after(*there, "right", "up", "enter"), [2, 2, ["open"]])
+        self.assertEqual(self.after(*there, "right", "down", "left"), [2, -1, []])
+        self.assertEqual(self.after(*there, "right", "left", "down"), [3, -1, []])
+        self.assertEqual(self.after(*there, "right", "escape")[2], ["close"])
+
+    def test_no_recent_items(self):
+        for key in ("right", "enter"):
+            self.assertEqual(self.after(key, row=2, items=0), [2, -1, []])
+
+    def test_a_list_that_got_shorter(self):
+        self.assertEqual(self.after("enter", row=2, item=2, items=1), [2, 0, []])
+
+    def test_the_menus_beside_it(self):
+        self.assertEqual(self.after("left")[2], ["previous"])
+        self.assertEqual(self.after("left", row=2)[2], ["previous"])
+        self.assertEqual(self.after("right", row=1)[2], ["next"])
+        self.assertEqual(self.after("right", row=2, item=0)[2], ["next"])
+
+
+class Pictures(unittest.TestCase):
+    def test_a_display_is_as_large_as_its_pixels(self):
+        text = (REPO / "overlay/components/glass/GlassTracker.qml").read_text(encoding="utf-8")
+        function = re.search(r"^    function pixels.*?^    }", text, re.S | re.M).group(0)
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "pixels.js").write_text("""const Qt = {size: (w, h) => [w, h]}, root = {monitorSnapshots: [
+                {name: "eDP-1", width: 1920, height: 1080, transform: 0}, {name: "DP-1", width: 2560, height: 1440, transform: 3}]};
+                const screen = name => ({name, width: 1455, height: 818, devicePixelRatio: 2.2});""" + function)
+            sizes = js("pixels.js", "[pixels(screen('eDP-1')), pixels(screen('DP-1')), pixels(screen('new')), pixels(null)]", folder=Path(folder))
+        self.assertEqual(sizes, [[1920, 1080], [1440, 2560], [3201, 1800], [1, 1]])
+
+
+class Languages(unittest.TestCase):
+    """The shell was written in French; what a person reads goes through I18n.tr()."""
+    TEXT = re.compile(r"\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'")
+    FRENCH = re.compile(r"[éèêëàâçîïôûùœÉÈÊÀÇ«»]|\b(aucune?|erreur|valider|connue?|inconnue?|actif|maintenant|charger|commande|syntaxe|clé|"
+                        r"vider|fichier|nouvelle|sans titre|réglages|fermer|ouvrir|annuler|supprimer|ajouter|introuvable|extinction|"
+                        r"vous|votre|avec|pour|dans|est|les|des|une)\b", re.I)
+    # Names of languages, titles of windows by which an app is known, words to search for, other languages chosen by hand.
+    IDS = re.compile(r"_systemActions: \[.*?\]", re.S)
+    MEANT = re.compile(r"Português|Français|Türkçe|México|.Fenêtre.|I18n\.lang ===|\.indexOf\(c\.title|^\s*//|RegExp|win:.*title|gnome")
+
+    def test_no_text_is_left_in_french(self):
+        english = json.loads((REPO / "overlay/assets/i18n/en.json").read_text(encoding="utf-8"))
+        left = []
+        for path in sorted((REPO / "overlay").rglob("*.[qj][ms]*")):
+            if path.suffix not in (".qml", ".js"):
+                continue
+            for number, line in enumerate(self.IDS.sub(lambda m: "\n" * m[0].count("\n"), path.read_text(encoding="utf-8")).split("\n"), 1):
+                if self.MEANT.search(line):
+                    continue
+                for found in self.TEXT.finditer(re.sub(r"\s//\s.*|keywords: \[.*?\]|\{id: \".*?\"", "", line)):
+                    text = found.group(1) or found.group(2) or ""
+                    translated = re.search(r"\b(tr|t)\(\s*$", found.string[:found.start()])
+                    plain = text.replace("\\n", "\n").replace("\\\"", "\"").replace("\\'", "'")
+                    if self.FRENCH.search(text) and not (translated and plain in english):
+                        left.append(f"{path.relative_to(REPO)}:{number}: {text[:90]}")
+        self.assertEqual(left, [])
+
+    def test_the_actions_in_the_settings_are_those_of_spotlight(self):
+        """The switch of an action is found by its id, and the page translates the id for its title."""
+        page = (REPO / "overlay/ui/settings/pages/SpotlightPage.qml").read_text(encoding="utf-8")
+        query = (REPO / "overlay/ui/topbar/statusarea/spotlight/SpotlightQuery.js").read_text(encoding="utf-8")
+        ids = re.findall(r'"([^"]*)"', re.search(r"_systemActions: \[(.*?)\]", page, re.S).group(1))
+        known = re.findall(r'\{id: "(.*?)", title: I18n\.tr\("(.*?)"\)', query)
+        self.assertGreater(len(ids), 10)
+        self.assertEqual(sorted(ids), sorted(name for name, _ in known))
+        self.assertEqual([name for name, title in known if name != title], [])
+
+
 class DesktopKeys(unittest.TestCase):
     """The icon that an arrow key or a typed name selects."""
     # Columns count from the right edge.

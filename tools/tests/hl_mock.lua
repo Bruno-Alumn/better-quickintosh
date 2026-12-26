@@ -725,7 +725,13 @@ end
 D["submap"] = function(name) state.submap = name == "reset" and "" or name end
 
 -- Known to Hyprland, nothing to do here.
-for _, name in ipairs({ "dpms", "exec_raw", "exit", "pass", "send_key_state", "layout",
+D["send_key_state"] = function(t)
+    if not keyResolves(t.key) then problem("send_key_state: \"" .. tostring(t.key) .. "\" is not a key Hyprland can look up") return REFUSED end
+    state.shortcuts[#state.shortcuts + 1] = tostring(t.mods) .. "+" .. tostring(t.key) .. " " .. tostring(t.state)
+        .. (t.window and " -> window" or "")
+end
+
+for _, name in ipairs({ "dpms", "exec_raw", "exit", "pass", "layout",
     "event", "force_renderer_reload", "force_idle", "no_op", "release_input_capture",
     "window.pseudo", "window.center", "window.clear_tags", "window.toggle_swallow", "window.bring_to_top",
     "window.set_prop", "window.deny_from_group", "window.drag", "window.kill", "window.signal" }) do

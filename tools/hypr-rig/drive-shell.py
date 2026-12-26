@@ -860,6 +860,53 @@ choose(WINDOW, 2)
 check("Window > Zoom fills the display", lambda: near(frame("rig.Writer")[2:], (W - 22, H - BAR - 22), 16), lambda: frame("rig.Writer"))
 choose(WINDOW, 2)
 check("and puts it back", lambda: near(frame("rig.Writer"), at), lambda: (frame("rig.Writer"), at))
+
+# --- the Apple menu is one of them
+recent = OUT / "home/.local/share/recently-used.xbel"
+kept = recent.read_text() if recent.exists() else None
+recent.write_text('<xbel>\n  <bookmark href="file://' + str(OUT / "home/Documents/Zebra%20Report.txt") + '" visited="2099-01-01T00:00:00Z">\n</xbel>\n')
+
+
+def open_menu(x=0):
+    ipc("rice", "session") if not x else hands.click(x, 16)
+    wait(lambda: MENU[bool(x)] in layers())
+    time.sleep(0.8)
+
+
+MENU = ("quickshell:applemenu", "quickshell:globalmenu")
+open_menu()
+hands.combo("right")
+check("Right in the Apple menu goes to the menu with the name of the app", lambda: MENU[1] in layers() and MENU[0] not in layers(), layers)
+time.sleep(0.6)
+hands.combo("left")
+check("and Left back to it", lambda: MENU[0] in layers() and MENU[1] not in layers(), layers)
+time.sleep(0.8)
+for _ in range(4):
+    hands.combo("down")
+    time.sleep(0.1)
+time.sleep(0.5)
+hands.combo("right")
+time.sleep(0.3)
+shot("recent-items")
+hands.combo("enter")
+check("the keyboard opens one of the Recent Items", lambda: window("rig.Editor"), lambda: (frames_now(), layers()), 10)
+check("and the menu is gone", lambda: MENU[0] not in layers(), layers)
+hands.combo("cmd+q")
+check("the editor closes", lambda: not window("rig.Editor"), frames_now)
+recent.unlink() if kept is None else recent.write_text(kept)
+open_menu()
+hands.combo("left")
+time.sleep(0.8)
+hands.combo("right")
+check("Left goes to the last menu, and Right back", lambda: MENU[0] in layers() and MENU[1] not in layers(), layers)
+time.sleep(0.8)
+hands.combo("esc")
+check("Escape closes the Apple menu", lambda: not set(MENU) & set(layers()), layers)
+time.sleep(0.5)
+type_("k")
+check("and the app has the keyboard again", lambda: text_of("rig.Writer") == "onesk", lambda: text_of("rig.Writer"))
+hands.combo("backspace")
+
 other = start("rig.Other", 300, 200)
 time.sleep(1)
 choose(APP, 1)

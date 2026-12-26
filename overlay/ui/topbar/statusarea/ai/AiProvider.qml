@@ -47,14 +47,14 @@ QtObject {
     function send(messages, system) {
         const target = _target()
         if (AiCommands.needsKey(target.id)) {
-            root.failed(I18n.tr("Clé API ") + target.id + " manquante — /key set " + target.id + I18n.tr(" <ta clé>"))
+            root.failed(I18n.tr("Clé API ") + target.id + I18n.tr(" is missing — ") + "/key set " + target.id + I18n.tr(" <ta clé>"))
             return
         }
         const adapter = target.adapter
         const reply = {
             calls: {}, stop: "",
             text: chunk => root.replied(chunk),
-            error: message => root.failed("Anthropic : " + (message || I18n.tr("erreur pendant la génération")))
+            error: message => root.failed(target.id + ": " + (message || I18n.tr("erreur pendant la génération")))
         }
         const xhr = _post(target, true, adapter.body(target.model, system, messages, target.tools))
         let taken = 0, rest = ""
@@ -112,15 +112,15 @@ QtObject {
 
     function _explain(target, xhr) {
         if (target.format === "ollama")
-            return "Ollama : impossible de contacter " + AiConfig.ollamaHost + I18n.tr(" — vérifie qu'ollama tourne (`ollama serve`)")
+            return "Ollama: " + I18n.tr("cannot reach ") + AiConfig.ollamaHost + I18n.tr(" — vérifie qu'ollama tourne (`ollama serve`)")
 
         const status = xhr.status
-        let reason = "erreur inattendue"
+        let reason = I18n.tr("unexpected error")
         if (status === 401 || status === 403) reason = I18n.tr("clé API invalide ou refusée")
         else if (status === 404) reason = I18n.tr("modèle ou endpoint introuvable — vérifie /model set")
         else if (status === 429) reason = I18n.tr("trop de requêtes envoyées d'un coup, attends un peu avant de réessayer")
         else if (status === 400) reason = I18n.tr("requête mal formée (souvent : modèle incompatible avec ce provider)")
-        else if (status >= 500) reason = "le serveur de " + target.id + I18n.tr(" a un problème de son côté, réessaie plus tard")
+        else if (status >= 500) reason = I18n.tr("the server of ") + target.id + I18n.tr(" a un problème de son côté, réessaie plus tard")
         else if (status === 0) reason = I18n.tr("impossible de joindre le serveur (réseau coupé ou domaine bloqué)")
 
         try {
@@ -128,6 +128,6 @@ QtObject {
             const detail = error && (error.message || error) || message
             if (detail && typeof detail === "string") reason += " — " + detail
         } catch (error) {}
-        return target.id + " : " + reason
+        return target.id + ": " + reason
     }
 }

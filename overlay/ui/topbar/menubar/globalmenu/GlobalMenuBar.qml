@@ -106,14 +106,20 @@ PadUI.ControllerScope {
         return hidden
     }
 
-    // Left/Right arrow in an open menu, wrapping around like macOS.
+    // Left/Right arrow in an open menu. Past either end the other menus of the bar are next; see MenuBar.qml.
+    signal leaving(int direction)
     function stepMenu(direction) {
         if (root.openIndex === -1) return
         var shown = Math.min(root.overflowStart, repeaterMain.count)
         var total = shown + (overflowBtn.visible ? 1 : 0)
-        if (total < 2) return
-        var current = root.openIndex === -2 ? shown : root.openIndex
-        var next = (current + direction + total) % total
+        var next = (root.openIndex === -2 ? shown : root.openIndex) + direction
+        if (next < 0 || next >= total) {
+            root.leaving(direction)
+            return
+        }
+        root.openTitle(next, shown)
+    }
+    function openTitle(next, shown) {
         if (next === shown) {
             overflowPopup.resetSelection()
             root.openOverflow(overflowBtn.mapToItem(null, 0, 0).x)
@@ -144,6 +150,14 @@ PadUI.ControllerScope {
         function onAppIdChanged() {
             root.openIndex = -1
         }
+    }
+    // The first (1) or the last (-1) of them; false if there is none.
+    function enter(direction) {
+        const shown = Math.min(root.overflowStart, repeaterMain.count)
+        const total = shown + (overflowBtn.visible ? 1 : 0)
+        if (!root.visible || !total) return false
+        root.openTitle(direction > 0 ? 0 : total - 1, shown)
+        return true
     }
     Component.onCompleted: root.recomputeOverflow()
 

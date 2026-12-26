@@ -86,8 +86,12 @@ def start(name, width=500, height=360, **env):
     return p
 
 
+def clicks_of(name):
+    return [line[6:] for line in (OUT / f"{name}.keys").read_text().splitlines() if line.startswith("click ")]
+
+
 def keys_of(name):
-    return (OUT / f"{name}.keys").read_text().split("key ")[1:]
+    return [line[4:] for line in (OUT / f"{name}.keys").read_text().splitlines() if line.startswith("key ")]
 
 
 def focused():

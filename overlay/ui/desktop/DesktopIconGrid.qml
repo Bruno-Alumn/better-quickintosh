@@ -369,8 +369,9 @@ Item {
             }
             backdrop.startX = mouse.x
             backdrop.startY = mouse.y
-            backdrop.baseSelection = (mouse.modifiers & Qt.ControlModifier) ? DesktopFiles.selection.slice() : []
-            if (!(mouse.modifiers & Qt.ControlModifier)) DesktopFiles.clearSelection()
+            const more = mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+            backdrop.baseSelection = more ? DesktopFiles.selection.slice() : []
+            if (!more) DesktopFiles.clearSelection()
         }
         onPositionChanged: function(mouse) {
             if (!WidgetState.showDesktopIcons || !pressed || pressedButtons !== Qt.LeftButton) return
