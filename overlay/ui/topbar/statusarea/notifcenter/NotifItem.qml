@@ -22,7 +22,14 @@ BoxGlass{
  signal stackDismissRequested()
  signal stackExpansionRequested()
  signal replyRequested(var notification)
- readonly property bool controlsVisible:hover.hovered || closeBtn.hovered || options.visible || root.replying
+ readonly property bool controlsVisible:hover.hovered || closeBtn.hovered || options.visible || root.replying || keyboardInside
+ // Reached with Tab: the card itself or one of its buttons. A clicked button does not count.
+ readonly property bool keyboardInside:{
+  const active=root.Window.activeFocusItem
+  if(!active || (active!==cardKey && active.visualFocus!==true))return false
+  for(let item=active;item;item=item.parent)if(item===root)return true
+  return false
+ }
  readonly property string app:String(notification?.appName || '')
  readonly property string summary:SettingsPreferences.canPreview() ? String(notification?.summary || ''):I18n.tr('Notification')
  readonly property string body:SettingsPreferences.canPreview() ? NotifService.plainBody(notification?.body):''
@@ -62,6 +69,7 @@ BoxGlass{
  TapHandler{acceptedButtons:Qt.RightButton;onTapped:root.openOptions()}
  MouseArea{anchors.fill:parent;acceptedButtons:Qt.LeftButton;function padContext(){root.openOptions()}
 onClicked: padActivate()
+KeyTarget{id:cardKey;name:root.summary || root.app;details:root.summary ? [root.app,root.body].filter(text=>text).join(', '):root.body;radius:root.radius;ring:Theme.accent;onActivated:parent.padActivate();onMenuRequested:root.openOptions()}
 function padActivate() {if(root.isStack){root.stackExpansionRequested();return}NotifService.activateNotification(root.notification)}}
  ColumnLayout{
   id:content;anchors{left:parent.left;right:parent.right;verticalCenter:parent.verticalCenter;leftMargin:14;rightMargin:14}

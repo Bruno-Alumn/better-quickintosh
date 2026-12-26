@@ -13,7 +13,7 @@ def local_path(value):
  u=urllib.parse.urlsplit(str(value))
  if u.scheme:
   if u.scheme!='file' or u.netloc not in ('','localhost'):raise ValueError('Only local files can be previewed')
-  p=Path(urllib.parse.unquote(u.path))
+  p=Path(os.fsdecode(urllib.parse.unquote_to_bytes(u.path))) # a name need not be UTF-8
  else:p=Path(value).expanduser()
  if not p.is_absolute():raise ValueError('An absolute local path is required')
  return p
@@ -88,7 +88,7 @@ def cached_description(value,page,mtime,size):
   result['pages']=int(next((line.split(':',1)[1].strip() for line in info.stdout.splitlines() if line.startswith('Pages:')),'1'))
   page=max(1,min(int(page),result['pages']));result['page']=page
   CACHE.mkdir(parents=True,exist_ok=True)
-  key=hashlib.sha256((str(p)+str(stat.st_mtime_ns)+str(stat.st_size)+str(page)).encode()).hexdigest();target=CACHE/(key+'.png')
+  key=hashlib.sha256(os.fsencode(str(p)+str(stat.st_mtime_ns)+str(stat.st_size)+str(page))).hexdigest();target=CACHE/(key+'.png')
   if target.exists():os.utime(target) # prune() counts from the last use
   else:subprocess.run(['pdftoppm','-f',str(page),'-singlefile','-scale-to','1600','-png',str(p),str(target.with_suffix(''))],capture_output=True,check=True,timeout=20)
   result.update(kind='pdf',preview=target.as_uri())
@@ -251,7 +251,7 @@ def focus_preview(address):
  emit('focused',address=address)
 
 def thumbnail(value):
- source=local_path(value);stat=source.stat();key=hashlib.sha256((str(source)+str(stat.st_mtime_ns)+str(stat.st_size)).encode()).hexdigest()
+ source=local_path(value);stat=source.stat();key=hashlib.sha256(os.fsencode(str(source)+str(stat.st_mtime_ns)+str(stat.st_size))).hexdigest()
  cache=Path.home()/'.cache/quickintosh/dock-thumbnails';cache.mkdir(parents=True,exist_ok=True);target=cache/(key+'.png')
  if target.exists():
   try:

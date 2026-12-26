@@ -22,6 +22,8 @@ It also looks for settings that nothing reads (`settings.py`) and for JavaScript
 It also runs the assistant against a made-up AI service (`tools/shell-rig/assistant/test_assistant.py`), which needs no display:
 `QS=/path/to/quickshell python3 tools/shell-rig/assistant/test_assistant.py /work/newours`.
 
+`keys/tst_keys.qml` goes through controls with Tab and the keys, with Qt's own `qmltestrunner`.
+
 Out of reach here: Hyprland and its glass, unlocking, sound, real icons, and all hardware.
 
 - `build.sh` makes both trees; `base.py` builds upstream's shell without Nix. `one.sh TREE DRIVE` runs one shell through one of the
