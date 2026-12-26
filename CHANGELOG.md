@@ -152,6 +152,12 @@ What starts the shell comes along with an update of Quickintosh.
 - The fan control goes on after a moment in which it could not get at the hardware.
 - Changes of the sleep and lock times apply also after the settings folder was replaced.
 - Spotlight keeps showing the open windows while the desktop is busy.
+- Notes, tasks, alarms, reminders, timers, widgets, the Dock and all settings: a file with an error in it is kept beside the new one as `….broken`. It used to be replaced by an empty one at the next change.
+- Tasks are kept in `~/.local/state/quickintosh/tasks.json`. They were in `~/.cache`, where "Clean up" offered to remove them together with the pinned clipboard entries; it leaves the shell's folder alone now.
+- The Settings app and the shell no longer undo each other's changes to the same settings.
+- A settings file that cannot be read no longer leaves the screen without a desktop, and is not written over.
+- The assistant replaces a file only once all of the new text is there, and keeps its permissions.
+- "Lock at startup" applies to each session, not only to the first one after the computer started.
 
 ### Added
 

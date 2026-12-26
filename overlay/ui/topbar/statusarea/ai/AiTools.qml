@@ -273,8 +273,27 @@ Item {
         }
     }
 
+    // A new file in the place of the old one, once all of it has arrived: a full disk or a shell that
+    // is restarted must not leave half of the user's file. Keeps its mode, and a link as a link.
+    readonly property string writer: "p=$(realpath -m -- \"$1\") && mkdir -p -- \"$(dirname -- \"$p\")\" || exit\n"
+        + "t=$(mktemp -- \"$(dirname -- \"$p\")/.write.XXXXXX\") || exit\n"
+        + "trap 'rm -f -- \"$t\"' EXIT\n"
+        + "cat > \"$t\" || exit\n"
+        + "[ \"$(wc -c < \"$t\")\" -eq \"$3\" ] || { echo 'incomplete, not written' >&2; exit 1; }\n"
+        + "if [ -e \"$p\" ]; then [ -w \"$p\" ] || { echo \"$p: read-only\" >&2; exit 1; }; chmod --reference=\"$p\" -- \"$t\"\n"
+        + "else chmod \"$(printf %o $((0666 & ~$(umask))))\" -- \"$t\"; fi || exit\n"
+        + "mv -f -- \"$t\" \"$p\" && printf '%s\\n' \"$2\""
+    function _bytes(text) {
+        let n = 0
+        for (const c of text) {
+            const code = c.codePointAt(0)
+            n += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+        }
+        return n
+    }
+
     function _doWrite(path, content, message) {
-        _start(["sh", "-c", "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\" && printf '%s\\n' \"$2\"", "sh", path, message || I18n.tr("Fichier écrit : ") + path], content)
+        _start(["sh", "-c", root.writer, "sh", path, message || I18n.tr("Fichier écrit : ") + path, String(_bytes(content))], content)
     }
 
     function _applyEditFromRead(content, err) {

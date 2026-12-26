@@ -4,6 +4,7 @@ singleton BatteryHistoryState BatteryHistoryState.qml
 singleton BluetoothState BluetoothState.qml
 singleton CalendarState CalendarState.qml
 singleton ControlCatalog ControlCatalog.qml
+singleton DamagedFile DamagedFile.qml
 singleton DesktopFiles DesktopFiles.qml
 singleton GameMode GameMode.qml
 singleton I18n I18n.qml

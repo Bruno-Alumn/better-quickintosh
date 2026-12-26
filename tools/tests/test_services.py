@@ -651,7 +651,7 @@ const AiChats = {saveChat(m) { saved.push(JSON.stringify(m)); return "x"; }, loa
 const AiToolSchema = {toAction: (name, args) => name === "run" ? {type: "run", cmd: args.command} : null};
 const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(JSON.stringify(m))); },
     toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
-const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", get current() { return this.queue[0] || null; }};
+const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", writer: %s, get current() { return this.queue[0] || null; }};
 %s
 return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
 const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
@@ -681,7 +681,9 @@ const reply = (...calls) => { root._reply = "ok"; _endReply("anthropic", calls);
         talk = self.functions("AiConversation.qml")
         texts = (self.FOLDER / "AiText.js").read_text(encoding="utf-8").replace(".pragma library", "")
         with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "ai.js").write_text(self.PRELUDE % (texts, tools, talk) + script, encoding="utf-8")
+            source = (self.FOLDER / "AiTools.qml").read_text(encoding="utf-8")
+            writer = re.search(r'property string writer: ((?:".*"\n? *\+? *)+)', source)[1]
+            (Path(folder) / "ai.js").write_text(self.PRELUDE % (texts, writer, tools, talk) + script, encoding="utf-8")
             return js("ai.js", "answer", folder=Path(folder))
 
     def test_two_calls_are_answered_together(self):
@@ -723,6 +725,7 @@ const answer = [session.messages.length, session.entries.length, broken(JSON.par
 send("hi"); session.chatId = ""; root._reply = "```run\\nls\\n```"; _endReply("", []);
 const answer = toolQueue.queue.length;"""), 1)
 
+    @unittest.skipUnless(sys.platform == "linux", "GNU realpath and chmod")
     def test_an_edit_keeps_the_rest_of_the_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "it's.txt"
@@ -740,6 +743,17 @@ const answer = toolQueue.queue.length;"""), 1)
             path.write_text("\n\n  No such file: \u00f1\nend\n\n", encoding="utf-8")
             self.assertTrue(edit("end", "fin"))
             self.assertEqual(path.read_text(encoding="utf-8"), "\n\n  No such file: \u00f1\nfin\n\n")
+            # Its mode stays, a link stays a link, and half of a text is not written.
+            path.chmod(0o750)
+            path.rename(Path(folder) / "real")
+            path.symlink_to("real")
+            self.assertTrue(edit("fin", "ende"))
+            self.assertTrue(path.is_symlink())
+            self.assertEqual((path.stat().st_mode & 0o777, path.read_text(encoding="utf-8")), (0o750, "\n\n  No such file: \u00f1\nende\n\n"))
+            command, text = self.run_js(f"toolQueue.queue = [{json.dumps({'type': 'write', 'path': str(path), 'newContent': 'a longer text'})}]; toolQueue.approveCurrent(); const answer = [toolQueue.proc.command, toolQueue.proc.payload];")
+            self.assertNotEqual(subprocess.run(command, input=text[:4].encode(), capture_output=True).returncode, 0)
+            self.assertIn("ende", path.read_text(encoding="utf-8"))
+            self.assertEqual(sorted(os.listdir(folder)), ["it's.txt", "real"])
             path.write_bytes(b"caf\xe9 end\n")
             self.assertFalse(edit("end", "fin"))
             self.assertEqual(path.read_bytes(), b"caf\xe9 end\n")
@@ -1201,6 +1215,63 @@ class Notifications(unittest.TestCase):
         gone = text[text.index("Component.onDestruction:{"):][:400]
         self.assertIn("if(dismissAfter)NotifService.dismissSoon(notifObj)", gone)
         self.assertLess(text.index("wrap.dismissAfter=false;"), text.index("NotifService.finishPopup("), "once, not twice")
+
+
+class SavedJson(unittest.TestCase):
+    def test_damage(self):
+        texts = ["", "  \n", "{}", "[1]", '{"a": 1', "x"]
+        self.assertEqual(js("SavedJson.js", f"{json.dumps(texts)}.map(damaged)"), [False, False, False, False, True, True])
+
+    def test_two_programs_keep_each_others_changes(self):
+        """`mine` has a node (what a JsonObject is in QML) under n. The other side changed b, n.y and m."""
+        self.assertEqual(js("SavedJson.js", """(() => {
+const isNode = v => !!v && v.node === true;
+const shape = {a: 1, b: 1, l: [], m: {k: 1, j: 2}, n: {x: 1, y: 1}, gone: 1};
+const mine = {a: 1, b: 1, l: [], m: {j: 2, k: 1}, n: {node: true, x: 1, y: 1}};
+const base = snapshot(mine, shape, isNode);
+mine.a = 2; mine.n.x = 5; mine.l = [3];
+adopt(mine, base, {a: 1, b: 9, l: [], m: {k: 1, j: 3}, n: {x: 1, y: 8}, gone: 4}, isNode);
+adopt(mine, {}, {a: 0}, isNode); adopt(mine, base, null, isNode); adopt(mine, base, {n: 4}, isNode);
+return mine; })()"""), {"a": 2, "b": 9, "l": [3], "m": {"k": 1, "j": 3}, "n": {"node": True, "x": 5, "y": 8}})
+
+
+class DamagedStores(unittest.TestCase):
+    """The Python programs that keep the user's text."""
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        with_home = mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CACHE_HOME": str(self.home / ".cache"), "XDG_STATE_HOME": str(self.home / "state")})
+        with_home.start()
+        self.addCleanup(with_home.stop)
+
+    def test_the_notes_of_the_calculator(self):
+        engine = load(REPO / "overlay/calculator/engine.py", "calculator_engine")
+        path = self.home / "state/quickintosh/calculator.json"
+        path.parent.mkdir(parents=True)
+        path.write_text('{"notes": "rent 800')
+        one = engine.Engine()
+        one.record("1+1", "2")
+        self.assertEqual(json.loads(path.read_text())["history"][0]["result"], "2")
+        self.assertEqual(Path(f"{path}.broken").read_text(), '{"notes": "rent 800')
+
+    def test_the_shell_folder_is_no_rubbish(self):
+        cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
+        home = self.home.resolve()
+        cleanup.root = home / "state"
+        for name in ("quickshell", "thumbnails"):
+            (home / ".cache" / name).mkdir(parents=True)
+            (home / ".cache" / name / "file").write_text("x")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}):
+            review = cleanup.cleanup_review({"scopes": ["cache"]})
+            self.assertEqual([Path(row["path"]).name for row in review["items"]], ["thumbnails"])
+            # Approved for every week by an older version.
+            shell = home / ".cache/quickshell"
+            info = shell.lstat()
+            (cleanup.root / "cleanup-schedule.json").write_text(json.dumps({"enabled": True, "next": 0, "paths": [
+                {"path": str(shell), "scope": "cache", "device": info.st_dev, "inode": info.st_ino}]}))
+            with mock.patch("subprocess.run") as run:
+                self.assertEqual(cleanup.cleanup_tick(time.time() + 30 * 86400)["last"]["skipped"], [str(shell)])
+                run.assert_not_called()
 
 
 class DockState(unittest.TestCase):

@@ -111,6 +111,7 @@ Singleton {
         path: root.filePath
         watchChanges: true
         onFileChanged: reloadTimer.restart()
+        onLoaded: DamagedFile.keep(widgetsFile)
         onAdapterUpdated: writeTimer.restart()
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound) writeAdapter()

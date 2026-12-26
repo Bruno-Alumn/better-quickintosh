@@ -19,18 +19,24 @@ Singleton {
     property alias options: configAdapter
 
     property bool ready: false
+    // The file is there and cannot be read: go on with the defaults, and do not write them over it.
+    property bool unreadable: false
+    function _store() { if (!root.unreadable) configFileView.writeAdapter() }
 
     function deferGlassWrite() { glassWrite.restart() }
     Timer { id: glassWrite; interval: 90; onTriggered: configurationSave.restart() }
-    Component.onDestruction: if (glassWrite.running) configFileView.writeAdapter()
-    Timer{id:configurationSave;interval:0;onTriggered:configFileView.writeAdapter()}
+    Component.onDestruction: if (glassWrite.running) root._store()
+    Timer{id:configurationSave;interval:0;onTriggered:root._store()}
     FileView {
         id: configFileView
         path: root.filePath
         watchChanges: true
         onFileChanged: reload()
-        onAdapterUpdated: if (!glassWrite.running) configurationSave.restart()
+        // Before it is loaded there are only the defaults to write.
+        onAdapterUpdated: if (root.ready && !glassWrite.running) configurationSave.restart()
         onLoaded: {
+            root.unreadable = false
+            DamagedFile.keep(configFileView)
             const backgrounds = configAdapter.wallpaper
             if (!backgrounds.independentLockBackground) {
                 if (!backgrounds.lockscreenPath) backgrounds.lockscreenPath = backgrounds.path
@@ -60,6 +66,7 @@ Singleton {
             // leaves a profile picked by hand alone.
             if (configAdapter.battery.lowPowerRule === "never") configAdapter.battery.lowPowerRule = ""
             root.ready = true
+            root._adoptPowerMode()
             if (configAdapter.spotlight.indexing.wallpaperDir === "~/Pictures/wallpaper") configAdapter.spotlight.indexing.wallpaperDir = "~/Pictures/Wallpapers"
             root.seedKeepAwake()
             root.seedCaptureWindows()
@@ -72,6 +79,9 @@ Singleton {
             if (error === FileViewError.FileNotFound) {
                 root.ready = true
                 writeAdapter()
+            } else {
+                root.unreadable = true
+                root.ready = true
             }
         }
 
@@ -540,13 +550,15 @@ Singleton {
         path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickintosh-power-mode"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            var val = text().trim()
-            if (val === "eco") val = "power-saver"
-            if ((val === "power-saver" || val === "balanced" || val === "performance")
-                && val !== root.options.battery.powerProfile) {
-                root.options.battery.powerProfile = val
-            }
+        onLoaded: root._adoptPowerMode()
+    }
+    function _adoptPowerMode() {
+        if (!root.ready || !_powerModeFile.loaded) return
+        var val = _powerModeFile.text().trim()
+        if (val === "eco") val = "power-saver"
+        if ((val === "power-saver" || val === "balanced" || val === "performance")
+            && val !== root.options.battery.powerProfile) {
+            root.options.battery.powerProfile = val
         }
     }
 
