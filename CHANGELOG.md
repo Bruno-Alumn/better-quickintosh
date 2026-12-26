@@ -131,6 +131,7 @@ What starts the shell comes along with an update of Quickintosh.
 - The approval of the assistant shows the whole path of a file. A long one was cut off without a sign.
 - Assistant: `/chat load` of the open conversation keeps its newest messages, a deleted conversation does not come
   back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
+- Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
 
 ### Added
 
