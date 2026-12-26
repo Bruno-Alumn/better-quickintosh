@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.services
 import "AiText.js" as AiText
+import "../../../../services/BoundedRun.js" as BoundedRun
 
 Item {
     id: root
@@ -239,11 +240,7 @@ Item {
 
     // Seconds a command may take, and the characters of its output that are read at all.
     readonly property int longest: 600
-    // What the command leaves running, like a browser, keeps its output open: no more than .4 s are waited for that.
-    // Stopped, it still hands over what was said until then.
-    readonly property string runner: "exec 8> >(trap '' TERM; exec head -c 200000); a=$!; exec 9> >(trap '' TERM; exec head -c 50000 >&2); b=$!; trap : TERM\n"
-        + "( eval \"$1\"\n) >&8 2>&9 8>&- 9>&-; s=$?; exec 8>&- 9>&-\n"
-        + "for ((i = 0; i < 20; i++)); do kill -0 $a 2>/dev/null || kill -0 $b 2>/dev/null || break; sleep .02; done; exit $s"
+    readonly property string runner: BoundedRun.script(200000, 50000)
 
     function _start(command, payload) {
         root.busy = true

@@ -792,7 +792,7 @@ ScrollView{
    }
   }
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.accentMode==='manual';label:I18n.tr('Accent color');value:Theme.accent;onPicked:value=>Theme.setAccent(String(value))}
-  ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:ShellConfig.options.appearance.iconTintColor;onPicked:value=>ShellConfig.options.appearance.iconTintColor=String(value)}
+  ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:AppearanceState.iconColor;onPicked:value=>{ShellConfig.options.appearance.iconDarkColor=String(value);ShellConfig.options.appearance.iconLightColor=String(value)}}
   BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''];running:visible;implicitWidth:24;implicitHeight:24}
  }
 }

@@ -161,9 +161,9 @@ ListView {
                 source: {
                     if (row.modelData.isVideo === true) return ""
                     if (row.isApp) return IconResolver.forApp(row.modelData)
-                    if (row.modelData.isWallpaper && !directLoadFailed) return "file://" + (row.modelData.thumb ? row.modelData.thumb : row.modelData.path)
-                    if (row.modelData.clipImage && !directLoadFailed) return "file://" + row.modelData.clipImage
-                    if (row.modelData.isImage && !directLoadFailed) return "file://" + row.modelData.path
+                    if (row.modelData.isWallpaper && !directLoadFailed) return QuickLookState.urlFor(row.modelData.thumb || row.modelData.path)
+                    if (row.modelData.clipImage && !directLoadFailed) return QuickLookState.urlFor(row.modelData.clipImage)
+                    if (row.modelData.isImage && !directLoadFailed) return QuickLookState.urlFor(row.modelData.path)
                     if (row.modelData.isEmoji) return row.modelData.emojiUrl
                     if (row.modelData.icon && !row.modelData.icon.endsWith(".svg")) return IconResolver.byName(row.modelData.icon)
                     return IconResolver.byName("image-x-generic")
@@ -202,7 +202,8 @@ ListView {
             anchors.right:       parent.right
             anchors.rightMargin: 12
             textFormat:Text.PlainText
-            text:           I18n.tr(row.modelData.name || row.modelData.title || "")
+            // The name of a file or an app is not a text of ours, even where a word like it is in the catalog.
+            text:           row.isApp || row.modelData.path ? row.modelData.name || row.modelData.title || "" : I18n.tr(row.modelData.name || row.modelData.title || "")
             color: row.modelData.isTodoItem && row.modelData.todoDone ? Theme.textSecondary : Theme.textPrimary
             font.family:    root.fontFamilyMedium
             font.pixelSize: 15

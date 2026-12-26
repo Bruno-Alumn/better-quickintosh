@@ -17,6 +17,9 @@ for drive in panels input; do
     bash "$here/one.sh" newours "$drive" || rc=1
     wait "$theirs" || { echo "note: upstream's own shell has trouble here:"; grep -E ' no |DIED|CRASHED|NOT' "$RIG/new-$drive.txt" || true; }
 done
+# Upstream's files too: what Qt's JavaScript does not have stops them only when they get there.
+python3 "$here/../lint-qml.py" --missing-js "$RIG/newours" || rc=1
+python3 "$here/settings.py" "$RIG/newours" || rc=1
 python3 "$here/assistant/test_assistant.py" "$RIG/newours" || rc=1
 RIG_LAYERS=1 bash "$here/one.sh" newours idle || rc=1
 python3 "$here/layers.py" "$RIG/out/newours-idle/log" || rc=1

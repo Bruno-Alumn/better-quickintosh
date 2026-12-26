@@ -77,19 +77,27 @@ def lint(text):
 
 
 def main(argv):
+    only_js = "--missing-js" in argv # for files of others, whose other traps are not ours to find
+    argv = [a for a in argv if a != "--missing-js"]
     root = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "overlay")
     root = os.path.relpath(root)
     count, bad = 0, 0
     for folder, dirs, files in os.walk(root):
         for name in sorted(dirs + files):
             path = os.path.join(folder, name)
+            if only_js and (os.path.basename(folder) == "intelligence" and name.endswith(".js")):
+                continue # runs in a browser
             if os.path.islink(path):
+                if only_js:
+                    continue
                 bad += 1
                 print(f"{path}: symbolic link; deploy.sh installs regular files only")
             elif name.endswith((".qml", ".js")) and os.path.isfile(path):
                 count += 1
                 with open(path, encoding="utf-8") as fh:
                     for line, msg in lint(fh.read()):
+                        if only_js and "Qt's JavaScript" not in msg:
+                            continue
                         bad += 1
                         print(f"{path}:{line}: {msg}")
     if not count:

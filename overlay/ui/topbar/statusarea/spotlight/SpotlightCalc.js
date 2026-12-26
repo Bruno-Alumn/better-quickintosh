@@ -80,6 +80,7 @@ function tokenize(input) {
             continue
         }
         if (c === "×") { tokens.push({ type: "op", value: "*" }); i++; continue }
+        if (c === "−") { tokens.push({ type: "op", value: "-" }); i++; continue }
         if (c === "÷") { tokens.push({ type: "op", value: "/" }); i++; continue }
         if (c === "(") {
             var prev = tokens.length ? tokens[tokens.length - 1] : null

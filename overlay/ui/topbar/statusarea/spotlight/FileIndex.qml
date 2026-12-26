@@ -76,6 +76,7 @@ Scope {
     }
 
     onNewestChanged: worker.invalidate()
+    onExcludedChanged: if (loaded) rebuild()
 
     SpotlightSearch {
         id: worker
@@ -125,7 +126,7 @@ Scope {
         id: recentScan
         command: ["bash", "-c",
             "idx=" + root.cache + "; mkdir -p ~/.cache/quickintosh; touch \"$idx\"; " +
-            "new=$(find ~ " + root.excluded + " -type f -mmin -" + root.walkMinutes + " -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
+            "new=$(find ~ " + root.excluded + " -type f \\( -mmin -" + root.walkMinutes + " -o -cmin -" + root.walkMinutes + " \\) -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-); " +
             "if [ -n \"$new\" ]; then " +
             "tmp=$(mktemp \"$idx.XXXXXX\"); printf '%s\\n' \"$new\" > \"$tmp\"; " +
             "grep -vFxf <(printf '%s\\n' \"$new\") \"$idx\" >> \"$tmp\"; " +
