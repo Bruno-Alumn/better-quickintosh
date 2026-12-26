@@ -222,6 +222,24 @@ fn delete_line(s: &mut String) {
     }
 }
 
+/// Remove what looks like the last character: an emoji of several, a letter with its accents.
+fn delete_char(s: &mut String) {
+    let flag = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
+    while let Some(c) = s.pop() {
+        // Accents, keycap, variation selectors, skin tones, tags: they belong to the one before.
+        if matches!(c, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}') {
+            continue;
+        }
+        if flag(c) && s.chars().rev().take_while(|c| flag(*c)).count() % 2 == 1 {
+            s.pop();
+        }
+        if !s.ends_with('\u{200D}') {
+            return;
+        }
+        s.pop();
+    }
+}
+
 /// Remove the last word and the blanks after it (Option+Delete).
 fn delete_word(s: &mut String) {
     s.truncate(s.trim_end().len());
@@ -513,9 +531,17 @@ impl App {
         ((h - CARD_H as i32) / 2 - 36).max(48)
     }
 
+    /// Nobody waits for the command any more: what it still says must not replace the clipboard.
+    fn drop_output(&mut self) {
+        if !self.ui.shell_output.is_empty() {
+            self.job_seq += 1;
+            self.ui.shell_output.clear();
+        }
+    }
+
     /// The query changed: search again and select the best match.
     fn query_changed(&mut self) {
-        self.ui.shell_output.clear();
+        self.drop_output();
         self.ui.qr_title.clear();
         self.ui.qr_payload.clear();
         self.confirm = None;
@@ -1595,7 +1621,7 @@ impl App {
                 self.ui.qr_payload.clear();
                 self.dirty = true;
             } else if !self.ui.shell_output.is_empty() {
-                self.ui.shell_output.clear();
+                self.drop_output();
                 self.dirty = true;
             } else if self.ui.mode != "root" {
                 self.open_with_mode("root", qh);
@@ -1686,8 +1712,12 @@ impl App {
                     copy_to_clipboard(&c.raw);
                     self.show_toast(format!("Copied {}", c.raw));
                 }
+            } else if self.ui.rows.get(self.ui.selected).is_some_and(|r| r.id.starts_with("snip:")) {
+                self.run_selected("", qh);
             } else if let Some(row) = self.ui.rows.get(self.ui.selected) {
-                let txt = if let Some(fp) = row.id.strip_prefix("file:") {
+                let txt = if let Some(text) = self.engine.clip_text(&row.id) {
+                    text
+                } else if let Some(fp) = row.id.strip_prefix("file:") {
                     fp.to_string()
                 } else if let Some(rest) = row.id.strip_prefix("emoji:") {
                     rest.split_once(':').map(|(ch, _)| ch.to_string()).unwrap_or_else(|| row.title.clone())
@@ -1729,7 +1759,7 @@ impl App {
                 } else if alt_down {
                     delete_word(&mut self.ui.notes_text);
                 } else {
-                    self.ui.notes_text.pop();
+                    delete_char(&mut self.ui.notes_text);
                 }
                 self.ui.text_follow = true;
                 self.note_changed();
@@ -1833,7 +1863,7 @@ impl App {
             } else if alt_down {
                 delete_word(&mut self.ui.query);
             } else {
-                self.ui.query.pop();
+                delete_char(&mut self.ui.query);
             }
             self.query_changed();
             return;
@@ -2737,6 +2767,19 @@ mod tests {
         assert_eq!(list_layout(&rows, 2).0, 140.0);
         assert_eq!(list_layout(&rows, 3).0, 184.0);
         assert_eq!(list_layout(&[], 0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn delete_removes_what_looks_like_one_character() {
+        for (text, left) in [
+            ("ab", "a"), ("a\u{1F600}", "a"), ("e\u{301}", ""), ("n\u{F1}", "n"), ("", ""),
+            ("a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "a"), ("x\u{1F469}\u{1F3FD}\u{200D}\u{1F680}", "x"),
+            ("\u{1F1EA}\u{1F1F8}\u{1F1EB}\u{1F1F7}", "\u{1F1EA}\u{1F1F8}"), ("a\u{2764}\u{FE0F}", "a"), ("1\u{FE0F}\u{20E3}", ""),
+        ] {
+            let mut s = text.to_string();
+            delete_char(&mut s);
+            assert_eq!(s, left, "{text:?}");
+        }
     }
 
     #[test]

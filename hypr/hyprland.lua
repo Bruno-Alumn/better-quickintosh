@@ -401,7 +401,13 @@ shellBind(m .. " + C", "control-center", { description = "Control center" })
 shellBind(m .. " + B", "bar-toggle", { description = "Toggle bar" })
 shellBind(m .. " + SHIFT + B", "dock-toggle", { description = "Toggle dock" })
 shellBind(m .. " + I", "settings", { description = "Open shell settings" })
-shellBind(m .. " + Escape", "session", { description = "Session menu" })
+if shellActions["session"] then
+    local open = shellActions["switcher-next"] and nativeGlobalActions["session"] and hl.dsp.global(nativeGlobalActions["session"]) or riceAction("session")
+    configurableBind(m .. " + Escape", function()
+        if MACOS_SWITCHER and MACOS_SWITCHER.escaped() then return end
+        hl.dispatch(open)
+    end, { description = "Session menu" })
+end
 shellBind(m .. " + L", "lock", { description = "Lock screen" })
 if not shellActions["screenshot-fullscreen"] then
     shellBind(m .. " + slash", "keybinds", { description = "Show keys" })
