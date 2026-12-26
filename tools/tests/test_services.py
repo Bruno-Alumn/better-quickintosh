@@ -216,10 +216,35 @@ const root = {seq: 0, localItems: [], fire: t => { fired.push(t.id); t.ringing =
         self.assertEqual(run_qml(code, "(() => { root.restore(); root.pulse(); const early = fired.slice(); Prefs.loaded = true; root.pulse(); root.pulse(); "
                                        "return [root.localItems.map(t => t.id), early, fired] })()"), [[1, 2, 4], [], [1]])
 
+    def ring(self, steps, prefs="", away=0):
+        """A timer rings, `steps` happen, the shell comes back `away` seconds later: what is left, the sounds and the commands run."""
+        code = f"""let time = 1e12; const sounds = [], run = [], Date = {{now: () => time}};
+const adapter = {{live: ""}}, view = {{writeAdapter() {{}}}};
+const Prefs = Object.assign({{loaded: true, timerSound: "bell", timerLoop: true, timerRingSec: 120, timerNotify: true, timerCommand: "x"}}, {{{prefs}}});
+const Sfx = {{timerAlarmLoop: s => sounds.push(s), timerAlarm: s => sounds.push("once"), stop() {{}}}};
+const Quickshell = {{execDetached: c => run.push(c[0])}}, I18n = {{t: s => s}}, Native = {{AlarmState: {{}}}};
+const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => t.left, get items() {{ return root.localItems }}}};
+""" + qml("rosa/services/Timers.qml", "start", "find", "pulse", "fire", "silence", "hush", "cancel", "dismiss", "commit", "persist", "restore")
+        return run_qml(code, f"(() => {{ root.start(5, 'Pasta'); time += 5000; root.pulse(); {steps}; root.localItems = []; sounds.length = run.length = 0; "
+                             f"time += {away * 1000}; root.restore(); root.pulse(); root.pulse(); return [root.localItems.map(t => t.label + t.ringing), sounds, run, root.seq] }})()")
+
+    def test_one_that_was_ringing_rings_on(self):
+        # No second notification and no second command.
+        self.assertEqual(self.ring("", away=10), [["Pastatrue"], ["bell"], [], 2])
+        # The time it may ring goes on while the shell is away.
+        self.assertEqual(self.ring("time += 60000", away=70), [[], [], [], 2])
+        self.assertEqual(self.ring("", "timerRingSec: 0", away=600), [["Pastatrue"], ["bell"], [], 2])
+        self.assertEqual(self.ring("", "timerRingSec: 0", away=4000), [[], [], [], 2])
+
+    def test_what_was_silenced_or_dismissed_stays_so(self):
+        self.assertEqual(self.ring("root.hush()"), [["Pastatrue"], [], [], 2])
+        self.assertEqual(self.ring("", "timerLoop: false"), [["Pastatrue"], [], [], 2])
+        self.assertEqual(self.ring("root.dismiss(1)"), [[], [], [], 2])
+
 
 class NotesOfAVault(unittest.TestCase):
     """island-shelf/VaultShelf.qml: rich text that would write a note another way."""
-    CODE = "const root = {}; let sourceMode = false; const editor = {text: ''};\n%s\nconst {written, plain} = root;\n" \
+    CODE = "const root = {}; let sourceMode = false; const editor = {text: '', raw: '', getText: () => editor.raw};\n%s\nconst {written, plain} = root;\n" \
            "const same = (note, rich) => { editor.text = rich; return plain(written()) === plain(note) };"
 
     def ask(self, expression):
@@ -227,8 +252,8 @@ class NotesOfAVault(unittest.TestCase):
 
     def test_which_notes_stay_text(self):
         # What Qt 6.12 makes of each note.
-        changed = [("Milk\nEggs\n", "Milk Eggs\n\n"), ("#todo buy\n", "\\#todo buy\n\n"), ("one  \ntwo\n", "one\n\ntwo\n\n"), ("a\\\nb", "a\n\nb\n")]
-        kept = [("# T\nText\n", "# T\n\nText\n\n"), ("1. a\n2. b\n", "1.  a\n2.  b\n"), ("| a | b |\n|---|---|\n| 1 | 2 |\n", "\n|a|b|\n|-|-|\n|1|2|\n\n"),
+        changed = [("Milk\nEggs\n", "Milk Eggs\n\n"), ("\\#todo buy\n", "\\#todo buy\n\n"), ("one  \ntwo\n", "one\n\ntwo\n\n"), ("a\\\nb", "a\n\nb\n")]
+        kept = [("#todo buy\n", "\\#todo buy\n\n"), ("# T\nText\n", "# T\n\nText\n\n"), ("1. a\n2. b\n", "1.  a\n2.  b\n"), ("| a | b |\n|---|---|\n| 1 | 2 |\n", "\n|a|b|\n|-|-|\n|1|2|\n\n"),
                 ("- [ ] a\n    - b\n", "- [ ] a\n  - b\n"), ("w " * 60 + "\n", "w " * 40 + "\n" + "w " * 20 + "\n\n"), ("- " + "w " * 50 + "\n- b\n", "- " + "w " * 39 + "\n  " + "w " * 11 + "\n- b\n")]
         self.assertEqual(self.ask(f"{json.dumps(changed + kept)}.map(n => same(...n))"), [False] * len(changed) + [True] * len(kept))
 
@@ -237,6 +262,19 @@ class NotesOfAVault(unittest.TestCase):
         text = f"{a}\n{b}\n{b}\n\n```\n{a}\n{b}\n```\n- {a} \n  {b}\n- {a}\n> {a}\n> {b}\n\n|{a}|\n|-|\n# {a}\n{b}\n"
         self.assertEqual(self.ask(f"(() => {{ editor.text = {json.dumps(text)}; return written() }})()"),
                          f"{a} {b}\n{b}\n\n```\n{a}\n{b}\n```\n- {a} {b}\n- {a}\n> {a}\n> {b}\n\n|{a}|\n|-|\n# {a}\n{b}\n")
+
+    def test_typed_breaks_stay(self):
+        a, b = "word " * 14 + "end", "next " * 15 + "last"
+        raw = f"one {a}\u2028two {b} {b}\u2028three\u2029[ x ] {a}\u2028more"
+        # As Qt 6.12 writes it: after a typed break it breaks where it likes.
+        rich = f"one {a}\ntwo\n{b}\n{b}\nthree\n\n- [x] [ x ] {a}\n  more\n"
+        self.assertEqual(self.ask(f"(() => {{ editor.raw = {json.dumps(raw)}; editor.text = {json.dumps(rich)}; return written() }})()"),
+                         f"one {a}\ntwo {b} {b}\nthree\n\n- [x] [ x ] {a}\n  more\n")
+
+    def test_tags_have_no_backslash(self):
+        pairs = {"\\#todo buy": "#todo buy", "\\##x": "##x", "\\# not a heading": "\\# not a heading", "\\### nor this": "\\### nor this", "\\#": "\\#",
+                 "\\\\#typed with one": "\\\\#typed with one", "\\\\\\#x": "\\\\#x", "```\n\\#x\n```\n\\#y": "```\n\\#x\n```\n#y"}
+        self.assertEqual(self.ask(f"{json.dumps(list(pairs))}.map(t => {{ editor.text = t; return written() }})"), list(pairs.values()))
 
     def test_lists_that_rich_text_takes_apart(self):
         notes = ["1. a\n   - b\n", "10. a\n\n    more\n\n    * b\n", "- a\n    ```\n    x\n    ```\n", "1. a\n   1. b\n", "- a\n  1. b\n- c\n", "1. a\n2. b\n\n- c\n", "- a\n    - b\n"]

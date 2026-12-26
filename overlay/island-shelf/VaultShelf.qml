@@ -16,15 +16,28 @@ Item{
  readonly property bool compact:width<480 || height<260
  // Bullets under a number lose their place in rich text, and code in a list its end.
  function needsSource(text){return /^[ \t]*\d+[.)][ \t].*\n(?:[ \t]+[^\s*+\-\d].*\n|[ \t]*\n)*[ \t]+[-*+][ \t]|^[ \t]+(?:```|~~~)|\[\[|<!--[\s\S]*|<\/?[A-Za-z][^>]*>|^>\s*\[!|\^[-\w]+\s*$|^---\s*$|\$[^\n]+\$|\[\^[^\]]+\]/m.test(text)}
- // Rich text also breaks each paragraph before the 80th letter: those lines are one again.
+ // Rich text also breaks each paragraph before the 80th letter: those lines are one again, unless
+ // the break was typed (Shift+Return). After a typed one it still counts from the start of the paragraph.
+ // The tag of "#tag" needs no backslash; "# " and what was typed with a backslash do.
  function written(){
   if(sourceMode)return editor.text
-  const out=[];let code=false,width=0
-  for(const line of editor.text.split('\n')){
+  const letters=text=>text.replace(/\]\([^)]*\)/g,']').replace(/[\s\\*_~`\[\]()<>#+\-.!|:]/g,'')
+  const typed=[]
+  for(const paragraph of editor.getText(0,editor.length).split(/[\n\u2029]/)){
+   const lines=paragraph.split('\u2028').map(letters)
+   for(let i=1;i<lines.length;i++)typed.push([lines[i-1],lines[i]])
+  }
+  const isTyped=(last,line)=>{const a=letters(last.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s)?/,'')),b=letters(line);return typed.some(([x,y])=>x===a && y.startsWith(b))}
+  const out=[];let code=false,width=0,after=false
+  for(let line of editor.text.split('\n')){
    const last=out.length ? out[out.length-1]:'',fence=/^\s*(```|~~~)/.test(line)
-   if(!code && !fence && line.trim() && last.trim() && width+1+line.trim().match(/^!?\[[^\]]*\]\([^)]*\)|^\S+/)[0].length>=80 && !/^\s*(```|~~~|\||#{1,6}\s|>)|(  |\\)$/.test(last) && !/^\s*(([-*+]|\d+[.)]|#{1,6})(\s|$)|[|>]|[-*_=]{3,}\s*$)/.test(line))out[out.length-1]=last.replace(/ $/,'')+' '+line.trim()
+   const length=line.replace(/ +$/,'').length
+   if(!code && !fence)line=line.replace(/(^|[^\\])((?:\\\\)*)\\#(?!#{0,5}(?:\s|$))/g,'$1$2#')
+   if(!line.trim() || fence || /^\s*([-*+]|\d+[.)])\s/.test(line))after=false
+   if(!code && !fence && line.trim() && last.trim() && typed.length && isTyped(last,line)){after=true;out.push(line)}
+   else if(!code && !fence && line.trim() && last.trim() && (after || width+1+line.trim().match(/^!?\[[^\]]*\]\([^)]*\)|^\S+/)[0].length>=80) && !/^\s*(```|~~~|\||#{1,6}\s|>)|(  |\\)$/.test(last) && !/^\s*(([-*+]|\d+[.)]|#{1,6})(\s|$)|[|>]|[-*_=]{3,}\s*$)/.test(line))out[out.length-1]=last.replace(/ $/,'')+' '+line.trim()
    else out.push(line)
-   width=line.replace(/ +$/,'').length
+   width=length
    if(fence)code=!code
   }
   return out.join('\n')

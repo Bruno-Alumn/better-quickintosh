@@ -257,6 +257,13 @@ Singleton {
         let structural = false;
         for (const t of root.localItems) {
             if (t.ringing) {
+                if (t.resume) {
+                    // It was ringing when the shell went away: only the sound starts again.
+                    t.resume = false;
+                    if (Prefs.timerLoop && Prefs.timerSound !== "none" && !t.muted && !t.hushed
+                        && !(Prefs.timerRingSec > 0 && root.now - t.rangAt > Prefs.timerRingSec * 1000))
+                        t.handle = Sfx.timerAlarmLoop(Prefs.timerSound);
+                }
                 if (Prefs.timerRingSec > 0
                     && root.now - t.rangAt > Prefs.timerRingSec * 1000) {
                     root.silence(t);
@@ -299,6 +306,7 @@ Singleton {
         t.ringing = true;
         t.left = 0;
         t.rangAt = Date.now();
+        t.hushed = false;
 
         const sound = Prefs.timerSound;
         if (sound !== "none" && !t.muted) {
@@ -329,9 +337,11 @@ Singleton {
 
     function hush() {
         for (const t of root.localItems)
-            if (t.ringing)
+            if (t.ringing) {
                 root.silence(t);
-        root.commit(false);
+                t.hushed = true;
+            }
+        root.commit(true);
     }
 
     property bool stopwatchRunning: false
@@ -413,13 +423,16 @@ Singleton {
     }
 
     function persist() {
-        const rows = root.localItems.filter(t => !t.ringing).map(t => ({
+        const rows = root.localItems.map(t => ({
             id: t.id,
             label: t.label,
             total: t.total,
             endsAt: t.endsAt,
             left: root.left(t),
-            running: t.running
+            running: t.running,
+            ringing: t.ringing,
+            rangAt: t.rangAt || 0,
+            hushed: !!t.hushed
         }));
         adapter.live = JSON.stringify(rows);
         view.writeAdapter();
@@ -438,6 +451,17 @@ Singleton {
         const now = Date.now();
         const out = [];
         for (const r of rows) {
+            root.seq = Math.max(root.seq, r.id + 1);
+            if (r.ringing) {
+                if (now - r.rangAt < 3600000)
+                    out.push({
+                        id: r.id, label: r.label || "", total: r.total, endsAt: r.endsAt,
+                        left: 0, running: false, ringing: true, rangAt: r.rangAt,
+                        hushed: !!r.hushed, resume: true, muted: false, lastSec: 0,
+                        halfDone: true, handle: -1
+                    });
+                continue;
+            }
             const rest = r.running
                 ? Math.ceil((r.endsAt - now) / 1000)
                 : r.left;
@@ -451,7 +475,6 @@ Singleton {
                 muted: false, lastSec: rest > 0 ? rest : null,
                 halfDone: rest < r.total / 2, handle: -1
             });
-            root.seq = Math.max(root.seq, r.id + 1);
         }
         root.localItems = out;
         root.restoredAt = now;
