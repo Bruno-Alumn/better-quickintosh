@@ -418,6 +418,17 @@ ContentPage {
             color:           _nr._hovered && !_nr._showPassword ? "#15ffffff" : "transparent"
         }
 
+        Item {
+            anchors.fill: _row
+            KeyTarget {
+                name: _nr.net ? _nr.net.ssid : ""
+                details: _nr._failMsg
+                radius: 10
+                onActivated: _nr.press()
+                onMenuRequested: _nr.openMenu(44, _row.height)
+            }
+        }
+
         RowLayout {
             id: _row
             anchors.left:  parent.left
@@ -528,7 +539,7 @@ ContentPage {
                     border.width: 1
                 }
                 onAccepted: {
-                    if (_nr.net) {
+                    if (_nr.net && text !== "") { // also Return still held down from the row
                         root._connectingSSID  = _nr.net.ssid
                         root._passwordForSSID = ""
                         NetworkManager.connectToNetwork(_nr.net.ssid, text)
@@ -609,16 +620,6 @@ ContentPage {
                     root._connectingSSID = _nr.net.ssid
                     NetworkManager.connectToNetwork(_nr.net.ssid, "")
                 }
-        }
-        Item {
-            anchors.fill: _row
-            KeyTarget {
-                name: _nr.net ? _nr.net.ssid : ""
-                details: _nr._failMsg
-                radius: 10
-                onActivated: _nr.press()
-                onMenuRequested: _nr.openMenu(44, _row.height)
-            }
         }
     }
 
