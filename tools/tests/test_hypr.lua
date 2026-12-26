@@ -291,13 +291,14 @@ test("Center keeps the size", function()
 end)
 
 -- Bindings of the bare button run whatever the modifiers are.
-local function cmdClick(chord, x, y, dragged)
+local function cmdClick(chord, x, y, by)
     mock.state.cursor = { x = x, y = y }
     mock.press("mouse:272")
     mock.press(chord)
-    mock.press("mouse:272", true, dragged)
+    mock.state.cursor = { x = x + (by or 0), y = y }
+    mock.press("mouse:272", true)
     local before = #mock.state.shortcuts
-    pcall(mock.press, chord, true, dragged) -- nothing is left to run after a drag
+    mock.press(chord, true)
     return table.concat(mock.state.shortcuts, ", ", before + 1)
 end
 
@@ -305,8 +306,8 @@ test("Cmd+click reaches the app as Ctrl+click, a drag and Mission Control do not
     openAt({ class = "a" }, 300, 200)
     eq(cmdClick("SUPER + mouse:272", 500, 400), "CTRL+mouse:272 down, CTRL+mouse:272 up")
     eq(cmdClick("SUPER + SHIFT + mouse:272", 500, 400), "CTRL SHIFT+mouse:272 down, CTRL SHIFT+mouse:272 up")
-    eq(cmdClick("SUPER + mouse:272", 500, 400, true), "", "after a drag")
-    eq(hl.get_config("binds.drag_threshold") > 0, true, "a press can be told from a drag")
+    eq(cmdClick("SUPER + mouse:272", 500, 400, 60), "", "after a drag")
+    eq(cmdClick("SUPER + mouse:272", 500, 400, 2), "CTRL+mouse:272 down, CTRL+mouse:272 up", "a hand that shakes")
     eq(cmdClick("SUPER + mouse:272", 1400, 800), "", "beside the window: the desktop has the click already")
     MACOS_EXPOSE.toggle()
     eq(cmdClick("SUPER + mouse:272", 500, 400), "", "in Mission Control")

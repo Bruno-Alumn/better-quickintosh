@@ -77,7 +77,7 @@ What starts the shell comes along with an update of Quickintosh.
 - When a new shell does not start, `deploy.sh` says so and the old files run again at once. It could report
   "restarted", because the old shell still answered, and the way back waited for the broken start.
 - Cmd+click and Cmd+Shift+click reach the app, as Ctrl+click: a link opens in a new tab, a second file is added to
-  the selection. Moving a window with Cmd held starts after a few pixels.
+  the selection.
 - The keyboard gets into Recent Items of the Apple menu (Right or Return, then Up, Down and Return), and Left and
   Right go through all the menus of the bar: the Apple menu, the one with the name of the app, and the others.
 - Cmd+click adds an icon of the desktop to the selection.

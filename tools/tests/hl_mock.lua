@@ -1422,12 +1422,11 @@ function M.emit(name, ...)
     return emit(name, ...)
 end
 
--- Run every binding of a chord, like a key press. `dragged`: the pointer moved while the button was down.
-function M.press(key, release, dragged)
+-- Run every binding of a chord, like a key press.
+function M.press(key, release)
     local id, n = normalize(key), 0
     for _, b in ipairs({ table.unpack(binds) }) do
-        if b.enabled and b.id == id and b.submap == state.submap and (b.opts.release or b.opts.click or b.opts.drag or false) == (release or false)
-            and not (b.opts.click and dragged) and not (b.opts.drag and not dragged) then
+        if b.enabled and b.id == id and b.submap == state.submap and (b.opts.release or false) == (release or false) then
             n = n + 1
             runAction("bind " .. b.key, b.fn)
         end
