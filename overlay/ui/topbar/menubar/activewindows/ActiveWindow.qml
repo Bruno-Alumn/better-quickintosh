@@ -29,7 +29,7 @@ Text {
         return []
     }
     readonly property bool hasMenu:GlobalMenuService.desktopMode || !!GlobalMenuService.windowSnapshot.address
-    signal left(int direction)
+    signal leaving(int direction)
     function enter(){if(!visible || !hasMenu)return false;openAppMenu();return true}
     function openAppMenu(){
         MenuCoordinator.claim(activeWindowText)
@@ -43,7 +43,7 @@ Text {
         cursorShape:Qt.PointingHandCursor
         onClicked:if(activeWindowText.appMenuOpen)activeWindowText.appMenuOpen=false;else activeWindowText.openAppMenu()
     }
-    PopupMenu{id:appMenu;hostScreen:activeWindowText.QsWindow.window ? activeWindowText.QsWindow.window.screen:null;opened:activeWindowText.appMenuOpen;onStepRequested:direction=>activeWindowText.left(direction);onCloseRequested:activeWindowText.appMenuOpen=false}
+    PopupMenu{id:appMenu;hostScreen:activeWindowText.QsWindow.window ? activeWindowText.QsWindow.window.screen:null;opened:activeWindowText.appMenuOpen;onStepRequested:direction=>activeWindowText.leaving(direction);onCloseRequested:activeWindowText.appMenuOpen=false}
 
     Process {
         id: hostnameProc

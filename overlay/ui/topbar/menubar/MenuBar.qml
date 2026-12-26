@@ -39,7 +39,7 @@ RowLayout {
 
     ActiveWindow {
         id:activeAppLabel
-        onLeft:direction=>{if(direction<0 || !titles.enter(1))menuBarRoot.toApple(direction)}
+        onLeaving:direction=>{if(direction<0 || !titles.enter(1))menuBarRoot.toApple(direction)}
         Layout.alignment: Qt.AlignVCenter
         Layout.maximumWidth: Math.max(60, menuBarRoot.availableWidth * 0.5)
         elide: Text.ElideRight
@@ -47,7 +47,7 @@ RowLayout {
 
     GlobalMenuBar {
         id:titles
-        onLeft:direction=>{if(direction>0 || !activeAppLabel.enter())menuBarRoot.toApple(direction)}
+        onLeaving:direction=>{if(direction>0 || !activeAppLabel.enter())menuBarRoot.toApple(direction)}
         availableWidth:Math.max(0,menuBarRoot.availableWidth-(appleSlot.visible ? appleSlot.Layout.preferredWidth:0)-Math.min(activeAppLabel.implicitWidth,activeAppLabel.Layout.maximumWidth)-2*MenuBarMetrics.controlGap)
         Layout.maximumWidth:availableWidth
         Layout.alignment: Qt.AlignVCenter
