@@ -1053,9 +1053,11 @@ class ClipboardHistory(unittest.TestCase):
         self.store.config.write_text(json.dumps({"spotlight": {"clipboard": {"maxEntries": 3, "retentionMinutes": 30}}}))
 
     def copy(self, text, age=0):
+        # By its text and with a time of its own: the clock of files may stand still for some milliseconds.
         self.store.execute("store", payload=(text.encode(), "text/plain", "app"))
-        path = max(self.store.folder.glob("*.txt"), key=lambda p: p.stat().st_mtime_ns)
-        then = time.time() - age * 60
+        path = next(p for p in self.store.folder.glob("*.txt") if p.read_text() == text)
+        self.copies = getattr(self, "copies", 0) + 1
+        then = time.time() - age * 60 - 5 + self.copies / 10
         os.utime(path, (then, then))
         return path
 
