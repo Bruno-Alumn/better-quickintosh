@@ -359,6 +359,96 @@ class DisplayMenu(unittest.TestCase):
         self.assertNotIn("60 Hz (Smooth)", self.menu([dock])[0])
 
 
+class DisplayArrangement(unittest.TestCase):
+    """overlay/tools/display-manager.py against a hyprctl that keeps what it is told."""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("display_manager", REPO / "overlay/tools/display-manager.py")
+        self.dm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.dm)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dm.ROOT = Path(folder.name)
+        self.dm.subprocess = mock.Mock()  # the watchdog
+        self.dm.ctl = self.ctl
+        self.dm.lid_closed = lambda: self.lid
+        self.lid, self.applied, self.live = False, 0, {}
+        self.plug("eDP-1", 0)
+        self.plug("DP-1", 1600, 2560, 1440)
+
+    def plug(self, name, x, width=1920, height=1080, **more):
+        self.live[name] = {"name": name, "width": width, "height": height, "refreshRate": 60.0, "x": x, "y": 0, "scale": 1, "transform": 0, "disabled": False, **more}
+
+    def ctl(self, *words):
+        if words[0] == "monitors":
+            return json.dumps(list(self.live.values()))
+        self.applied += 1
+        for line in words[1].splitlines():
+            m = self.live[re.search(r'output="([^"]+)"', line)[1]]
+            m["disabled"] = "disabled=true" in line
+            for key, value in re.findall(r'(mode|position|scale|mirror)="?([^",})]*)', line):
+                if key == "position" and value != "auto":
+                    m["x"], m["y"] = map(int, value.split("x"))
+                if key == "scale":
+                    m["scale"] = float(value)
+                if key == "mirror":
+                    m["mirrorOf"] = value or "none"
+        return "ok"
+
+    def save(self, **change):
+        specs = [self.dm.spec(m) for m in self.live.values()]
+        for s in specs:
+            s.update(change.get(s["output"].replace("-", ""), {}))
+        token = self.dm.command({"action": "preview", "specs": specs})["pending"]["token"]
+        self.dm.command({"action": "confirm", "token": token})
+        return {s["output"]: s for s in json.loads((self.dm.ROOT / "saved.json").read_text())["specs"]}
+
+    def restore(self):
+        self.applied = 0
+        self.dm.command({"action": "restore"})
+        return self.applied
+
+    def test_the_panel_under_a_closed_lid_is_not_saved_as_off(self):
+        self.lid = self.live["eDP-1"]["disabled"] = True
+        self.assertEqual(list(self.save(DP1={"scale": 2})), ["DP-1"])
+        self.assertEqual(self.restore(), 0)
+        self.lid = self.live["eDP-1"]["disabled"] = False
+        self.assertEqual(self.restore(), 0)
+        del self.live["DP-1"]
+        self.assertEqual((self.restore(), self.live["eDP-1"]["disabled"]), (0, False))
+
+    def test_an_earlier_arrangement_of_the_panel_is_kept(self):
+        self.save(eDP1={"scale": 1.5})
+        self.lid = self.live["eDP-1"]["disabled"] = True
+        saved = self.save(DP1={"position": "0x0"})
+        self.assertEqual((saved["eDP-1"]["scale"], saved["eDP-1"]["disabled"], saved["eDP-1"]["position"]), (1.5, False, "auto"))
+        self.assertEqual((self.restore(), self.live["eDP-1"]["disabled"]), (0, True), "the lid is still closed")
+        self.lid = False
+        self.assertEqual((self.restore(), self.live["eDP-1"]["disabled"], self.live["eDP-1"]["scale"]), (1, False, 1.5))
+        self.assertEqual(self.restore(), 0, "a place that Hyprland chose is no difference")
+
+    def test_a_panel_switched_off_by_choice_stays_off(self):
+        self.assertTrue(self.save(eDP1={"disabled": True})["eDP-1"]["disabled"])
+        self.live["eDP-1"]["disabled"] = False
+        self.assertEqual((self.restore(), self.live["eDP-1"]["disabled"]), (1, True))
+
+    def test_other_displays_are_another_arrangement(self):
+        self.save(DP1={"position": "0x0"}, eDP1={"position": "2560x0"})
+        self.live["DP-1"]["x"] = 1600
+        self.assertEqual((self.restore(), self.live["DP-1"]["x"]), (1, 0))
+        self.plug("HDMI-A-1", 5000)
+        self.live["DP-1"]["x"] = 1600
+        self.assertEqual(self.restore(), 0)
+
+    def test_a_mirror_of_the_closed_panel(self):
+        self.save(DP1={"mirror": "eDP-1"})
+        self.lid = True
+        self.assertEqual((self.restore(), self.live["DP-1"]["mirrorOf"], self.live["eDP-1"]["disabled"]), (1, "none", True))
+
+    def test_a_display_that_arrives_gets_its_arrangement(self):
+        text = (REPO / "overlay/services/MonitorState.qml").read_text(encoding="utf-8")
+        self.assertRegex(text, r"if\(arrived\)root\.send\(\{action:'restore'\}\)")
+
+
 class WifiPassword(unittest.TestCase):
     """The password field empties itself when the prompt is hidden, which happens at once."""
 
@@ -845,6 +935,151 @@ class DesktopKeys(unittest.TestCase):
         typed = {"n": "notes 2.txt", "notes.": "Notes.txt", "AR": "\u00c1rbol.txt", "b": "notes 2.txt", "zz": "Zoo"}
         calls = ",".join(f"named({names},{json.dumps(text)})" for text in typed)
         self.assertEqual(self.ask(f"[{calls},named([],'a')]"), list(typed.values()) + [None])
+
+
+class ClipboardHistory(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.tool = load(REPO / "overlay/tools/clipboard-history.py", "clipboard_history")
+        self.store = self.tool.Store(self.home)
+        self.store.config.parent.mkdir(parents=True)
+        self.store.config.write_text(json.dumps({"spotlight": {"clipboard": {"maxEntries": 3, "retentionMinutes": 30}}}))
+
+    def copy(self, text, age=0):
+        self.store.execute("store", payload=(text.encode(), "text/plain", "app"))
+        path = max(self.store.folder.glob("*.txt"), key=lambda p: p.stat().st_mtime_ns)
+        then = time.time() - age * 60
+        os.utime(path, (then, then))
+        return path
+
+    def shown(self):
+        return [row["preview"] for row in self.store.execute("list")]
+
+    def pin(self, path):
+        items = json.loads(self.store.meta.read_text())
+        items[str(path)]["pinned"] = True
+        self.store.meta.write_text(json.dumps(items))
+
+    def test_a_pinned_entry_stays(self):
+        kept = self.copy("kept", age=600)
+        self.pin(kept)
+        self.copy("gone", age=600)
+        for text in ("a", "b", "c", "d"):
+            self.copy(text)
+        self.assertEqual(sorted(self.shown()), ["b", "c", "d", "kept"])
+        self.store.execute("clear")
+        self.assertEqual((self.shown(), kept.exists()), ([], True))
+
+    def test_a_damaged_state_does_not_stop_it(self):
+        kept = self.copy("before")
+        self.store.meta.write_text('{"half')
+        self.copy("after")
+        self.assertEqual(sorted(self.shown()), ["after", "before"])
+        self.assertTrue(kept.exists())
+        self.assertEqual(self.store.meta.with_suffix(".broken").read_text(), '{"half')
+
+    def kind(self, *types):
+        def output(command, **_):
+            return "\n".join(types).encode() if "--list-types" in command else b"\x89PNG\r\n\x1a\n" if "image/png" in command else b"text"
+        with mock.patch.object(self.tool.subprocess, "check_output", output), mock.patch.object(self.tool, "active_window", dict), \
+                mock.patch.object(self.tool.sys, "stdin", mock.Mock(buffer=mock.Mock(read=lambda: b"x"))):
+            return self.tool.capture()[1]
+
+    def test_what_is_kept_of_a_selection(self):
+        self.assertEqual(self.kind("image/png", "text/plain", "text/rtf"), "text/plain", "cells of a sheet")
+        self.assertEqual(self.kind("application/x-openoffice-embed-source-xml;windows_formatetc", "image/png", "text/plain;charset=utf-8"), "text/plain;charset=utf-8")
+        self.assertEqual(self.kind("text/html", "image/png"), "image/png")
+        self.assertEqual(self.kind("image/png", "text/plain"), "image/png")
+        self.assertEqual(self.kind("image/png", "text/rtf"), "image/png")
+
+
+class QuickLook(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.backend = load(REPO / "overlay/quicklook/backend.py", "quicklook_backend")
+        self.backend.application_name = lambda mime: ""
+
+    def show(self, name, data):
+        (self.folder / name).write_bytes(data)
+        return self.backend.describe(str(self.folder / name))
+
+    def test_text_of_any_age(self):
+        self.assertEqual(self.show("a.txt", "Ñandú".encode("utf-16"))["text"], "Ñandú")
+        self.assertEqual(self.show("b.txt", "Ñandú €\r\n".encode("cp1252"))["text"], "Ñandú €\r\n")
+        self.assertEqual(self.show("c.txt", "\ufeffÑandú".encode())["text"], "Ñandú")
+        self.assertEqual(self.show("d", b"\x7fELF\x02\x01\x00\x00")["kind"], "binary")
+        self.assertEqual(self.show("e", bytes([1, 2, 200]))["kind"], "binary")
+        self.assertEqual(self.show("f.txt", b"")["kind"], "text")
+        long = self.show("long.txt", b"x" + "ñ".encode() * self.backend.MAX_TEXT)
+        self.assertEqual(long["kind"], "text")
+        self.assertIn("truncated", long["text"][-60:])
+
+    def test_typescript_is_no_film(self):
+        self.assertEqual(self.show("a.ts", b"export const a = 1\n")["kind"], "text")
+        self.assertEqual(self.show("b.ts", b"\x47" + bytes(400))["kind"], "video")
+
+    def test_a_pipe_does_not_wait(self):
+        os.mkfifo(self.folder / "pipe.txt")
+        self.assertEqual(self.backend.describe(str(self.folder / "pipe.txt"))["kind"], "info")
+
+    def test_a_copy_beside_the_original(self):
+        source = self.folder / "clip.mp4"
+        source.write_bytes(b"x")
+        source.chmod(0o644)
+        def save():
+            return Path(self.backend.saved_copy(str(source), "trimmed", ".mp4", lambda target: target.write_bytes(b"new")))
+        first = save()
+        self.assertEqual((first.name, first.stat().st_mode & 0o777), ("clip trimmed.mp4", 0o644))
+        with mock.patch.object(self.backend.os, "link", side_effect=PermissionError(1, "FAT has no links")):
+            second = save()
+        self.assertEqual((second.name, second.read_bytes()), ("clip trimmed 2.mp4", b"new"))
+        with mock.patch.object(self.backend.os, "link", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            save()
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["clip trimmed 2.mp4", "clip trimmed.mp4", "clip.mp4"])
+
+    def test_old_pictures_go(self):
+        for name, days in (("old.png", 40), ("new.png", 1), ("old.txt", 40)):
+            path = self.folder / name
+            path.touch()
+            os.utime(path, (time.time() - days * 86400,) * 2)
+        self.backend.prune(self.folder)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["new.png", "old.txt"])
+
+    def test_addresses_of_the_finder(self):
+        self.assertEqual(self.backend.resolved("file:///a%20b/%C3%B1(1)"), "file:///a%20b/%C3%B1%281%29", "one way to write a path")
+        files = {"trash:///a": (None, "file:///t/a"), "smb://nas/b": ("/run/gvfs/b c", None), "mtp://phone/c": (None, None)}
+        def new(uri):
+            path, target = files.get(uri, (uri.removeprefix("file://"), None))
+            return mock.Mock(get_path=lambda: path, query_info=lambda *_: mock.Mock(get_attribute_string=lambda _: target))
+        gio = mock.Mock()
+        gio.File.new_for_uri = new
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock(Gio=gio)}):
+            self.assertEqual([self.backend.resolved(uri) for uri in files], ["file:///t/a", "file:///run/gvfs/b%20c", "mtp://phone/c"])
+
+
+class Notifications(unittest.TestCase):
+    OVERLAY = REPO / "overlay"
+
+    def test_text_of_other_programs_is_not_markup(self):
+        """An <img> in it would be fetched from the internet, on the lock screen too."""
+        for name, shown in (("ui/lockscreen/LockNotifications.qml", ("card.title", "card.body")), ("rosa/overlays/IslandWindow.qml", ("comet.e.app", "comet.e.summary")),
+                            ("ui/topbar/statusarea/notifcenter/NotifStack.qml", ("root.appName",)), ("components/TahoeButton.qml", ("control.text",))):
+            text = (self.OVERLAY / name).read_text(encoding="utf-8")
+            for what in shown:
+                found = [m.start() for m in re.finditer(r"text: ?[^;\n]*" + re.escape(what), text)]
+                self.assertTrue(found, (name, what))
+                for at in found:
+                    self.assertRegex(text[max(0, at - 300):at + 300], r"textFormat: ?Text\.PlainText", (name, what))
+
+    def test_a_clicked_notification_is_closed(self):
+        text = (self.OVERLAY / "ui/topbar/statusarea/notifcenter/NotifService.qml").read_text(encoding="utf-8")
+        handler = text[text.index("function activateNotification"):text.index("id: historyEntry")]
+        for route in ("if (fileTarget)", "if (target.window)", 'if (urlTarget !== "")', "if (target.entry)"):
+            self.assertIn("root.dismissNotification(notification)", handler[handler.index(route):][:260], route)
 
 
 class DesktopFiles(unittest.TestCase):

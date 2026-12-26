@@ -121,10 +121,14 @@ Scope {
     property bool waited: false
     Timer { interval: 5000; running: !root.sizeKnown; onTriggered: root.waited = true }
     function prepareWallpaper() {
-        if (root.sizeKnown) lockContext.setWallpaperTargetSize(root.primaryPixels.width, root.primaryPixels.height)
+        // One copy for all displays: that of the largest, or it is blurred there.
+        const largest = Quickshell.screens.map(GlassTracker.pixels).reduce((a, b) => b.width * b.height > a.width * a.height ? b : a, root.primaryPixels)
+        if (root.sizeKnown) lockContext.setWallpaperTargetSize(largest.width, largest.height)
     }
     onSizeKnownChanged: prepareWallpaper()
     onPrimaryPixelsChanged: prepareWallpaper()
+    Connections { target: Quickshell; function onScreensChanged() { root.prepareWallpaper() } }
+    Connections { target: GlassTracker; function onMonitorSnapshotsChanged() { root.prepareWallpaper() } }
     Component.onCompleted: prepareWallpaper()
 
     Image {

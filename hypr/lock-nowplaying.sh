@@ -3,6 +3,7 @@
 # and shell built-ins for the rest.
 # Bash counts characters, not bytes, only under a UTF-8 locale.
 export LC_ALL=C.UTF-8
+[ ! -e "$XDG_RUNTIME_DIR/quickintosh-lock-no-player" ] || exit 0 # Settings > Lock Screen
 PLAYERCTL="$HOME/.local/share/quickintosh/bin/playerctl"
 TAB=$'\t'
 # Every player, because the first one can be a paused browser tab while another one plays.

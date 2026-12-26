@@ -514,6 +514,42 @@ class Cli(unittest.TestCase):
         self.assertEqual((out.returncode, runs, shell), (1, 3, 1))
         self.assertIn("did not start either", out.stderr)
 
+    def test_lock_shows_what_settings_says(self):
+        settings = self.home / ".config/quickintosh"
+        (settings / "core").mkdir()
+        def lock(lockscreen, network=True):
+            (settings / "shell-config.json").write_text(json.dumps({"lockscreen": lockscreen}))
+            (settings / "core/settings-preferences.json").write_text(json.dumps({"profile": {"showLockNetwork": network}}))
+            self.assertEqual(self.lock(f"cp {self.home}/quickintosh-lock-* {self.home}/seen/ 2>/dev/null; exit 0")[0].returncode, 0)
+            found = {p.name.removeprefix("quickintosh-lock-"): p.read_text().replace("&apos;", "&#39;") for p in (self.home / "seen").iterdir()}
+            for p in (self.home / "seen").iterdir():
+                p.unlink()
+            return {k: v for k, v in found.items() if k not in ("active", "screen.lock")}
+        (self.home / "seen").mkdir()
+        self.assertEqual(lock({"showOwnerMessage": True, "ownerMessage": "Call <me> & \"Bo\"\n'now'"}, False),
+                         {"message": "Call &lt;me&gt; &amp; &quot;Bo&quot; &#39;now&#39;\n", "no-network": ""})
+        self.assertEqual(lock({"showOwnerMessage": False, "ownerMessage": "x", "showMediaPlayer": False}), {"no-player": ""})
+        self.assertEqual(lock({}), {})
+
+    def test_lock_wallpaper(self):
+        config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
+        def lock(name):
+            path = self.home / name
+            path.write_text("x")
+            config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
+            self.assertEqual(self.lock("exit 0")[0].returncode, 0)
+            return Path(os.readlink(link))
+        self.stub("timeout", 'shift; exec "$@"\n')
+        self.stub("ffmpeg", f'echo run >> {self.home}/ffmpeg; for out; do :; done; echo png > "$out"\n')
+        self.assertEqual(lock("A picture.JPG").name, "A picture.JPG")
+        still = lock("a film.mp4")
+        self.assertRegex(still.name, r"^lock-still-\d+\.png$")
+        self.assertEqual(lock("a film.mp4"), still)
+        self.assertEqual((self.home / "ffmpeg").read_text(), "run\n", "made once")
+        self.stub("ffmpeg", "exit 1\n")
+        self.assertEqual(lock("broken.webm"), still, "the picture of before, never the video")
+        self.assertEqual([p.name for p in link.parent.glob("*.new")], [])
+
     def test_lock_without_a_lock_file(self):
         self.stub("flock", "exit 1\n")  # what flock says about a descriptor that never opened
         self.env["XDG_RUNTIME_DIR"] = str(self.home / "missing")
@@ -1445,6 +1481,11 @@ esac
                          ['<span weight="medium">64%</span>', "battery-75.png", "wifi-on.png"])
         self.tree({bat + "status": "Charging"})
         self.assertEqual(self.status("bat-icon"), "battery-charging.png")
+
+    def test_lock_status_hides_the_network(self):
+        self.tree({"class/net/wlp1s0/operstate": "up"})
+        (self.home / "quickintosh-lock-no-network").touch()
+        self.assertEqual(self.status("wifi-icon"), "")
 
     def test_lock_status_names_the_active_layout(self):
         hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"

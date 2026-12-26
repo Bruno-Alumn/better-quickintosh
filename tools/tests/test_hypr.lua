@@ -994,6 +994,62 @@ test("the lid alone switches nothing off", function()
     eq(names(), "eDP-1")
 end)
 
+test("the panel comes back when a saved arrangement had switched it off", function()
+    os.remove(os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called")
+    hl.monitor({ output = "eDP-1", disabled = true }); hl.config({ general = { border_size = 0 } }); mock.advance(1000)
+    eq(names(), "DP-1")
+    mock.unplug(rotated); mock.advance(1000)
+    eq(mock.state.reloads, 1)
+    mock.emit("monitor.layout_changed"); mock.advance(1000)
+    eq(mock.state.reloads, 1, "once, not for ever")
+    os.remove(os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-panel-called")
+end)
+
+test("un-zooming after an unplug stays on the display that is left", function()
+    for _, chord in ipairs({ "zoom", "SUPER + ALT + P" }) do
+        local w = openAt({ class = chord, workspace = "5" }, 1700, 1500, 900, 640)
+        local function toggle() if chord == "zoom" then MACOS_WINDOWS.toggle_zoom(w) else mock.focus(w); mock.press(chord) end end
+        toggle(); mock.advance(200)
+        mock.unplug(rotated); mock.advance(1000)
+        toggle()
+        assert(w.at.x >= 0 and w.at.x + w.size.x <= 1600 and w.at.y >= 35 and w.at.y + w.size.y <= 900, chord .. " " .. frame(w))
+        eq(w.size.x, 900, chord)
+        mock.close(w)
+        mock.plug(rotated); mock.advance(1000)
+    end
+end)
+
+test("unplugging during Exposé keeps the real frames for the way back", function()
+    local a = openAt({ class = "a", workspace = "5" }, 1700, 300)
+    openAt({ class = "b", workspace = "5" }, 1800, 900)
+    mock.focus(a)
+    MACOS_EXPOSE.enter()
+    assert(frame(a) ~= "1700,300 800x600")
+    mock.unplug(rotated); mock.advance(1000)
+    mock.plug(rotated); mock.advance(1000)
+    eq(frame(a), "1700,300 800x600")
+end)
+
+test("a window sent to a Space of a smaller display is all there", function()
+    local w = openAt({ class = "a", workspace = "5" }, 1700, 1800, 1400, 700)
+    hl.dispatch(hl.dsp.window.move({ workspace = "1", window = "address:" .. w.address, follow = false })); mock.advance(100)
+    assert(w.at.y >= 35 and w.at.y + w.size.y <= 900 and w.at.x + w.size.x <= 1600, frame(w))
+    local edge = openAt({ class = "b", workspace = "1" }, 1200, 700) -- hangs over the edge on purpose
+    hl.dispatch(hl.dsp.window.move({ workspace = "2", window = "address:" .. edge.address, follow = false })); mock.advance(100)
+    eq(frame(edge), "1200,700 800x600")
+end)
+
+test("a snapped window that will not get as small stays on the display", function()
+    local w = openAt({ class = "a" }, 200, 200)
+    w._.min_size = { x = 1000, y = 500 }
+    mock.press("CTRL + ALT + right"); mock.advance(200)
+    eq(frame(w), "590,45 1000x845")
+    mock.press("CTRL + ALT + K"); mock.advance(200)
+    eq(frame(w), "590,390 1000x500")
+    mock.press("CTRL + ALT + left"); mock.advance(200)
+    eq(frame(w), "10,45 1000x845")
+end)
+
 test("a window remembered on a display that is gone opens in the middle", function()
     local w = openAt({ class = "a", workspace = "5" }, 1700, 1500, 900, 640)
     mock.unplug(rotated) -- closed before the windows are fitted
