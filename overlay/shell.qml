@@ -636,6 +636,7 @@ ShellRoot {
             AppleMenuWindow {
                 opened: Panels.appleMenuOpened
                 onCloseRequested: Panels.appleMenuOpened = false
+                onStepRequested:  direction => MenuCoordinator.entered(direction)
                 onOpenAbout:      Panels.aboutOpened     = true
                 onLockRequested:  appRoot.lockWithTouchId()
                 onPowerRequested: function(action) { PowerState.request(action) }
