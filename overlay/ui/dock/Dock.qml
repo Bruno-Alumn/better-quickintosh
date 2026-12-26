@@ -59,11 +59,11 @@ Scope {
     }
 
     function saveState() {
+        if (_stateSave.running) { _stateSave.again = true; return } // it has its command already: once more after it
         var data    = JSON.stringify({ pinnedApps: dockRoot.pinnedApps, pinnedFiles: dockRoot.pinnedFiles, hiddenDestinations:dockRoot.hiddenDestinations, launchpadSeeded: true })
         var escaped = data.replace(/'/g, "'\\''")
         _stateSave.command = ["sh", "-c",
             "mkdir -p " + dockRoot._stateDir + " && printf '%s' '" + escaped + "' > " + dockRoot._statePath + ".tmp && mv -f " + dockRoot._statePath + ".tmp " + dockRoot._statePath]
-        _stateSave.again = _stateSave.running // it starts with the command it has: once more after it
         _stateSave.running = true
     }
 

@@ -140,15 +140,23 @@ local function setPanel(name, off)
     if border ~= nil then hl.config({ general = { border_size = border } }) end
 end
 
+local checkLid
+local retry = nil
+local function retryIn(ms)
+    if retry and retry:is_enabled() then return end
+    retry = hl.timer(function() checkLid() end, { timeout = ms, type = "oneshot" })
+end
+
 -- Nothing is on, and not because of this file, or it forgot in a reload: a saved arrangement of Settings
 -- can say so. A reload forgets that rule. It starts this file anew and may bring events of its own, so the
--- last time is kept in a file: no more than one of these in half a minute.
+-- last time is kept in a file: no more than one of these in half a minute, unless another display was there since.
 local CALLED = (os.getenv("XDG_RUNTIME_DIR") or "") .. "/quickintosh-panel-called"
 local function callPanel()
     local f = io.open(CALLED, "r")
     local last = f and tonumber(f:read("l") or "") or 0
     if f then f:close() end
-    if math.abs(os.time() - last) < 30 then return end
+    local wait = 30 - math.abs(os.time() - last)
+    if wait > 0 then return retryIn(wait * 1000 + 500) end
     f = io.open(CALLED, "w")
     if not f then return end
     f:write(os.time(), "\n")
@@ -156,11 +164,12 @@ local function callPanel()
     hl.dispatch(hl.dsp.reload_config())
 end
 
-local function checkLid()
+function checkLid(loading)
     local panel, external = nil, false
     for _, m in ipairs(displays()) do
         if isPanel(m.name) then panel = m.name else external = true end
     end
+    if external then os.remove(CALLED) end
     if external and panel and isLidClosed() then
         setPanel(panel, true)
     elseif panelOff and not (external and isLidClosed()) then
@@ -168,7 +177,8 @@ local function checkLid()
         -- With no display left there is no next frame; a reload applies the rules at once.
         if not external then hl.dispatch(hl.dsp.reload_config()) end
     elseif not panel and not external then
-        callPanel()
+        -- Not a reload from within a load, and at login the displays may still be on their way.
+        if loading then retryIn(3000) else callPanel() end
     end
 end
 
@@ -245,4 +255,4 @@ for state, closed in pairs({ on = true, off = false }) do
     end, { locked = true, ignore_mods = true, description = "Mac: Lid " .. (closed and "closed" or "opened") })
 end
 
-checkLid() -- a reload forgets the rule that switched the panel off
+checkLid(true) -- a reload forgets the rule that switched the panel off

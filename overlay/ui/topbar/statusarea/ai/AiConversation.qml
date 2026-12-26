@@ -64,6 +64,9 @@ Scope {
         _show("tool", message)
     }
 
+    // Something went wrong beside the talk, for example with the microphone: an answer goes on.
+    function note(message) { _show("tool", message) }
+
     // The button beside the dots.
     function stop() {
         if (!root.loading) return
@@ -123,6 +126,7 @@ Scope {
     }
 
     function _load(id) {
+        if (id === session.chatId) return // it is open, and what is on the disk is older
         AiChats.loadChat(id, chat => {
             if (!chat) {
                 root._show("tool", I18n.tr("Impossible de charger cette conversation."))
@@ -186,7 +190,9 @@ Scope {
         const waiting = []
         root._callFormat = format
         for (const call of calls) {
-            root._refusal = I18n.tr("(action bloquée par le système)")
+            // Sent back with each question from now on: a service refuses arguments that are no object.
+            if (!call.args || typeof call.args !== "object" || Array.isArray(call.args)) call.args = {}
+            root._refusal = I18n.tr("(not run: there is no such tool, or its arguments are missing or no text)")
             if (toolQueue.enqueueFromToolCall(call.name, call.args)) waiting.push(call)
             else _answer(call, root._refusal)
         }
@@ -284,11 +290,11 @@ Scope {
             return
         } else if (action === "chat delete") {
             AiChats.deleteChat(rest[1])
-            if (session.chatId === rest[1]) session.chatId = ""
+            if (session.chatId === rest[1]) _clear() // or closing the window would save it again
             output = I18n.tr("Conversation supprimée.")
         } else if (action === "chat clear") {
             AiChats.clearAllChats()
-            session.chatId = ""
+            _clear()
             output = I18n.tr("Tout l'historique des conversations sauvegardées a été supprimé.")
         } else if (action === "clear") {
             _clear()

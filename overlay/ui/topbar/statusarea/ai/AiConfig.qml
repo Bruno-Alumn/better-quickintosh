@@ -31,7 +31,8 @@ Singleton {
         return root.keys[pid] || ""
     }
 
-    // Keys that the keyring did not take, for example without a login keyring. They are in the settings file.
+    // Keys that the keyring did not take, for example without a login keyring, and "" for one that it did not
+    // give up. They are in the settings file and newer than what the keyring has.
     property var unkept: ({})
     // When a key was last changed. The shell and the Settings app are two programs with one keyring: this is
     // in the file they both watch.
@@ -139,7 +140,7 @@ Singleton {
             onStreamFinished: {
                 var o = ({})
                 try {
-                    o = JSON.parse(text)
+                    o = JSON.parse(text) || ({})
                     if (o.provider)         root.provider         = o.provider
                     if (o.cloudModel)       root.cloudModel       = o.cloudModel
                     if (o.ollamaModel)      root.ollamaModel      = o.ollamaModel
@@ -154,6 +155,8 @@ Singleton {
                     Quickshell.execDetached(["cp", "--", root._path, root._path + ".broken"])
                 }
                 root._readKeys(o.keys || ({}))
+                if (root.keyringAvailable)
+                    for (const pid in root.unkept) if (root.unkept[pid] === "") root._removeKeyFromKeyring(pid)
             }
         }
     }
@@ -164,15 +167,21 @@ Singleton {
         return ids
     }
 
-    // The keys of the settings file, and over them those of the keyring.
+    // The keys of the keyring, and over them those of the settings file.
     function _readKeys(own) {
         if (root.keyringAvailable) {
             root.unkept = own
             _loadKeysFromKeyring()
         } else {
-            root.keys = own
-            root.keysLoaded = true
+            root._haveKeys(own)
         }
+    }
+
+    function _haveKeys(all) {
+        const some = {}
+        for (const pid in all) if (all[pid] !== "") some[pid] = all[pid]
+        root.keys = some
+        root.keysLoaded = true
     }
 
     function _loadKeysFromKeyring() {
@@ -187,8 +196,7 @@ Singleton {
 
     function _loadNextKeyringEntry() {
         if (root._keyringLoadQueue.length === 0) {
-            root.keys = root._loaded
-            root.keysLoaded = true
+            root._haveKeys(root._loaded)
             return
         }
         var pid = root._keyringLoadQueue.shift()
@@ -208,7 +216,7 @@ Singleton {
                 if (_keyringGet._settled) return
                 _keyringGet._settled = true
                 var v = text.replace(/\n$/, "")
-                if (v !== "") root._loaded[_keyringGet._pid] = v
+                if (v !== "" && !(_keyringGet._pid in root.unkept)) root._loaded[_keyringGet._pid] = v
                 root._loadNextKeyringEntry()
             }
         }
@@ -244,11 +252,10 @@ Singleton {
                 stdinEnabled = false
             }
             onExited: function(code) {
-                if (secret !== "") {
-                    if (code === 0) root._forget(pid)
-                    else root.unkept = Object.assign({}, root.unkept, { [pid]: secret })
-                }
-                root._keysMoved()
+                const known = root.unkept[pid]
+                if (code === 0) root._forget(pid)
+                else root.unkept = Object.assign({}, root.unkept, { [pid]: secret })
+                if (secret !== "" || known !== "" || code === 0) root._keysMoved()
                 storeProc.destroy()
             }
         }

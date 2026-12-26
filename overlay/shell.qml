@@ -185,6 +185,16 @@ ShellRoot {
     function lockWithTouchId() {
         Quickshell.execDetached([Quickshell.env("HOME") + "/.config/quickintosh/hypr/lock-screen.sh"])
     }
+    // Its picture is made now if it takes long, not while somebody waits for the lock. An older script would lock.
+    readonly property string lockPicture: ShellConfig.options.wallpaper.lockscreenPath || ShellConfig.options.wallpaper.path
+    onLockPictureChanged: lockPictureTimer.restart()
+    Timer {
+        id: lockPictureTimer
+        interval: 3000
+        running: true
+        onTriggered: Quickshell.execDetached(["sh", "-c", 'grep -q -e "= --picture" "$1" && exec "$1" --picture', "sh",
+            Quickshell.env("HOME") + "/.config/quickintosh/hypr/lock-screen.sh"])
+    }
     SettingsRuntime{enabled:appRoot.interfaceShown;locked:lockScreen.locked;onLockRequested:appRoot.lockWithTouchId()}
     LazyLoader{active:appRoot.desktopVisible;WidgetSettings{}}
     QuickLookIntegration {enabled:appRoot.desktopVisible;locked:lockScreen.locked}

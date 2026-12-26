@@ -46,8 +46,9 @@ def readable(data,whole):
 def file_type(p):
  mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
  if mime=='video/mp2t' and p.is_file(): # a film, or TypeScript
-  with p.open('rb') as f:
-   if b'\x47' not in f.read(5)[::4]:return 'text/plain'
+  with p.open('rb') as f:data=f.read(197)
+  # A film has a G in front of each packet: 188 bytes, or 192 of which the G is the fifth.
+  if data[:1]+data[188:189]!=b'GG' and data[4:5]+data[196:197]!=b'GG':return 'text/plain'
  return mime
 
 def resolved(uri):
@@ -87,7 +88,8 @@ def cached_description(value,page,mtime,size):
   page=max(1,min(int(page),result['pages']));result['page']=page
   CACHE.mkdir(parents=True,exist_ok=True)
   key=hashlib.sha256((str(p)+str(stat.st_mtime_ns)+str(stat.st_size)+str(page)).encode()).hexdigest();target=CACHE/(key+'.png')
-  if not target.exists():subprocess.run(['pdftoppm','-f',str(page),'-singlefile','-scale-to','1600','-png',str(p),str(target.with_suffix(''))],capture_output=True,check=True,timeout=20)
+  if target.exists():os.utime(target) # prune() counts from the last use
+  else:subprocess.run(['pdftoppm','-f',str(page),'-singlefile','-scale-to','1600','-png',str(p),str(target.with_suffix(''))],capture_output=True,check=True,timeout=20)
   result.update(kind='pdf',preview=target.as_uri())
  elif zipfile.is_zipfile(p):
   with zipfile.ZipFile(p) as archive:
@@ -254,6 +256,7 @@ def thumbnail(value):
   try:
    from PIL import Image
    with Image.open(target) as image:image.verify()
+   os.utime(target) # prune() counts from the last use
    return target.as_uri()
   except (OSError,ValueError):pass
  fd,tmp=tempfile.mkstemp(prefix='.'+key+'-',suffix='.png',dir=cache);os.close(fd);tmp=Path(tmp)

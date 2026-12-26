@@ -9,11 +9,16 @@
 //   results                 the messages that hand the output of tools back
 //   question, answer        a short request without a stream
 
+// Text that is only blank is refused, for example the line ends before a call.
+function textOf(message) {
+    return String(message.content || "").trim() === "" ? "" : message.content
+}
+
 function openaiMessage(message) {
     if (message.nativeToolCalls) {
         return {
             role: "assistant",
-            content: message.content || null,
+            content: textOf(message) || null,
             tool_calls: message.nativeToolCalls.map(call => ({ id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }))
         }
     }
@@ -24,7 +29,7 @@ function openaiMessage(message) {
 function anthropicMessage(message) {
     if (message.nativeToolCalls) {
         const calls = message.nativeToolCalls.map(call => ({ type: "tool_use", id: call.id, name: call.name, input: call.args }))
-        return { role: "assistant", content: message.content ? [{ type: "text", text: message.content }].concat(calls) : calls }
+        return { role: "assistant", content: textOf(message) ? [{ type: "text", text: message.content }].concat(calls) : calls }
     }
     return { role: message.role, content: message.nativeToolResults || message.content }
 }
@@ -36,7 +41,7 @@ function geminiMessage(message) {
             if (call.signature) part.thoughtSignature = call.signature // Gemini 3 refuses its own call without it
             return part
         })
-        return { role: "model", parts: message.content ? [{ text: message.content }].concat(calls) : calls }
+        return { role: "model", parts: textOf(message) ? [{ text: message.content }].concat(calls) : calls }
     }
     return { role: message.role === "assistant" ? "model" : "user", parts: message.nativeFunctionResponses || [{ text: message.content }] }
 }

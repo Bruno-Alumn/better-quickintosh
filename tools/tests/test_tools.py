@@ -533,22 +533,48 @@ class Cli(unittest.TestCase):
 
     def test_lock_wallpaper(self):
         config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
-        def lock(name):
+        def lock(name, wait=None):
             path = self.home / name
             path.write_text("x")
             config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
             self.assertEqual(self.lock("exit 0")[0].returncode, 0)
+            if wait:  # the picture is made beside the lock, for the next one
+                end = time.monotonic() + 10
+                while not list(link.parent.glob(wait)) and time.monotonic() < end:
+                    time.sleep(.02)
+                self.assertEqual(self.lock("exit 0")[0].returncode, 0)
             return Path(os.readlink(link))
-        self.stub("timeout", 'shift; exec "$@"\n')
+        self.stub("timeout", 'shift 3; exec "$@"\n')
         self.stub("ffmpeg", f'echo run >> {self.home}/ffmpeg; for out; do :; done; echo png > "$out"\n')
         self.assertEqual(lock("A picture.JPG").name, "A picture.JPG")
-        still = lock("a film.mp4")
+        still = lock("a film.mp4", wait="lock-still-*.png")
         self.assertRegex(still.name, r"^lock-still-\d+\.png$")
         self.assertEqual(lock("a film.mp4"), still)
         self.assertEqual((self.home / "ffmpeg").read_text(), "run\n", "made once")
-        self.stub("ffmpeg", "exit 1\n")
-        self.assertEqual(lock("broken.webm"), still, "the picture of before, never the video")
+        self.stub("ffmpeg", f"echo run >> {self.home}/ffmpeg; exit 1\n")
+        self.assertEqual(lock("broken.webm", wait="*.failed"), still, "the picture of before, never the video")
+        self.assertEqual(lock("broken.webm"), still)
+        self.assertEqual((self.home / "ffmpeg").read_text(), "run\nrun\n", "tried once")
         self.assertEqual([p.name for p in link.parent.glob("*.new")], [])
+        # One that never ends keeps nobody waiting.
+        self.stub("ffmpeg", f"echo $$ > {self.home}/pid; exec sleep 20\n")
+        began = time.monotonic()
+        self.assertEqual(lock("slow.webm"), still)
+        self.assertLess(time.monotonic() - began, 5)
+        while not (self.home / "pid").exists() and time.monotonic() - began < 10:
+            time.sleep(.02)
+        os.kill(int((self.home / "pid").read_text()), 9)
+        # The shell asks for the picture when the wallpaper changes. That locks nothing.
+        self.stub("ffmpeg", 'for out; do :; done; echo png > "$out"\n')
+        path = self.home / "new.heic"
+        path.write_text("x")
+        config.write_text(json.dumps({"wallpaper": {"path": str(path)}}))
+        (self.home / "calls").write_text("")
+        self.assertEqual(self.run_it("bash", REPO / "hypr/lock-screen.sh", "--picture").returncode, 0)
+        self.assertEqual((self.home / "calls").read_text(), "")
+        self.assertRegex(os.readlink(link), r"lock-still-\d+\.png$")
+        self.assertNotEqual(Path(os.readlink(link)), still)
+        self.assertIn('grep -q -e "= --picture"', (REPO / "overlay/shell.qml").read_text())
 
     def test_lock_without_a_lock_file(self):
         self.stub("flock", "exit 1\n")  # what flock says about a descriptor that never opened

@@ -84,16 +84,27 @@ def lid_closed(folder=Path('/proc/acpi/button/lid')):
 
 def lasting(pending,stored):
  """The arrangement to keep. A panel that is off only because the lid is closed must not stay off when
- the lid opens or the other display goes: it is kept as it was before, or not at all."""
+ the lid opens or the other display goes: it is kept as it was before, or beside the others."""
  before={s['output']:s for s in pending['before']};stored={s['output']:s for s in stored};kept=[]
  for s in pending['after']:
   if built_in(s['output']) and s.get('disabled') and before[s['output']].get('disabled') and lid_closed():
-   s=stored.get(s['output'])
-   if not s:continue
+   scale=s.get('scale',1)
+   s=stored.get(s['output']) or dict(s,disabled=False,mirror='',mode='preferred',position='auto',scale=scale if .5<=scale<=4 else 1)
    if not s.get('disabled') and any(o.get('position')!=stored.get(o['output'],{}).get('position') for o in pending['after'] if not o.get('disabled')):
     s=dict(s,position='auto') # where it was, another display may be now
   kept.append(s)
  return kept
+
+def covered(name,actual):
+ """Does another display show the same part of the desktop? "auto" is no place where Hyprland may leave it then."""
+ def area(s):
+  mode=mode_values(s['mode'])
+  if not mode or s['disabled'] or s['mirror']:return None
+  w,h=mode[:2] if s['transform']%2==0 else mode[1::-1]
+  x,y=map(int,s['position'].split('x'));return x,y,x+w/s['scale'],y+h/s['scale']
+ one=area(actual[name])
+ others=[area(s) for output,s in actual.items() if output!=name]
+ return bool(one) and any(o and one[0]<o[2]-1 and o[0]<one[2]-1 and one[1]<o[3]-1 and o[1]<one[3]-1 for o in others)
 
 def wanted(saved,current):
  """What of a saved arrangement holds now, or nothing if it is one of other displays."""
@@ -102,7 +113,9 @@ def wanted(saved,current):
  others=any(not m.get('disabled') for name,m in names.items() if not built_in(name))
  shut=others and lid_closed()
  if not shut:return saved
- return [dict(s,disabled=True) if built_in(s['output']) else dict(s,mirror='') if built_in(s.get('mirror') or '') else s for s in saved]
+ # The panel is switched off, and on again with the lid, by hypr/macos-displays.lua alone, which must know that it did.
+ rest=[dict(s,mirror='') if built_in(s.get('mirror') or '') else s for s in saved if not built_in(s['output'])]
+ return rest if any(not s.get('disabled') and not s.get('mirror') for s in rest) else []
 
 def already_active(saved,current):
  # Compare numeric rates so 240.00 and 240.000 do not trigger another modeset.
@@ -116,6 +129,7 @@ def already_active(saved,current):
   resolution,_,rate=desired['mode'].partition('@')
   live,_,hz=active['mode'].partition('@')
   if resolution!=live or not rate or not hz or abs(float(rate)-float(hz))>=0.01:return False
+  if desired.get('position')=='auto' and covered(desired['output'],actual):return False
   if any(active.get(k)!=v for k,v in desired.items() if k!='mode' and v!='auto'):return False
  return True
 

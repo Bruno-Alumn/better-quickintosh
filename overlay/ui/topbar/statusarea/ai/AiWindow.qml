@@ -77,7 +77,7 @@ Scope {
                         inputArea.text = (inputArea.text.length > 0 ? inputArea.text + " " : "") + text
                         inputArea.cursorPosition = inputArea.text.length
                     }
-                    errorCallback: function(msg) { conversation.fail(msg) }
+                    errorCallback: function(msg) { conversation.note(msg) }
                 }
 
                 Component.onCompleted: {
@@ -335,6 +335,9 @@ Scope {
                                 spacing: 4
 
                                 Text {
+                                    // All of it: "/a/long/path/../../.ssh/config" would show only its harmless start.
+                                    width: parent.width
+                                    wrapMode: Text.WrapAnywhere
                                     text: (win.pendingItem && win.pendingItem.path) ? win.pendingItem.path : ""
                                     textFormat: Text.PlainText
                                     color: "#FFDD88"
@@ -374,6 +377,9 @@ Scope {
                                 spacing: 6
 
                                 Text {
+                                    // All of it: "/a/long/path/../../.ssh/config" would show only its harmless start.
+                                    width: parent.width
+                                    wrapMode: Text.WrapAnywhere
                                     text: (win.pendingItem && win.pendingItem.path) ? win.pendingItem.path : ""
                                     textFormat: Text.PlainText
                                     color: "#FFDD88"

@@ -38,7 +38,7 @@ function searchRows(text, source) {
         if (found[0].isCalc) {
             add(I18n.tr("Calculatrice"), found)
             // "2+2" is a sum; "2024" or "2024-12-23" is as likely part of a name.
-            if (/[-+*/^%!()]/.test(needle) && !/^\d+([-/]\d+)+$/.test(needle)) sections.unshift(sections.pop())
+            if (/[-+*/^%!()−×÷]/.test(needle) && !/^\d+([-/]\d+)+$/.test(needle)) sections.unshift(sections.pop())
         }
     }
     if (unit && !unit.explicit) add(I18n.tr("Calculatrice"), converted)
