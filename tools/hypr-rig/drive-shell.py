@@ -472,6 +472,45 @@ for x, y, where in ((300, 900, "the wallpaper"), (1755, 16, "the menu bar"), (W 
     second.kill()
     check("both are gone", lambda: not ask("clients"), frames_now)
     time.sleep(0.4)
+# The Dock by keyboard. Under the pointer is another window than the one in use.
+hands.move(300, 900)
+first = start("rig.First", 420, 300)
+second = start("rig.Second", 420, 300)
+for name, x in (("First", 200), ("Second", 1200)):
+    lua(f"hl.dispatch(hl.dsp.window.move({{ x = {x}, y = 300, exact = true, window = 'class:rig.{name}' }}))")
+time.sleep(0.6)
+hands.move(1400, 450)
+time.sleep(0.4)
+lua("hl.dispatch(hl.dsp.focus({ window = 'class:rig.First' }))")
+time.sleep(1)  # the shell asks Hyprland which window it is
+
+
+def dock_key():
+    return state("dock").get("keyboard", -1)
+
+
+for way in ("esc", "ctrl+f3"):
+    check(f"the window in use has the keyboard, the pointer over another ({way})", lambda: focused() == "rig.First" and typed("rig.First", "a"), focused)
+    hands.combo("ctrl+f3")
+    check("Control-F3 gives it to the Dock", lambda: dock_key() == 0, dock_key)
+    time.sleep(0.4)
+    hands.combo("right")
+    check("the arrow keys move along it", lambda: dock_key() == 1, dock_key)
+    shot("dock-keyboard")
+    check("the window does not get them", lambda: "Right" not in keys_of("rig.First"), lambda: keys_of("rig.First"))
+    hands.combo(way)
+    check("the Dock lets go", lambda: dock_key() == -1, dock_key)
+    time.sleep(0.5)
+check("the same window has the keyboard back", lambda: focused() == "rig.First" and typed("rig.First", "a"), focused)
+hands.combo("ctrl+f3")
+check("the Dock has the keyboard again", lambda: dock_key() == 0, dock_key)
+time.sleep(0.4)
+hands.combo("cmd+tab")
+check("a quick Cmd+Tab goes to the other window", lambda: dock_key() == -1 and focused() == "rig.Second" and typed("rig.Second", "a"), lambda: (dock_key(), focused()))
+first.kill()
+second.kill()
+check("both windows are gone", lambda: not ask("clients"), frames_now)
+time.sleep(0.4)
 NOTES = OUT / "home/Desktop/Notes.txt"
 first = start("rig.First")
 hands.click(1860, 218)

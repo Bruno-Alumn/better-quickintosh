@@ -18,6 +18,7 @@ import time
 import unittest
 import urllib.parse
 import zipfile
+import zoneinfo
 from pathlib import Path
 from unittest import mock
 
@@ -325,14 +326,14 @@ class SettingsByKeyboard(unittest.TestCase):
 class DockByKeyboard(unittest.TestCase):
     """tahoedock/TahoeDockSurface.qml: Control-F3, then the arrow keys."""
     def ask(self, steps, position="bottom"):
-        keys = "Escape Up Down Left Right Tab Backtab Home End Menu F10 Return Enter Space A ShiftModifier ControlModifier AltModifier MetaModifier".split()
+        keys = "Escape Up Down Left Right Tab Backtab Home End Menu F10 Return Enter Space A ShiftModifier ControlModifier AltModifier MetaModifier Meta Super_L Super_R Alt".split()
         code = (REPO / "overlay/components/MenuKeys.js").read_text(encoding="utf-8").replace(".pragma library", "") \
             + "\nconst MenuKeys = {step}, root = {}, log = [], Qt = {" + ", ".join(f"Key_{k}: {1 << i}, {k}: {1 << i}" for i, k in enumerate(keys)) + "};\n" \
-            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }}, Panels = {spotlightOpened: false};\n" \
-            + "const scope = {keyIndex: -1, keyItem: '', revealed: false, stackOpen: false, stackPending: false, dockDragging: false, controller: {menuVisible: false}, options: {position: '%s'}, vertical: %s,\n" % (position, str(position != "bottom").lower()) \
+            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }}, Panels = {spotlightOpened: false, anyOpened: false, aboutOpened: false}, MenuCoordinator = {owner: null}, WorkspaceOverviewState = {opened: false}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: s => log.push(s)}, keyBack = {on: false, restart() { this.on = true }, stop() { this.on = false }};\n" \
+            + "const scope = {keyIndex: -1, keyItem: '', keyHome: null, trashConfirm: false, clearRecentConfirm: false, revealed: false, stackOpen: false, stackPending: false, dockDragging: false, controller: {menuVisible: false, focusedAddress: '0xa1'}, options: {position: '%s'}, vertical: %s,\n" % (position, str(position != "bottom").lower()) \
             + " entries: [app('Finder'), app('Mail'), {kind: 'separator'}, app('\u00c9dition'), {kind: 'stack', path: '/d', name: 'Downloads'}, {kind: 'pin', name: 'Pin'}], label: e => e.name, menu: (e, i) => log.push('menu ' + e.name + ' ' + i)};\n" \
-            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "keepKeys", "openAt", "pressed") \
-            + " var {entryId, keyTo, keyStep, takeKeys, leaveKeys, keepKeys, openAt, pressed} = root }\n" \
+            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "giveKeysBack", "keepKeys", "openAt", "pressed") \
+            + " var {entryId, keyTo, keyStep, takeKeys, leaveKeys, giveKeysBack, keepKeys, openAt, pressed} = root }\n" \
             + "const at = () => scope.keyIndex < 0 ? '' : scope.entries[scope.keyIndex].name, go = (...keys) => keys.map(k => { pressed(Qt['Key_' + k], 0, '', false); return at() });"
         return run_qml(code, f"(() => {{ {steps} }})()")
 
@@ -347,6 +348,27 @@ class DockByKeyboard(unittest.TestCase):
                          [["menu Mail 1", "open Mail %d" % (1 << 15)], "Mail", "Pin", ""])
         self.assertEqual(self.ask("scope.controller.menuVisible = true; takeKeys(); return at()"), "", "an open menu has the keys")
         self.assertEqual(self.ask("takeKeys(); takeKeys(); return at()"), "", "the same shortcut leaves")
+
+    def test_not_while_something_else_has_the_keys(self):
+        for busy in ("Panels.anyOpened", "MenuCoordinator.owner", "WorkspaceOverviewState.opened", "scope.trashConfirm", "scope.clearRecentConfirm"):
+            self.assertEqual(self.ask(f"{busy} = true; takeKeys(); return at()"), "", busy)
+        self.assertEqual(self.ask("Panels.anyOpened = Panels.aboutOpened = true; takeKeys(); return at()"), "Finder", "About is a window")
+
+    def test_command_leaves_for_its_shortcut(self):
+        for key in ("Meta", "Super_L", "Alt"):
+            self.assertEqual(self.ask(f"takeKeys(); return [pressed(Qt.Key_{key}, 0, '', false), at(), keyBack.on]"), [False, "", False], key)
+
+    def test_the_window_gets_the_keyboard_back(self):
+        source = (REPO / "overlay/tahoedock/TahoeDockSurface.qml").read_text(encoding="utf-8")
+        back = re.search(r"id:keyBack;interval:80\n  onTriggered:{(.*?)\n  }\n", source, re.S)[1].replace("root.keyHome", "scope.keyHome")
+        back = f"const back = () => {{ if (keyBack.on) {{ {back} }} }};"
+        wanted = ['hl.dsp.focus({window="address:0xa1"})']
+        # The Dock has the keyboard by then, no window.
+        self.assertEqual(self.ask(back + "takeKeys(); scope.controller.focusedAddress = ''; go('Escape'); back(); return log"), wanted)
+        self.assertEqual(self.ask(back + "takeKeys(); takeKeys(); back(); return log"), wanted, "the same shortcut")
+        self.assertEqual(self.ask(back + "takeKeys(); Hyprland.focusedWorkspace = {id: 2}; go('Escape'); back(); return log"), [], "not from another Space")
+        self.assertEqual(self.ask(back + "scope.controller.focusedAddress = ''; takeKeys(); go('Escape'); back(); return log"), [], "an empty desktop")
+        self.assertEqual(self.ask(back + "takeKeys(); leaveKeys(); back(); return log"), [], "a click elsewhere")
 
     def test_the_grab_comes_after_the_keyboard(self):
         """Hyprland ends every grab when a panel asks for the keyboard."""
@@ -374,7 +396,14 @@ class MissionControl(unittest.TestCase):
         source = (REPO / "overlay/workspaceoverview/OverviewModel.js").read_text(encoding="utf-8")
         code = "\n".join(line for line in source.splitlines() if not line.startswith("."))
         rows = "const row = (id, monitor) => ({key: String(id), id, windows: monitor === undefined ? [] : [{monitor}]}), rows = [row(1, 0), row(2, 1), row(3, 1), row(4, 0), row(5)], to = id => neighbor(rows, String(id))?.id;"
-        self.assertEqual(run_qml(code + "\n" + rows, "[to(1), to(2), to(3), to(4), to(5), to(9) ?? null, neighbor([row(7, 1)], '7')]"), [4, 3, 2, 1, 4, None, None])
+        self.assertEqual(run_qml(code + "\n" + rows, "[to(1), to(2), to(3), to(4), to(5), to(9) ?? null, neighbor([row(7, 1)], '7'), neighbor([row(1, 0), row(2), row(3, 1), row(4, 0)], '3').id]"),
+                         [4, 3, 2, 1, 4, None, None, 2])
+
+    def test_its_display_goes(self):
+        source = (REPO / "overlay/services/WorkspaceOverviewState.qml").read_text(encoding="utf-8")
+        line = re.search(r'if \([^\n]*"monitorremoved"[^\n]*', source)[0]
+        code = "const log = [], root = {opened: true, output: 'DP-1', leaveThen: a => log.push(a), close: () => log.push('close')}, gone = data => { const event = {name: 'monitorremoved', data}; " + line + "\n};"
+        self.assertEqual(run_qml(code, "(() => { gone('DP-2'); gone('DP-1'); root.opened = false; gone('DP-1'); return log })()"), [None], "and the other display keeps its Space")
 
 
 class DoneSound(unittest.TestCase):
@@ -382,10 +411,11 @@ class DoneSound(unittest.TestCase):
         for name in ("Pomodoro", "Timer"):
             source = (REPO / f"overlay/services/{name}State.qml").read_text(encoding="utf-8")
             command = "".join(re.findall(r'"([^"]*)"', re.search(r'"sh", "-c",(.*?)\]', source, re.S)[1]))
-            for there, wanted in ((("canberra-gtk-play", "paplay"), ["canberra-gtk-play"]), (("paplay",), ["paplay"]), ((), [])):
+            for there, wanted in ((("canberra-gtk-play", "paplay"), ["canberra-gtk-play"]), (("paplay",), ["paplay"]), ((), []), (("broken", "paplay"), ["paplay"])):
                 with tempfile.TemporaryDirectory() as folder:
                     for player in there:
-                        (Path(folder) / player).write_text(f"#!/bin/sh\necho {player}\n")
+                        broken, player = player == "broken", player.replace("broken", "canberra-gtk-play")
+                        (Path(folder) / player).write_text("#!/bin/sh\nexit 1\n" if broken else f"#!/bin/sh\necho {player}\n")
                         (Path(folder) / player).chmod(0o755)
                     done = subprocess.run(["/bin/sh", "-c", command], env={"PATH": folder}, capture_output=True, text=True)
                 self.assertEqual(done.stdout.split(), wanted, name)
@@ -407,6 +437,24 @@ class SyncedCalendar(unittest.TestCase):
         store.set_event_dates(component, {"day": "2027-07-10", "allDay": True})
         self.assertEqual([str(put[key]) for key in ("DTSTART", "DTEND")], ["2027-07-10", "2027-07-11"])
 
+    def test_the_end_of_a_length(self):
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        zone, D, delta = zoneinfo.ZoneInfo("Europe/Madrid"), store.datetime, store.timedelta
+
+        def end(start, length):
+            def decoded(*_):
+                if isinstance(length, Exception):
+                    raise length
+                return length
+            return store.after(start, type("Event", (), {"decoded": decoded}))
+        night = D(2027, 3, 28, 1, tzinfo=zone)  # the clock goes from 2 to 3
+        self.assertEqual(end(night, delta(hours=2)).astimezone(zone).hour, 4)
+        self.assertEqual(end(night, delta(days=1)).astimezone(zone).replace(tzinfo=None), D(2027, 3, 29, 1))
+        for unreadable in (ValueError("x"), None):
+            self.assertEqual(end(night, unreadable), night)
+            self.assertEqual(end(store.date(2027, 7, 10), unreadable), store.date(2027, 7, 11))
+        self.assertEqual(end(store.date(2027, 7, 10), delta(days=3)), store.date(2027, 7, 13))
+
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_an_event_with_a_duration(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -415,6 +463,24 @@ class SyncedCalendar(unittest.TestCase):
             row = store.synced_items({"p": Path(folder)})[0]
         minutes = lambda text: int(text[:2]) * 60 + int(text[3:])
         self.assertEqual((minutes(row["end_time"]) - minutes(row["time"])) % 1440, 90)
+
+
+class SmallFixes(unittest.TestCase):
+    def test_the_quote_changes_at_midnight_in_summer(self):
+        code = "const RealDate = Date, root = {}; let now; Date = function (...a) { return a.length ? new RealDate(...a) : new RealDate(now) };\n" + qml("services/QuoteState.qml", "_dayOfYear")
+        self.assertEqual(run_qml(code, "(() => [[0, 1, 12], [6, 10, 0], [6, 10, 23]].map(([m, d, h]) => { now = new RealDate(2027, m, d, h, 30); return root._dayOfYear() }))()"), [1, 191, 191])
+
+    def test_an_old_error_is_no_refusal(self):
+        source = (REPO / "overlay/settingsapp/SettingsRow.qml").read_text(encoding="utf-8")
+        send = re.search(r"function send\(\){.*?restore\(\)}", source)[0]
+        code = "const log = [], text = 'name'; let refuse = false; const root = {settingsState: {error: 'old'}, edited(t) { if (refuse) this.settingsState.error = 'no'; log.push(t) }}, restore = () => log.push('back');\n" + send
+        self.assertEqual(run_qml(code, "(() => { send(); refuse = true; send(); root.settingsState = null; root.edited = t => log.push(t); send(); return log })()"), ["name", "name", "back", "name"])
+        self.assertEqual(re.findall(r"(?<!: naming )SettingsState\b.*", source), ["SettingsState:null"], "the shell must not start the service of Settings")
+
+    def test_caps_lock_waits_for_its_lights(self):
+        source = (REPO / "overlay/rosa/services/Keyboard.qml").read_text(encoding="utf-8")
+        self.assertIn("root.capsLeds = found; ledsRead.restart()", source)
+        self.assertRegex(source, r"id: ledsRead; interval: 400; onTriggered: root.updateCaps\(\)")
 
 
 class HalfTypedTask(unittest.TestCase):

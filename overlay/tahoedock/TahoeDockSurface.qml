@@ -226,10 +226,25 @@ Scope {
   keyIndex=index;keyItem=entryId(entries[index]);revealed=true;hideDelay.stop()
  }
  function keyStep(from,by,fits){return MenuKeys.step(entries.length,from,by,i=>entries[i].kind!=='separator' && (!fits || fits(entries[i])))}
+ // The window that had the keyboard, and its Space.
+ property var keyHome:null
  function takeKeys(){
-  if(keyIndex>=0){leaveKeys();return}
-  if(Panels.spotlightOpened || stackOpen || stackPending || controller.menuVisible || dockDragging)return
+  if(keyIndex>=0){giveKeysBack();return}
+  // About is a window: it stays open without holding the keyboard.
+  if(Panels.spotlightOpened || Panels.anyOpened && !Panels.aboutOpened || MenuCoordinator.owner || WorkspaceOverviewState.opened || trashConfirm || clearRecentConfirm
+     || stackOpen || stackPending || controller.menuVisible || dockDragging)return
+  keyBack.stop();keyHome={address:controller.focusedAddress,space:Hyprland.focusedWorkspace?.id}
   keyTo(keyStep(-1,1))
+ }
+ // Hyprland alone would give it to the window under the pointer, on another display too.
+ function giveKeysBack(){leaveKeys();keyBack.restart()}
+ Timer{
+  id:keyBack;interval:80
+  onTriggered:{
+   const home=root.keyHome
+   if(/^0x[0-9a-f]+$/i.test(home?.address || '') && home.space===Hyprland.focusedWorkspace?.id)
+    Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:'+home.address+'"})':'focuswindow address:'+home.address)
+  }
  }
  function leaveKeys(){
   if(keyIndex<0)return
@@ -246,7 +261,9 @@ Scope {
  function pressed(key,modifiers,text,repeated){
   const at=keyIndex,back=vertical ? Qt.Key_Up:Qt.Key_Left,on=vertical ? Qt.Key_Down:Qt.Key_Right
   const away=!vertical ? Qt.Key_Up:options.position==='left' ? Qt.Key_Right:Qt.Key_Left
-  if(key===Qt.Key_Escape)leaveKeys()
+  // Command starts a shortcut (Command-Tab) that Hyprland refuses while the Dock holds the keyboard.
+  if([Qt.Key_Meta,Qt.Key_Super_L,Qt.Key_Super_R,Qt.Key_Alt].includes(key)){leaveKeys();return false}
+  if(key===Qt.Key_Escape)giveKeysBack()
   else if(key===back || key===Qt.Key_Backtab)keyTo(keyStep(at,-1))
   else if(key===on || key===Qt.Key_Tab)keyTo(keyStep(at,1))
   else if(key===Qt.Key_Home)keyTo(keyStep(-1,1))

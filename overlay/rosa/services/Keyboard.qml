@@ -26,7 +26,7 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 const found = this.text.split("\n").filter(l => l.trim() !== "")
-                if (found.join() !== root.capsLeds.join()) { root.capsLeds = found; Qt.callLater(root.updateCaps) }
+                if (found.join() !== root.capsLeds.join()) { root.capsLeds = found; ledsRead.restart() }
             }
         }
     }
@@ -45,6 +45,8 @@ Singleton {
         }
     }
 
+    // New lights are not read yet: asked at once, they would all be off.
+    Timer { id: ledsRead; interval: 400; onTriggered: root.updateCaps() }
     Timer { id: keyboardCame; interval: 700; onTriggered: findLeds.running = true }
 
     function updateCaps() {
