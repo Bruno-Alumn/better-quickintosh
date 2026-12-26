@@ -10,6 +10,13 @@ Item {
  readonly property bool previewStack:!!entry.stack && entry.display!=='folder' && entry.previews && entry.previews.length>0
  property real iconSize:52
  property bool dropTarget:false
+ property string label:''
+ property bool keyed:false
+ Accessible.role:Accessible.Button
+ Accessible.name:label
+ Accessible.focused:keyed
+ Accessible.ignored:!visible
+ Accessible.onPressAction:activated(0)
  property real dropScale:dropTarget ? 1.06:1
  Behavior on dropScale{NumberAnimation{duration:RenderPolicy.ShellMotion.duration(110);easing.type:Easing.OutCubic}}
  property real zoom:1
@@ -42,6 +49,7 @@ Item {
   transformOrigin:root.vertical ? (ShellConfig.options.dockAppearance.position==='right' ? Item.Right:Item.Left):Item.Bottom
   width:root.iconSize;height:width;scale:root.dragging ? 1:root.zoom*root.dropScale
   transform:Translate{y:(!root.dragging && !root.vertical ? -root.bounce : 0);x:(!root.dragging && root.vertical ? root.bounce : 0);Behavior on x{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}Behavior on y{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}}
+  Rectangle{visible:root.keyed;anchors.fill:parent;anchors.margins:-3;radius:width*.24;color:'transparent';border.width:2;border.color:'#0a84ff'}
   // Qt's platform icon provider shares QPixmap state with the GUI thread.
   // Decode local files in the background, never image:// provider requests.
   DockOptics {id:optics;anchors.fill:parent;image:picture;normalize:root.entry.kind==='app'}

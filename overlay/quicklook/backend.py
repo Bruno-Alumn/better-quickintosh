@@ -151,18 +151,18 @@ def trash_file(value):
  return Gio.File.new_for_uri(str(value))
 def transfer_trash(value,dest,action):
  from gi.repository import Gio
- source=trash_file(value);info=source.query_info('standard::name,standard::display-name,standard::type',Gio.FileQueryInfoFlags.NONE,None)
+ source=trash_file(value);info=source.query_info('standard::name,standard::display-name,standard::type,standard::target-uri',Gio.FileQueryInfoFlags.NONE,None)
  name=info.get_display_name() or info.get_name();target=dest/name;index=2
  while target.exists() or target.is_symlink():target=dest/(Path(name).stem+' '+str(index)+Path(name).suffix);index+=1
  if action=='link':raise ValueError('Move or copy items out of Trash instead of linking them')
  if action=='move':source.move(Gio.File.new_for_path(str(target)),Gio.FileCopyFlags.NONE,None,None,None)
  elif info.get_file_type()==Gio.FileType.DIRECTORY:
-  # GIO copy is not recursive. The physical home-trash directory is safe to
+  # GIO copy is not recursive. The physical trash directory is safe to
   # copy while retaining its trash metadata; moves use GIO to clean metadata.
-  name=os.fsdecode(urllib.parse.unquote_to_bytes(urllib.parse.urlsplit(str(value)).path)).lstrip('/')
-  if '/' in name or name in ['.','..']:raise ValueError('Unsupported Trash directory')
-  physical=Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'Trash/files'/name
-  if not physical.is_dir():raise ValueError('This Trash directory must be restored in Finder')
+  # GVfs says where that is, on this drive or another.
+  physical=Gio.File.new_for_uri(info.get_attribute_string('standard::target-uri') or str(value)).get_path()
+  physical=Path(physical) if physical else None
+  if not physical or physical.parent.name!='files' or not physical.is_dir():raise ValueError('This Trash directory must be restored in Finder')
   shutil.copytree(physical,target,symlinks=True)
  else:source.copy(Gio.File.new_for_path(str(target)),Gio.FileCopyFlags.NOFOLLOW_SYMLINKS,None,None,None)
  return str(target)

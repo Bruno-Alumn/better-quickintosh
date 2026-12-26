@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -319,6 +320,41 @@ class SettingsByKeyboard(unittest.TestCase):
         text = (REPO / "overlay/ui/settings/pages/WifiPage.qml").read_text(encoding="utf-8")
         self.assertIn('onAccepted: if (text !== "") join()', text)
         self.assertEqual(text.count("_pwField.join()"), 2, "the button still tries with what is saved")
+
+
+class DockByKeyboard(unittest.TestCase):
+    """tahoedock/TahoeDockSurface.qml: Control-F3, then the arrow keys."""
+    def ask(self, steps, position="bottom"):
+        keys = "Escape Up Down Left Right Tab Backtab Home End Menu F10 Return Enter Space A ShiftModifier ControlModifier AltModifier MetaModifier".split()
+        code = (REPO / "overlay/components/MenuKeys.js").read_text(encoding="utf-8").replace(".pragma library", "") \
+            + "\nconst MenuKeys = {step}, root = {}, log = [], Qt = {" + ", ".join(f"Key_{k}: {1 << i}, {k}: {1 << i}" for i, k in enumerate(keys)) + "};\n" \
+            + "const app = name => ({kind: 'app', key: name, name}), hideDelay = {stop() {}, restart() {}}, keyPress = {restart() { log.push('open ' + this.entry.name + ' ' + this.modifiers) }};\n" \
+            + "const scope = {keyIndex: -1, keyItem: '', revealed: false, stackOpen: false, stackPending: false, dockDragging: false, controller: {menuVisible: false}, options: {position: '%s'}, vertical: %s,\n" % (position, str(position != "bottom").lower()) \
+            + " entries: [app('Finder'), app('Mail'), {kind: 'separator'}, app('\u00c9dition'), {kind: 'stack', path: '/d', name: 'Downloads'}, {kind: 'pin', name: 'Pin'}], label: e => e.name, menu: (e, i) => log.push('menu ' + e.name + ' ' + i)};\n" \
+            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "entryId", "keyTo", "keyStep", "takeKeys", "leaveKeys", "keepKeys", "pressed") \
+            + " var {entryId, keyTo, keyStep, takeKeys, leaveKeys, keepKeys, pressed} = root }\n" \
+            + "const at = () => scope.keyIndex < 0 ? '' : scope.entries[scope.keyIndex].name, go = (...keys) => keys.map(k => { pressed(Qt['Key_' + k], 0, '', false); return at() });"
+        return run_qml(code, f"(() => {{ {steps} }})()")
+
+    def test_arrows_skip_separators_and_go_round(self):
+        self.assertEqual(self.ask("takeKeys(); return [at(), ...go('Right', 'Right', 'Left', 'Home', 'Left', 'Tab', 'End', 'Backtab')]"),
+                         ["Finder", "Mail", "\u00c9dition", "Mail", "Finder", "Pin", "Finder", "Pin", "Downloads"])
+        self.assertEqual(self.ask("takeKeys(); return go('Down', 'Up', 'Left')", "right"), ["Mail", "Finder", ""])
+
+    def test_menu_open_and_leave(self):
+        self.assertEqual(self.ask("takeKeys(); go('Right', 'Up'); takeKeys(); go('Right'); pressed(Qt.Key_Return, Qt.ShiftModifier, '', true); const held = at(); pressed(Qt.Key_Return, Qt.ShiftModifier, '', false);"
+                                  "takeKeys(); go('End', 'Up'); const pin = at(); go('Escape'); return [log, held, pin, at()]"),
+                         [["menu Mail 1", "open Mail %d" % (1 << 15)], "Mail", "Pin", ""])
+        self.assertEqual(self.ask("scope.controller.menuVisible = true; takeKeys(); return at()"), "", "an open menu has the keys")
+        self.assertEqual(self.ask("takeKeys(); takeKeys(); return at()"), "", "the same shortcut leaves")
+
+    def test_letters(self):
+        self.assertEqual(self.ask("takeKeys(); const a = pressed(Qt.Key_A, 0, '\u00e9', false), one = at(); pressed(Qt.Key_A, 0, 'x', false); const none = at(); return [a, one, none, pressed(Qt.Key_A, Qt.ControlModifier, 'm', false), at()]"),
+                         [True, "\u00c9dition", "\u00c9dition", False, "\u00c9dition"])
+
+    def test_items_that_come_and_go(self):
+        self.assertEqual(self.ask("takeKeys(); go('Right'); scope.entries = [app('New'), ...scope.entries]; keepKeys(); const moved = at(); scope.entries = scope.entries.filter(e => e.name !== 'Mail'); keepKeys();"
+                                  "const gone = at(); scope.entries = []; keepKeys(); return [moved, gone, scope.keyIndex]"), ["Mail", "\u00c9dition", -1])
 
 
 class HalfTypedTask(unittest.TestCase):
@@ -1573,7 +1609,14 @@ const root = {};
                                        "navigate(5); navigate(5); return [next, data.preview, index, context] })()"), [["gone.txt", "", 1], "file:///b.png", 2, "desktop"])
         sheet = (REPO / "overlay/quicklook/QuickLookWindow.qml").read_text(encoding="utf-8")
         self.assertNotIn("QuickLookState.index=", sheet)
-        self.assertIn("const i=index;window.indexSheet=false;QuickLookState.show(", sheet, "closing the sheet takes the tile away")
+        self.assertIn("window.indexSheet=false;QuickLookState.show(QuickLookState.paths,i,", sheet, "what the sheet shows is not there after it closes")
+
+    def test_keys_in_the_index_sheet(self):
+        code = "const root = {}, keys = ['Left', 'Right', 'Up', 'Down', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'], Qt = Object.fromEntries(keys.map((k, i) => ['Key_' + k, i + 1])), QuickLookState = {paths: Array(23)};\n" \
+               "const scope = {picked: 0}; with (scope) { " + qml("quicklook/QuickLookWindow.qml", "pick") + " }\n" \
+               "const go = (from, ...keys) => { scope.picked = from; return keys.map(k => { root.pick(Qt['Key_' + k], 8, 2); return scope.picked }) };"
+        self.assertEqual(run_qml(code, "[go(0, 'Left', 'Up', 'Right', 'Down', 'Down', 'Down'), go(15, 'Down', 'Down', 'Right', 'Up'), go(3, 'PageDown', 'PageDown', 'PageUp', 'End', 'Home'), root.pick(Qt.Key_Tab, 8, 2)]"),
+                         [[0, 0, 1, 9, 17, 17], [22, 22, 22, 14], [19, 19, 3, 22, 0], False])
 
     def test_a_copy_beside_the_original(self):
         source = self.folder / "clip.mp4"
@@ -1997,7 +2040,8 @@ class RecentFiles(unittest.TestCase):
         for patch in (mock.patch.dict(os.environ, {"HOME": folder.name}), mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in ("PIL", "window_identity", "window_navigation", "window_query")})):
             patch.start()
             self.addCleanup(patch.stop)
-        self.dock = load(REPO / "overlay/tahoedock/backend.py", "dock_backend")
+        with mock.patch.object(sys, "path", [str(REPO / "overlay/tahoedock")] + sys.path):
+            self.dock = load(REPO / "overlay/tahoedock/backend.py", "dock_backend")
         self.dock.STATE = Path(folder.name)
         self.dock._recent_file = Path(folder.name) / "recent-files.json"
 
@@ -2017,6 +2061,81 @@ class RecentFiles(unittest.TestCase):
         (self.dock.STATE / "files/link").symlink_to("nowhere")
         with mock.patch.object(self.dock, "trash_root", lambda: self.dock.STATE):
             self.assertEqual((self.dock.trashcount(), [item["name"] for item in self.dock.trashfiles()]), (1, ["link"]))
+
+    MOUNTS = "\n".join((
+        r"22 1 259:2 / / rw shared:1 - ext4 /dev/nvme0n1p2 rw",
+        r"30 22 259:1 / /boot/efi rw - vfat /dev/nvme0n1p1 rw",
+        r"31 22 0:40 / /mnt/nas rw - nfs4 nas:/share rw",
+        r"32 22 0:41 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw",
+        r"33 22 8:1 / /run/media/me/Fotos\040für\134Oma rw shared:9 master:2 - fuseblk /dev/sda1 rw",
+        r"34 22 8:2 / /run/media/me/Quiet rw - ext4 /dev/sda2 rw",
+        "", "broken"))
+
+    def test_the_drives_that_can_have_a_trash(self):
+        fstab = "# x\nUUID=1 /run/media/me/Quiet ext4 defaults,x-gvfs-notrash 0 0\n"
+        self.assertEqual(self.dock.trash_places.drives(self.MOUNTS, fstab), ["/run/media/me/Fotos für\\Oma"])
+
+    def drive(self, name, kind=".Trash-7", files=("a",)):
+        top = self.dock.STATE / name
+        for part in ("files", "info"):
+            (top / kind / part).mkdir(parents=True)
+        for file in files:
+            (top / kind / "files" / file).write_text("x")
+        return top
+
+    def test_trash_folders_of_drives(self):
+        places = self.dock.trash_places
+        own, shared, loose = self.drive("own"), self.drive("shared", ".Trash/7"), self.drive("loose", ".Trash/7")
+        (shared / ".Trash").chmod(0o1777)
+        (self.dock.STATE / "link").mkdir()
+        (self.dock.STATE / "link/.Trash-7").symlink_to(own / ".Trash-7")
+        (self.dock.STATE / "again").symlink_to(own)  # the same drive in a second place
+        tops = [own, self.dock.STATE / "again", shared, loose, self.dock.STATE / "link", self.dock.STATE / "gone"]
+        found = [(own, own / ".Trash-7"), (shared, shared / ".Trash/7")]
+        self.assertEqual(places.folders(tops, 7), found)
+        real = Path.lstat
+        def lstat(path):
+            if own in path.parents:
+                raise OSError(5, "Input/output error")
+            return real(path)
+        with mock.patch.object(Path, "lstat", lstat):
+            self.assertEqual(places.folders([own, shared], 7), found[1:])
+
+    def test_the_trash_of_another_drive(self):
+        name = "Grüße 100% `a\\b.txt"
+        top = self.drive("USB é", files=(name, "damaged", "\\odd"))
+        info = top / ".Trash-7/info"
+        (info / (name + ".trashinfo")).write_text("[Trash Info]\nPath=" + urllib.parse.quote("Bilder/" + name) + "\nDeletionDate=2026-12-01T10:00:00\n", encoding="utf-8")
+        (info / "damaged.trashinfo").write_bytes(b"\xff\xfe nonsense")
+        home = self.drive("home", "Trash", files=("\\start", "plain")) / "Trash"
+        drives = self.dock._drives
+        with mock.patch.object(self.dock, "trash_root", lambda: home), mock.patch.object(drives, "places", [(top, top / ".Trash-7")]), mock.patch.object(drives, "total", 3):
+            self.assertEqual(self.dock.trashcount(), 5)
+            items = {item["name"]: item for item in self.dock.trashfiles()}
+            self.assertEqual(len(items), 5, "as many as are counted")
+            self.assertEqual(items[name]["original"], str(top / "Bilder" / name))
+            self.assertEqual(self.dock.trashed_from(items[name]["trashUri"]), str(top / "Bilder" / name))
+            self.assertRaises(ValueError, self.dock.trashed_from, "trash:///../x")
+            shutil.rmtree(top)  # pulled out, before that is noticed
+            self.assertEqual(len(self.dock.trashfiles()), 2)
+
+    def test_addresses_of_trashed_items(self):
+        address = self.dock.trash_places.address
+        self.assertEqual(address(Path("/h/Trash/files/a b"), True), "trash:///a%20b")
+        self.assertEqual(address(Path("/h/Trash/files/\\a"), True), "trash:///%60%5Ca")
+        # GVfs: the file:// address with \ for /, quoted once more.
+        self.assertEqual(address(Path("/m/ü x/.Trash-7/files/a;b"), False), "trash:///%5Cm%5C%25C3%25BC%2520x%5C.Trash-7%5Cfiles%5Ca%253Bb")
+
+    def test_a_drive_that_comes_and_goes(self):
+        places, told, watched = self.dock.trash_places, [], []
+        top = self.drive("usb", ".Trash-%d" % os.getuid(), files=("a", "b"))
+        drives = places.Drives(lambda: told.append(drives.total), lambda tops, trash: watched.append((tops, trash)))
+        there = [str(top)]
+        with mock.patch.object(places, "drives", lambda *_: there):
+            drives.look(); drives.look()
+            there = []
+            drives.look()
+        self.assertEqual((told, watched[0], watched[-1]), ([2, 0], ([str(top)], [top / (".Trash-%d" % os.getuid())]), ([], [])))
 
 
 class DesktopFiles(unittest.TestCase):
