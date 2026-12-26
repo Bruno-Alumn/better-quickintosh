@@ -97,14 +97,13 @@ WlSessionLockSurface {
         Image {
             id: wallpaperImage
             anchors.fill: parent
-            source: root.context.wallpaperSource
+            source: GlassWallpaper.lockSource(root.context)
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: true
             smooth: true
 
-            sourceSize: Qt.size(root.width * (root.screen?.devicePixelRatio ?? 1),
-                                 root.height * (root.screen?.devicePixelRatio ?? 1))
+            sourceSize: GlassTracker.pixels(root.screen)
 
             onStatusChanged: {
                 if (status === Image.Ready) background.opacity = 1
