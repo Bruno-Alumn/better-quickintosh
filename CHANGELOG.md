@@ -248,6 +248,8 @@ What starts the shell comes along with an update of Quickintosh.
 - A notification shown in the island keeps its buttons in Notification Center. The island shelf shows `&` instead of `&amp;`, and leaves no gap for a picture that is gone.
 - Tasks widget: a half-typed task is added when the panel closes. Escape still discards it.
 - Settings: Wi-Fi networks, Bluetooth devices, folders excluded from search, lock screen clock styles and the apps in Activity work with the keyboard and a screen reader.
+- The very first session after installing: what is changed in Settings (Focus, notifications, privacy dots and more) reaches the desktop right away, not only after a restart.
+- Calculator, programmer mode: a result below zero is one whole word in every step, so `5 − 7 = >> 1` and dividing it give what the display says.
 
 ### Added
 

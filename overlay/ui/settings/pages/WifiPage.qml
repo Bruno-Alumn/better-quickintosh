@@ -538,13 +538,13 @@ ContentPage {
                     border.color: _nr._showError ? Qt.rgba(1, 0.42, 0.42, 0.5) : Qt.rgba(1, 1, 1, 0.18)
                     border.width: 1
                 }
-                onAccepted: {
-                    if (_nr.net && text !== "") { // also Return still held down from the row
-                        root._connectingSSID  = _nr.net.ssid
-                        root._passwordForSSID = ""
-                        NetworkManager.connectToNetwork(_nr.net.ssid, text)
-                        text = ""
-                    }
+                onAccepted: if (text !== "") join() // not the Return still held down from the row
+                function join() {
+                    if (!_nr.net) return
+                    root._connectingSSID  = _nr.net.ssid
+                    root._passwordForSSID = ""
+                    NetworkManager.connectToNetwork(_nr.net.ssid, text)
+                    text = ""
                 }
                 onVisibleChanged: {
                     if (visible) forceActiveFocus()
@@ -574,9 +574,9 @@ ContentPage {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: _pwField.accepted()
+                    onClicked: _pwField.join()
                 }
-                KeyTarget { name: I18n.tr("Joindre"); details: _nr.net ? _nr.net.ssid : ""; radius: 8; onActivated: _pwField.accepted() }
+                KeyTarget { name: I18n.tr("Joindre"); details: _nr.net ? _nr.net.ssid : ""; radius: 8; onActivated: _pwField.join() }
             }
         }
 

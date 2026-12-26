@@ -60,7 +60,10 @@ Singleton{
   onFileChanged:reload.restart()
   onSaveFailed:root.written=false
   onLoaded:{DamagedFile.keep(file);root.side.loaded(root.parsed(file));root.ready=true;root.renamed('misc:vfr','debug:vfr')}
-  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;file.writeAdapter()}}
+  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;created=true;file.writeAdapter()}}
+  // There was no folder to watch either: start again, or the other process is not heard until a restart.
+  property bool created:false
+  onSaved:if(created){created=false;watchChanges=false;watchChanges=true}
   onAdapterUpdated:if(root.ready)save.restart()
   JsonAdapter{
    id:adapter

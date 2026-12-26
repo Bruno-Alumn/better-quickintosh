@@ -251,6 +251,18 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
         self.assertEqual(self.ring("root.dismiss(1)"), [[], [], [], 2])
 
 
+class FirstStart(unittest.TestCase):
+    def test_settings_are_watched_once_their_file_exists(self):
+        for name in ("Settings", "Privacy"):
+            source = (REPO / f"overlay/services/{name}Preferences.qml").read_text(encoding="utf-8")
+            failed = re.search(r"onLoadFailed:(error=>{.*})", source)[1]
+            saved = re.search(r"onSaved:(if\(created\).*)", source)[1]
+            code = "const FileViewError = {FileNotFound: 1}, root = {}, file = {writeAdapter() {}}, log = []; let created = false;\n" \
+                   "const scope = {get watchChanges() { return true }, set watchChanges(on) { log.push(on) }};\n" \
+                   f"with (scope) {{ var failed = {failed}, saved = () => {{ {saved} }} }}"
+            self.assertEqual(run_qml(code, "(() => { saved(); failed(1); saved(); saved(); return log })()"), [False, True], name)
+
+
 class FocusProfiles(unittest.TestCase):
     """services/FocusState.qml: a profile open in Settings while a schedule has chosen another."""
     CODE = """const root = {}, ShellConfig = {ready: true, options: {session: {focus: false}}}, SettingsPreferences = {ready: true, locked: false};
@@ -297,6 +309,26 @@ class SettingsByKeyboard(unittest.TestCase):
                              ("ui/settings/pages/LockScreenPage.qml", 1), ("settingsapp/ActivityPage.qml", 1)):
             text = (REPO / "overlay" / name).read_text(encoding="utf-8")
             self.assertGreaterEqual(len(re.findall(r"\bKeyTarget ?{", text)), wanted, name)
+
+    def test_a_row_comes_before_its_buttons(self):
+        for name, row, button in (("Bluetooth", "name: _dr.dev ?", 'name: I18n.tr("Options…")'), ("Wifi", "name: _nr.net ?", 'name: I18n.tr("Joindre")')):
+            text = (REPO / f"overlay/ui/settings/pages/{name}Page.qml").read_text(encoding="utf-8")
+            self.assertLess(text.index(row), text.index(button), name)
+
+    def test_return_held_down_joins_with_no_empty_password(self):
+        text = (REPO / "overlay/ui/settings/pages/WifiPage.qml").read_text(encoding="utf-8")
+        self.assertIn('onAccepted: if (text !== "") join()', text)
+        self.assertEqual(text.count("_pwField.join()"), 2, "the button still tries with what is saved")
+
+
+class HalfTypedTask(unittest.TestCase):
+    def test_kept_when_the_field_goes(self):
+        source = (REPO / "overlay/ui/widgets/types/TasksWidget.qml").read_text(encoding="utf-8")
+        away = re.search(r"onActiveFocusChanged: {(.*?)\n {16}}", source, re.S)[1]
+        gone = re.search(r"Component.onDestruction: {(.*?)\n    }", source, re.S)[1]
+        code = "const added = [], TasksState = {addTask: t => t && added.push(t)}, WidgetState = {}, newInput = {text: '', activeFocus: false}, root = {};\n" \
+               + qml("ui/widgets/types/TasksWidget.qml", "closeEditor", "commit") + f"\nconst away = () => {{ {away} }}, gone = () => {{ {gone} }}, type = t => {{ root.adding = true; newInput.text = t }};"
+        self.assertEqual(run_qml(code, "(() => { type('milk'); away(); away(); type('eggs'); gone(); type('no'); root.closeEditor(); away(); return added })()"), ["milk", "eggs"])
 
 
 class NotesOfAVault(unittest.TestCase):
@@ -1299,6 +1331,14 @@ class Search(unittest.TestCase):
             self.assertNotRegex((self.FOLDER / name).read_text(encoding="utf-8"), r"[\"']file://[\"'] *\+", "a # or a % in the name ends the address")
 
 
+class Passwords(unittest.TestCase):
+    def test_every_way_to_copy_a_result_knows_a_secret(self):
+        text = (REPO / "rust/crates/tinycast-rs/src/main.rs").read_text(encoding="utf-8")
+        self.assertNotIn('"calc:copy"', text)
+        self.assertEqual(text.count("let (action, raw) = (c.action(), c.raw.clone());"), 3)
+        self.assertNotIn("copy_to_clipboard(&c.raw)", text)
+
+
 class Calculator(unittest.TestCase):
     """overlay/calculator/engine.py"""
 
@@ -1321,7 +1361,13 @@ class Calculator(unittest.TestCase):
         self.assertEqual(self.value("5", "NOT", mode="programmer", base=16), "F" * 15 + "A")
         self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", mode="programmer", base=16), "F" * 16)
         self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", {"action": "toggleBit", "bit": 0}, "&", "F", "=", mode="programmer", base=16), "E")
-        self.assertEqual(self.value("5", "−", "7", "=", ">>", "1", "=", mode="programmer"), str((1 << 64) - 1))  # -2 >> 1
+        self.assertEqual(self.value("5", "−", "7", "=", ">>", "1", "=", mode="programmer"), str((1 << 63) - 1))
+        self.assertEqual(self.value("5", "−", "7", "÷", "2", "=", mode="programmer"), str((1 << 63) - 1))
+        self.assertEqual(self.value("5", "±", "+", "7", "=", mode="programmer"), "2")
+        self.assertEqual(self.value("5", "±", "m+", "AC", "mr", mode="programmer"), str((1 << 64) - 5))
+        self.assertEqual(self.value({"action": "rpn"}, "5", "Enter", "7", "−", mode="programmer"), str((1 << 64) - 2))
+        self.assertEqual(self.value({"action": "bits", "bits": 8}, "5", "−", "7", "=", ">>", "1", "=", mode="programmer"), "127")
+        self.assertEqual(self.value("7", "÷", "0", "=", mode="programmer"), "Invalid calculation")
         self.assertEqual(self.value(*"FFFFFFFFFFFFFFFF", "×", *"FFFFFFFFFFFFFFFF", "=", mode="programmer", base=16), "1")
         self.assertEqual(self.value(*"3039178916883432695", "×", *"89697656625375979", "=", mode="programmer"), str(3039178916883432695 * 89697656625375979 % 2 ** 64))
         self.assertEqual(self.value("3", "^", *"100", "=", mode="programmer"), str(3 ** 100 % 2 ** 64))
@@ -1525,7 +1571,9 @@ const root = {};
 """ + qml("services/QuickLookState.qml", "immediateKind", "show", "inspect", "navigate") + "\nconst {show, inspect, navigate} = root;"
         self.assertEqual(run_qml(code, "(() => { show(['/a.wav', '/gone.txt', '/b.png'], 0, 'desktop'); data.application = 'x'; navigate(5); const next = [data.name, data.kind, index]; "
                                        "navigate(5); navigate(5); return [next, data.preview, index, context] })()"), [["gone.txt", "", 1], "file:///b.png", 2, "desktop"])
-        self.assertNotIn("QuickLookState.index=", (REPO / "overlay/quicklook/QuickLookWindow.qml").read_text(encoding="utf-8"))
+        sheet = (REPO / "overlay/quicklook/QuickLookWindow.qml").read_text(encoding="utf-8")
+        self.assertNotIn("QuickLookState.index=", sheet)
+        self.assertIn("const i=index;window.indexSheet=false;QuickLookState.show(", sheet, "closing the sheet takes the tile away")
 
     def test_a_copy_beside_the_original(self):
         source = self.folder / "clip.mp4"
@@ -1591,6 +1639,9 @@ const live = id => ({tracked: true, expire() { expired.push(id) }});
 """ + qml("rosa/overlays/IslandNotices.qml", "pushNotif", "dropNotif")
         self.assertEqual(run_qml(code, "(() => { for (const n of [1, 1, 2, 3, 4, 5, 6]) root.pushNotif({app: 'a', summary: 's' + n, body: 'b', live: live(n)}); "
                                        "const shown = root.notifStack.length; root.dropNotif(); return [shown, root.notifStack.length, expired] })()"), [5, 0, []])
+
+    def test_no_room_for_a_picture_that_is_gone(self):
+        self.assertIn("Layout.preferredHeight:visible && status!==Image.Error ? 145:0", (self.OVERLAY / "island-shelf/NotificationShelf.qml").read_text(encoding="utf-8"))
 
     def test_entities_in_the_shelf(self):
         self.assertIn("function plain(text){return NotifService.plainBody(text)}", (self.OVERLAY / "island-shelf/NotificationShelf.qml").read_text(encoding="utf-8"))
