@@ -165,6 +165,11 @@ What starts the shell comes along with an update of Quickintosh.
 - The name of a long audio output stays inside its button in Control Center.
 - File, song and network names with "<b>" and the like in them are shown as they are.
 - While nothing happens the shell starts almost no programs: it asked for the location service every 2.5 seconds, for Ollama's models twice a minute and cleaned the clipboard history each minute.
+- A window that is zoomed and then filled or snapped goes back to its own size. It kept the zoomed one for good.
+- With the app switcher open, Cmd+Left and Cmd+Right choose an app, and Cmd+Escape closes it. They went to the app, and to the session menu.
+- Spotlight: emoji, windows, snippets and clipboard entries have the best match first. `:star` and Return copied another emoji.
+- Spotlight finds words anywhere in a copied text, not only in its first line, and Cmd+C on a clipboard entry copies all of it.
+- Spotlight: a path typed in the clipboard, window or Force Quit list searches that list; a command that was dismissed no longer replaces the clipboard when it ends; a hidden app comes back with all of its windows; Backspace removes a whole emoji; a text too long for a QR code says so.
 
 ### Added
 

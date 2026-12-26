@@ -7,7 +7,7 @@ assert(repo and home and os.getenv("HOME") == home, "run this through tools/veri
 local mock = dofile(repo .. "/tools/tests/hl_mock.lua")
 
 -- hyprland.lua asks the shell what it supports; answer for it instead of running anything.
-local CAPABILITIES = 'return { ["switcher-next"] = true, ["screenshot-fullscreen"] = true, reload = true }'
+local CAPABILITIES = 'return { ["switcher-next"] = true, ["screenshot-fullscreen"] = true, reload = true, session = true }'
 local capabilities = CAPABILITIES
 io.popen = function()
     return {
@@ -1326,6 +1326,29 @@ test("the app switcher ends on any modifier its shortcut has, and at once withou
     mock.key(37, true, "Control_L"); fn(); eq(active(), b)
     mock.key(37, false, "Control_L"); mock.advance(20); eq(active(), a)
     fn(); eq(active(), b); assert(not MACOS_SWITCHER.is_visual())
+end)
+
+test("a zoomed window that is filled or snapped still knows its own size", function()
+    for _, chord in ipairs({ "CTRL + ALT + Return", "CTRL + ALT + left" }) do
+        local w = openAt({ class = "a" }, 100, 100)
+        local own = frame(w)
+        MACOS_WINDOWS.toggle_zoom(w); mock.advance(200)
+        mock.press(chord); mock.advance(200)
+        assert(MACOS_SNAP.restore_pre_snap(w)); mock.advance(200)
+        eq(frame(w), own, chord); mock.close(w)
+    end
+end)
+
+test("arrows and Escape belong to the open app switcher", function()
+    mock.open({ class = "a" }); mock.open({ class = "b" })
+    local function sent() local n = {}; for _, g in ipairs(mock.state.globals) do n[#n + 1] = g:match("[^:]+$") end; mock.state.globals = {}; return table.concat(n, " ") end
+    mock.key(133, true, "Super_L"); mock.press("SUPER + Tab"); mock.advance(100)
+    assert(MACOS_SWITCHER.is_visual()); sent()
+    mock.press("SUPER + right"); mock.press("SUPER + left"); eq(sent(), "switcher-next switcher-prev")
+    mock.key(9, true, "Escape"); mock.press("SUPER + Escape"); eq(sent(), "switcher-cancel")
+    mock.key(9, false, "Escape"); assert(not MACOS_SWITCHER.is_visual())
+    mock.key(9, true, "Escape"); mock.press("SUPER + Escape"); eq(sent(), "session", "a second one is its own again")
+    mock.key(133, false, "Super_L"); eq(active().class, "b")
 end)
 
 test("a damaged file of the shell's does not take the Mac shortcuts along", function()

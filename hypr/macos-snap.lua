@@ -304,6 +304,8 @@ local function applySnap(addr, zoneName, rect, startW, startH, startX, startY)
     local w = hl.get_active_window()
     if not w or w.address ~= addr then return end
 
+    local zoomed = not preSnapGeom[addr] and MACOS_WINDOWS and MACOS_WINDOWS.take_zoom(w, true)
+    if zoomed then startX, startY, startW, startH = zoomed.x, zoomed.y, zoomed.w, zoomed.h end
     if not preSnapGeom[addr] and startW and startH and startW >= 200 and startH >= 140 then
         preSnapGeom[addr] = { x = startX, y = startY, w = startW, h = startH, zone = zoneName }
     elseif preSnapGeom[addr] then
@@ -717,6 +719,8 @@ MACOS_SNAP = {
         if not w or not w.address then return end
         local ww, wh = vecXY(w.size)
         local wx, wy = vecXY(w.at)
+        local zoomed = not preSnapGeom[w.address] and MACOS_WINDOWS and MACOS_WINDOWS.take_zoom(w)
+        if zoomed then wx, wy, ww, wh = zoomed.x, zoomed.y, zoomed.w, zoomed.h end
         if not preSnapGeom[w.address] and ww >= 200 and wh >= 140 then
             preSnapGeom[w.address] = { x = wx, y = wy, w = ww, h = wh, zone = zoneName }
         elseif preSnapGeom[w.address] then

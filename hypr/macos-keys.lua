@@ -200,14 +200,20 @@ local function holdKeysFor(namespace, atMost)
 end
 _G.HOLD_KEYS_FOR = holdKeysFor
 
+-- With the app switcher open, Cmd and an arrow choose an app.
+local SWITCHER_STEP = { left = "quickshell:switcher-prev", right = "quickshell:switcher-next" }
+
 local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts)
     local bindOpts = { description = desc }
     if opts then
         for k, v in pairs(opts) do bindOpts[k] = v end
     end
     hl.unbind("SUPER + " .. key)
+    local step = SWITCHER_STEP[key]
     fwdBind("SUPER + " .. key, function(w)
-        if termMods == false and isTerminal(w) then
+        if step and MACOS_SWITCHER and MACOS_SWITCHER.is_visual() then
+            hl.dispatch(hl.dsp.global(step))
+        elseif termMods == false and isTerminal(w) then
             return -- no safe terminal equivalent (see TERM_NOOP note below)
         elseif termMods and isTerminal(w) then
             sendTo(w, termMods, termKey or normalKey)
@@ -921,7 +927,9 @@ local windowCycle = nil
 -- Immediate 0ms key-release hook.
 hl.on("input.keyboard.key", function(keycode, _time, state)
     if state == 0 and XKB_CMD[keycode] then windowCycle = nil end
+    if state == 1 then switcher.escaped = switcher.active and keycode == XKB_ESCAPE end
     if not switcher.active then return end
+    if switcher.escaped and switcher.visualShown then hl.dispatch(hl.dsp.global("quickshell:switcher-cancel")) end
     if state == 1 and (keycode == XKB_ESCAPE or keycode == XKB_RETURN) then
         resetSwitcher()
     elseif state == 0 then
@@ -934,6 +942,8 @@ _G.MACOS_SWITCHER = {
     quick_switch = quickSwitchApp,
     mru = buildAppMru,
     is_visual = function() return switcher.active and switcher.visualShown end,
+    -- The Escape that is down ended the switcher, so Cmd+Escape has nothing else to do.
+    escaped = function() return switcher.escaped == true end,
 }
 
 -- macOS Cmd+` / Cmd+Shift+` (Spanish º key above Tab): cycle through the windows of the same app,

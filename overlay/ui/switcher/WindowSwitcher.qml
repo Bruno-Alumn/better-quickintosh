@@ -299,6 +299,13 @@ property bool individual:false
         onPressed: root.commit()
     }
 
+    // Cmd+Escape is a shortcut of the compositor, so the key does not arrive here.
+    GlobalShortcut {
+        name: "switcher-cancel"
+        description: I18n.tr("Close the app switcher")
+        onPressed: root.cancel()
+    }
+
     GlobalShortcut {
         name: "switcher-quit"
         description: I18n.tr("Quit selected application in switcher")

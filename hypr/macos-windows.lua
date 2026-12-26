@@ -1371,6 +1371,19 @@ MACOS_WINDOWS = {
     top_remaining = topRemainingOn,
     hide_others = hideOthers,
     toggle_zoom = toggleTitlebarZoom,
+    -- The frame from before the zoom, for a window that is about to be snapped: its zoomed one is not
+    -- what it goes back to. `moved`: it was dragged, so only the size tells.
+    take_zoom = function(w, moved)
+        local z = zoomedPrev[w.address]
+        local aw, ah = vecXY(w.size)
+        if moved then
+            z = z and aw and math.abs(aw - z.zw) <= 24 and math.abs(ah - z.zh) <= 24 and z or nil
+        else
+            z = zoomRecord(w)
+        end
+        zoomedPrev[w.address] = nil
+        return z
+    end,
     -- A zoomed window whose display changed: fill the new one. False if `w` is not zoomed.
     refit_zoomed = function(w)
         local z = w and w.address and zoomedPrev[w.address]
