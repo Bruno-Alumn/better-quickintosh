@@ -682,6 +682,27 @@ hl.bind("mouse:272", function()
     end
 end, { release = true, non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: drop into zone" })
 
+-- Cmd+right-drag resizes a window from anywhere in it (hyprland.lua): not snapped any more.
+local resized = nil
+hl.bind("mouse:273", function()
+    resized = nil
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then return end
+    local c = hl.get_cursor_pos()
+    if not c or not next(preSnapGeom) then return end
+    local w = findWindowAtPoint(vecXY(c))
+    if not w or not w.address or not preSnapGeom[w.address] or (w.fullscreen or 0) ~= 0 then return end
+    local ww, wh = vecXY(w.size)
+    resized = { addr = w.address, w = ww, h = wh }
+end, { non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: resize start" })
+hl.bind("mouse:273", function()
+    local was = resized
+    resized = nil
+    local w = was and hl.get_window("address:" .. was.addr)
+    if not w or not w.size or (w.fullscreen or 0) ~= 0 then return end
+    local ww, wh = vecXY(w.size)
+    if math.abs(ww - was.w) > 2 or math.abs(wh - was.h) > 2 then preSnapGeom[was.addr] = nil end
+end, { release = true, non_consuming = true, transparent = true, ignore_mods = true, description = "Sequoia snap: resize end" })
+
 hl.on("window.close", function(w)
     if w and w.address then
         preSnapGeom[w.address] = nil

@@ -1425,16 +1425,21 @@ function M.emit(name, ...)
     return emit(name, ...)
 end
 
--- Run every binding of a chord, like a key press.
+-- Run every binding of a chord, like a key press. Returns whether the app gets it too: a binding
+-- that is not non_consuming keeps the press from it, and then the release as well.
+local kept = {}
 function M.press(key, release)
     local id, n = normalize(key), 0
+    if not release then kept[id] = nil end
     for _, b in ipairs({ table.unpack(binds) }) do
         if b.enabled and b.id == id and b.submap == state.submap and (b.opts.release or false) == (release or false) then
             n = n + 1
+            if not release and not b.opts.non_consuming then kept[id] = true end
             runAction("bind " .. b.key, b.fn)
         end
     end
     assert(n > 0, "nothing is bound to " .. key)
+    return not kept[id]
 end
 
 function M.key(code, pressed, sym)

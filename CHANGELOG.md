@@ -133,6 +133,17 @@ What starts the shell comes along with an update of Quickintosh.
   back, and a call that makes no sense, or a microphone that fails, does not end the conversation.
 - Cmd+W closes Settings, Activity Monitor, About This Mac and Music. They got a shortcut that they do not know.
 - Quick Look plays films named .ts, .mts and .m2ts on Arch, which takes those names for other kinds of files.
+- Clicking a window in Mission Control only chooses it. The click also went to the app, and pressed whatever button was under the pointer.
+- Mission Control ends when its last window closes and when Spotlight opens. It used to keep Escape for itself.
+- A window sent to another display during Mission Control stays on that display.
+- During Show Desktop, an app that opens on another display stays there and gets the keyboard.
+- "Fill" on a maximized window makes it that size. It used to come out smaller.
+- A snapped window that you resize with Cmd and the right mouse button no longer counts as snapped, so dragging it does not change its size.
+- Cmd+Option+M still brings back the last minimized window after a setting was changed. It opened the shelf of all minimized windows.
+- An app that was hidden and shows one of its windows itself comes back with all of them.
+- The size of a window made small with Cmd+Option+P is not remembered as the app's own.
+- The app switcher also works with a shortcut without Cmd. It used to stay open.
+- A damaged glass settings file or a missing `active-shell` file no longer switches off all Mac shortcuts.
 
 ### Added
 

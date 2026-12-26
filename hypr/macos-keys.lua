@@ -185,6 +185,8 @@ local function holdKeysFor(namespace, atMost)
     if held then return end
     local layer = keyboardLayer()
     if layer and layer.namespace == namespace then return end -- the shortcut closes it
+    -- Escape is Exposé's as long as that is open, and the panel would never see it.
+    if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then MACOS_EXPOSE.exit(nil) end
     held = {}
     hl.dispatch(hl.dsp.submap(TYPE_AHEAD))
     local waited, timer = 0, nil
@@ -817,9 +819,10 @@ end
 local XKB_ESCAPE, XKB_RETURN = 9, 36
 local XKB_CMD = { [64] = true, [133] = true, [134] = true } -- physical Left Alt, Left/Right Win
 
-local function snapshotCmdKeys()
+-- The modifiers that are down: Cmd, or what else the shortcut was given in Settings.
+local function snapshotModifiers()
     local held = {}
-    for _, k in ipairs({ "Super_L", "Super_R" }) do
+    for _, k in ipairs({ "Super_L", "Super_R", "Control_L", "Control_R", "Alt_L", "Alt_R" }) do
         local ok, down = pcall(hl.is_key_down, k)
         if ok and down == true then
             table.insert(held, k)
@@ -829,9 +832,6 @@ local function snapshotCmdKeys()
 end
 
 local function isCmdStillHeld()
-    if #switcher.watchedKeys == 0 then
-        return true
-    end
     for _, k in ipairs(switcher.watchedKeys) do
         local ok, down = pcall(hl.is_key_down, k)
         if ok and down == true then
@@ -888,11 +888,16 @@ local function onCmdTab(dir)
         MACOS_REVEAL.exit()
     end
     if not switcher.active then
+        local keys = snapshotModifiers()
+        if #keys == 0 then -- nothing to let go of
+            quickSwitchApp(dir)
+            return
+        end
         switcher.active = true
         switcher.visualShown = false
         switcher.dir = dir
         switcher.elapsedMs = 0
-        switcher.watchedKeys = snapshotCmdKeys()
+        switcher.watchedKeys = keys
         switcherWatchTimer:set_enabled(true)
     else
         if not switcher.visualShown then
@@ -1019,8 +1024,12 @@ hl.bind("SUPER + ALT + D", hl.dsp.global("quickintosh:dock-autohide"), { descrip
 -- macOS Cmd+M (minimize active window), Cmd+H (hide all windows of active app),
 -- Cmd+Option+M (LIFO restore to current workspace, or toggle shelf if empty).
 local minimizedStack = {}
+local minimizedSeq = MACOS_APPS.kept("minimized") -- [addr] = { n }, the same order for after a reload
+for addr in pairs(minimizedSeq) do minimizedStack[#minimizedStack + 1] = addr end
+table.sort(minimizedStack, function(a, b) return (minimizedSeq[a].n or 0) < (minimizedSeq[b].n or 0) end)
 
 local function forgetMinimized(addr)
+    minimizedSeq[addr] = nil
     for i = #minimizedStack, 1, -1 do
         if minimizedStack[i] == addr then table.remove(minimizedStack, i) end
     end
@@ -1029,8 +1038,11 @@ end
 local function pushMinimized(addr)
     if not addr then return end
     forgetMinimized(addr)
+    local last = minimizedSeq[minimizedStack[#minimizedStack]]
+    minimizedSeq[addr] = { n = (last and last.n or 0) + 1 }
     table.insert(minimizedStack, addr)
 end
+hl.on("window.close", function(w) if w and w.address then forgetMinimized(w.address) end end)
 
 -- `follow = false` is what keeps the move silent: Hyprland ignores a `silent` key and would open
 -- the special workspace over the desktop.
@@ -1148,7 +1160,9 @@ hl.unbind("SUPER + ALT + M")
 hl.bind("SUPER + ALT + M", function()
     local targetWs = activeWorkspaceSelector()
     while #minimizedStack > 0 do
-        local win = hl.get_window("address:" .. table.remove(minimizedStack))
+        local addr = minimizedStack[#minimizedStack]
+        forgetMinimized(addr)
+        local win = hl.get_window("address:" .. addr)
         if isStashed(win) then
             bringBack(win, targetWs)
             return
@@ -1208,6 +1222,7 @@ _G.TRIGGER_TINYCAST = triggerTinycast
 
 -- macOS Floating Picture-in-Picture (Cmd+Option+P): pin & float active window in bottom-right corner across all workspaces
 local pipSaved = MACOS_APPS.kept("pip")
+MACOS_APPS.in_pip = function(addr) return pipSaved[addr] ~= nil end
 local function togglePictureInPicture()
     leaveExpose()
     local w = hl.get_active_window()
