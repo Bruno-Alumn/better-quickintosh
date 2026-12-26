@@ -17,6 +17,9 @@ Needs Arch Linux (arm64 or x86_64, not emulated: Qt's garbage collector crashes 
 packages listed in `packages`, plus sway, wtype and libcap. Sway's file capability has to go in a container
 (`setcap -r /usr/bin/sway`).
 
+It also runs the assistant against a made-up AI service (`tools/shell-rig/assistant/test_assistant.py`), which needs no display:
+`QS=/path/to/quickshell python3 tools/shell-rig/assistant/test_assistant.py /work/newours`.
+
 Out of reach here: Hyprland and its glass, unlocking, sound, real icons, and all hardware.
 
 - `build.sh` makes both trees; `base.py` builds upstream's shell without Nix. `one.sh TREE DRIVE` runs one shell through one of the
