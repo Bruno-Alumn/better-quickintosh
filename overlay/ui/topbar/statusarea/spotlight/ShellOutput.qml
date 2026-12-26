@@ -37,18 +37,16 @@ ColumnLayout {
     }
 
     function runInTerminal(text) {
-        const script = "#!/usr/bin/env bash\n" + text + "\nstatus=$?\necho\nif [ $status -eq 0 ]; then echo '[done]'; else echo \"[error, code $status]\"; fi\nread -p 'Press Enter to close'\n"
-        terminal.command = ["bash", "-c",
-            "script=~/.cache/quickshell/spotlight_shell_run.sh; mkdir -p ~/.cache/quickshell && printf %s \"$1\" > \"$script\" && chmod +x \"$script\" && " +
+        // Its own file and no Process: the command before may still wait in its terminal.
+        const script = "#!/usr/bin/env bash\nrm -f -- \"$0\"\n" + text + "\nstatus=$?\necho\nif [ $status -eq 0 ]; then echo '[done]'; else echo \"[error, code $status]\"; fi\nread -p 'Press Enter to close'\n"
+        Quickshell.execDetached(["bash", "-c",
+            "mkdir -p ~/.cache/quickshell && script=$(mktemp ~/.cache/quickshell/spotlight_run.XXXXXX) && printf %s \"$1\" > \"$script\" && chmod +x \"$script\" && " +
             "term=$(command -v ghostty || command -v foot || command -v kitty || command -v alacritty || command -v wezterm || command -v xterm); " +
-            "\"$term\" -e \"$script\"", "bash", script]
-        terminal.running = true
+            "\"$term\" -e \"$script\"", "bash", script])
     }
 
     spacing: 6
     visible: showing
-
-    Process { id: terminal }
 
     Process {
         id: capture

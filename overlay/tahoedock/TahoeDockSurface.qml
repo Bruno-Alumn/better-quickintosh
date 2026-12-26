@@ -771,7 +771,7 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
     anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:12;spacing:10
     Rectangle{
      anchors.verticalCenter:parent.verticalCenter;width:30;height:30;radius:15;color:'#5e75f7'
-     Text{anchors.centerIn:parent;text:MediaCaptureState.activeCallApp.charAt(0).toUpperCase();color:'white';font.family:'SF Pro Display';font.pixelSize:14;font.weight:Font.DemiBold;renderType:Text.NativeRendering}
+     Text{anchors.centerIn:parent;text:(Array.from(MediaCaptureState.activeCallApp)[0] || '').toUpperCase();color:'white';font.family:'SF Pro Display';font.pixelSize:14;font.weight:Font.DemiBold;renderType:Text.NativeRendering}
     }
     Column{
      anchors.verticalCenter:parent.verticalCenter;width:parent.width-64;spacing:2

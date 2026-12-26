@@ -35,12 +35,13 @@ function text(value) {
 
 // What a JsonAdapter holds now, as { key: text }, for the keys of `shape`, the parsed file; with `loaded`
 // what the file holds: the adapter may have a newer change already. isNode(value) tells a JsonObject
-// from a plain value.
+// from a plain value. What the file does not have yet counts with the value here, its default.
 function snapshot(node, shape, isNode, loaded) {
     const out = {}
-    for (const key of Object.keys(shape || {})) {
-        if (node[key] === undefined) continue
-        out[key] = isNode(node[key]) ? snapshot(node[key], shape[key], isNode, loaded) : text((loaded ? shape : node)[key])
+    if (!shape || typeof shape !== "object") shape = {}
+    for (const key of Object.keys(node)) {
+        if (key === "objectName" || node[key] === undefined || typeof node[key] === "function") continue
+        out[key] = isNode(node[key]) ? snapshot(node[key], shape[key], isNode, loaded) : text((loaded && shape[key] !== undefined ? shape : node)[key])
     }
     return out
 }
