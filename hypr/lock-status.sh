@@ -34,6 +34,7 @@ case "${1:-kb}" in
         [ -z "$ATTR" ] || printf '<span weight="medium">%s%%</span>\n' "$ATTR"
         ;;
     wifi-icon)
+        [ ! -e "${XDG_RUNTIME_DIR:-/nowhere}/quickintosh-lock-no-network" ] || exit 0 # Settings > Appearance
         icon=wifi-off
         for iface in "$QI_SYS"/class/net/wl*; do
             read_attr "$iface/operstate"

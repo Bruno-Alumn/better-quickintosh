@@ -754,6 +754,8 @@ MACOS_EXPOSE = {
     enter = enterExpose,
     exit = function(addr) return exitExpose(addr) end,
     is_active = function() return expose.active end,
+    -- { x, y, w, h } of a window that is a thumbnail now, or nil
+    frame_of = function(addr) return expose.active and expose.saved[addr] or nil end,
 }
 
 -- Leaving the Space (swipe, Ctrl+arrow, Dock click) ends Exposé / Show Desktop. Deferred: the
@@ -789,8 +791,9 @@ local function toggleTitlebarZoom(w)
         zoomedPrev[w.address] = nil
     elseif prev then
         zoomedPrev[w.address] = nil
-        hl.dispatch(hl.dsp.window.resize({ x = prev.w, y = prev.h, exact = true, window = sel }))
-        hl.dispatch(hl.dsp.window.move({ x = prev.x, y = prev.y, exact = true, window = sel }))
+        local px, py, pw, ph = MACOS_SNAP.frame_here(w, prev)
+        hl.dispatch(hl.dsp.window.resize({ x = pw, y = ph, exact = true, window = sel }))
+        hl.dispatch(hl.dsp.window.move({ x = px, y = py, exact = true, window = sel }))
     else
         local ax, ay = vecXY(w.at)
         local aw, ah = vecXY(w.size)

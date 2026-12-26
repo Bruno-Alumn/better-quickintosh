@@ -39,10 +39,43 @@ fi
 mkdir -p "$CACHE"
 WP="$(jq -r '.wallpaper.lockscreenPath // .wallpaper.path // empty' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null || true)"
 DEFAULT_WP="$HOME/Pictures/Wallpapers/misty-evergreen-1080p.jpg"
+# hyprlock shows pictures only. Of a video or another format it gets the first frame, made once; the lock
+# waits for that for a moment and otherwise keeps the picture it had.
+still() {
+    local name
+    name="$CACHE/lock-still-$(printf '%s %s' "$1" "$(stat -c %Y "$1" 2>/dev/null)" | cksum | cut -d' ' -f1).png"
+    if [ ! -s "$name" ]; then
+        timeout 4 ffmpeg -v error -nostdin -i "$1" -frames:v 1 -vf "scale='min(3840,iw)':-2" -f image2 -c:v png -y "$name.new" </dev/null >/dev/null 2>&1 9>&- \
+            && [ -s "$name.new" ] || { rm -f "$name.new"; return 1; }
+        rm -f "$CACHE"/lock-still-*.png
+        mv -f "$name.new" "$name"
+    fi
+    echo "$name"
+}
+if [ -n "$WP" ] && [ -f "$WP" ]; then
+    shopt -s nocasematch
+    case "$WP" in
+        *.png | *.jpg | *.jpeg | *.jfif | *.webp | *.jxl | *.avif | *.bmp) ;;
+        *) WP="$(still "$WP" || true)" ;;
+    esac
+    shopt -u nocasematch
+fi
 if [ -n "$WP" ] && [ -f "$WP" ]; then
     ln -sfn "$WP" "$CACHE/lock-wallpaper"
 elif [ ! -e "$CACHE/lock-wallpaper" ] && [ -f "$DEFAULT_WP" ]; then
     ln -sfn "$DEFAULT_WP" "$CACHE/lock-wallpaper"
+fi
+
+# What Settings says about the lock screen, for the labels of hyprlock.
+setting() { [ "$(jq -r "$2" "$HOME/.config/quickintosh/$1" 2>/dev/null)" = "$3" ]; }
+flag() { if "${@:2}"; then touch "$RUNTIME/$1"; else rm -f "$RUNTIME/$1"; fi; }
+flag quickintosh-lock-no-player setting shell-config.json .lockscreen.showMediaPlayer false
+flag quickintosh-lock-no-network setting core/settings-preferences.json .profile.showLockNetwork false
+rm -f "$RUNTIME/quickintosh-lock-message"
+if setting shell-config.json .lockscreen.showOwnerMessage true; then
+    # As Pango markup, where a bare & or < makes the whole label vanish.
+    jq -r '.lockscreen.ownerMessage // "" | gsub("[[:cntrl:]]+"; " ") | @html' "$HOME/.config/quickintosh/shell-config.json" \
+        > "$RUNTIME/quickintosh-lock-message" 2>/dev/null
 fi
 
 # Pre-seed Frame-0 Apple Wi-Fi and Battery icon symlinks so hyprlock shows live icons immediately

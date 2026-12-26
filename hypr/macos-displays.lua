@@ -58,6 +58,7 @@ local function refit(w, m)
     local rect = snap and z[snap.zone]
     if type(rect) == "table" then
         setFrame(w, rect.x, rect.y, rect.w, rect.h)
+        MACOS_SNAP.keep_inside(w.address)
         return
     end
     if MACOS_WINDOWS.refit_zoomed(w) then return end
@@ -139,6 +140,22 @@ local function setPanel(name, off)
     if border ~= nil then hl.config({ general = { border_size = border } }) end
 end
 
+-- Nothing is on, and not because of this file, or it forgot in a reload: a saved arrangement of Settings
+-- can say so. A reload forgets that rule. It starts this file anew and may bring events of its own, so the
+-- last time is kept in a file: no more than one of these in half a minute.
+local CALLED = (os.getenv("XDG_RUNTIME_DIR") or "") .. "/quickintosh-panel-called"
+local function callPanel()
+    local f = io.open(CALLED, "r")
+    local last = f and tonumber(f:read("l") or "") or 0
+    if f then f:close() end
+    if math.abs(os.time() - last) < 30 then return end
+    f = io.open(CALLED, "w")
+    if not f then return end
+    f:write(os.time(), "\n")
+    f:close()
+    hl.dispatch(hl.dsp.reload_config())
+end
+
 local function checkLid()
     local panel, external = nil, false
     for _, m in ipairs(displays()) do
@@ -150,6 +167,8 @@ local function checkLid()
         setPanel(panelOff, false)
         -- With no display left there is no next frame; a reload applies the rules at once.
         if not external then hl.dispatch(hl.dsp.reload_config()) end
+    elseif not panel and not external then
+        callPanel()
     end
 end
 
@@ -179,9 +198,10 @@ hl.on("monitor.removed", function(gone)
         for _, w in ipairs(hl.get_windows()) do
             local m, ws = w.monitor, w.workspace
             if w.address and w.floating and m and ws and movedSpaces[ws.name] and not away[w.address] then
-                away[w.address] = {
-                    display = gone.name, x = w.at.x - m.x, y = w.at.y - m.y, w = w.size.x, h = w.size.y,
-                }
+                local real = MACOS_EXPOSE.frame_of(w.address) -- not that of its thumbnail
+                away[w.address] = real
+                    and { display = gone.name, x = real.x - gone.x, y = real.y - gone.y, w = real.w, h = real.h }
+                    or { display = gone.name, x = w.at.x - m.x, y = w.at.y - m.y, w = w.size.x, h = w.size.y }
             end
         end
     end
@@ -192,6 +212,29 @@ hl.on("monitor.layout_changed", later)
 
 hl.on("window.close", function(w)
     if w and w.address then away[w.address] = nil end
+end)
+
+-- Sent to a Space of a smaller display, a window keeps its size and its distance from the corner. Not in
+-- the event: it fires in the middle of the move.
+hl.on("window.move_to_workspace", function(w, ws)
+    if not w or not w.address or not ws or ws.special or #displays() < 2 then return end
+    local addr = w.address
+    hl.timer(function()
+        for _, win in ipairs(hl.get_windows()) do
+            local m = win.monitor
+            if win.address == addr and m and win.floating and not win.pinned and (win.fullscreen or 0) == 0
+                and not MACOS_EXPOSE.is_active() and not MACOS_REVEAL.is_active() and not MACOS_SNAP.is_dragging()
+                and not MACOS_APPS.is_popup(win) and not MACOS_APPS.is_game(win)
+            then
+                local z = MACOS_SNAP.compute_zones(m)
+                local x, y = win.at.x - z.mx, win.at.y - z.my
+                -- Its title bar is out of reach, or it cannot fit. Half of one over the edge may be meant so.
+                if win.size.x > z.mw or win.size.y > z.mh - z.topBarH or x + win.size.x < 80 or x > z.mw - 80 or y < 0 or y > z.mh - 40 then
+                    refit(win, m)
+                end
+            end
+        end
+    end, { timeout = 15, type = "oneshot" })
 end)
 
 local bind = hl._quickintoshNativeBind or hl.bind -- not a row in the shortcut settings

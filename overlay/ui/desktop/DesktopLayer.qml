@@ -106,7 +106,9 @@ Scope {
         function writeDesktopHitboxes() {
             // The boxes are relative to this display. Readers skip lines they do not know.
             const lines = ["monitor\t" + (win.screen ? win.screen.name : "")]
-            const add = (x, y, w, h) => lines.push([Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h)].join("\t"))
+            // Hyprland's units: ours are larger by the Shell Scale of Settings.
+            const scale = Number(Quickshell.env("QT_SCALE_FACTOR")) || 1
+            const add = (x, y, w, h) => lines.push([Math.floor(x * scale), Math.floor(y * scale), Math.ceil(w * scale), Math.ceil(h * scale)].join("\t"))
             // While the widget gallery, a resize or the file information is up, all of it is taken.
             if (WidgetState.galleryZone === "desktop" || WidgetState.resizingId !== "" || DesktopFiles.infoTarget !== null)
                 add(0, 0, win.width || 4096, win.height || 4096)

@@ -279,6 +279,25 @@ local function clampWindowBounds(w, m, isResize)
     return false
 end
 
+-- An app with a smallest size of its own stays larger than the zone. What then hangs over the edge of
+-- the display comes in, as on macOS.
+local function keepInside(addr)
+    hl.timer(function()
+        if not preSnapGeom[addr] or MACOS_SNAP.is_dragging() then return end
+        for _, w in ipairs(hl.get_windows()) do
+            if w.address == addr and w.floating and (w.fullscreen or 0) == 0 then
+                local f = computeZones(windowMonitor(w)).fill
+                local wx, wy = vecXY(w.at)
+                local ww, wh = vecXY(w.size)
+                local x, y = math.max(f.x, math.min(wx, f.x + f.w - ww)), math.max(f.y, math.min(wy, f.y + f.h - wh))
+                if x ~= wx or y ~= wy then
+                    hl.dispatch(hl.dsp.window.move({ x = x, y = y, exact = true, window = "address:" .. addr }))
+                end
+            end
+        end
+    end, { timeout = 120, type = "oneshot" })
+end
+
 local function applySnap(addr, zoneName, rect, startW, startH, startX, startY)
     if not addr or not zoneName or not rect then return end
     local sel = "address:" .. addr
@@ -305,6 +324,22 @@ local function applySnap(addr, zoneName, rect, startW, startH, startX, startY)
     end
     hl.dispatch(hl.dsp.window.resize({ x = rect.w, y = rect.h, exact = true, window = sel }))
     hl.dispatch(hl.dsp.window.move({ x = rect.x, y = rect.y, exact = true, window = sel }))
+    keepInside(addr)
+end
+
+-- A saved frame { x, y, w, h } as it fits on the display `w` is on now: x, y, w, h.
+local function frameHere(w, saved)
+    local z = computeZones(windowMonitor(w))
+    local tw = math.min(saved.w, z.mw)
+    local th = math.min(saved.h, z.mh - z.topBarH)
+    local x, y = saved.x, saved.y
+    local midX, midY = (x or 0) + tw / 2, (y or 0) + th / 2
+    if not x or not y or midX < z.mx or midX > z.mx + z.mw or midY < z.my or midY > z.my + z.mh then
+        -- Unknown origin, or it was on another display: centre on this one.
+        x = z.fill.x + math.floor((z.fill.w - tw) / 2)
+        y = z.fill.y + math.floor((z.fill.h - th) / 2)
+    end
+    return x, math.max(z.my + z.topBarH, y), tw, th
 end
 
 -- Put a snapped/filled window back to its pre-snap frame. Returns false if it isn't snapped.
@@ -312,17 +347,7 @@ local function restorePreSnap(w)
     local pre = w and w.address and preSnapGeom[w.address]
     if not pre or not pre.w or not pre.h then return false end
     preSnapGeom[w.address] = nil
-    local z = computeZones(windowMonitor(w))
-    local tw = math.min(pre.w, z.mw)
-    local th = math.min(pre.h, z.mh - z.topBarH)
-    local x, y = pre.x, pre.y
-    local midX, midY = (x or 0) + tw / 2, (y or 0) + th / 2
-    if not x or not y or midX < z.mx or midX > z.mx + z.mw or midY < z.my or midY > z.my + z.mh then
-        -- Unknown origin, or it was on another display: centre on this one.
-        x = z.fill.x + math.floor((z.fill.w - tw) / 2)
-        y = z.fill.y + math.floor((z.fill.h - th) / 2)
-    end
-    y = math.max(z.my + z.topBarH, y)
+    local x, y, tw, th = frameHere(w, pre)
     local sel = "address:" .. w.address
     hl.dispatch(hl.dsp.window.resize({ x = tw, y = th, window = sel }))
     hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = sel }))
@@ -680,6 +705,8 @@ MACOS_SNAP = {
     set_pre_snap = function(addr, frame) if addr then preSnapGeom[addr] = frame end end,
     clear_snap = function(addr) if addr then preSnapGeom[addr] = nil end end,
     restore_pre_snap = restorePreSnap,
+    frame_here = frameHere,
+    keep_inside = keepInside,
     window_monitor = windowMonitor,
     focus_rank = focusRank,
     top_bar_height = getTopBarH,

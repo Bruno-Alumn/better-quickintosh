@@ -587,6 +587,8 @@ D["window.move"] = function(t, form)
         local ws, old = workspaceArg(t.workspace), w.workspace
         if ws == old then return end
         w.workspace = ws
+        -- To another display: at the same distance from its corner, whatever its size.
+        w.at = { x = w.at.x - old.monitor.x + ws.monitor.x, y = w.at.y - old.monitor.y + ws.monitor.y }
         if t.follow == false then
             if state.active == w then
                 local nextWin
@@ -614,6 +616,7 @@ D["window.resize"] = function(t, form)
     local x, y = tonumber(t.x), tonumber(t.y)
     if t.relative then x, y = w.size.x + x, w.size.y + y end
     if x < 1 or y < 1 then problem("window.resize: Hyprland refuses a size below 1 (\"Invalid size\")") return REFUSED end
+    if w.min_size then x, y = math.max(x, w.min_size.x), math.max(y, w.min_size.y) end -- the app insists
     w.size = { x = x, y = y }
 end
 
