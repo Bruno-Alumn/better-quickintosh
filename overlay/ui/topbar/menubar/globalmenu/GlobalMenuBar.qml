@@ -107,14 +107,14 @@ PadUI.ControllerScope {
     }
 
     // Left/Right arrow in an open menu. Past either end the other menus of the bar are next; see MenuBar.qml.
-    signal left(int direction)
+    signal leaving(int direction)
     function stepMenu(direction) {
         if (root.openIndex === -1) return
         var shown = Math.min(root.overflowStart, repeaterMain.count)
         var total = shown + (overflowBtn.visible ? 1 : 0)
         var next = (root.openIndex === -2 ? shown : root.openIndex) + direction
         if (next < 0 || next >= total) {
-            root.left(direction)
+            root.leaving(direction)
             return
         }
         root.openTitle(next, shown)
