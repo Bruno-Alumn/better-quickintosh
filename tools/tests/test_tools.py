@@ -681,17 +681,18 @@ class Cli(unittest.TestCase):
             Path(d, "A.qml").write_text("import qs.nowhere.at.all\nItem {}")
             self.assertEqual(fit.check(self.home / "stubs", d), ["A.qml: imports qs.nowhere.at.all, which is not there"])
         # A new file beside a qmldir is a type only once the qmldir lists it.
-        with tempfile.TemporaryDirectory() as d:
-            folder = Path(d, "ui")
-            folder.mkdir()
-            (folder / "qmldir").write_text("Old Old.qml\n")
-            (folder / "New.qml").write_text("Item {}")
-            (folder / "Old.qml").write_text("// New {\nItem {}")
-            self.assertEqual(fit.check(self.home / "stubs", d), [])
-            (folder / "Old.qml").write_text("Item { New { } }")
-            self.assertEqual(fit.check(self.home / "stubs", d), ["ui/qmldir: New is missing, used by ui/Old.qml"])
-            (folder / "qmldir").write_text("Old Old.qml\nNew New.qml\n")
-            self.assertEqual(fit.check(self.home / "stubs", d), [])
+        for old, listing, wanted in (
+            ("// New {\nItem {}", "", []),
+            ("Item { New { } }", "", ["ui/qmldir: New is missing, used by ui/Old.qml"]),
+            ("Item { New { } }", "New New.qml\n", []),
+        ):
+            with tempfile.TemporaryDirectory() as d:
+                folder = Path(d, "ui")
+                folder.mkdir()
+                (folder / "qmldir").write_text("Old Old.qml\n" + listing)
+                (folder / "New.qml").write_text("Item {}")
+                (folder / "Old.qml").write_text(old)
+                self.assertEqual(fit.check(self.home / "stubs", d), wanted)
 
     def rerun(self, *args):
         return self.run_it("bash", self.home / "repo/tools/deploy.sh", *args)
