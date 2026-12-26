@@ -1,5 +1,6 @@
 """window.py CLASS WIDTH HEIGHT: a GTK window. It minimizes itself when it gets SIGUSR1, and goes to full
-screen and back when it gets SIGHUP. It prints the keys that reach it, and with RIG_TEXT=1 it is
+screen and back when it gets SIGHUP. It prints the keys that reach it, clicks with
+1 for Shift and 4 for Ctrl, and with RIG_TEXT=1 it is
 a text field and prints what is in it. GDK_BACKEND=x11 makes it an X11 one."""
 import json
 import os
@@ -23,6 +24,9 @@ def activate(app):
     keys = Gtk.EventControllerKey()
     keys.connect("key-pressed", lambda _c, key, *_: print("key", Gdk.keyval_name(key), flush=True))
     w.add_controller(keys)
+    clicks = Gtk.GestureClick()
+    clicks.connect("pressed", lambda g, *_: print("click", int(g.get_current_event_state()) & 5, flush=True))
+    w.add_controller(clicks)
     if os.environ.get("RIG_TEXT"):
         field = Gtk.TextView()
         text = field.get_buffer()

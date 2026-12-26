@@ -32,6 +32,8 @@ hl.config({
     },
     binds = {
         drag_center_window = false,
+        -- Pixels before a press becomes a drag: without them Cmd+click is always a drag of 0 px.
+        drag_threshold = 4,
     },
 })
 

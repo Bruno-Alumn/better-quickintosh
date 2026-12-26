@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near,
+from person import (HERE, OUT, Hands, ask, check, clicks_of, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near,
                     shot, space, start, still, window)
 
 BAR = 30
@@ -80,6 +80,21 @@ still("rig.One")
 hands.drag(400, 300, 2, H / 2, to_edge=True)
 check("dropped at the left edge it fills that half", lambda: near(frame("rig.One"), (10, BAR + 10, half, fill[3])), lambda: frame("rig.One"))
 shot("edge")
+
+lua(f"hl.dispatch(hl.dsp.window.move({{ x = 200, y = 200, exact = true, window = 'address:{address}' }}))")
+put = still("rig.One")
+seen = len(clicks_of("rig.One"))
+middle = (put[0] + put[2] / 2, put[1] + put[3] / 2)
+hands.hold("cmd")
+hands.click(*middle)
+hands.hold("shift")
+hands.click(*middle)
+hands.hold("shift", False)
+hands.hold("cmd", False)
+check("Cmd+click reaches the app as Ctrl+click, with Shift too", lambda: clicks_of("rig.One")[seen:] == ["4", "5"], lambda: clicks_of("rig.One"))
+check("and leaves the window where it is", lambda: near(frame("rig.One"), put), lambda: frame("rig.One"))
+hands.drag(*middle, middle[0] + 60, middle[1] + 40)
+check("Cmd+drag is not a click", lambda: clicks_of("rig.One")[seen:] == ["4", "5"] and not near(frame("rig.One"), put), lambda: clicks_of("rig.One"))
 
 # --- overviews
 two = start("rig.Two", 420, 300)
