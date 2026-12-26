@@ -28,3 +28,11 @@ function due(alarms, lastMinute, now) {
 function untilNextMinute(now) {
     return 60000 - now % 60000 + 50;
 }
+
+// "7:30", "07.30", "730" or "7" as [hour, minute]; null for anything else.
+function parseTime(text) {
+    const m = /^\s*(\d{1,2})\s*[:.h ]?\s*(\d{2})?\s*$/.exec(text)
+    if (!m) return null
+    const hour = Number(m[1]), minute = Number(m[2] || 0)
+    return hour < 24 && minute < 60 ? [hour, minute] : null
+}

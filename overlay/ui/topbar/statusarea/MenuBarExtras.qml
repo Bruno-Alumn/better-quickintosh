@@ -7,6 +7,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.components
 import qs.services
+import "../../../components/MenuKeys.js" as MenuKeys
 
 Item {
     id: root
@@ -61,6 +62,7 @@ Item {
         return !!(item.command || item.settingsRoute)
     }
 
+    signal keyboardMoved(int index)
     function moveKeyboardSelection(delta) {
         const items = root.activeMenuItems
         if (!items || !items.length) return
@@ -70,6 +72,7 @@ Item {
             idx = idx < 0 ? (delta > 0 ? 0 : n - 1) : ((idx + delta + n) % n)
             if (isItemInteractive(items[idx])) {
                 root.keyboardIndex = idx
+                root.keyboardMoved(idx)
                 return
             }
         }
@@ -383,7 +386,15 @@ Item {
                             width: menuFlick.width
                             spacing: 1
 
+                            Connections {
+                                target: root
+                                function onKeyboardMoved(index) {
+                                    const row = menuRows.itemAt(index)
+                                    if (row) menuFlick.contentY = MenuKeys.scroll(menuFlick.contentY, row.y, row.height, menuFlick.height)
+                                }
+                            }
                             Repeater {
+                                id: menuRows
                                 model: root.activeMenuItems
                                 delegate: Item {
                                     id: entryRow

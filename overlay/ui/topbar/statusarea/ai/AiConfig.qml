@@ -307,5 +307,4 @@ Singleton {
     }
 
     Timer { interval: 500; running: true; repeat: false; onTriggered: root.refreshOllamaModels() }
-    Timer { interval: 30000; running: true; repeat: true; onTriggered: root.refreshOllamaModels() }
 }

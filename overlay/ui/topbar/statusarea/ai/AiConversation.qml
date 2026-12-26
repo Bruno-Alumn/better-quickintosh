@@ -39,7 +39,10 @@ Scope {
         blockedCallback: (command, reason) => root._refuse(command, reason)
     }
 
-    Component.onCompleted: session.entries.forEach(entry => shown.append(entry))
+    Component.onCompleted: {
+        session.entries.forEach(entry => shown.append(entry))
+        AiConfig.refreshOllamaModels() // each time the assistant opens, not all day long
+    }
     Component.onDestruction: {
         provider.abort()
         _keepReply()

@@ -202,7 +202,8 @@ ContentPage {
         visible: NetworkManager.wifiEnabled && root._knownNetworks.length > 0
 
         Repeater {
-            model: root._knownNetworks
+            // Keeps the rows of networks that stay, and with them a password half typed.
+            model: ScriptModel { values: root._knownNetworks }
             delegate: NetRow {
                 required property var modelData
                 Layout.fillWidth: true
@@ -218,7 +219,7 @@ ContentPage {
 
         Repeater {
             id: _otherNets
-            model: root._otherNetworks
+            model: ScriptModel { values: root._otherNetworks }
             delegate: NetRow {
                 required property var modelData
                 Layout.fillWidth: true
@@ -979,6 +980,8 @@ ContentPage {
         sourceComponent: Rectangle {
             anchors.fill: parent
             color: "transparent"
+            Component.onCompleted: _ssidField.forceActiveFocus()
+            Keys.onEscapePressed: root.closeManualJoin()
 
             MouseArea {
                 anchors.fill: parent
@@ -1045,6 +1048,7 @@ ContentPage {
                                 if (text.trim().length > 0) root._manualError = false
                             }
                             placeholderText: I18n.tr("Nom du réseau")
+                            onAccepted: if (root._manualSecure && text.trim() !== "") _manualPwField.forceActiveFocus(); else root.submitManualJoin()
                             color: Theme.textPrimary
                             font.pixelSize: 13
                             renderType: Text.NativeRendering
@@ -1104,7 +1108,7 @@ ContentPage {
                                 border.color: Qt.rgba(1, 1, 1, 0.18)
                                 border.width: 1
                             }
-                            Keys.onReturnPressed: root.submitManualJoin()
+                            onAccepted: root.submitManualJoin()
                         }
                     }
 
