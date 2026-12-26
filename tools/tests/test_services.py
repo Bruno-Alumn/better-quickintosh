@@ -1323,8 +1323,11 @@ load({a: 1, b: 7, n: {l: ["x"]}});               // b is the other's, a and l ar
 one.merge({a: 1, b: 7, n: {l: ["x"]}}); one.agree({});
 load({a: 5, b: 1, n: {l: []}});                  // a third value is a wish, and b was never changed here
 one.at -= 1000;
+load({a: 1, b: 1, n: {l: ["x"]}}); mine.a = 3; one.merge(old); one.agree(old);
+load(old); one.merge(old); one.agree(old);       // lost once: back again
+load(old);                                       // twice: the other side means it
 load({a: 1, b: 1, n: {l: ["x"]}});               // later it is one too
-return out; })()"""), [[2, 7, []], [5, 1, []], [1, 1, ["x"]]])
+return out; })()"""), [[2, 7, []], [5, 1, []], [1, 1, ["x"]], [3, 1, ["x"]], [1, 1, ["x"]], [1, 1, ["x"]]])
 
 
 class DamagedStores(unittest.TestCase):

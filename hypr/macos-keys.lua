@@ -203,6 +203,16 @@ _G.HOLD_KEYS_FOR = holdKeysFor
 -- With the app switcher open, Cmd and an arrow choose an app.
 local SWITCHER_STEP = { left = "quickshell:switcher-prev", right = "quickshell:switcher-next" }
 
+-- The panel also closes by itself (a click, a while without a key), with Cmd still down.
+local function switcherOpen()
+    if not (MACOS_SWITCHER and MACOS_SWITCHER.is_visual()) then return false end
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.mapped and l.namespace == "quickshell:switcher" then return true end
+    end
+    return false
+end
+
 local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts)
     local bindOpts = { description = desc }
     if opts then
@@ -211,7 +221,7 @@ local function cmdBind(key, normalMods, normalKey, termMods, termKey, desc, opts
     hl.unbind("SUPER + " .. key)
     local step = SWITCHER_STEP[key]
     fwdBind("SUPER + " .. key, function(w)
-        if step and MACOS_SWITCHER and MACOS_SWITCHER.is_visual() then
+        if step and switcherOpen() then
             hl.dispatch(hl.dsp.global(step))
         elseif termMods == false and isTerminal(w) then
             return -- no safe terminal equivalent (see TERM_NOOP note below)

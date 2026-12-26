@@ -277,6 +277,7 @@ Item {
     // is restarted must not leave half of the user's file. Keeps its mode, and a link as a link.
     // Where a new one is not possible or not the same (a folder that is read-only, someone else's file, one
     // with two names), the text goes into the old one.
+    // Group, tags and access lists of the old file come along, or the text goes into that file.
     readonly property string writer: "p=$(realpath -m -- \"$1\") && d=$(dirname -- \"$p\") && mkdir -p -- \"$d\" || exit\n"
         + "into= n= t=\n"
         + "trap 'rm -f -- \"$t\" \"$n\" 2>/dev/null' EXIT\n"
@@ -286,8 +287,8 @@ Item {
         + "[ -w \"$p\" ] || { echo \"$p: read-only\" >&2; exit 1; }\n"
         + "if [ ! -w \"$d\" ] || [ ! -O \"$p\" ] || [ \"$(stat -c %h -- \"$p\")\" -gt 1 ]; then into=1; fi\n"
         + "fi\n"
-        + "if [ -z \"$into\" ] && [ -e \"$p\" ]; then\n" // tags and access lists come along, or stay where they are
-        + "n=$(mktemp -- \"$d/.write.XXXXXX\") || exit; cp --attributes-only --preserve=mode,xattr -- \"$p\" \"$n\" 2>/dev/null || { rm -f -- \"$n\"; n=; into=1; }\n"
+        + "if [ -z \"$into\" ] && [ -e \"$p\" ]; then\n"
+        + "n=$(mktemp -- \"$d/.write.XXXXXX\") || exit; cp --attributes-only --preserve=mode,xattr -- \"$p\" \"$n\" 2>/dev/null && [ \"$(stat -c %g -- \"$p\")\" = \"$(stat -c %g -- \"$n\")\" ] || { rm -f -- \"$n\"; n=; into=1; }\n"
         + "fi\n"
         + "if [ \"$n\" ]; then t=$n; elif [ \"$into\" ]; then t=$(mktemp); else t=$(mktemp -- \"$d/.write.XXXXXX\"); fi || exit\n"
         + "cat > \"$t\" || exit\n"

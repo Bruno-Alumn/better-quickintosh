@@ -179,7 +179,7 @@ What starts the shell comes along with an update of Quickintosh.
 - "Tomorrow" and weekdays in a reminder are right also when the clocks change.
 - Spotlight: a second command can run in the terminal while the first is still open, and emoji results are drawn here: their pictures came from a server, which was told what was searched for.
 - "Open" on a banner closes that notification for the program too, and "Remind me later" works also when the program is gone.
-- The alarm of the island's timer can be heard: its sound file does not exist, and it was tried again without a pause.
+- The alarm of the island's timer can be heard, and stops at once: its sound file does not exist, and it was tried again without a pause.
 - A new lock screen picture under the old file name is shown, and old copies are removed.
 - "Compress" on the desktop never replaces an archive that is there.
 - An app with an emoji as first letter of its name has that emoji as its picture, not half of it.

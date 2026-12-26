@@ -66,11 +66,11 @@ Singleton {
 
         const id = root.nextHandle++;
         const proc = looper.createObject(root, {
-            command: ["sh", "-c",
+            command: ["setpriv", "--pdeathsig", "TERM", "sh", "-c",
                       "trap 'kill $CPID 2>/dev/null; exit' TERM; " +
                       // An alarm that nothing is heard of is none.
                       "for F in \"$1\" ~/.local/share/quickintosh/sounds/alarm.wav /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga; do [ -r \"$F\" ] && break; done; " +
-                      "while [ -r \"$F\" ]; do pw-play --volume=" + level.toFixed(3) +
+                      "while [ -r \"$F\" ]; do setpriv --pdeathsig TERM pw-play --volume=" + level.toFixed(3) +
                       " \"$F\" & CPID=$!; wait $CPID || { sleep 2 & CPID=$!; wait $CPID; }; done", "sh", path],
             running: true
         });
