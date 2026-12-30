@@ -15,6 +15,8 @@ make -C "$repo/plugin/macos-topbar-ceiling" test all check-hooks check-load
 [ -n "${RIG_NO_PLUGIN:-}" ] || cp "$repo/build/macos-topbar-ceiling-v3.so" "$out/home/.local/lib/quickintosh-plugins/"
 cp -R "$repo/hypr" "$out/home/.config/quickintosh/hypr"
 echo quickintosh > "$out/home/.local/state/quickintosh-arch/rice/active-shell"
+# The same day on every day: the menu bar items stand beside the date, and "Wed" is wider than "Sat".
+echo "{\"topbar\": {\"clockFormat\": \"'Sat 26 Dec' HH:mm\"}}" > "$out/home/.config/quickintosh/shell-config.json"
 # The size of the display. In this copy, because the shell writes its own settings files and reloads the config.
 echo 'hl.monitor({ output = "", mode = "1920x1080", position = "auto", scale = 1 })' \
     >> "$out/home/.config/quickintosh/hypr/hyprland.lua"
