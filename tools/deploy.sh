@@ -320,16 +320,27 @@ start_daemon() {
     echo "daemon: $name restarted (pid $pid, in session)"
 }
 
+# keep-running.sh starts a daemon again when it is killed: stop that first, and use it when it is there.
+stop_supervisor() {
+    pkill -u "$(id -u)" -f "/keep-running[.]sh $1\$" 2>/dev/null || true
+}
+
+supervised() {
+    if [ -x "$HY/keep-running.sh" ]; then echo "$HY/keep-running.sh $1"; else echo "$HOME/.local/bin/$1"; fi
+}
+
 restart_daemon() {
     local bin="$HOME/.local/bin"
     case "$1" in
         helperd|quickintosh-helperd)
+            stop_supervisor quickintosh-helperd
             stop_daemon quickintosh-helperd
-            start_daemon quickintosh-helperd "$bin/quickintosh-helperd" ;;
+            start_daemon quickintosh-helperd "$(supervised quickintosh-helperd)" ;;
         ambientd|quickintosh-ambientd)
             # It owns hyprsunset; never touch that process from here.
+            stop_supervisor quickintosh-ambientd
             stop_daemon quickintosh-ambientd
-            start_daemon quickintosh-ambientd "$bin/quickintosh-ambientd" ;;
+            start_daemon quickintosh-ambientd "$(supervised quickintosh-ambientd)" ;;
         snap|sequoia-snap-rs)
             # Its supervisor restarts the overlay when it is killed: stop that first.
             pkill -u "$(id -u)" -f '/start-snap-overlay[.]sh$' 2>/dev/null || true

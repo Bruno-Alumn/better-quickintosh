@@ -149,7 +149,7 @@ ContentPage {
                 CFText {font.family:'SF Pro Text';
                     text: NetworkManager.active ? I18n.tr("Connecté") : ""
                     font.pixelSize: 12
-                    color: "#4CD964"
+                    color: (Theme.isLight ? "#1f7a35" : "#4CD964")
                     visible: NetworkManager.active !== null
                 }
             }
@@ -677,7 +677,7 @@ ContentPage {
                         CFText {font.family:'SF Pro Text';
                             text: NetworkManager.active && NetworkManager.active.ssid === NetworkManager.detailsSSID ? I18n.tr("Connecté") : I18n.tr("Non connecté")
                             font.pixelSize: 12
-                            color: NetworkManager.active && NetworkManager.active.ssid === NetworkManager.detailsSSID ? "#4CD964" : "#888"
+                            color: NetworkManager.active && NetworkManager.active.ssid === NetworkManager.detailsSSID ? (Theme.isLight ? "#1f7a35" : "#4CD964") : Theme.textSecondary
                         }
                     }
 

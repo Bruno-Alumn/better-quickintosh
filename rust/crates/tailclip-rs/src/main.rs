@@ -1011,14 +1011,58 @@ struct AgentSyncState {
     active_copy: Option<std::process::Child>,
 }
 
+/// What a command prints if it succeeds in time. After that it is killed.
+fn output_within(command: &mut Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.read_to_end(&mut out);
+        let _ = tx.send(read.map(|_| out));
+    });
+    let Ok(Ok(out)) = rx.recv_timeout(limit) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    child.wait().ok()?.success().then_some(out)
+}
+
+/// Save a received file whole or not at all, and never over another one: "name 2.png" then.
+fn save_received(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let part = dir.join(format!(".{}.part", Uuid::new_v4().simple()));
+    let saved = fs::write(&part, data).and_then(|()| {
+        let (stem, ext) = match name.rfind('.') {
+            Some(dot) if dot > 0 => name.split_at(dot),
+            _ => (name, ""),
+        };
+        for n in 1..10_000 {
+            let dest = dir.join(if n == 1 { name.to_string() } else { format!("{stem} {n}{ext}") });
+            // Unlike a rename, a link fails when the name is taken.
+            match fs::hard_link(&part, &dest) {
+                Ok(()) => return Ok(dest),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if fs::read(&dest).is_ok_and(|old| old == data) {
+                        return Ok(dest); // the same file, received again
+                    }
+                }
+                // A disk without links, such as a USB stick.
+                Err(_) if !dest.exists() => return fs::rename(&part, &dest).map(|()| dest),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::other("no free name"))
+    });
+    let _ = fs::remove_file(&part);
+    saved
+}
+
 fn wl_list_types(wl_paste: &str) -> Vec<String> {
-    Command::new(wl_paste)
-        .arg("--list-types")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
+    output_within(Command::new(wl_paste).arg("--list-types"), Duration::from_secs(3))
+        .map(|out| {
+            String::from_utf8_lossy(&out)
                 .lines()
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty())
@@ -1028,15 +1072,9 @@ fn wl_list_types(wl_paste: &str) -> Vec<String> {
 }
 
 fn wl_get(wl_paste: &str, mime: &str) -> Option<Vec<u8>> {
-    let out = Command::new(wl_paste)
-        .args(["--no-newline", "--type", mime])
-        .output()
-        .ok()?;
-    if out.status.success() && !out.stdout.is_empty() {
-        Some(out.stdout)
-    } else {
-        None
-    }
+    // Large pictures and slow apps take a while; one that hangs must not stop the clipboard for good.
+    output_within(Command::new(wl_paste).args(["--no-newline", "--type", mime]), Duration::from_secs(20))
+        .filter(|out| !out.is_empty())
 }
 
 fn wl_set(sync: &Mutex<AgentSyncState>, wl_copy: &str, mime: &str, data: &[u8]) {
@@ -1140,8 +1178,11 @@ fn apply_remote_item(
         .filename
         .unwrap_or_else(|| format!("clip-{}.bin", item.id));
     let fname = safe_filename(&fname);
-    let dest = dl_dir.join(&fname);
-    let _ = fs::write(&dest, &data);
+    let saved = save_received(dl_dir, &fname, &data);
+    if let Err(e) = &saved {
+        eprintln!("tailclip: cannot save {fname} in {}: {e}", dl_dir.display());
+        send_notify(notify_bin, "TailClip · Not Saved", &format!("{fname} from {}: {e}", item.device));
+    }
     {
         let mut g = sync.lock().unwrap();
         g.suppress_until = Instant::now() + Duration::from_millis(2000);
@@ -1156,6 +1197,10 @@ fn apply_remote_item(
             &format!("From {} — press Cmd+V to paste ({})", item.device, fname),
         );
     } else {
+        let Ok(dest) = saved else {
+            return;
+        };
+        let fname = dest.file_name().unwrap_or_default().to_string_lossy();
         let uri = format!(
             "file://{}\r\n",
             urlencoding::encode(&dest.to_string_lossy()).replace("%2F", "/")
@@ -1649,6 +1694,30 @@ mod tests {
             drop(tx);
             assert!(next_clip(&mut rx, &|| Some(clip("head"))).await.is_none());
         });
+    }
+
+    #[test]
+    fn received_files_never_replace_each_other() {
+        let dir = std::env::temp_dir().join(format!("tailclip-test-{}", Uuid::new_v4().simple()));
+        let save = |data: &[u8]| save_received(&dir, "screenshot.png", data).unwrap();
+        let (one, two) = (save(b"one"), save(b"two"));
+        assert_eq!(two, dir.join("screenshot 2.png"));
+        assert_eq!((fs::read(&one).unwrap(), fs::read(&two).unwrap()), (b"one".to_vec(), b"two".to_vec()));
+        // The same picture again is the same file, and nothing half-written stays.
+        assert_eq!(save(b"two"), two);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(save_received(&dir, "README", b"a").and(save_received(&dir, "README", b"b")).unwrap(), dir.join("README 2"));
+        assert!(save_received(&one, "x", b"x").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_hangs_is_given_up() {
+        let started = Instant::now();
+        assert!(output_within(Command::new("sleep").arg("30"), Duration::from_millis(200)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(output_within(Command::new("echo").arg("hi"), Duration::from_secs(5)).unwrap(), b"hi\n");
+        assert!(output_within(&mut Command::new("false"), Duration::from_secs(5)).is_none());
     }
 
     #[test]

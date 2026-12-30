@@ -109,8 +109,18 @@ Singleton {
         root.persist();
     }
 
+    // Until the next one is due or less than an hour away; half a minute at most, for sleep and a clock that is set.
+    function untilNext() {
+        const now = Math.max(root.now, Date.now());
+        let wait = 30000;
+        for (const r of root.pending)
+            for (const left of [r.at - now, r.at - 3600000 - now])
+                if (left > -1000) wait = Math.min(wait, Math.max(250, left));
+        return wait;
+    }
+
     Timer {
-        interval: 1000
+        interval: root.untilNext()
         repeat: true
         running: root.pending.length > 0
         onTriggered: {

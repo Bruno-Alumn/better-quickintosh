@@ -27,14 +27,6 @@ Scope {
             root.unlockRequested()
         }
     }
-    Timer {
-        interval: 750
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: root.synchronizeLockState()
-    }
-
     signal lockRequested
     signal unlockRequested
 
@@ -130,7 +122,11 @@ Scope {
     onPrimaryPixelsChanged: prepareWallpaper()
     Connections { target: Quickshell; function onScreensChanged() { root.prepareWallpaper() } }
     Connections { target: GlassTracker; function onMonitorSnapshotsChanged() { root.prepareWallpaper() } }
-    Component.onCompleted: prepareWallpaper()
+    Component.onCompleted: {
+        prepareWallpaper()
+        // Every change comes through onLockedChanged; after a reload it may be locked already.
+        root.synchronizeLockState()
+    }
 
     Image {
         id: wallpaperPreloader

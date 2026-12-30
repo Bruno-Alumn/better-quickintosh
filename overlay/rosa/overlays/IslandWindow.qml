@@ -753,8 +753,11 @@ PadUI.ControllerScope {
 
     readonly property bool magnetOn:
         IslandConfig.s("magnet") && win.mine && win.visible && !win.wide
-        && !win.blocked && !win.asleep
+        && !win.blocked && !win.asleep && !PadServices.SettingsPreferences.locked
     property bool near: false
+    // How often the pointer was found where it was: one that rests is asked for less often.
+    property int resting: 0
+    property string lastSpot: ""
 
     onMagnetOnChanged: if (!win.magnetOn) win.unpull()
 
@@ -801,6 +804,8 @@ PadUI.ControllerScope {
             onRead: (data) => {
                 const m = data.split(",");
                 cursorSock.connected = false;
+                win.resting = data === win.lastSpot ? win.resting + 1 : 0;
+                win.lastSpot = data;
                 if (m.length < 2 || !win.magnetOn)
                     return;
                 const gx = parseFloat(m[0]);
@@ -818,7 +823,7 @@ PadUI.ControllerScope {
     }
 
     Timer {
-        interval: win.near ? 33 : 160
+        interval: win.resting > 60 ? 800 : win.resting > 12 ? 400 : win.near ? 33 : 160
         repeat: true
         running: win.magnetOn
         onTriggered: if (!cursorSock.connected) cursorSock.connected = true

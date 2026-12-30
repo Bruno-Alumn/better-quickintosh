@@ -71,7 +71,9 @@ Scope {
         running: store.recording
         command: ["wl-paste", "--no-newline", "--watch"].concat(store.helper, ["store"])
         stdout: SplitParser { onRead: if (store.presented) debounce.restart() }
+        onExited: watchAgain.restart()
     }
+    Timer { id: watchAgain; interval: 2000; onTriggered: if (store.recording && !watcher.running) watcher.running = true }
     Process {
         id: targetProcess
         command: store.helper.concat(["target"])

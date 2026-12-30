@@ -177,13 +177,13 @@ ContentPage {
                         id: statusLabel
                         text: _dr.dev ? BluetoothState.statusText(_dr.dev) : ""
                         font.pixelSize: 12
-                        color: _dr.dev && _dr.dev.connected ? "#4CD964" : "#888"
+                        color: _dr.dev && _dr.dev.connected ? (Theme.isLight ? "#1f7a35" : "#4CD964") : Theme.textSecondary
                     }
 
                     CFText {font.family:'SF Pro Text';
                         text: _dr.dev ? BluetoothState.batteryText(_dr.dev) : ""
                         font.pixelSize: 12
-                        color: "#888"
+                        color: Theme.textSecondary
                         visible: text.length > 0
                     }
                 }

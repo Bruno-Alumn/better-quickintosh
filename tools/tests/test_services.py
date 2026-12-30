@@ -541,6 +541,47 @@ class WeatherPlaces(unittest.TestCase):
                          ["US California", "CA Ontario", "US Illinois", "GB England", "GB England", "GY Demerara", "CL Bío Bío", None])
 
 
+class Wakeups(unittest.TestCase):
+    def test_reminders_wake_the_shell_only_when_there_is_something(self):
+        code = "let now = 1e9; const Date = {now: () => now}, root = {now: 0};\n" + qml("rosa/services/Reminders.qml", "untilNext")
+        waits = [([], 30000), ([30 * 86400000], 30000), ([5000], 5000), ([3600000 + 2000], 2000), ([100], 250), ([-60000], 30000), ([86400000, 9000], 9000)]
+        calls = ",".join(f"(root.pending = {json.dumps(left)}.map(t => ({{at: now + t}})), root.untilNext())" for left, _ in waits)
+        self.assertEqual(run_qml(code, f"[{calls}]"), [wait for _, wait in waits])
+
+
+class KeepRunning(unittest.TestCase):
+    """hypr/keep-running.sh, which starts the daemon that locks before sleep again."""
+
+    def run_it(self, body, session=True):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
+        (home / ".local/bin").mkdir(parents=True)
+        (home / "bin").mkdir()
+        if session:
+            (home / "run/hypr/x").mkdir(parents=True)
+        for path, text in ((home / ".local/bin/daemon", body), (home / "bin/sleep", 'echo "$1" >> "$HOME/slept"')):
+            path.write_text("#!/bin/sh\n" + text + "\n")
+            path.chmod(0o755)
+        (home / "run").mkdir(exist_ok=True)
+        env = dict(os.environ, HOME=str(home), PATH=f"{home}/bin:{os.environ['PATH']}", XDG_RUNTIME_DIR=str(home / "run"), HYPRLAND_INSTANCE_SIGNATURE="x")
+        done = subprocess.run(["sh", str(REPO / "hypr/keep-running.sh"), "daemon"], env=env, capture_output=True, text=True, timeout=30)
+        read = lambda name: (home / name).read_text().split() if (home / name).exists() else []
+        return done.returncode, len(read("runs")), read("slept")
+
+    COUNT = 'echo x >> "$HOME/runs"; n=$(grep -c x "$HOME/runs")\n'
+
+    def test_a_crash_and_a_kill_are_followed_by_another_start(self):
+        self.assertEqual(self.run_it(self.COUNT + '[ $n -eq 1 ] && exit 134; [ $n -eq 2 ] && kill -KILL $$; exit 0'), (0, 3, ["1", "2"]))
+
+    def test_one_that_cannot_run_is_tried_less_often(self):
+        self.assertEqual(self.run_it(self.COUNT + "[ $n -eq 9 ] && exit 0; exit 1")[2], ["1", "2", "4", "8", "16", "32", "60", "60"])
+
+    def test_a_meant_end_and_a_logout_end_it(self):
+        self.assertEqual(self.run_it(self.COUNT + "exit 0"), (0, 1, []))
+        self.assertEqual(self.run_it(self.COUNT + "exit 1", session=False), (0, 1, []))
+
+
 class HalfTypedTask(unittest.TestCase):
     def test_kept_when_the_field_goes(self):
         source = (REPO / "overlay/ui/widgets/types/TasksWidget.qml").read_text(encoding="utf-8")

@@ -9,23 +9,22 @@ Button{
  function linearChannel(value) {
   return value <= 0.04045 ? value/12.92 : Math.pow((value+0.055)/1.055,2.4)
  }
- readonly property color neutral: Theme.isLight ? '#30000000':'#40ffffff'
- readonly property color actionFill: !enabled ? neutral : down ? Qt.darker(Theme.accent,1.16)
+ // Blue is for the one action that a sheet or a card is about; the others are grey, as on a Mac.
+ readonly property color neutral: Theme.isLight ? '#16000000':'#22ffffff'
+ readonly property color neutralFill: !enabled ? neutral : down ? (Theme.isLight ? '#30000000':'#40ffffff')
+     : hovered ? (Theme.isLight ? '#20000000':'#2fffffff') : neutral
+ readonly property color actionFill: !highlighted || !enabled ? neutralFill : down ? Qt.darker(Theme.accent,1.16)
      : hovered ? Qt.lighter(Theme.accent,1.08) : Theme.accent
  // On an accent, the ink of the theme (white, as on a Mac). With Increase Contrast, whichever reads best.
  readonly property color accentInk: {
-  if (!enabled) return Theme.textPrimary
+  if (!enabled || capsule && !highlighted) return Theme.textPrimary
   if (!SettingsPreferences.accessibility.increaseContrast) return Theme.onAccent
   const c = capsule ? actionFill : Theme.accent
   const luminance = 0.2126*linearChannel(c.r)+0.7152*linearChannel(c.g)+0.0722*linearChannel(c.b)
   return luminance > 0.179 ? 'black' : 'white'
  }
  property bool settingsAction:false
- readonly property bool capsule:settingsAction && navigationDirection===0 && !checkable &&
-     text.length>1 && !text.startsWith('‹') &&
-     ![I18n.tr('Cancel'),I18n.tr('Close'),I18n.tr('Delete'),I18n.tr('Remove'),
-       I18n.tr('Remove server'),I18n.tr('Disconnect…'),I18n.tr('Disconnect'),
-       I18n.tr('Disconnecting…'),I18n.tr('Forget'),I18n.tr('Discard')].includes(text)
+ readonly property bool capsule:settingsAction && navigationDirection===0 && !checkable && text.length>1 && !text.startsWith('‹')
  property bool glassStyle:false
  property int navigationDirection:0
  hoverEnabled:true
@@ -43,7 +42,7 @@ Button{
    radius:control.settingsAction ? height/2:9
    color:control.capsule ? control.actionFill : control.highlighted || control.checked ? (!control.enabled ? control.neutral:control.down ? Qt.darker(Theme.accent,1.12):Theme.accent):control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
    border.width:control.capsule ? (control.visualFocus ? 2:SettingsPreferences.accessibility.increaseContrast ? 1:0):1
-   border.color:control.capsule ? control.accentInk:Theme.isLight ? '#20000000':'#28ffffff'
+   border.color:control.capsule ? (control.highlighted ? control.accentInk:Theme.accent):Theme.isLight ? '#20000000':'#28ffffff'
   }
   Loader {
    anchors.fill:parent;active:control.settingsMaterial
