@@ -84,7 +84,7 @@ ContentPage {
                         : I18n.tr("Configurer le Wi-Fi pour connecter cet appareil à internet.")
                 }
             }
-            WifiSwitch { enabled: NetworkManager.wifiAvailable }
+            WifiSwitch { enabled: NetworkManager.wifiAvailable; implicitWidth: 46; implicitHeight: 26 }
         }
 
         SettingsFormRow {
@@ -161,35 +161,12 @@ ContentPage {
                 visible: NetworkManager.active && NetworkManager.active.isSecure
             }
 
-            Rectangle {
+            TahoeButton {
                 id: _detailsBtn
+                settingsAction: true
                 visible: NetworkManager.active !== null
-                Layout.preferredWidth: 70
-                Layout.preferredHeight: 28
-                radius: 8
-                color: _detailsBtnMouse.containsMouse ? "#22ffffff" : (Theme.isLight ? '#10000000':'#18ffffff')
-                border.color: "#14ffffff"
-                border.width: 1
-                Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
-
-                CFText {font.family:'SF Pro Text';
-                    anchors.centerIn: parent
-                    text: I18n.tr("Détails…")
-                    font.pixelSize: 12
-                    color: Theme.textPrimary
-                }
-
-                MouseArea {
-                    id: _detailsBtnMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (NetworkManager.active) {
-                            root.openDetails(NetworkManager.active.ssid)
-                        }
-                    }
-                }
+                text: I18n.tr("Détails…")
+                onClicked: if (NetworkManager.active) root.openDetails(NetworkManager.active.ssid)
             }
         }
     }

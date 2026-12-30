@@ -304,8 +304,6 @@ function padActivate() { if (!_mr.dimmed) _mr.activated() }
                 root.closeRequested()
             }
         }
-
-        Item { height: 4; width: 1 }
     }
 
     readonly property bool recentOpen: recentRow._hovered || recentSub.hovered || recentIndex >= 0

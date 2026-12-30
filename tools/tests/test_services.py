@@ -307,13 +307,13 @@ const {select, edit, remove, tick} = root;"""
 
 class SettingsByKeyboard(unittest.TestCase):
     def test_what_is_clicked_can_be_reached(self):
-        for name, wanted in (("ui/settings/pages/BluetoothPage.qml", 3), ("ui/settings/pages/WifiPage.qml", 3), ("ui/settings/pages/SpotlightPage.qml", 2),
+        for name, wanted in (("ui/settings/pages/BluetoothPage.qml", 2), ("ui/settings/pages/WifiPage.qml", 2), ("ui/settings/pages/SpotlightPage.qml", 2),
                              ("ui/settings/pages/LockScreenPage.qml", 1), ("settingsapp/ActivityPage.qml", 1)):
             text = (REPO / "overlay" / name).read_text(encoding="utf-8")
             self.assertGreaterEqual(len(re.findall(r"\bKeyTarget ?{", text)), wanted, name)
 
     def test_a_row_comes_before_its_buttons(self):
-        for name, row, button in (("Bluetooth", "name: _dr.dev ?", 'name: I18n.tr("Options…")'), ("Wifi", "name: _nr.net ?", 'name: I18n.tr("Joindre")')):
+        for name, row, button in (("Bluetooth", "name: _dr.dev ?", 'text: I18n.tr("Options…")'), ("Wifi", "name: _nr.net ?", 'name: I18n.tr("Joindre")')):
             text = (REPO / f"overlay/ui/settings/pages/{name}Page.qml").read_text(encoding="utf-8")
             self.assertLess(text.index(row), text.index(button), name)
 
@@ -1065,12 +1065,75 @@ class AppMenu(unittest.TestCase):
         self.assertEqual(self.edit([{"mods": "CTRL SHIFT", "key": "C"}]), ["CTRL SHIFT C"])
 
 
+class ReminderText(unittest.TestCase):
+    """rosa/services/Reminders.qml: "Call Ana on March 5th at 8". Now is Wednesday 30 December 2026, 14:20."""
+    def parse(self, *texts, now="2026-12-30T14:20:00", tz="Europe/Madrid"):
+        source = (REPO / "overlay/rosa/services/Reminders.qml").read_text(encoding="utf-8")
+        lists = "\n".join(f"root.{name} = {value};" for name, value in re.findall(r"readonly property var (\w+): (\[\".*?\])", source))
+        code = "const root = {}, Native = {I18n: {tr: s => s}}, Real = Date;\nDate = class extends Real { constructor(...a) { if (a.length) super(...a); else super('%s'); } };\n%s\n%s" % (now, lists, qml("rosa/services/Reminders.qml", "isMonth", "parse"))
+        return run_qml(f"process.env.TZ = '{tz}';\n" + code, "%s.map(t => { const r = root.parse(t), d = new Real(r.at), two = n => String(n).padStart(2, '0'); return r.title + ' | ' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); })" % json.dumps(texts))
+
+    def check(self, wanted, **more):
+        self.assertEqual(self.parse(*wanted, **more), list(wanted.values()))
+
+    def test_dates_in_english(self):
+        self.check({"Call Ana on March 5th at 8:00": "Call Ana | 2027-03-05 08:00", "Dentist 5 March": "Dentist | 2027-03-05 09:00",
+                    "Trip Jan 2, 2028": "Trip | 2028-01-02 09:00", "Party 31.12": "Party | 2026-12-31 09:00",
+                    "Gifts 12/25": "Gifts | 2027-12-25 09:00", "Leap day 29 February": "Leap day | 2028-02-29 09:00"})
+
+    def test_what_is_no_date_stays_in_the_name(self):
+        self.check({"Buy 3 marbles tomorrow": "Buy 3 marbles | 2026-12-31 09:00", "Read page 14.25 tomorrow at 10:00": "Read page 14.25 | 2026-12-31 10:00",
+                    "Mark 5 papers tomorrow": "Mark 5 papers | 2026-12-31 09:00", "Pay 31/02 tomorrow": "Pay 31/02 | 2026-12-31 09:00"})
+
+    def test_times_that_are_past_come_later(self):
+        self.check({"Film tonight at 8": "Film | 2026-12-30 20:00", "Tea at 9:00": "Tea | 2026-12-31 09:00", "tomorrow at 7:00": "Reminder | 2026-12-31 07:00"})
+
+    def test_a_day_later_is_the_same_time(self):
+        self.check({"Water in 1 day": "Water | 2027-03-28 14:20"}, now="2027-03-27T14:20:00")
+
+
+class CalendarDay(unittest.TestCase):
+    def test_the_page_turns_to_the_day(self):
+        code = "const log = [], Sfx = {tick() { log.push('stay'); }}, swap = {running: false}, root = {view: new Date(2026, 11, 1), pendingView: new Date(2027, 0, 1), flipTo(m, d) { log.push(m.getMonth() + ' ' + d); }};\n" \
+            + qml("rosa/panels/Calendar.qml", "monthOf", "select")
+        # Also while it is turning: December is on the screen, January is coming.
+        self.assertEqual(run_qml(code + "\nroot.select(new Date(2026, 11, 5, 18)); root.select(new Date(2027, 0, 5)); swap.running = true; root.select(new Date(2027, 0, 6)); root.select(new Date(2026, 11, 6));",
+                                 "log.concat(root.sel.getHours())"), ["stay", "0 1", "stay", "11 -1", 0])
+
+
+@unittest.skipUnless(sys.platform == "linux", "reads /proc")
+class ProtectedProcesses(unittest.TestCase):
+    def test_the_session_cannot_be_ended(self):
+        procs = load(REPO / "overlay/rosa/helpers/system/procs.py", "procs")
+        for name in ("systemd", "(sd-pam)", "start-hyprland", "Hyprland", "quickshell"):
+            self.assertTrue(procs.is_protected(name), name)
+        self.assertFalse(procs.is_protected("firefox"))
+
+
+class SettingsWords(unittest.TestCase):
+    """settingsapp: what programs say, in words."""
+    def test_each_application_once(self):
+        streams = [{"name": "Firefox", "media": "Stream/Output/Audio"}] * 2 + [{"name": "Firefox", "media": "Stream/Input/Audio"}, {"name": "OBS", "media": "Stream/Input/Video"}]
+        self.assertEqual(run_qml("const root = {};\n" + qml("settingsapp/SettingsContent.qml", "mediaUses"), f"root.mediaUses({json.dumps(streams)}).map(u => u.name + ': ' + u.what)"),
+                         ["Firefox: Playing audio", "Firefox: Using the microphone", "OBS: Using video"])
+
+    def test_memory_is_what_is_built_in(self):
+        code = "const root = {}, I18n = {tr: s => s};\n" + qml("settingsapp/AboutPage.qml", "installed")
+        self.assertEqual(run_qml(code, "[16464244736, 33285996544, 8589934592, 25216311296, 0].map(root.installed)"), ["16 GB", "32 GB", "8 GB", "24 GB", "Not available"])
+
+    def test_the_clock_of_a_widget(self):
+        source = (REPO / "overlay/ui/widgets/types/PersonalClock.qml").read_text(encoding="utf-8")
+        line = next(l for l in source.splitlines() if "function hourText" in l)
+        code = "let widgetData = {clock12Hour: true}; const I18n = {date: d => 'full ' + d.getHours()};\n" + line
+        self.assertEqual(run_qml(code, "[0, 9, 12, 15].map(h => hourText(new Date(2026, 0, 1, h)))"), ["12", "09", "12", "03"])
+
+
 class Assistant(unittest.TestCase):
     """The functions of AiConversation.qml and AiTools.qml, with the shell around them left out."""
     FOLDER = REPO / "overlay/ui/topbar/statusarea/ai"
 
     PRELUDE = """
-const I18n = {tr: s => s};
+const I18n = {tr: s => s}, Quickshell = {env: () => "/home/me"};
 const sent = [], shown = {rows: [], append(e) { this.rows.push(e); }, clear() { this.rows = []; }, setProperty() {}, get count() { return this.rows.length; }};
 const session = {messages: [], entries: [], chatId: "x", systemPrompt: "", refresh() {}};
 const _drawing = {running: false, start() {}, stop() {}};
@@ -1083,7 +1146,7 @@ const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(
     toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
 const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", writer: %s, get current() { return this.queue[0] || null; }};
 %s
-return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
+return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, fencedBlocks, _extractPath, _cleanPath, _parseEditBlocks}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
 const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
 %s
 Object.assign(root, {_settle, _save, _stop, _flush, _keepReply});
@@ -1154,6 +1217,42 @@ const answer = [session.messages.length, session.entries.length, broken(JSON.par
         self.assertEqual(self.run_js("""
 send("hi"); session.chatId = ""; root._reply = "```run\\nls\\n```"; _endReply("", []);
 const answer = toolQueue.queue.length;"""), 1)
+
+    def written(self, text):
+        """What waits for approval, and what is refused, after a reply with actions as text."""
+        return self.run_js("const refused = []; toolQueue.blockedCallback = (c, why) => refused.push(c); toolQueue.parseActions(%s); const answer = [toolQueue.queue, refused];" % json.dumps(text))
+
+    def test_a_file_with_code_blocks_is_written_whole(self):
+        readme = "# Use\n```sh\nmake\n```\nDone.\n"
+        for fence in ("```", "````"):
+            queue, refused = self.written(f"{fence}write path=~/My notes/README.md\n{readme}{fence}\nThat is all.")
+            self.assertEqual([(q["path"], q["newContent"]) for q in queue], [("/home/me/My notes/README.md", readme)], fence)
+            self.assertEqual(refused, [])
+
+    def test_a_command_inside_a_file_is_not_run(self):
+        queue, _ = self.written("````write path=/tmp/a.md\n```run\nrm x\n```\n````")
+        self.assertEqual([q["type"] for q in queue], ["write"])
+
+    def test_half_a_file_is_not_written(self):
+        for text in ("```write path=/tmp/a.md\none\n```\ntwo\n```\nthree\n```", "```write path=/tmp/a.md\nit was cut he"):
+            queue, refused = self.written(text)
+            self.assertEqual((queue, refused), ([], ["write /tmp/a.md"]), text)
+
+    def test_an_edit_can_take_text_out(self):
+        queue, _ = self.written("```edit path='/tmp/a b'\n<<<OLD\nx\n===\n>>>\n<<<OLD\ny\n===\nz\n>>>\n```")
+        self.assertEqual(queue[0]["path"], "/tmp/a b")
+        self.assertEqual(queue[0]["edits"], [{"oldText": "x", "newText": ""}, {"oldText": "y", "newText": "z"}])
+        self.assertEqual(self.written("```edit path=/tmp/a\nx -> y\n```"), [[], ["edit /tmp/a"]])
+
+    def commands(self, expression):
+        return run_qml("const root = {builtinProviders: ['anthropic', 'openai', 'google', 'ollama']}, AiConfig = {provider: 'ollama', ollamaModel: 'small', cloudModel: 'big', customProviders: [{id: 'MyLab'}]};\n"
+                       + qml("ui/topbar/statusarea/ai/AiCommands.qml", "allProviders", "providerId", "modelKey", "activeModel", "isSlashCommand"), expression)
+
+    def test_a_question_about_a_path_is_no_command(self):
+        self.assertEqual(self.commands("['/etc/fstab: what is noatime?', '/model big', '/clear', ' /help '].map(root.isSlashCommand)"), [False, True, True, True])
+
+    def test_a_provider_is_found_however_it_is_written(self):
+        self.assertEqual(self.commands("[root.providerId('mylab'), root.providerId('OpenAI'), root.providerId('nobody'), root.activeModel()]"), ["MyLab", "openai", "", "small"])
 
     @unittest.skipUnless(sys.platform == "linux", "GNU realpath and chmod")
     def test_an_edit_keeps_the_rest_of_the_file(self):

@@ -77,6 +77,8 @@ Item {
         id: menuPanel
 
         property var items: []
+        // A checkmark has a column of its own, on the left.
+        readonly property bool checks: items.some(item => item.checked !== undefined)
         signal picked(string action)
         // The row the keys chose, and the one under the pointer. Only one of them is lit.
         property int current: -1
@@ -132,7 +134,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         anchors.leftMargin: 4
                         anchors.rightMargin: 4
                         height: 1
-                        color: Qt.rgba(1, 1, 1, 0.12)
+                        color: Theme.separator
                         visible: row.isSeparator
                     }
 
@@ -144,8 +146,8 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                     }
 
                     GalleryPngIcon {
-                        anchors.right:parent.right
-                        anchors.rightMargin:row.hasChildren ? 26:8
+                        anchors.left:parent.left
+                        anchors.leftMargin:7
                         anchors.verticalCenter:parent.verticalCenter
                         visible:row.modelData.checked === true
                         iconName:"check";size:14
@@ -154,7 +156,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
 
                     Text {
                         anchors.left: parent.left
-                        anchors.leftMargin: 10
+                        anchors.leftMargin: menuPanel.checks ? 26 : 10
                         anchors.right: parent.right
                         anchors.rightMargin: 26
                         anchors.verticalCenter: parent.verticalCenter

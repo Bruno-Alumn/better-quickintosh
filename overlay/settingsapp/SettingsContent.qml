@@ -72,8 +72,19 @@ ScrollView{
  function choice(label,choices,index,action,extra){return row(label,'choice',Object.assign({choices:choices,selection:index,action:action},extra || {}))}
  function button(label,caption,action,extra){return row(label,'button',Object.assign({buttonText:caption,action:action},extra || {}))}
  function pref(label,group,key,kind,extra){const value=SettingsPreferences[group][key];return row(label,kind,Object.assign({action:'pref',group:group,key:key,checked:value,value:value===undefined ? '':String(value),number:Number.isFinite(Number(value)) ? Number(value):0},extra || {}))}
- // A time of quickintosh-idled, in seconds, shown in minutes (there is room for five characters); all the way to the left is never.
- function idleTime(label,key,maximum,extra){const seconds=SettingsPreferences.session[key];return pref(label,'session',key,'slider',Object.assign({minimum:0,maximum:maximum,step:60,value:seconds>0 ? Math.round(seconds/60)+' m':I18n.tr('Never')},extra || {}))}
+ // A time of quickintosh-idled, in seconds, shown in minutes; all the way to the left is never.
+ function idleTime(label,key,maximum,extra){const seconds=SettingsPreferences.session[key];return pref(label,'session',key,'slider',Object.assign({minimum:0,maximum:maximum,step:60,value:seconds>0 ? Math.round(seconds/60)+' min':I18n.tr('Never')},extra || {}))}
+ readonly property var networkStates:({connected:'Connected',disconnected:'Not connected',unavailable:'Unavailable',unmanaged:'Not managed',connecting:'Connecting…'})
+ readonly property var networkTypes:({'802-11-wireless':'Wi-Fi','802-3-ethernet':'Ethernet'})
+ // What PipeWire calls Stream/Output/Audio, in words, and each application once.
+ function mediaUses(streams){
+  const uses=[]
+  for(const stream of streams){
+   const media=String(stream.media),what=/Input\/Audio/.test(media) ? 'Using the microphone':/Output\/Audio/.test(media) ? 'Playing audio':/Video/.test(media) ? 'Using video':media
+   if(!uses.some(use=>use.name===stream.name && use.what===what))uses.push({name:stream.name,what:what})
+  }
+  return uses
+ }
  function inputLabel(key,value){
   if(value===undefined || value===null)return ''
   if(key==='input:repeat_delay')return value+' ms'
@@ -200,7 +211,7 @@ ScrollView{
    result.push(card('Open at Login',(stateData.login?.items || []).map(item=>toggle(item.name,item.enabled,'login-toggle',{target:item.id,description:item.description})), 'Choose which applications start when you sign in. The original login-item preferences are restored when leaving this rice.'))
    if(!stateData.login?.items?.length)result.push(card('Login Items',[info('Applications','No desktop autostart entries found')]))
   }else if(pageId==='datetime'){
-   result.push(card('Date & Time',[info('Current Date',stateData.datetime?.date),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? 'On':'Off'),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? 'Synchronized':'Not synchronized')],'The system clock is managed by NixOS. Display formatting is configured separately for this shell.'))
+   result.push(card('Date & Time',[info('Current Date',stateData.datetime?.date ? I18n.date(new Date(stateData.datetime.date),'d MMMM yyyy, '+(/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? 'HH:mm':'h:mm AP')):undefined),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? 'On':'Off'),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? 'Synchronized':'Not synchronized')],'The system clock is managed by NixOS. Display formatting is configured separately for this shell.'))
    result.push(card('Clock Display',[choice('Date & Time Format',['Date and 24-hour time','Date and 12-hour time','24-hour time','12-hour time','Custom'],customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? 4:clockFormats.indexOf(ShellConfig.options.topbar.clockFormat),'clock-format-preset'),...(customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? [row('Custom Format','field',{value:ShellConfig.options.topbar.clockFormat,action:'clock-format',description:I18n.tr('Example: ddd d MMM HH:mm')})]:[]),nav('menubar')]))
   }else if(pageId==='language'){
    result.push(card('Calendar',[choice('Holiday region',['Automatic','Brasil','United States','España','Portugal','México','United Kingdom','Canada'],['auto','BR','US','ES','PT','MX','GB','CA'].indexOf(SettingsPreferences.holidayRegion),'holiday-region')]))
@@ -214,8 +225,8 @@ ScrollView{
     ]))
    }
    if(pageId==='sharing')result.push(...sharingCards(),card('Sharing',[info('Computer Name',network.hostname),button('Network Folders','Open Finder…','folder',{target:'network:///'})]))
-   else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,d.state+' · '+d.connection))))
-   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:p.type})), 'Network connections are shared by this computer.'))
+   else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
+   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
    if(pageId!=='sharing')result.push(card('Configuration',[button('Connections','Edit Connections…','network-editor',{available:cap.networkEditor})]))
   }else if(pageId==='hotspot'){
@@ -273,7 +284,7 @@ ScrollView{
     // hyprlock, which locks the screen where it is installed, shows none.
     ...(shellLock ? [toggle('Show Notifications on Lock Screen',ShellConfig.options.lockscreen.showNotifications,'lock-notifications')]:[]),
     choice('Show Previews',['Always','When Unlocked','Never'],['always','unlocked','never'].indexOf(SettingsPreferences.notifications.previews),'preview'),
-    pref('Banner Duration','notifications','duration','slider',{minimum:2000,maximum:15000,step:1000})
+    pref('Banner Duration','notifications','duration','slider',{minimum:2000,maximum:15000,step:1000,value:Math.round(SettingsPreferences.notifications.duration/1000)+' s'})
    ]))
    result.push(card('Application Notifications',[
     choice('Application',notificationApps,notificationApps.indexOf(notificationApp),'notification-app',{available:notificationApps.length>0}),
@@ -295,9 +306,9 @@ ScrollView{
    result.push(card('Notifications',[
     choice('Applications',['Allow Selected','Silence Selected'],p.appMode==='silence' ? 1:0,'focus-mode',{key:'appMode'}),
     choice('Application',notificationApps,notificationApps.indexOf(notificationApp),'notification-app',{available:notificationApps.length>0}),
-    toggle('Selected',!!notificationApp && String(p.apps || '').split(',').map(s=>s.trim()).includes(notificationApp),'focus-app',{available:!!notificationApp}),
+    toggle('Include This App',!!notificationApp && String(p.apps || '').split(',').map(s=>s.trim()).includes(notificationApp),'focus-app',{available:!!notificationApp}),
     choice('People',['Allow Selected','Silence Selected'],p.peopleMode==='silence' ? 1:0,'focus-mode',{key:'peopleMode'}),
-    row('People','field',{value:p.people || '',action:'focus-edit',key:'people',description:I18n.tr('For apps that provide sender information.')}),
+    row('Names','field',{value:p.people || '',action:'focus-edit',key:'people',description:I18n.tr('For apps that provide sender information.')}),
     toggle('Critical Alerts',p.allowCritical!==false,'focus-edit',{key:'allowCritical'}),
     toggle('Time-Sensitive Notifications',!!p.timeSensitive,'focus-edit',{key:'timeSensitive'})
    ]))
@@ -328,7 +339,7 @@ ScrollView{
    result.push(card('Your Account',[nav('account'),button('Login Password','Change Password…','password')]))
   }else if(pageId==='privacy'){
    result.push(card('Privacy',[nav('privacy-indicators'),nav('app-permissions'),nav('passwords'),info('Camera Devices',(stateData.privacy?.cameras || []).join(', ') || I18n.tr('No camera detected'))]))
-   result.push(card('Active Media Access',(stateData.privacy?.streams || []).map(stream=>info(stream.name,stream.media)), 'Audio and screen permissions are provided by PipeWire, portals and each application.'))
+   result.push(card('Active Media Access',mediaUses(stateData.privacy?.streams || []).map(use=>info(use.name,I18n.tr(use.what))), 'Audio and screen permissions are provided by PipeWire, portals and each application.'))
    result.push(card('Security',[nav('auto-lock'),nav('updates')]))
   }else if(pageId==='app-permissions'){
    const flatpaks=stateData.privacy?.flatpaks || [],id=selectedPermissionApp || flatpaks[0]?.id || '',permissions=stateData.permissions?.app===id ? stateData.permissions.context || {}:{}
@@ -350,7 +361,7 @@ ScrollView{
    ],'Apple Account, iCloud and Exchange sign-in depend on their respective account providers and are not emulated.'))
   }else if(pageId==='games'){
    result.push(card('QuickGaming',[button('Game library','Open','gaming'),nav('controllers')]))
-   result.push(card('Game Mode',[toggle('Game Mode',stateData.main?.gameMode,'game-mode'),button('Game Library','Open Steam','steam',{available:cap.steam})], 'Game Mode uses the shell’s existing performance controls.'))
+   result.push(card('Game Mode',[toggle('Game Mode',stateData.main?.gameMode,'game-mode'),button('Steam','Open','steam',{available:cap.steam})], 'Game Mode uses the shell’s existing performance controls.'))
   }else if(['keyboard','mouse','trackpad'].includes(pageId)){
    if(pageId==='keyboard'){
     const layout=SettingsPreferences.inputOverrides['input:kb_layout'] || stateData.input?.values?.['input:kb_layout'] || 'us'

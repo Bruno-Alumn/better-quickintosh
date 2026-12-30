@@ -13,6 +13,12 @@ ContentPage {
  readonly property var system:SettingsState.data.system || ({})
  // Written by tools/deploy.sh: target, release and commit, separated by tabs; `all` comes first.
  property string release:''
+ // The kernel counts what the firmware left over; this is what is built in, as in About This Mac.
+ function installed(bytes){
+  if(!bytes)return I18n.tr('Not available')
+  const size=Math.ceil(Number(bytes)/1073741824-.001)
+  return (({15:16,31:32,63:64})[size] || size)+' GB'
+ }
  FileView{path:Quickshell.env('HOME')+'/.local/state/better-quickintosh/installed';printErrors:false
   onLoaded:{const f=text().split('\n')[0].split('\t');root.release=f.length>2 ? f[1]+' ('+f[2]+')':''}
  }
@@ -32,7 +38,7 @@ ContentPage {
   SettingsRow{label:I18n.tr('Informações do computador');kind:'button';buttonText:root.details ? I18n.tr('Hide'):I18n.tr('Show');onActivated:root.details=!root.details}
   SettingsRow{visible:root.details;label:I18n.tr('Modelo');value:root.system.model || root.system.vendor || '—'}
   SettingsRow{visible:root.details;label:I18n.tr('Processador');value:root.system.cpu || '—'}
-  SettingsRow{visible:root.details;label:I18n.tr('Memória');value:SettingsState.bytes(root.system.memory)}
+  SettingsRow{visible:root.details;label:I18n.tr('Memória');value:root.installed(root.system.memory)}
   SettingsRow{visible:root.details;label:I18n.tr('Arquitetura');value:root.system.architecture || '—'}
   SettingsRow{visible:root.details;label:I18n.tr('Kernel');value:root.system.kernel || '—'}
   SettingsRow{visible:root.details;label:I18n.tr('Nome do computador');value:root.system.hostname || '—'}

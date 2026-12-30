@@ -117,7 +117,7 @@ Singleton {
 
     // The look it is installed with, neither light nor dark, has white text on clear glass. Like Apple's,
     // the glass is a little dark, or the text is gone over a bright window. The Dock has no text.
-    readonly property real clearDim: 0.35
+    readonly property real clearDim: 0.50
 
     function glassDefault(key) {
         if (key === "tintAlpha")

@@ -575,6 +575,7 @@ Scope {
                                         } else {
                                             if (txt0 === "" || conversation.loading) { event.accepted = true; return }
                                             if (AiCommands.isSlashCommand(txt0) && !AiCommands.validate(txt0).ok) {
+                                                conversation.note(AiCommands.validate(txt0).error)
                                                 event.accepted = true
                                                 return
                                             }

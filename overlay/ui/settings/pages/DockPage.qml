@@ -75,7 +75,7 @@ ContentPage {
                 objectName: "desktop-browser"
                 model: desktopOptions.browsers.map(a => a.name)
                 currentIndex: desktopOptions.browserIndex
-                displayText: currentIndex >= 0 ? currentText : I18n.tr("None")
+                displayText: currentIndex >= 0 ? currentText : I18n.tr("Not selected")
                 enabled: count > 0 && !SettingsState.changing
                 onActivated: i => {
                     const browser = desktopOptions.browsers[i]

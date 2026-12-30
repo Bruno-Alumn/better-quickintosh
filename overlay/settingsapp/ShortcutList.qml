@@ -99,6 +99,7 @@ ColumnLayout {
                 active: !!entry.modelData.scope
                 visible: active
                 Layout.fillWidth: true
+                Layout.leftMargin: 8
                 sourceComponent: SettingsRow {
                     objectName: 'shortcut-stream-scope'
                     label: I18n.tr('Hide during screen sharing')

@@ -165,7 +165,7 @@ function wallpaperRow(item, thumbnail) {
         isWallpaper: true, isVideo: item.video}
 }
 function webSearch(query) {
-    return [{title: I18n.tr("Rechercher '") + query + "'", description: I18n.tr("Recherche"), icon: "internet-web-browser", isWeb: true, query}]
+    return [{title: I18n.tr("Rechercher") + " “" + query + "”", description: "", icon: "internet-web-browser", isWeb: true, query}]
 }
 function tasks(all) {
     if (!all.length) return [{title: I18n.tr("Aucune tâche"), description: I18n.tr("Tape du texte après >todo pour en ajouter"),

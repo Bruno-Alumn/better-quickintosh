@@ -99,7 +99,7 @@ Item{
  Rectangle{anchors.fill:parent;anchors.leftMargin:-12;anchors.rightMargin:-12;radius:7;color:Theme.fillHover;visible:rowMouse.containsMouse && root.kind==='navigate';z:-1}
  MouseArea{id:rowMouse;anchors.fill:parent;anchors.leftMargin:-12;anchors.rightMargin:-12;anchors.topMargin:-4;anchors.bottomMargin:-4;enabled:!root.controllerSurface && root.available && root.kind==='navigate';hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:root.activated()}
  Component{id:info;RowLayout{spacing:9;implicitHeight:Math.max(30,detailValue.implicitHeight)
-  Text{id:detailValue;Layout.preferredWidth:Math.max(80,Math.min(260,root.width*.42));wrapMode:Text.Wrap;maximumLineCount:3;text:root.value;textFormat:root.controllerText;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:Math.round(12*root.controllerFont);elide:Text.ElideRight;horizontalAlignment:Text.AlignRight}
+  Text{id:detailValue;visible:text!=='';Layout.preferredWidth:Math.max(80,Math.min(260,root.width*.42));wrapMode:Text.Wrap;maximumLineCount:3;text:root.value;textFormat:root.controllerText;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:Math.round(12*root.controllerFont);elide:Text.ElideRight;horizontalAlignment:Text.AlignRight}
   ControlsImpl.IconImage{visible:root.kind==='navigate';source:Quickshell.shellDir+'/assets/icons/settings-png/history-chevron.png';mirror:true;Layout.preferredWidth:12;Layout.preferredHeight:12;fillMode:Image.PreserveAspectFit;mipmap:true;color:Theme.textSecondary}
  }}
  Component{id:button;TahoeButton { settingsAction:true;font.pixelSize:Math.round(12*root.controllerFont);text:I18n.tr(root.buttonText);onClicked:root.activated()}}
@@ -107,9 +107,10 @@ Item{
  Component{id:shortcut;ShortcutRecorder{value:root.value;onRecorded:chord=>root.edited(chord)}}
  Component{id:apps;SettingsAppPicker{value:root.value;onEdited:value=>root.edited(value)}}
  Component{id:color;ColorSetting{label:root.label;compact:true;value:root.value;onPicked:value=>root.edited(String(value))}}
- Component{id:field;TahoeField{id:entry;function send(){if(root.settingsState)root.settingsState.error='';root.edited(text);if(root.settingsState?.error)restore()}function restore(){if(!activeFocus || acceptableInput)text=Qt.binding(()=>root.value)}
+ // A text longer than its field shows how it begins.
+ Component{id:field;TahoeField{id:entry;Component.onCompleted:cursorPosition=0;onActiveFocusChanged:if(!activeFocus)cursorPosition=0;function send(){if(root.settingsState)root.settingsState.error='';root.edited(text);if(root.settingsState?.error)restore()}function restore(){if(!activeFocus || acceptableInput)text=Qt.binding(()=>root.value)}
   Connections{target:root.settingsState;function onFailed(){if(!entry.activeFocus)entry.restore()}}
-  font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:I18n.tr(root.label);onTextChanged:if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)send();Keys.onEscapePressed:{text=root.value;focus=false}}}
+  font.pixelSize:Math.round(12*root.controllerFont);Accessible.name:I18n.tr(root.label);onTextChanged:{if(root.controllerLive && acceptableInput && text!==root.value)root.edited(text);if(!activeFocus)cursorPosition=0}maximumLength:root.maximumLength;text:root.value;selectByMouse:true;onEditingFinished:if(acceptableInput && text!==root.value)send();Keys.onEscapePressed:{text=root.value;focus=false}}}
  Component{id:choice;TahoeCombo{Accessible.name:I18n.tr(root.label);literalChoices:root.controllerLiteral;font.pixelSize:Math.round(13*root.controllerFont);implicitHeight:root.controllerPresentation ? 32:26;model:root.choices;currentIndex:root.selection;displayText:currentIndex<0 ? I18n.tr('Not selected'):currentText;onActivated:index=>root.picked(index)}}
  Component{id:toggle;Switch{
   id:control

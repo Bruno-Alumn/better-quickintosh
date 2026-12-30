@@ -105,7 +105,7 @@ FocusScope {
     TextField {
         id: field
         objectName: "clipboard-field"
-        x: 56; y: 4; width: panel.width - 108; height: panel.headerHeight - 4
+        x: 52; y: 4; width: panel.width - 104; height: panel.headerHeight - 4
         padding: 0
         background: null
         focus: true
@@ -114,7 +114,7 @@ FocusScope {
         font.pixelSize: 26
         font.weight: Font.Medium
         placeholderText: I18n.tr("Clipboard", "clipboard")
-        placeholderTextColor: panel.previewing ? "transparent" : Qt.alpha(panel.ink, .78)
+        placeholderTextColor: panel.previewing ? "transparent" : Qt.alpha(panel.ink, .5)
         color: panel.previewing ? "transparent" : panel.ink
         selectionColor: panel.previewing ? "transparent" : panel.accent
         selectedTextColor: panel.previewing ? "transparent" : panel.accentInk

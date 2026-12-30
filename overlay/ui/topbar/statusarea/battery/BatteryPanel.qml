@@ -198,6 +198,7 @@ Item {
                         required property var modelData
                         readonly property bool isActive: modelData.id === root.currentProfile
                         Layout.fillWidth: true
+                        Layout.leftMargin: -6; Layout.rightMargin: -6 // the text is in line with the headings
                         height: 28
                         radius: 6
                         color: rowMouse.containsMouse ? Theme.fillHover : "transparent"
@@ -294,6 +295,7 @@ Item {
                         id: usageRow
                         required property var modelData
                         Layout.fillWidth: true
+                        Layout.leftMargin: -6; Layout.rightMargin: -6
                         height: 34
                         radius: 6
                         color: usageMouse.containsMouse ? Theme.fillHover : "transparent"
@@ -377,6 +379,7 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.leftMargin: -6; Layout.rightMargin: -6
             height: 26
             radius: 6
             color: settingsMouse.containsMouse ? Theme.fillHover : "transparent"

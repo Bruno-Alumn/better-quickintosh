@@ -254,28 +254,29 @@ Scope {
         } else if (action === "help") {
             output = I18n.tr("Commandes disponibles :\n") + AiCommands.commands.map(command => "/" + command.name + " " + command.args + " — " + command.desc + "\n").join("")
         } else if (action === "model") {
-            AiConfig.set("cloudModel", rest.slice(1).join(" "))
-            output = I18n.tr("Modèle actif : ") + AiConfig.cloudModel
+            AiConfig.set(AiCommands.modelKey(AiConfig.provider), rest.slice(1).join(" "))
+            output = I18n.tr("Modèle actif : ") + AiCommands.activeModel()
             checkKey = true
         } else if (action === "provider") {
-            const id = rest[1].toLowerCase()
+            const id = AiCommands.providerId(rest[1])
             const models = AiCommands.modelsFor(id)
             AiConfig.set("provider", id)
-            if (models.length > 0) AiConfig.set("cloudModel", models[0])
-            output = I18n.tr("Provider actif : ") + id + (models.length ? I18n.tr(" (modèle : ") + AiConfig.cloudModel + ")" : "")
+            // Ollama keeps its own model, which is one of the installed ones.
+            if (models.length > 0 && !(id === "ollama" && models.includes(AiConfig.ollamaModel))) AiConfig.set(AiCommands.modelKey(id), models[0])
+            output = I18n.tr("Provider actif : ") + id + (models.length ? I18n.tr(" (modèle : ") + AiCommands.activeModel() + ")" : "")
             if (rest[2] === "key") {
                 AiConfig.setKey(id, rest.slice(3).join(" "))
                 output += I18n.tr("\nClé enregistrée.")
             }
             checkKey = true
         } else if (action === "key" && rest[0] === "remove") {
-            AiConfig.removeKey(rest[1].toLowerCase())
+            AiConfig.removeKey(AiCommands.providerId(rest[1]))
             output = I18n.tr("Clé supprimée pour ") + rest[1]
         } else if (action === "key") {
-            AiConfig.setKey(rest[1].toLowerCase(), rest.slice(2).join(" "))
+            AiConfig.setKey(AiCommands.providerId(rest[1]), rest.slice(2).join(" "))
             output = I18n.tr("Clé enregistrée pour ") + rest[1]
         } else if (action === "add") {
-            const [id, endpoint, format] = rest
+            const id = AiCommands.providerId(rest[0]) || rest[0].toLowerCase(), endpoint = rest[1], format = rest[2]
             const model = rest.slice(3).join(" ")
             AiConfig.addCustomProvider(id, endpoint, format, model)
             output = I18n.tr("Provider ajouté : ") + id + " (" + format + I18n.tr(")\nModèle : ") + model + I18n.tr("\n\nActive-le avec /provider set ") + id

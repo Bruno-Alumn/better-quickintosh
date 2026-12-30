@@ -100,7 +100,7 @@ ContentPage {
             from: 0
             to: 100
             decimals: 0
-            valueSuffix: " %"
+            valueSuffix: "%"
             value: root.cfg.clockWeight * 100
             onMoved: function(v) { root.cfg.clockWeight = v / 100 }
         }

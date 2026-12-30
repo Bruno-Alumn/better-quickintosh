@@ -934,7 +934,10 @@ Scope {
                                     onCloseRequested: root.playerExpanded = false
                                     onOutputsRequested: {
                                         root.playerExpanded = false
-                                        root.btOpened = true
+                                        if (ShellConfig.ccWidgetVisible("btWidget")) { root.btOpened = true; return }
+                                        // That list is in the tile of Bluetooth, which was taken out.
+                                        root.closing()
+                                        SettingsLauncher.open("sound")
                                     }
                                 }
                             }

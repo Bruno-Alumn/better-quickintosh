@@ -31,6 +31,15 @@ Singleton {
         return root.builtinProviders.concat(custom)
     }
 
+    // The provider that is meant, however it is written; "" for none.
+    function providerId(text) {
+        const wanted = String(text).toLowerCase()
+        return root.allProviders().find(id => id.toLowerCase() === wanted) || ""
+    }
+
+    function modelKey(id) { return id === "ollama" ? "ollamaModel" : "cloudModel" }
+    function activeModel() { return AiConfig[root.modelKey(AiConfig.provider)] }
+
     function isCustomProvider(id) {
         return (AiConfig.customProviders || []).some(function(p) { return p.id === id })
     }
@@ -54,7 +63,7 @@ Singleton {
     }
 
     function isSlashCommand(line) {
-        return /^\/\S+/.test(line.trim())
+        return /^\/[a-z]+(\s|$)/i.test(line.trim()) // "/etc/fstab: what is noatime?" is a question
     }
 
     function tokenize(line) {
@@ -119,7 +128,7 @@ Singleton {
         if (rest[0] === "set" && rest.length === 1) {
             var list = root.modelsFor(AiConfig.provider)
             var known = root._filterList(list, typing, function(m) {
-                return { value: m, label: m, sub: "", desc: m === AiConfig.cloudModel ? I18n.tr("modèle actif") : I18n.tr("known"), insertSuffix: "", freeform: false }
+                return { value: m, label: m, sub: "", desc: m === root.activeModel() ? I18n.tr("modèle actif") : I18n.tr("known"), insertSuffix: "", freeform: false }
             })
             if (root.allowsFreeformModel(AiConfig.provider)) {
                 known.push({ value: typing, label: typing !== "" ? typing : I18n.tr("<nom du modèle>"), sub: "", desc: I18n.tr("autre modèle (texte libre)"), insertSuffix: "", freeform: true })
@@ -146,8 +155,8 @@ Singleton {
             })
         }
         if (rest[0] === "set" && rest.length === 2) {
-            var pid = rest[1].toLowerCase()
-            if (root.needsKey(pid)) {
+            var pid = root.providerId(rest[1])
+            if (pid !== "" && root.needsKey(pid)) {
                 return root._filterList(["key"], typing, function(v) {
                     return { value: v, label: "key", sub: I18n.tr("<clé>"), desc: I18n.tr("Ajouter la clé API de ") + pid, insertSuffix: " ", freeform: false }
                 })
@@ -228,9 +237,10 @@ Singleton {
             if (chats.length === 0) {
                 return [{ value: "", label: I18n.tr("Aucune conversation sauvegardée"), sub: "", desc: "", insertSuffix: "", freeform: true, nonInsertable: true }]
             }
-            return root._filterList(chats.map(function(c) { return c.id }), typing, function(id) {
-                var c = chats.find(function(x) { return x.id === id })
-                return { value: id, label: c.title, sub: "", desc: new Date(c.updatedAt).toLocaleDateString(), insertSuffix: "", freeform: false, terminal: true }
+            // By their titles: nobody knows the ids.
+            const wanted = typing.toLowerCase()
+            return chats.filter(c => c.title.toLowerCase().includes(wanted) || c.id === typing).map(c => {
+                return { value: c.id, label: c.title, sub: "", desc: new Date(c.updatedAt).toLocaleDateString(), insertSuffix: "", freeform: false, terminal: true }
             })
         }
         return []
@@ -261,7 +271,7 @@ Singleton {
 
         if (cmd === "provider") {
             if (rest[0] !== "set" || !rest[1]) return { ok: false, error: I18n.tr("Syntaxe : /provider set <id> [key <clé>]") }
-            if (root.allProviders().indexOf(rest[1].toLowerCase()) === -1)
+            if (root.providerId(rest[1]) === "")
                 return { ok: false, error: I18n.tr("Unknown provider: ") + "\"" + rest[1] + "\". " + I18n.tr("Choose from: ") + root.allProviders().join(", ") + I18n.tr(" — or add it with /add") }
             if (rest.length > 2 && rest[2] !== "key")
                 return { ok: false, error: I18n.tr("Syntax: ") + "/provider set " + rest[1] + I18n.tr(" key <clé>") }
@@ -273,13 +283,13 @@ Singleton {
         if (cmd === "key") {
             if (rest[0] === "remove") {
                 if (!rest[1]) return { ok: false, error: I18n.tr("Syntax: ") + "/key remove <provider>" }
-                var pidR = rest[1].toLowerCase()
-                if (AiConfig.getKey(pidR) === "") return { ok: false, error: I18n.tr("Aucune clé enregistrée pour \"") + pidR + "\"" }
+                var pidR = root.providerId(rest[1])
+                if (AiConfig.getKey(pidR) === "") return { ok: false, error: I18n.tr("Aucune clé enregistrée pour \"") + rest[1] + "\"" }
                 return { ok: true, cmd: cmd, rest: rest }
             }
             if (rest[0] !== "set" || !rest[1]) return { ok: false, error: I18n.tr("Syntaxe : /key set <provider> <clé> ou /key remove <provider>") }
-            var pid = rest[1].toLowerCase()
-            if (root.allProviders().indexOf(pid) === -1 || pid === "ollama")
+            var pid = root.providerId(rest[1])
+            if (pid === "" || pid === "ollama")
                 return { ok: false, error: I18n.tr("Unknown provider: ") + "\"" + rest[1] + "\"" }
             if (!rest[2]) return { ok: false, error: I18n.tr("Il manque la clé. Syntaxe : /key set ") + pid + I18n.tr(" <clé>") }
             return { ok: true, cmd: cmd, rest: rest }

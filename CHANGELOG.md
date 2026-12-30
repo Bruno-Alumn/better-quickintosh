@@ -4,6 +4,35 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+### Fixed
+
+- **The assistant writes a file with code blocks in it whole.** It stopped at the first ``` inside, so a README
+  was cut off, and a command in the rest could be offered as one to run. Where it is not clear where a file ends,
+  nothing is written, and the assistant is told how to say it.
+- The assistant takes text out of a file, and knows paths with spaces, in quotes and with `~`. A change it writes
+  wrongly gets an answer instead of silence.
+- A question that begins with a path ("/etc/fstab: what is noatime?") goes to the assistant; it was refused as an
+  unknown command. `/chat` finds conversations by their titles, and own providers with capitals in their names work.
+- Reminders understand "March 5th", "5 March", "Jan 2, 2028" and "12/25"; "tonight at 8" is this evening. A date
+  that does not exist stays in the text, 29 February waits for a leap year, and a time that is past means tomorrow.
+- The calendar turns to the right month when you go on while it is still turning.
+- Activity Monitor does not offer to end what the session runs on (`systemd`, `start-hyprland`).
+- The lock screen and the clock widgets follow the 12-hour clock everywhere.
+- Solid colours can be found under Favorites in the wallpaper settings.
+- The lists in Control Center (Wi-Fi, Bluetooth, Ethernet) work with the keyboard, and the list follows it.
+- Settings says things in words: "Playing audio" for "Stream/Output/Audio", the date as a date, "16 GB" of memory
+  for what is built in, durations in seconds and minutes.
+
+### Changed
+
+- Settings: buttons, switches and pop-up menus are the same on each page, long texts show how they begin, and a
+  number of labels are spelled and capitalised as on a Mac.
+- Menus: rows are aligned with their headings, Cut has its icon, Move to Trash is not red, and dark glass is
+  easier to read over a bright wallpaper.
+- The weather widget says so when there is no weather, in place of zeros.
+
 ## 0.7.15 - 2026-12-30
 
 Nine passes through the whole desktop: data that could get lost, windows and displays, Settings, sound,

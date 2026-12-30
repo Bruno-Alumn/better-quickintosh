@@ -21,7 +21,13 @@ Item {
 
     readonly property int rowHeight:       30
     readonly property int iconSize:        13
-    readonly property int maxScrollHeight: 240
+    readonly property int maxScrollHeight: _passwordForSSID !== "" ? 308 : 240 // the password field does not push a row half out
+
+    // The list follows the keys.
+    function reveal(row) {
+        const list = _scrollArea.contentItem, y = row.mapToItem(list.contentItem, 0, 0).y
+        list.contentY = Math.max(0, Math.min(y, Math.max(list.contentY, y + rowHeight - list.height)))
+    }
 
     property bool _settled: false
     Timer { interval: 700; running: true; onTriggered: root._settled = true }
@@ -284,6 +290,7 @@ Item {
 function padActivate() { _otherHeader._shown = !_otherHeader._shown }
 
                     }
+                    KeyTarget { name: I18n.tr("Autres réseaux"); toggles: true; on: _otherHeader._shown; radius: 6; onActivated: _otherHeader._shown = !_otherHeader._shown }
                 }
 
                 Column {
@@ -336,6 +343,7 @@ function padActivate() { _otherHeader._shown = !_otherHeader._shown }
             }
 
             MouseArea {
+                id: _settingsArea
                 anchors.fill: parent
                 cursorShape:  Qt.PointingHandCursor
                 onClicked: padActivate()
@@ -344,6 +352,7 @@ function padActivate() {
                     root.closeRequested()
                 }
             }
+            KeyTarget { name: I18n.tr("Paramètres Wi-Fi…"); radius: 6; onActivated: _settingsArea.padActivate() }
         }
     }
 
@@ -563,7 +572,21 @@ function padActivate() {
             }
         }
 
+        KeyTarget {
+            anchors.fill: undefined
+            width: parent.width; height: rowHeight
+            visible: _nr.shown && !!_nr.net
+            name: _nr.net ? _nr.net.ssid : ""
+            details: _nr.isActive ? I18n.tr("Connected") : ""
+            radius: 6
+            onActiveFocusChanged: if (activeFocus) root.reveal(_nr)
+            // On the network in use the keys ask first.
+            onActivated: _nr.isActive ? _nrArea.padContext() : _nrArea.padActivate()
+            onMenuRequested: _nrArea.padContext()
+        }
+
         MouseArea {
+            id: _nrArea
             anchors.left:  parent.left
             anchors.right: parent.right
             anchors.top:   parent.top

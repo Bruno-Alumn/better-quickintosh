@@ -289,7 +289,7 @@ Singleton {
                 property real   layerIgnoreAlpha: 0.05
                 property real   blurSurfaceAlpha: 0.30
                 property real   glassTintLight: 0.45
-                property real   glassTintDark: 0.40
+                property real   glassTintDark: 0.55
                 property bool   glassAutoDarken: true
                 property bool   glassAutoDarkenSeeded: false
                 property real   glassDarkenThreshold: 0.70

@@ -203,7 +203,7 @@ ListView {
 
         Text {
             anchors.top:         parent.top
-            anchors.topMargin:   5
+            anchors.topMargin:   detail.text === "" ? Math.round((parent.height - height) / 2) : 5
             anchors.left:        iconBg.right
             anchors.leftMargin:  10
             anchors.right:       parent.right
@@ -221,6 +221,7 @@ ListView {
         }
 
         Text {
+            id: detail
             anchors.bottom:       parent.bottom
             anchors.bottomMargin: 5
             anchors.left:         iconBg.right
@@ -232,7 +233,6 @@ ListView {
                 if (row.isApp) return I18n.tr("Application")
                 if (row.modelData.isWallpaper) return I18n.tr("Wallpaper")
                 if (row.modelData.isCalc) return I18n.tr("Calculatrice")
-                if (row.modelData.isWeb) return I18n.tr("Recherche")
                 return I18n.tr(row.modelData.description || "")
             }
             color: Theme.textSecondary

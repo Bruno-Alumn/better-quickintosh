@@ -32,10 +32,11 @@ ContentPage {
                     wrapMode: Text.WordWrap
                     font.family: "SF Pro Text"; color: Theme.textSecondary
                     font.pixelSize: 12
-                    text: BluetoothState.panelStatus || I18n.tr("Mes appareils")
+                    visible: text !== ""
+                    text: BluetoothState.panelStatus
                 }
             }
-            WifiSwitch { bluetooth: true }
+            WifiSwitch { bluetooth: true; implicitWidth: 46; implicitHeight: 26 }
         }
 
     }
@@ -78,7 +79,7 @@ ContentPage {
             }
 
             CFText {font.family:'SF Pro Text';
-                text: BluetoothState.isScanning ? I18n.tr("Recherche…") : I18n.tr("Aucun appareil trouvé")
+                text: BluetoothState.isScanning ? I18n.tr("Searching…") : I18n.tr("Aucun appareil trouvé")
                 font.pixelSize: 13
                 gray: true
                 Layout.fillWidth: true
@@ -216,31 +217,13 @@ ContentPage {
                 visible: _dr.dev && _dr.dev.connected && BluetoothState.batteryText(_dr.dev).length > 0
             }
 
-            Rectangle {
+            TahoeButton {
                 id: _optBtn
+                settingsAction: true
                 Layout.preferredWidth: 84
-                Layout.preferredHeight: 26
-                radius: 7
-                color: _optBtnMouse.containsMouse ? "#22ffffff" : (Theme.isLight ? '#10000000':'#18ffffff')
-                border.color: "#14ffffff"
-                border.width: 1
-                Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
-
-                CFText {font.family:'SF Pro Text';
-                    anchors.centerIn: parent
-                    text: I18n.tr("Options…")
-                    font.pixelSize: 12
-                    color: Theme.textPrimary
-                }
-
-                MouseArea {
-                    id: _optBtnMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: _dr.openOptions()
-                }
-                KeyTarget { name: I18n.tr("Options…"); details: _dr.dev ? _dr.dev.name : ""; radius: 7; onActivated: _dr.openOptions() }
+                text: I18n.tr("Options…")
+                Accessible.description: _dr.dev ? _dr.dev.name : ""
+                onClicked: _dr.openOptions()
             }
         }
 
