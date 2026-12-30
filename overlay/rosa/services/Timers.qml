@@ -145,7 +145,14 @@ Singleton {
     }
 
     function nudge(id, seconds) {
-        if (id === "quickintosh") { Native.TimerState.start(Math.max(1000,Native.TimerState.remainingMs + seconds*1000)); return }
+        if (id === "quickintosh") {
+            const own = Native.TimerState, left = Math.max(1000, own.remainingMs + seconds * 1000);
+            if (own.firing || own.totalMs <= 0) { own.start(left); return }
+            own.totalMs = Math.max(own.totalMs + seconds * 1000, left);
+            own.remainingAtPauseMs = left;
+            if (own.running) own.endsAtMs = Date.now() + left;
+            return
+        }
         const t = root.find(id);
         if (!t)
             return;

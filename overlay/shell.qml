@@ -36,6 +36,7 @@ import qs.ui.widgets
 ShellRoot {
     id: appRoot
     property bool bootReady:false
+    readonly property var batteryHistory:BatteryHistoryState // or nobody would collect it before Settings opens
     // Only a boot or restart that puts up the startup screen has something to wait for.
     property bool startupCovered:Startup.Gate.pending || !!Quickshell.env("QUICKINTOSH_BOOT_QS")
     onStartupCoveredChanged: if (!startupCovered) Startup.Gate.pending = false

@@ -11,7 +11,7 @@ class Evaluator:
   text=text.replace('×','*').replace('÷','/').replace('−','-').replace('π','pi').replace('^','**').replace('⊕','@')
   text=re.sub(r'(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(?=\()',r'\1*',text)
   text=re.sub(r'\)\s*(?=\()',')*',text)
-  text=re.sub(r'(\d+(?:\.\d+)?|\([^()]*\))%',r'percent(\1)',text)
+  text=re.sub(r'(\d+(?:\.\d+)?(?:e[+-]?\d+)?|\([^()]*\))%',r'percent(\1)',text)
   text=re.sub(r'(\d+(?:\.\d+)?|\([^()]*\))!',r'factorial(\1)',text)
   text=re.sub(r'(?<![\w.])0+(?=\d)','',text) # 07 is 7
   self.text=text
@@ -66,19 +66,40 @@ class Evaluator:
    if name in ('sin','cos','tan','sinh','cosh','tanh','asin','acos','atan','asinh','acosh','atanh','log','log10','log2','exp','cbrt'):
     y=float(x)
     if name in ('sin','cos','tan') and self.degrees:y=math.radians(y)
+    if name=='tan' and abs(math.cos(y))<1e-15:raise MathError('Invalid calculation')
     y=getattr(math,name)(y)
     if name in ('asin','acos','atan') and self.degrees:y=math.degrees(y)
     if not math.isfinite(y):raise MathError('Result not finite')
     if abs(y)<1e-15:y=0
-    return D(str(y))
+    return D(format(y,'.15g')) # what a float knows: sin 30° is 0.5
   raise MathError('Unsupported expression')
 def number(x):
  if not x.is_finite():raise MathError('Result not finite')
  if not x:return '0'
- if x.adjusted()>18 or x.adjusted()<-9:return format(x,'.14E').replace('E+','e+').replace('E-','e-')
+ x=decimal.Context(prec=30).plus(x) # 1÷3×3 is 1
+ if x.adjusted()>18 or x.adjusted()<-9:
+  digits,exponent=format(x,'.14E').split('E')
+  return digits.rstrip('0').rstrip('.')+'e'+exponent
  return format(x,'f').rstrip('0').rstrip('.') if '.' in format(x,'f') else format(x,'f')
 TOKEN=re.compile(r'0[xob][\dA-Fa-f]+|\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?|[A-Za-z_]\w*|<<|>>|\*\*|\S')
 OPERATORS=set('+-−*×/÷^&|⊕')|{'<<','>>','**'}
+OPERAND=re.compile(r'(?:0[xob][\dA-Fa-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[A-Za-z_]\w*)$')
+def last_operand(text):
+ """Where the number, name or bracket at the end of an expression begins; None behind an operator."""
+ end=len(text.rstrip('%!'));depth=0
+ if text[:end].endswith(')'):
+  for at in range(end-1,-1,-1):
+   depth+=(text[at]==')')-(text[at]=='(')
+   if not depth:return at-len(re.search(r'(?:[A-Za-z_]\w*)?$',text[:at])[0])
+  return None
+ match=OPERAND.search(text[:end])
+ return match.start() if match else None
+# A pasted "$1,234.50", "1 234" or "3,5".
+def plain(text):
+ text=re.sub(r'[\s\u00a0\u202f$€£¥]','',text)
+ if re.fullmatch(r'[-−+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?',text):return text.replace(',','')
+ if re.fullmatch(r'[-−+]?\d{1,3}(?:\.\d{3})+,\d+|[-−+]?\d+,\d+',text):return text.replace('.','').replace(',','.')
+ return text
 def last_operation(text):
  """What another press of = does again: the last operator outside brackets, and what follows it."""
  depth=0;before=None;at=None
@@ -116,7 +137,7 @@ def convert(value,category,source,target):
 class Engine:
  def __init__(self,path=None,*,shelf=False):
   self.path=Path(path or os.environ.get('XDG_STATE_HOME',str(Path.home()/'.local/state')))/'quickintosh'/('calculator-shelf.json' if shelf else 'calculator.json')
-  self.expression='';self.value='0';self.error='';self.history=[];self.notes='';self.mode='basic';self.degrees=True;self.base=10;self.bits=64;self.rpn=False;self.stack=[];self.memory=D(0);self.done=False;self.repeat=None;self.undo=[];self.redo=[]
+  self.expression='';self.value='0';self.error='';self.history=[];self.notes='';self.mode='basic';self.degrees=True;self.base=10;self.bits=64;self.rpn=False;self.stack=[];self.memory=D(0);self.done=False;self.repeat=None;self.undo=[];self.redo=[];self.whole=False
   try:
    d=json.loads(self.path.read_text());d=d if isinstance(d,dict) else {};rows=d.get('history',[]);self.history=[v for v in rows[:200] if isinstance(v,dict) and isinstance(v.get('expression'),str) and isinstance(v.get('result'),str) and isinstance(v.get('time'),(int,float))] if isinstance(rows,list) else [];self.notes=str(d.get('notes',''))[:16000]
   except OSError:pass
@@ -148,6 +169,7 @@ class Engine:
   return dict(expression=self.expression,value=shown,rawValue=self.value,error=self.error,history=self.history,notes=self.notes,mode=self.mode,degrees=self.degrees,base=self.base,bits=self.bits,rpn=self.rpn,stack=self.stack,memory=number(self.memory),bases=bases,character=character,binary=bases.get('2','0').zfill(self.bits),units={k:list(v) for k,v in UNITS.items()})
  def record(self,expression,result):
   self.history.insert(0,{'expression':expression,'result':result,'time':time.time()});self.history=self.history[:200];self.save()
+ def signed(self):return f'({self.value})' if self.value[0]=='-' else self.value
  def dispatch(self,r):
   self.error='';action=r.get('action','key');key=str(r.get('key',''))
   try:
@@ -161,7 +183,10 @@ class Engine:
    elif action=='clearHistory':self.history=[];self.save()
    elif action=='deleteHistory':self.history=[item for item in self.history if item.get('time')!=r.get('time')];self.save()
    elif action=='restore':self.expression=str(r['expression']);self.value=self.number(self.evaluate(self.expression));self.done=False
-   elif action=='convert':return {'conversion':number(convert(self.value,r['category'],r['source'],r['target']))}
+   elif action=='convert':
+    # Not an error of the calculation: 0 l/100 km in km/l, or units that are just changing.
+    try:return {'conversion':number(convert(self.value,r['category'],r['source'],r['target']))}
+    except (ValueError,KeyError,ArithmeticError):return {'conversion':'—'}
    elif action=='notes':
     self.notes=str(r.get('text',''))[:16000];variables={};lines=[]
     for line in self.notes.splitlines():
@@ -186,24 +211,42 @@ class Engine:
     elif key=='down' and self.stack:self.stack=self.stack[-1:]+self.stack[:-1]
     self.value=self.stack[-1] if self.stack else '0';self.expression='';self.done=True
    elif action=='paste':
-    value=str(r.get('text','')).strip();self.value=self.number(self.evaluate(value));self.expression=value;self.done=False
+    value=plain(str(r.get('text','')));self.value=self.number(self.evaluate(value));self.expression=value;self.done=False
    elif action=='key':
-    self.undo=(self.undo+[(self.expression,self.value,self.done,self.repeat)])[-100:];self.redo=[];self.key(key)
+    self.undo=(self.undo+[(self.expression,self.value,self.done,self.repeat)])[-100:];self.redo=[]
+    whole=self.whole;self.whole=False;self.key(key,whole)
   except (ValueError,KeyError,ArithmeticError) as e:self.error=str(e) or 'Invalid calculation'
   return self.state()
- def key(self,k):
+ # A number that comes as a whole, from the memory or a function: digits after it begin a new one.
+ def insert(self,text,keep=''):
+  self.expression=keep+(f'({text})' if keep and text[0]=='-' else text)
+  if keep:
+   self.done=False;self.whole=True
+   try:self.value=self.number(self.evaluate(self.expression))
+   except (ValueError,ArithmeticError):self.value=text
+  else:self.value=text;self.done=True
+ def before(self):
+  """The expression without its last number, where another one goes."""
+  if self.done or self.rpn:return ''
+  at=last_operand(self.expression)
+  return self.expression if at is None else self.expression[:at]
+ def key(self,k,whole=False):
+  if k=='c':k='C'
+  if self.mode!='programmer' and k in ('a','b','d','f','A','B','D','E','F'):return
   if k=='AC':self.expression='';self.value='0';self.done=False;self.repeat=None;self.stack=[];return
   if k=='C' and self.mode!='programmer':self.expression=re.sub(r'(?:0[xob])?[\dA-Fa-f.]+$','',self.expression);self.value='0';self.done=False;return
-  if k=='⌫':self.expression=self.expression[:-1];self.done=False
+  if k=='⌫':self.expression=re.sub(r'(?:pi|tau|[a-z][a-z0-9]{2,}\(|.)$','',self.expression);self.done=False
   elif k in ('mc','m+','m−','mr'):
    if k=='mc':self.memory=D(0)
    elif k=='m+':self.memory+=self.evaluate(self.value)
    elif k=='m−':self.memory-=self.evaluate(self.value)
-   else:self.expression=self.number(self.memory);self.value=self.expression;self.done=True
+   else:self.insert(self.number(self.memory),self.before())
    return
   elif k=='±':
-   match=re.search(r'(?:\d+(?:\.\d*)?|\.\d+)$',self.expression) if not self.done else None
-   if match:self.expression=self.expression[:match.start()]+'(-'+match[0]+')';self.value=self.number(self.evaluate(self.expression));self.done=False
+   at=last_operand(self.expression) if not self.done else None
+   if at is not None:
+    operand=self.expression[at:];minus=re.fullmatch(r'\(-([^()]*)\)',operand)
+    self.expression=self.expression[:at]+(minus[1] if minus else '(-'+operand+')');self.value=self.number(self.evaluate(self.expression));self.done=False
    else:self.value=self.number(-self.evaluate(self.value));self.expression=self.value;self.done=True
    return
   elif k in ('=','Enter'):
@@ -215,24 +258,33 @@ class Engine:
    value=self.number(self.evaluate(expr));self.record(expr,value)
    if not self.done:self.repeat=last_operation(expr)
    self.value=value;self.expression=expr;self.done=True;return
-  elif k=='Rand':self.value=str(secrets.randbelow(10**15)/10**15);self.expression=self.value;self.done=True;return
+  elif k=='Rand':self.insert(number(D(secrets.randbelow(10**15))/10**15),self.before());return
   elif k=='EE':self.expression=(self.value if self.done else self.expression)+'e';self.done=False;return
-  elif k=='root':self.expression=(self.value if self.done else self.expression)+'^(1/';self.done=False;return
+  elif k=='root':self.expression=(self.signed() if self.done else self.expression)+'^(1/';self.done=False;return
   elif k in ('sqrt','square','cube','reciprocal','factorial','sin','cos','tan','asin','acos','atan','sinh','cosh','tanh','asinh','acosh','atanh','log','log10','log2','exp','pow10','pow2','cbrt','abs','NOT'):
-   x=self.expression if self.expression and not self.done else self.value
+   # Of the last number: 10+9 √ is 10+3.
+   stacked=self.rpn and not self.expression and bool(self.stack)
+   at=last_operand(self.expression) if not self.done and not self.rpn else None
+   keep=self.expression[:at] if at else ''
+   x=self.expression[at:] if at is not None else self.value if self.done or not self.expression or self.expression[-1] in '+-*/^&|<>⊕@(' else self.expression
+   if at is None and not self.done and self.expression and x==self.value:keep=self.expression
    expr={'square':f'({x})^2','cube':f'({x})^3','reciprocal':f'1/({x})','pow10':f'10^({x})','pow2':f'2^({x})','cbrt':f'cbrt({x})','NOT':f'~({x})'}.get(k,f'{k}({x})')
-   self.value=self.number(self.evaluate(expr));self.expression=self.value;self.done=True;return
+   value=self.number(self.evaluate(expr))
+   if stacked:self.stack[-1]=value;self.value=value;self.done=True;return
+   self.insert(value,keep);return
   elif k in ('+','−','×','÷','^','&','|','<<','>>','⊕','%'):
    op={'−':'-','×':'*','÷':'/'}.get(k,k)
    if self.rpn and op!='%':
     if self.expression:self.stack.append(self.number(self.evaluate(self.expression)))
     if len(self.stack)<2:raise MathError('Two stack values required')
     b,a=self.stack[-1],self.stack[-2];value=self.number(self.evaluate(f'({a}){op}({b})'));self.stack=self.stack[:-2]+[value];self.value=value;self.expression='';self.done=True;return
-   if self.done or self.mode=='programmer':self.expression=self.value
+   # Programmer mode goes from left to right, brackets first.
+   if self.done or not self.expression or self.mode=='programmer' and self.expression.count('(')==self.expression.count(')'):self.expression=self.signed() if op=='^' else self.value
    if op!='%' and self.expression.endswith(('+','-','*','/','^','&','|')):self.expression=self.expression[:-1]
    self.expression+=op;self.done=False
   else:
    if self.done:self.expression='';self.done=False
+   if whole and (k.isalnum() or k in ('.','π')):self.expression=self.before()
    if k=='π':k='pi'
    if self.mode=='programmer' and self.base!=10:
     prefix={2:'0b',8:'0o',16:'0x'}[self.base]
@@ -244,8 +296,15 @@ class Engine:
     if value>=(1<<self.bits):raise MathError('Value exceeds word size')
     self.expression=self.expression[:match.start()]+prefix+digits
     self.value=self.number(self.evaluate(self.expression));return
+   negative=re.search(r'\(-[\d.]+\)$',self.expression) if k.isdigit() or k=='.' else None
+   if negative:self.expression=self.expression[:-1]
+   if k=='.' and re.search(r'\d*\.\d*$',self.expression):
+    if negative:self.expression+=')'
+    return
+   if k in ('pi','e') and re.search(r'[\w.)%!]$',self.expression) or k.isdigit() and re.search(r'(?:^|[^\w.])(?:pi|e|tau)$|[)%!]$',self.expression):self.expression+='*'
    if k.isdigit():self.expression=re.sub(r'(?<![\w.])0$','',self.expression)
    if len(self.expression)<4096:self.expression+=k
+   if negative:self.expression+=')'
   try:self.value=self.number(self.evaluate(self.expression)) if self.expression else '0'
   except (ValueError,ArithmeticError):pass
 if __name__=='__main__':

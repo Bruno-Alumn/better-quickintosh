@@ -253,6 +253,16 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
         self.assertEqual(self.ring("root.dismiss(1)"), [[], [], [], 2])
 
 
+    def nudge(self, state, seconds):
+        code = "let now = 1000000; const Date = {now: () => now}, root = {}, Native = {TimerState: Object.assign({firing: false, start(ms) { this.started = ms }}, " + state + ")};\n" + qml("rosa/services/Timers.qml", "nudge")
+        return run_qml(code, f"(() => {{ root.nudge('quickintosh', {seconds}); const t = Native.TimerState; return [t.running, t.totalMs, t.remainingAtPauseMs, t.endsAtMs, t.started || 0] }})()")
+
+    def test_a_minute_more(self):
+        self.assertEqual(self.nudge("{running: false, totalMs: 60000, remainingMs: 20000, remainingAtPauseMs: 20000, endsAtMs: 5}", 60), [False, 120000, 80000, 5, 0], "a paused timer stays paused")
+        self.assertEqual(self.nudge("{running: true, totalMs: 60000, remainingMs: 20000, remainingAtPauseMs: 60000, endsAtMs: 1020000}", 60), [True, 120000, 80000, 1080000, 0])
+        self.assertEqual(self.nudge("{running: false, firing: true, totalMs: 60000, remainingMs: 0, remainingAtPauseMs: 60000, endsAtMs: 0}", 60)[-1], 60000)
+
+
 class FirstStart(unittest.TestCase):
     def test_settings_are_watched_once_their_file_exists(self):
         for name in ("Settings", "Privacy"):
@@ -491,6 +501,44 @@ class SmallFixes(unittest.TestCase):
         source = (REPO / "overlay/rosa/services/Keyboard.qml").read_text(encoding="utf-8")
         self.assertIn("root.capsLeds = found; ledsRead.restart()", source)
         self.assertRegex(source, r"id: ledsRead; interval: 400; onTriggered: root.updateCaps\(\)")
+
+
+    def test_the_best_emoji_first(self):
+        code = "const I18n = {lang: 'en'}, aliases = {'d': 'thumbs up'}, root = {tone: 0, category: 0}; let filtered, category = 0, recent = []; const row = (emoji, name) => ({emoji, name, pt: name, search: name, tones: {}});\n"
+        code += "const items = [row('a', 'star-struck'), row('b', 'mustard'), row('c', 'glowing star'), row('e', 'starfish'), row('f', 'star')];\n"
+        body = qml("services/EmojiState.qml", "normalize", "label", "rank", "refresh")
+        code += "let query = 'star';\n" + body + "\nconst {normalize, label, rank} = root;"
+        code = code.replace("const items = ", "let selected = 0; const items = ")
+        self.assertEqual(run_qml(code, "(() => { root.refresh(); return filtered.map(item => item.emoji) })()"), ["f", "a", "c", "e", "b"])
+
+
+class BatteryUsage(unittest.TestCase):
+    def series(self, entries, daily=False):
+        now = 1767100000000
+        rows = [{"timestamp": now / 1000 - ago * 60, "percent": percent, "state": state, "screenOn": on} for ago, percent, state, on in entries]
+        return js("BatteryBuckets.js", f"(() => {{ const s = series({json.dumps(rows)}, {now}, {json.dumps(daily)}); return [s.available, s.screen.reduce((a, b) => a + b.value, 0), s.charge.reduce((a, b) => a + b.value, 0)] }})()",
+                  folder=REPO / "overlay/ui/settings/pages")
+
+    def test_only_time_that_passed_counts(self):
+        # Several samples in one minute, as after some logins, are not ten minutes each.
+        self.assertEqual(self.series([(30, 50, "discharging", True), (29, 50, "discharging", True), (28, 50, "discharging", True)])[:2], [True, 12])
+        # Nor is a night with the lid closed.
+        self.assertEqual(self.series([(700, 50, "discharging", True), (20, 48, "discharging", True)])[1], 20)
+        self.assertEqual(self.series([(20, 50, "discharging", False)])[1], 0)
+        self.assertEqual(self.series([])[0], False)
+
+
+class WeatherPlaces(unittest.TestCase):
+    PLACES = [("Los Angeles", "US", "California", 3800000), ("Los Angeles", "CL", "Bío Bío", 125000), ("Toronto", "CA", "Ontario", 2700000), ("Toronto", "US", "Ohio", 5000),
+              ("Springfield", "US", "Missouri", 160000), ("Springfield", "US", "Illinois", 114000), ("Georgetown", "GY", "Demerara", 235000), ("London", "GB", "England", 8900000)]
+
+    def found(self, *texts):
+        rows = [dict(name=name, country_code=code, country={"GY": "Guyana"}.get(code, ""), admin1=region, population=people) for name, code, region, people in self.PLACES]
+        return js("WeatherPlace.js", f"{json.dumps(texts)}.map(t => {{ const p = pick({json.dumps(rows)}, parse(t)); return p && p.country_code + ' ' + p.admin1 }})")
+
+    def test_states_and_countries(self):
+        self.assertEqual(self.found("Los Angeles, CA", "Toronto, CA", "Springfield, IL", "London, UK", "London, United Kingdom", "Georgetown, Guyana", "Los Angeles, Chile", "Springfield, Peru"),
+                         ["US California", "CA Ontario", "US Illinois", "GB England", "GB England", "GY Demerara", "CL Bío Bío", None])
 
 
 class HalfTypedTask(unittest.TestCase):
@@ -1541,7 +1589,7 @@ class Languages(unittest.TestCase):
                         r"vous|votre|avec|pour|dans|est|les|des|une)\b", re.I)
     # Names of languages, titles of windows by which an app is known, words to search for, other languages chosen by hand.
     IDS = re.compile(r"_systemActions: \[.*?\]", re.S)
-    MEANT = re.compile(r"Português|Français|Türkçe|México|.Fenêtre.|I18n\.lang ===|\.indexOf\(c\.title|^\s*//|RegExp|win:.*title|gnome")
+    MEANT = re.compile(r"Português|Français|Türkçe|México|Rondônia|.Fenêtre.|I18n\.lang ===|\.indexOf\(c\.title|^\s*//|RegExp|win:.*title|gnome")
 
     def test_no_text_is_left_in_french(self):
         english = json.loads((REPO / "overlay/assets/i18n/en.json").read_text(encoding="utf-8"))
@@ -1584,6 +1632,15 @@ class Search(unittest.TestCase):
                          ["12.5 MB", "8000 Mbit", "100 KB", "125 GB", "5 MB"])
         self.assertEqual(self.units("1000 Mbit to Gb", "1 Gbit in Mb", "8 bits to b"), ["1 Gbit", "1000 Mbit", None])
         self.assertEqual(self.units("5 gb to mb", "5 GB to MB", "5 Gb to mb", "1 gbit to mb"), ["5000 MB"] * 3 + ["125 MB"])
+
+    def test_enough_digits(self):
+        self.assertEqual(self.units("1 mi to km", "1234567 m to km", "3 in to cm"), ["1.609344 km", "1234.567 km", "7.62 cm"])
+
+    def test_percent_of_what_is_on_the_left(self):
+        sums = {"100 + 10%": 110, "200 - 25%": 150, "50 * 10%": 5, "10%": .1, "100 + 2 * 10%": 100.2, "100 + (5+5)%": 110, "10% + 10%": .11, "100 + 50 + 10%": 165}
+        found = js("SpotlightCalc.js", f"{json.dumps(list(sums))}.map(t => evaluate(t).value)", folder=self.FOLDER)
+        for (text, wanted), value in zip(sums.items(), found):
+            self.assertAlmostEqual(value, wanted, msg=text)
 
     def query(self, expression):
         """SpotlightQuery.js without the services that it imports."""
@@ -1704,8 +1761,42 @@ class Calculator(unittest.TestCase):
 
     def test_equals_again(self):
         for keys, wanted in (("2×(3+4)==", "98"), ("2+3==", "8"), ("1 0 − 2 − 3 = =".split(), "2"), ("2+3×4==", "56"), ("(2+1)×(1+1)==", "12"), ("9==", "9"),
-                             (["8", "root", "3", "=", "="], "1.259921049894873164767210607278228"), (["2", "^", "3", "=", "="], "512"), (["5", "×", "3", "±", "=", "="], "45")):
+                             (["8", "root", "3", "=", "="], "1.25992104989487316476721060728"), (["2", "^", "3", "=", "="], "512"), (["5", "×", "3", "±", "=", "="], "45")):
             self.assertEqual(self.value(*keys), wanted, keys)
+
+    def test_a_function_is_of_the_last_number(self):
+        for keys, wanted in (("1 0 + 9 sqrt =", "13"), ("2 + 3 square =", "11"), ("9 sqrt + 1 =", "4"), ("( 1 + 3 ) sqrt =", "2"), ("5 × 3 0 sin =", "2.5"),
+                             ("3 − 8 = ^ 2 =", "25"), ("1 0 + 5 ± =", "5"), ("5 ± ±", "5"), ("5 ± 3 =", "-53")):
+            self.assertEqual(self.value(*keys.split(), mode="scientific"), wanted, keys)
+
+    def test_the_memory_in_a_sum(self):
+        self.assertEqual(self.value(*"5 m+ AC 1 0 + mr =".split()), "15")
+        self.assertEqual(self.value(*"5 m+ AC 1 0 + 7 mr =".split()), "15")
+        self.assertEqual(self.value(*"5 m+ AC 1 0 + mr 7 =".split()), "17")
+        self.assertEqual(self.value(*"5 ± m+ AC 1 0 − mr =".split()), "15")
+
+    def test_exact_enough(self):
+        for keys, wanted in (("3 0 sin", "0.5"), ("9 0 tan", "Invalid calculation"), ("1 ÷ 3 × 3 =", "1"), ("8 root 3 =", "2"), ("1 0 ^ 2 0 =", "1e+20"), ("1 0 ^ 2 0 = %", "1000000000000000000"),
+                             ("2 π =", "6.283185307179586")):
+            self.assertEqual(self.value(*keys.split(), mode="scientific"), wanted, keys)
+
+    def test_brackets_of_the_programmer(self):
+        self.assertEqual(self.value(*"2 × ( 3 + 4 ) =".split(), mode="programmer"), "14")
+        self.assertEqual(self.value(*"2 + 3 × 4 =".split(), mode="programmer"), "20")
+
+    def test_what_people_paste(self):
+        for text, wanted in (("1,234.56", "1234.56"), ("$12", "12"), ("1 234", "1234"), ("3,5", "3.5"), ("1.234,56", "1234.56"), ("2+3", "5")):
+            self.assertEqual(self.value({"action": "paste", "text": text}), wanted, text)
+
+    def test_letters_outside_the_programmer(self):
+        self.assertEqual(self.value("5", "a", "f", "+", "1", "="), "6")
+        self.assertEqual(self.value("1", ".", "5", ".", "2"), "1.52")
+
+    def test_reverse_polish(self):
+        self.assertEqual(self.value({"action": "rpn"}, *"3 Enter 1 6 Enter sqrt +".split(), mode="scientific"), "7")
+
+    def test_a_conversion_that_has_no_answer(self):
+        self.assertEqual(self.press({"action": "convert", "category": "Fuel economy", "source": "L/100km", "target": "km/L"}), {"conversion": "\u2014"})
 
     def test_zeros_in_front(self):
         for keys, wanted in (("07=", "7"), ("1+07=", "8"), ("0.5=", "0.5"), ("1.05=", "1.05"), ("100+005=", "105"), ("0=", "0"), ("00.5=", "0.5"), ("10=", "10")):
@@ -2283,6 +2374,32 @@ class SettingsBackend(unittest.TestCase):
             for part in ("no such cursor", "Unsupported input setting.", "decoration:dim_strength"):
                 self.assertIn(part, str(caught.exception))
             self.assertEqual({k: v for step in applied for k, v in step.items()}, {"general:border_size": 2, "decoration:shadow:render_power": 4})
+
+    def test_a_letter_alone_is_no_shortcut(self):
+        bind = {"description": "Files", "modmask": 64, "key": "E", "dispatcher": "exec", "arg": "x"}
+        for value, refused in (("A", True), ("Shift+A", True), ("Return", True), ("code:47", True), ("F5", False), ("Print", False), ("XF86AudioMute", False), ("Super+A", False)):
+            with mock.patch.multiple(self.backend, editable_shortcut=lambda *_: True, create=True):
+                try:
+                    with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps([bind])), mock.patch.object(self.backend, "shortcut_defaults", lambda *a: {"Files": {}}, create=True):
+                        self.backend.save_shortcut({"label": "Files", "value": value})
+                    error = ""
+                except Exception as problem:  # what comes after the check is not wanted here
+                    error = str(problem)
+            self.assertEqual("modifier key" in error, refused, (value, error))
+
+    def test_files_are_found_whatever_the_case(self):
+        others = {name: mock.Mock(**{kind: type(kind, (), {})}) for name, kind in (("app_ops", "AppOperations"), ("cleanup_ops", "CleanupOperations"))}
+        with mock.patch.dict(sys.modules, others), mock.patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+            storage = load(REPO / "overlay/settingsapp/storage.py", "settings_storage")
+            storage.CACHE = self.home / "cache"
+            db = storage.database(self.home)
+            self.addCleanup(db.close)
+            # Half past six in the evening of the first of June there, the second in Greenwich.
+            db.execute("INSERT INTO files VALUES (?,?,?,?,?,?,?)", ("/home/x/CAMI\u00d3N.txt", "Documents", 10, 1780363800 * 10 ** 9, "1", 1, 1))
+            for term in ("cami\u00f3n", "CAMI\u00d3N", "2026-06-01"):
+                self.assertEqual([row["date"] for row in storage.files(db, {"search": term})], ["2026-06-01"], term)
+        time.tzset()
 
     def test_audio_ports_of_every_kind(self):
         found = {"sinks": [{"name": "s", "ports": [{"name": "speaker", "description": "Speakers"}]}], "sources": [{"name": "m", "ports": []}],

@@ -566,7 +566,7 @@ ScrollView{
   if(name==='server-address'){serverAddress=value;return}
   if(name==='server-remove'){SettingsPreferences.servers=SettingsPreferences.servers.filter((item,index)=>index!==row.target);return}
   if(name==='server-open'){SettingsState.change('open-server',{url:row.target});return}
-  if(name==='server-add'){const authority=serverAddress.split('://')[1]?.split('/')[0] || '';if(authority.includes('@') && authority.split('@')[0].includes(':')){SettingsState.error='Enter a server address without a password.';return}if(!/^(sftp|smb|davs?|ftp):\/\/[^\s]+$/.test(serverAddress)){SettingsState.error='Enter a supported server address.';return}SettingsPreferences.servers=SettingsPreferences.servers.concat([{name:serverName || serverAddress,url:serverAddress}]);SettingsState.change('open-server',{url:serverAddress});return}
+  if(name==='server-add'){const authority=serverAddress.split('://')[1]?.split('/')[0] || '';if(authority.includes('@') && authority.split('@')[0].includes(':')){SettingsState.error='Enter a server address without a password.';return}if(!/^(sftp|smb|davs?|ftp):\/\/[^\s]+$/.test(serverAddress)){SettingsState.error='Enter a supported server address.';return}if(!SettingsPreferences.servers.some(server=>server.url===serverAddress))SettingsPreferences.servers=SettingsPreferences.servers.concat([{name:serverName || serverAddress,url:serverAddress}]);SettingsState.change('open-server',{url:serverAddress});return}
   if(name==='gaming'){SettingsState.open(['quickintosh','ipc','call','rice',name]);return}
   if(name==='game-mode'){SettingsState.change('game-mode',{enabled:!!value});return}
   if(name==='appearance'){AppearanceState.chooseAppearance(['light','dark','auto'][value]);return}

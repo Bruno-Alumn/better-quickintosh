@@ -127,10 +127,24 @@ function parse(tokens) {
         var left = parseMultiplicative()
         while (isOp(peek(), "+") || isOp(peek(), "-")) {
             var op = next().value
+            var start = pos
             var right = parseMultiplicative()
+            if (isPercentage(start, pos)) right *= left // 100 + 10% is 110
             left = op === "+" ? left + right : left - right
         }
         return left
+    }
+
+    // Whether these tokens are "10%" or "(2+3)%" and nothing more.
+    function isPercentage(from, to) {
+        if (!isOp(tokens[to - 1], "%")) return false
+        if (to - from === 2) return tokens[from].type === "num"
+        var depth = 0
+        for (var i = from; i < to - 1; i++) {
+            depth += isOp(tokens[i], "(") ? 1 : isOp(tokens[i], ")") ? -1 : 0
+            if (depth === 0) return i === to - 2 && i > from
+        }
+        return false
     }
 
     function startsOperand(t) {
