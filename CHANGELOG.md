@@ -18,13 +18,11 @@ under **Not tested**.
 - **Timer**: a minute more leaves a paused timer paused and its progress right.
 - **Servers**: Connect pressed twice no longer saves the server twice.
 - **The laptop locks before sleep even after `quickintosh-helperd` crashed.** Nothing started it again before the next
-  login or reload. `hypr/keep-running.sh` does now, and also for `quickintosh-ambientd`.
-- **TailClip keeps every file it receives.** Pictures from a Mac are all called `screenshot.png`, and each replaced the
-  last; they are `screenshot 2.png` and so on now. A file that cannot be saved is reported instead of called ready,
-  and an app that hangs with the clipboard no longer stops sending.
+  login or reload. `hypr/keep-running.sh` does now, and also for `quickintosh-ambientd`; a deploy that brings it
+  restarts both, so that it counts at once.
 - The clipboard history goes on when its watcher ends, and a menu bar plugin whose command never returns is asked again.
 - Fewer wakeups on battery: the island asks for the pointer less often while it rests and not on the lock screen, the
-  lock screen does not poll itself, reminders wake the shell when one is near and not every second, and helpers of a
+  lock screen polls itself only while it is locked, reminders wake the shell when one is near and not every second, and helpers of a
   missing service are retried less and less often.
 
 ### Changed

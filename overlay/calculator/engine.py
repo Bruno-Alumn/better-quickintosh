@@ -46,7 +46,10 @@ class Evaluator:
     return a**b
    operations={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv,ast.Mod:operator.mod,ast.FloorDiv:operator.floordiv}
    if self.integers and isinstance(n.op,ast.Div):return D((int(a)&((1<<self.bits)-1))//(int(b)&((1<<self.bits)-1)))
-   if type(n.op) in operations:return operations[type(n.op)](a,b)
+   if type(n.op) in operations:
+    x=operations[type(n.op)](a,b)
+    # What is left of 1÷3×3−1 is the rounding of its last digit.
+    return D(0) if isinstance(n.op,(ast.Add,ast.Sub)) and x and x.adjusted()<max(a.adjusted(),b.adjusted())-31 else x
    if isinstance(n.op,(ast.LShift,ast.RShift)):
     if not 0<=b<=self.bits:raise MathError('Shift exceeds word size')
     if self.integers:a=D(int(a)&((1<<self.bits)-1)) # no sign, as it is shown
@@ -61,11 +64,15 @@ class Evaluator:
    if name=='sqrt':return x.sqrt()
    if name=='abs':return abs(x)
    if name=='factorial':
+    x=decimal.Context(prec=30).plus(x) # 1÷3×9 is 3
     if x!=int(x) or not 0<=x<=1000:raise MathError('Factorial requires integer 0–1000')
     return D(math.factorial(int(x)))
-   if name in ('sin','cos','tan','sinh','cosh','tanh','asin','acos','atan','asinh','acosh','atanh','log','log10','log2','exp','cbrt'):
+   if name=='cbrt':
+    y=abs(x)**(D(1)/3);whole=y.to_integral_value()
+    return (whole if whole**3==abs(x) else y).copy_sign(x)
+   if name in ('sin','cos','tan','sinh','cosh','tanh','asin','acos','atan','asinh','acosh','atanh','log','log10','log2','exp'):
     y=float(x)
-    if name in ('sin','cos','tan') and self.degrees:y=math.radians(y)
+    if name in ('sin','cos','tan') and self.degrees:y=math.radians(float(x%360))
     if name=='tan' and abs(math.cos(y))<1e-15:raise MathError('Invalid calculation')
     y=getattr(math,name)(y)
     if name in ('asin','acos','atan') and self.degrees:y=math.degrees(y)
@@ -73,13 +80,14 @@ class Evaluator:
     if abs(y)<1e-15:y=0
     return D(format(y,'.15g')) # what a float knows: sin 30° is 0.5
   raise MathError('Unsupported expression')
-def number(x):
+def number(x,digits=20):
+ """A number as it is shown: 1÷3×3 is 1."""
  if not x.is_finite():raise MathError('Result not finite')
  if not x:return '0'
- x=decimal.Context(prec=30).plus(x) # 1÷3×3 is 1
+ x=decimal.Context(prec=digits).plus(x)
  if x.adjusted()>18 or x.adjusted()<-9:
-  digits,exponent=format(x,'.14E').split('E')
-  return digits.rstrip('0').rstrip('.')+'e'+exponent
+  mantissa,exponent=format(x,f'.{min(digits,15)-1 if digits<34 else 33}E').split('E')
+  return mantissa.rstrip('0').rstrip('.')+'e'+exponent
  return format(x,'f').rstrip('0').rstrip('.') if '.' in format(x,'f') else format(x,'f')
 TOKEN=re.compile(r'0[xob][\dA-Fa-f]+|\d+(?:\.\d*)?(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?|[A-Za-z_]\w*|<<|>>|\*\*|\S')
 OPERATORS=set('+-−*×/÷^&|⊕')|{'<<','>>','**'}
@@ -96,9 +104,12 @@ def last_operand(text):
  return match.start() if match else None
 # A pasted "$1,234.50", "1 234" or "3,5".
 def plain(text):
- text=re.sub(r'[\s\u00a0\u202f$€£¥]','',text)
- if re.fullmatch(r'[-−+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?',text):return text.replace(',','')
- if re.fullmatch(r'[-−+]?\d{1,3}(?:\.\d{3})+,\d+|[-−+]?\d+,\d+',text):return text.replace('.','').replace(',','.')
+ text=re.sub(r'[\u00a0\u2009\u202f]',' ',re.sub(r'[$€£¥]','',text)).strip()
+ text=re.sub(r'(?<![\w.,])[1-9]\d{0,2}(?: \d{3})+(?!\d)',lambda m:m[0].replace(' ',''),text)
+ if re.search(r'[\d.,]\s+[\d.,]|[\r\n]',text):raise MathError('Invalid calculation') # several numbers, not one
+ text=re.sub(r'\s','',text)
+ if re.fullmatch(r'[-−+]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?',text):return text.replace(',','')
+ if re.fullmatch(r'[-−+]?[1-9]\d{0,2}(?:\.\d{3})+,\d+|[-−+]?\d+,\d+',text):return text.replace('.','').replace(',','.')
  return text
 def last_operation(text):
  """What another press of = does again: the last operator outside brackets, and what follows it."""
@@ -155,27 +166,31 @@ class Engine:
   finally:
    if os.path.exists(tmp):os.unlink(tmp)
  def evaluate(self,text):return Evaluator(self.degrees,self.bits,integers=self.mode=='programmer').run(text)
- # Whole numbers of one word without a sign in programmer mode, with all their digits.
+ # To go on with: all digits. Whole numbers of one word without a sign in programmer mode.
  def number(self,x):
-  if self.mode!='programmer' or not x.is_finite():return number(x)
+  if self.mode!='programmer' or not x.is_finite():return number(x,34)
   return str(int(x)&((1<<self.bits)-1))
+ def shown(self,text):return text if self.mode=='programmer' else number(D(text))
  def state(self):
   try:
    n=int(self.evaluate(self.value));unsigned=n&((1<<self.bits)-1)
    bases={str(b):format(unsigned,{2:'b',8:'o',10:'d',16:'X'}[b]) for b in (2,8,10,16)}
    character=chr(n) if 32<=n<=0x10ffff and not 0xd800<=n<=0xdfff else ''
   except (ValueError,ArithmeticError):bases={};character=''
-  shown=bases.get(str(self.base),self.value) if self.mode=='programmer' else self.value
-  return dict(expression=self.expression,value=shown,rawValue=self.value,error=self.error,history=self.history,notes=self.notes,mode=self.mode,degrees=self.degrees,base=self.base,bits=self.bits,rpn=self.rpn,stack=self.stack,memory=number(self.memory),bases=bases,character=character,binary=bases.get('2','0').zfill(self.bits),units={k:list(v) for k,v in UNITS.items()})
+  shown=bases.get(str(self.base),self.value) if self.mode=='programmer' else self.shown(self.value)
+  expression=self.expression if self.mode=='programmer' else re.sub(r'(?<![\w.])\d*\.\d{16,}(?:e[+-]?\d+)?',lambda m:number(D(m[0])),self.expression)
+  return dict(expression=expression,value=shown,rawValue=self.shown(self.value),error=self.error,history=self.history,notes=self.notes,mode=self.mode,degrees=self.degrees,base=self.base,bits=self.bits,rpn=self.rpn,stack=[self.shown(v) for v in self.stack],memory=number(self.memory),bases=bases,character=character,binary=bases.get('2','0').zfill(self.bits),units={k:list(v) for k,v in UNITS.items()})
  def record(self,expression,result):
-  self.history.insert(0,{'expression':expression,'result':result,'time':time.time()});self.history=self.history[:200];self.save()
+  self.history.insert(0,{'expression':expression,'result':self.shown(result),'time':time.time()});self.history=self.history[:200];self.save()
  def signed(self):return f'({self.value})' if self.value[0]=='-' else self.value
+ def now(self):return self.expression,self.value,self.done,self.repeat,self.whole
  def dispatch(self,r):
   self.error='';action=r.get('action','key');key=str(r.get('key',''))
+  if action in ('toggleBit','restore','mode','base','rpn','stack','paste'):self.whole=False
   try:
    if action=='undo' or action=='redo':
     source,target=(self.undo,self.redo) if action=='undo' else (self.redo,self.undo)
-    if source:target.append((self.expression,self.value,self.done,self.repeat));self.expression,self.value,self.done,self.repeat=source.pop()
+    if source:target.append(self.now());self.expression,self.value,self.done,self.repeat,self.whole=source.pop()
    elif action=='toggleBit':
     bit=int(r.get('bit',-1))
     if not 0<=bit<self.bits:raise MathError('Invalid bit')
@@ -213,7 +228,7 @@ class Engine:
    elif action=='paste':
     value=plain(str(r.get('text','')));self.value=self.number(self.evaluate(value));self.expression=value;self.done=False
    elif action=='key':
-    self.undo=(self.undo+[(self.expression,self.value,self.done,self.repeat)])[-100:];self.redo=[]
+    self.undo=(self.undo+[self.now()])[-100:];self.redo=[]
     whole=self.whole;self.whole=False;self.key(key,whole)
   except (ValueError,KeyError,ArithmeticError) as e:self.error=str(e) or 'Invalid calculation'
   return self.state()
@@ -234,7 +249,7 @@ class Engine:
   if k=='c':k='C'
   if self.mode!='programmer' and k in ('a','b','d','f','A','B','D','E','F'):return
   if k=='AC':self.expression='';self.value='0';self.done=False;self.repeat=None;self.stack=[];return
-  if k=='C' and self.mode!='programmer':self.expression=re.sub(r'(?:0[xob])?[\dA-Fa-f.]+$','',self.expression);self.value='0';self.done=False;return
+  if k=='C' and self.mode!='programmer':self.expression=self.before();self.value='0';self.done=False;return
   if k=='⌫':self.expression=re.sub(r'(?:pi|tau|[a-z][a-z0-9]{2,}\(|.)$','',self.expression);self.done=False
   elif k in ('mc','m+','m−','mr'):
    if k=='mc':self.memory=D(0)
@@ -286,15 +301,17 @@ class Engine:
    if self.done:self.expression='';self.done=False
    if whole and (k.isalnum() or k in ('.','π')):self.expression=self.before()
    if k=='π':k='pi'
-   if self.mode=='programmer' and self.base!=10:
+   if self.mode=='programmer' and self.base!=10 and k not in ('(',')'):
     prefix={2:'0b',8:'0o',16:'0x'}[self.base]
-    match=re.search(r'(?:0[xob])?([0-9A-Fa-f]*)$',self.expression)
+    end=')' if re.search(r'\(-(?:0[xob])?[\dA-Fa-f]+\)$',self.expression) else ''
+    before=self.expression[:-1] if end else self.expression+'*'*self.expression.endswith(')')
+    match=re.search(r'(?:0[xob])?([0-9A-Fa-f]*)$',before)
     old=match[1] if match else ''
     digits=old+str(k).upper()
     if not re.fullmatch('[0-9A-F]+',digits):raise MathError('Invalid digit')
     value=int(digits,self.base)
     if value>=(1<<self.bits):raise MathError('Value exceeds word size')
-    self.expression=self.expression[:match.start()]+prefix+digits
+    self.expression=before[:match.start()]+prefix+digits+end
     self.value=self.number(self.evaluate(self.expression));return
    negative=re.search(r'\(-[\d.]+\)$',self.expression) if k.isdigit() or k=='.' else None
    if negative:self.expression=self.expression[:-1]

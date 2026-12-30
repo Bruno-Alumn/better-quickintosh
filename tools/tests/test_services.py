@@ -530,15 +530,18 @@ class BatteryUsage(unittest.TestCase):
 
 class WeatherPlaces(unittest.TestCase):
     PLACES = [("Los Angeles", "US", "California", 3800000), ("Los Angeles", "CL", "Bío Bío", 125000), ("Toronto", "CA", "Ontario", 2700000), ("Toronto", "US", "Ohio", 5000),
-              ("Springfield", "US", "Missouri", 160000), ("Springfield", "US", "Illinois", 114000), ("Georgetown", "GY", "Demerara", 235000), ("London", "GB", "England", 8900000)]
+              ("Springfield", "US", "Missouri", 160000), ("Springfield", "US", "Illinois", 114000), ("Georgetown", "GY", "Demerara", 235000), ("London", "GB", "England", 8900000),
+              ("Cologne", "DE", "North Rhine-Westphalia", 1080000), ("Dover", "US", "Delaware", 38000), ("Dover", "GB", "England", 31000)]
 
     def found(self, *texts):
         rows = [dict(name=name, country_code=code, country={"GY": "Guyana"}.get(code, ""), admin1=region, population=people) for name, code, region, people in self.PLACES]
         return js("WeatherPlace.js", f"{json.dumps(texts)}.map(t => {{ const p = pick({json.dumps(rows)}, parse(t)); return p && p.country_code + ' ' + p.admin1 }})")
 
     def test_states_and_countries(self):
-        self.assertEqual(self.found("Los Angeles, CA", "Toronto, CA", "Springfield, IL", "London, UK", "London, United Kingdom", "Georgetown, Guyana", "Los Angeles, Chile", "Springfield, Peru"),
-                         ["US California", "CA Ontario", "US Illinois", "GB England", "GB England", "GY Demerara", "CL Bío Bío", None])
+        self.assertEqual(self.found("Los Angeles, CA", "Toronto, CA", "Springfield, IL", "London, UK", "London, United Kingdom", "Georgetown, Guyana", "Los Angeles, Chile", "Springfield, Peru", "Dover, DE"),
+                         ["US California", "CA Ontario", "US Illinois", "GB England", "GB England", "GY Demerara", "CL Bío Bío", None, "US Delaware"])
+        self.PLACES = [row for row in self.PLACES if row[0] == "Cologne"]
+        self.assertEqual(self.found("Köln, DE", "Köln, Alemania"), ["DE North Rhine-Westphalia"] * 2)
 
 
 class Wakeups(unittest.TestCase):
@@ -547,6 +550,44 @@ class Wakeups(unittest.TestCase):
         waits = [([], 30000), ([30 * 86400000], 30000), ([5000], 5000), ([3600000 + 2000], 2000), ([100], 250), ([-60000], 30000), ([86400000, 9000], 9000)]
         calls = ",".join(f"(root.pending = {json.dumps(left)}.map(t => ({{at: now + t}})), root.untilNext())" for left, _ in waits)
         self.assertEqual(run_qml(code, f"[{calls}]"), [wait for _, wait in waits])
+
+
+    def test_a_new_reminder_is_near_at_once(self):
+        code = "let clock = 1e9, saved = 0; const Date = {now: () => clock}, root = {now: 0, seq: 1, items: [], persist: () => saved++, parse: t => ({title: t, at: clock + 60000})};\n"
+        code += qml("rosa/services/Reminders.qml", "add", "toggle", "snooze")
+        steps = ",".join(f"(clock += 5000, {step}, root.now === clock)" for step in ("root.add('Tea')", "root.toggle(1)", "root.snooze(1, 5)"))
+        self.assertEqual(run_qml(code, f"[{steps}]"), [True] * 3)
+
+    def test_a_process_that_follows_a_setting_keeps_following(self):
+        # `x.running = true` ends the binding of `running: setting`: turning the setting off no longer stops x.
+        for path in sorted((REPO / "overlay").rglob("*.qml")):
+            source = path.read_text(encoding="utf-8")
+            for process in re.finditer(r"\bProcess\s*{([^{}]*)", source):
+                name, bound = re.search(r"\bid:\s*(\w+)", process[1]), re.search(r"\brunning:\s*([^;\n]+)", process[1])
+                if name and bound and bound[1].strip() not in ("true", "false") and "Quickshell.env" not in bound[1]:
+                    self.assertNotRegex(source, rf"\b{name[1]}\.running\s*=\s*(?:true|false)\b", path)
+
+
+class ShortcutKeys(unittest.TestCase):
+    """settingsapp/ShortcutRecorder.qml: what a key press is called."""
+
+    def chord(self, key, place, *modifiers):
+        source = (REPO / "overlay/settingsapp/ShortcutRecorder.qml").read_text(encoding="utf-8")
+        body = source[source.index("Keys.onPressed: event => {") + 26:source.index("Keys.onReleased")].rstrip()[:-1]
+        numbers = {name: 0x1000000 + at for at, name in enumerate(sorted(set(re.findall(r"Qt\.(Key_\w+)", source))))}
+        numbers.update(Key_F1=0x1000100, Key_F35=0x1000122, Key_Asterisk=0x2a, Key_Plus=0x2b, Key_Slash=0x2f, MetaModifier=1, ControlModifier=2, AltModifier=4, ShiftModifier=8, KeypadModifier=16)
+        press = {"key": numbers.get(key, key), "nativeScanCode": place, "modifiers": sum(numbers[m + "Modifier"] for m in modifiers)}
+        code = f"const Qt = {json.dumps(numbers)}, root = {{recording: true, pendingChord: ''}}, inhibitor = {{active: true}};\nconst press = event => {{{body}}};\npress({json.dumps(press)});"
+        return run_qml(code, "root.pendingChord")
+
+    def test_numbers_with_shift(self):
+        self.assertEqual(self.chord("Key_Asterisk", 17, "Meta", "Shift"), "Super+Shift+8")
+        self.assertEqual(self.chord(0x40, 11, "Meta", "Shift"), "Super+Shift+2")
+        self.assertEqual(self.chord("Key_Slash", 16, "Meta", "Shift"), "Super+Shift+7")
+        self.assertEqual(self.chord("Key_Slash", 61, "Meta"), "Super+slash")
+        self.assertEqual(self.chord(0xc9, 11, "Meta"), "Super+2")
+        self.assertEqual(self.chord(0xd1, 47, "Meta"), "Super+code:47")
+        self.assertEqual(self.chord("Key_Asterisk", 63, "Meta", "Keypad"), "Super+KP_Multiply")
 
 
 class KeepRunning(unittest.TestCase):
@@ -1802,7 +1843,7 @@ class Calculator(unittest.TestCase):
 
     def test_equals_again(self):
         for keys, wanted in (("2×(3+4)==", "98"), ("2+3==", "8"), ("1 0 − 2 − 3 = =".split(), "2"), ("2+3×4==", "56"), ("(2+1)×(1+1)==", "12"), ("9==", "9"),
-                             (["8", "root", "3", "=", "="], "1.25992104989487316476721060728"), (["2", "^", "3", "=", "="], "512"), (["5", "×", "3", "±", "=", "="], "45")):
+                             (["8", "root", "3", "=", "="], "1.2599210498948731648"), (["2", "^", "3", "=", "="], "512"), (["5", "×", "3", "±", "=", "="], "45")):
             self.assertEqual(self.value(*keys), wanted, keys)
 
     def test_a_function_is_of_the_last_number(self):
@@ -1821,12 +1862,38 @@ class Calculator(unittest.TestCase):
                              ("2 π =", "6.283185307179586")):
             self.assertEqual(self.value(*keys.split(), mode="scientific"), wanted, keys)
 
+    def test_rounding_is_for_the_eye(self):
+        for keys, wanted in (("1 ÷ 3 × 3 − 1 =", "0"), ("1 ÷ 3 = × 3 = − 1 =", "0"), ("2 sqrt × 2 sqrt − 2 =", "0"), ("1 ÷ 3 × 9 = factorial", "6"), ("0 . 1 + 0 . 2 − 0 . 3 =", "0"),
+                             ("2 7 ± cbrt", "-3"), ("2 cbrt cube", "2"), ("1 ÷ 3 =", "0.33333333333333333333"), ("4 5 0 tan", "Invalid calculation"), ("3 6 0 0 0 0 0 3 0 sin", "0.5"),
+                             ("1 ÷ 3 = ÷ 1 0 ^ 2 0 = × 1 0 ^ 2 0 = × 3 =", "1")):
+            self.assertEqual(self.value(*keys.split(), mode="scientific"), wanted, keys)
+        state = self.press(*"1 ÷ 3 = + 1".split())
+        self.assertEqual((state["expression"], state["rawValue"]), ("0.33333333333333333333+1", "1.3333333333333333333"))
+        self.assertEqual(self.press(*"1 ÷ 3 =".split())["history"][0]["result"], "0.33333333333333333333")
+
+    def test_clear_takes_the_last_number_away(self):
+        for keys, wanted in (("8 + 5 ± C 2 =", "10"), ("8 + 5 C 2 =", "10"), ("8 + 2 5 % C 2 =", "10")):
+            self.assertEqual(self.value(*keys.split()), wanted, keys)
+
+    def test_a_number_from_the_memory_is_not_added_to(self):
+        memory = "5 m+ AC 1 0 + mr".split()
+        undo, redo, paste = {"action": "undo"}, {"action": "redo"}, {"action": "paste", "text": "10+1"}
+        self.assertEqual(self.value(*memory, paste, "7", "="), "27")
+        self.assertEqual(self.value(*memory, "7", undo, "8", "="), "18")
+        self.assertEqual(self.value(*memory, undo, "7", "="), "17")
+        self.assertEqual(self.value(*memory, undo, redo, "7", "="), "17")
+
+    def test_a_digit_after_the_sign_of_the_programmer(self):
+        self.assertEqual(self.press("F", "±", "F", mode="programmer", base=16)["rawValue"], str(2 ** 64 - 255))
+        self.assertEqual(self.value(*"( 2 + 1 ) 2 =".split(), mode="programmer", base=16), "6")
+
     def test_brackets_of_the_programmer(self):
         self.assertEqual(self.value(*"2 × ( 3 + 4 ) =".split(), mode="programmer"), "14")
         self.assertEqual(self.value(*"2 + 3 × 4 =".split(), mode="programmer"), "20")
 
     def test_what_people_paste(self):
-        for text, wanted in (("1,234.56", "1234.56"), ("$12", "12"), ("1 234", "1234"), ("3,5", "3.5"), ("1.234,56", "1234.56"), ("2+3", "5")):
+        for text, wanted in (("1,234.56", "1234.56"), ("$12", "12"), ("1 234", "1234"), ("3,5", "3.5"), ("1.234,56", "1234.56"), ("2+3", "5"), ("0,123", "0.123"), ("0,5", "0.5"), ("1 234 567,5", "1234567.5"), ("1 234 + 5", "1239"), (" 12 \n", "12"), ("€ 3", "3"),
+                             ("12 34", "Invalid calculation"), ("1\n234", "Invalid calculation"), ("1\t234", "Invalid calculation"), ("1, 2", "Invalid calculation")):
             self.assertEqual(self.value({"action": "paste", "text": text}), wanted, text)
 
     def test_letters_outside_the_programmer(self):

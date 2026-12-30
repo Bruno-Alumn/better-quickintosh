@@ -60,7 +60,7 @@ Item{
   anchors.fill:parent;radius:7;color:'transparent'
   border.width:!root.controllerSurface && root.activeFocus && !(root.controllerPage && Controllers.method==='controller') ? 2:0;border.color:Theme.accent
  }
- opacity:available ? 1:0.5
+ opacity:available ? 1:description ? .75:.5 // what is missing is there to be read
  Accessible.name:root.label
  Accessible.description:root.description
  Accessible.role:root.kind==='navigate' ? Accessible.Link:Accessible.Grouping

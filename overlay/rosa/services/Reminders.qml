@@ -80,6 +80,7 @@ Singleton {
         const p = root.parse(text, baseDay);
         if (!p)
             return null;
+        root.now = Date.now();
         const r = { id: root.seq++, title: p.title, at: p.at, done: false, fired: p.at <= Date.now() };
         root.items = root.items.concat([r]).sort((a, b) => a.at - b.at);
         root.persist();
@@ -92,6 +93,7 @@ Singleton {
     }
 
     function toggle(id) {
+        root.now = Date.now();
         root.items = root.items.map(r => r.id === id ? Object.assign({}, r, { done: !r.done }) : r);
         root.persist();
     }
@@ -102,7 +104,8 @@ Singleton {
     }
 
     function snooze(id, minutes) {
-        const at = Date.now() + minutes * 60000;
+        root.now = Date.now();
+        const at = root.now + minutes * 60000;
         root.items = root.items.map(r => r.id === id
             ? Object.assign({}, r, { at: at, fired: false, done: false }) : r)
             .sort((a, b) => a.at - b.at);
@@ -343,6 +346,7 @@ Singleton {
         } catch (e) {
             return;
         }
+        root.now = Date.now();
         root.items = (rows || []).sort((a, b) => a.at - b.at);
         for (const r of root.items)
             root.seq = Math.max(root.seq, r.id + 1);

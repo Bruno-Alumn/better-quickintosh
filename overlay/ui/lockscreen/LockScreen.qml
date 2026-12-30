@@ -124,7 +124,7 @@ Scope {
     Connections { target: GlassTracker; function onMonitorSnapshotsChanged() { root.prepareWallpaper() } }
     Component.onCompleted: {
         prepareWallpaper()
-        // Every change comes through onLockedChanged; after a reload it may be locked already.
+        // After a reload it may be locked already.
         root.synchronizeLockState()
     }
 
@@ -163,6 +163,9 @@ Scope {
     }
 
     Binding { target: lockContext; property: "videoActive"; value: root.locked }
+
+    // onLockedChanged does not come for every end of a lock, nor when the compositor refuses one.
+    Timer { interval: 750; repeat: true; running: root._sessionLocked || lock.locked; onTriggered: root.synchronizeLockState() }
 
     WlSessionLock {
         id: lock

@@ -73,7 +73,7 @@ Scope {
         stdout: SplitParser { onRead: if (store.presented) debounce.restart() }
         onExited: watchAgain.restart()
     }
-    Timer { id: watchAgain; interval: 2000; onTriggered: if (store.recording && !watcher.running) watcher.running = true }
+    Timer { id: watchAgain; interval: 2000; onTriggered: watcher.running = Qt.binding(() => store.recording) }
     Process {
         id: targetProcess
         command: store.helper.concat(["target"])

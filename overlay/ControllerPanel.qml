@@ -508,7 +508,7 @@ FocusScope {
                         RowLayout {
                             Layout.alignment:Qt.AlignHCenter
                             spacing:12
-                            Timer {id:slow;property bool gone:false;interval:6000;running:panel.visible && !Controllers.connected;onTriggered:gone=true}
+                            Timer {id:slow;property bool gone:false;readonly property bool there:Controllers.connected;onThereChanged:if(there)gone=false;interval:6000;running:panel.visible && !Controllers.connected;onTriggered:gone=true}
                             TahoeButton {settingsAction:panel.embedded;text:I18n.tr("Connection help");onClicked:panel.open("pair")}
                             TahoeButton {settingsAction:panel.embedded;text:I18n.tr("Open Bluetooth");highlighted:true;onClicked:panel.navigate("bluetooth")}
                         }
