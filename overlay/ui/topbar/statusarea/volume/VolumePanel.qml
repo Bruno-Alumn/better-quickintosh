@@ -172,7 +172,7 @@ Item {
                 SoundLevelIcon {
                     objectName: 'volume-panel-level'
                     anchors.fill: parent
-                    size: 14
+                    size: muted ? 14 : 10 // without its waves the picture is all speaker: as large as the one on the right
                     muted: root.muted || root.volume === 0
                     level: 'low'
                     tintColor: Theme.ink(parent, true)

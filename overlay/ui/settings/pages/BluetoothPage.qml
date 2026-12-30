@@ -26,7 +26,7 @@ ContentPage {
             spacing: 12
             ColumnLayout {
                 Layout.fillWidth: true
-                Text { text: "Bluetooth"; font.family: "SF Pro Text"; font.pixelSize: 13; color: Theme.textPrimary }
+                Text { Layout.fillWidth: true; text: "Bluetooth"; font.family: "SF Pro Text"; font.pixelSize: 13; color: Theme.textPrimary }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -86,33 +86,12 @@ ContentPage {
                 elide: Text.ElideRight
             }
 
-            Rectangle {
+            TahoeButton {
+                settingsAction: true
                 Layout.preferredWidth: 78
-                Layout.preferredHeight: 24
-                opacity: BluetoothState.isScanning ? 0.4 : 1.0
-                Behavior on opacity { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(150) } }
-                radius: 6
-                color: _rescanMouse.containsMouse ? "#22ffffff" : (Theme.isLight ? '#10000000':'#18ffffff')
-                border.color: "#14ffffff"
-                border.width: 1
-                Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
-
-                CFText {font.family:'SF Pro Text';
-                    anchors.centerIn: parent
-                    text: I18n.tr("Rechercher")
-                    font.pixelSize: 11
-                    color: Theme.textPrimary
-                }
-
-                MouseArea {
-                    id: _rescanMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    enabled: !BluetoothState.isScanning
-                    onClicked: BluetoothState.rescan()
-                }
-                KeyTarget { name: I18n.tr("Rechercher"); radius: 7; enabled: _rescanMouse.enabled; onActivated: BluetoothState.rescan() }
+                enabled: !BluetoothState.isScanning
+                text: I18n.tr("Rechercher")
+                onClicked: BluetoothState.rescan()
             }
         }
     }

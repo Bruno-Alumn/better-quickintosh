@@ -307,7 +307,7 @@ const {select, edit, remove, tick} = root;"""
 
 class SettingsByKeyboard(unittest.TestCase):
     def test_what_is_clicked_can_be_reached(self):
-        for name, wanted in (("ui/settings/pages/BluetoothPage.qml", 2), ("ui/settings/pages/WifiPage.qml", 2), ("ui/settings/pages/SpotlightPage.qml", 2),
+        for name, wanted in (("ui/settings/pages/BluetoothPage.qml", 1), ("ui/settings/pages/WifiPage.qml", 2), ("ui/settings/pages/SpotlightPage.qml", 2),
                              ("ui/settings/pages/LockScreenPage.qml", 1), ("settingsapp/ActivityPage.qml", 1)):
             text = (REPO / "overlay" / name).read_text(encoding="utf-8")
             self.assertGreaterEqual(len(re.findall(r"\bKeyTarget ?{", text)), wanted, name)
