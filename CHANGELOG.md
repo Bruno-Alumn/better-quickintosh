@@ -4,9 +4,12 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.15 - 2026-12-30
 
-What starts the shell comes along with an update of Quickintosh.
+Nine passes through the whole desktop: data that could get lost, windows and displays, Settings, sound,
+Quick Look, and the keyboard nearly everywhere. New: Control-F3 moves the keyboard to the Dock.
+
+The programs that start the shell now come along with an update of Quickintosh.
 
 ### Fixed
 
@@ -266,6 +269,12 @@ What starts the shell comes along with an update of Quickintosh.
 
 - `tools/update-quickintosh.sh` brings the installed Quickintosh to the release this project is made for,
   without its installer, which upgrades the whole system and stops at files that were changed.
+
+### Not tested
+
+- On the laptop: the last five passes never ran there. The Dock's keyboard, windows, Spotlight and the
+  menus ran on real Hyprland on GitHub.
+- A real second display, real Bluetooth, and Put Back for a file in the Trash of another drive.
 
 ## 0.7.14 - 2026-12-25
 

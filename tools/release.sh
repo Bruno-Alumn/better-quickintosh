@@ -12,7 +12,8 @@ case "$#:${1:-}" in 0:) CHECK=0 ;; 1:--check) CHECK=1 ;; *) echo "usage: $0 [--c
 V="$(cat VERSION)"
 [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "VERSION is '$V', not X.Y.Z"
 NOTES="$(awk -v v="$V" '/^## /{ on = ($2 == v); next } on' CHANGELOG.md)"
-[ -n "${NOTES//[[:space:]]/}" ] || fail "CHANGELOG.md has no entry for $V"
+# Not ${NOTES//[[:space:]]/}: the bash of macOS needs many minutes for a long entry.
+[[ "$NOTES" = *[![:space:]]* ]] || fail "CHANGELOG.md has no entry for $V"
 [ "$(git branch --show-current)" = main ] || fail "not on main"
 [ -z "$(git status --porcelain)" ] || fail "uncommitted changes"
 git fetch -q --tags origin main
