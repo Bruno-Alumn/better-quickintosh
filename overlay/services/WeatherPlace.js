@@ -41,8 +41,10 @@ function parse(value) {
 }
 function pick(results,query) {
     if(query.state) {
+        // "Köln, DE" is found as Cologne: a name that differs counts last.
         var exactly=(results || []).filter(function(item){return normalized(item.name)===normalized(query.name)});
-        return pick(exactly,{name:query.name,country:query.country,region:query.region}) || pick(results,{name:query.name,country:'US',region:query.state});
+        var abroad={name:query.name,country:query.country,region:query.region};
+        return pick(exactly,abroad) || pick(results,{name:query.name,country:'US',region:query.state}) || pick(results,abroad);
     }
     var matching=(results || []).filter(function(item){return !query.country || normalized(item.country_code)===normalized(query.country)});
     var exact=matching.filter(function(item){return normalized(item.name)===normalized(query.name)});
