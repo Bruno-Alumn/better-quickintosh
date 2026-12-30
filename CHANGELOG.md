@@ -17,6 +17,22 @@ under **Not tested**.
 - **Storage** finds files with accents whatever the case, and shows dates in local time.
 - **Timer**: a minute more leaves a paused timer paused and its progress right.
 - **Servers**: Connect pressed twice no longer saves the server twice.
+- **The laptop locks before sleep even after `quickintosh-helperd` crashed.** Nothing started it again before the next
+  login or reload. `hypr/keep-running.sh` does now, and also for `quickintosh-ambientd`.
+- **TailClip keeps every file it receives.** Pictures from a Mac are all called `screenshot.png`, and each replaced the
+  last; they are `screenshot 2.png` and so on now. A file that cannot be saved is reported instead of called ready,
+  and an app that hangs with the clipboard no longer stops sending.
+- The clipboard history goes on when its watcher ends, and a menu bar plugin whose command never returns is asked again.
+- Fewer wakeups on battery: the island asks for the pointer less often while it rests and not on the lock screen, the
+  lock screen does not poll itself, reminders wake the shell when one is near and not every second, and helpers of a
+  missing service are retried less and less often.
+
+### Changed
+
+- **Settings, in Light and in Dark.** Small buttons are grey; blue is for the one action that a sheet is about. Cards
+  stand out from the window in Dark. The buttons and sliders of the Dynamic Island page can be seen in Light. "Connected"
+  is a green that can be read on white. A button that is off says which program is missing. Privacy no longer lists the
+  desktop itself, and Game Controllers stops saying "Connecting…" when the service does not answer.
 
 ## 0.7.16 - 2026-12-30
 

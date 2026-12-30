@@ -10,6 +10,7 @@ TahoeButton { settingsAction:true;
  property bool recording: false
  property string pendingChord: ''
  property bool bare: false
+ highlighted: recording
  signal recorded(string chord)
  text: recording ? I18n.tr(bare ? 'Add ⌘, ⌥ or ⌃' : 'Press a shortcut…') : value
  implicitWidth: 190

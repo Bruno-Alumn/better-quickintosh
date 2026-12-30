@@ -124,7 +124,7 @@ Scope {
    Behavior on color{ColorAnimation{duration:75}}
   }
   contentItem:Item {
-   Text {anchors.fill:parent;visible:button.keyValue!=='mode';text:button.label;font.family:'SF Pro Display';font.pixelSize:Math.min(button.textSize,Math.max(12,button.width*.42));font.weight:Font.Normal;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;color:button.orange ? 'white':app.ink}
+   Text {anchors.fill:parent;visible:button.keyValue!=='mode';text:button.label;font.family:'SF Pro Display';font.pixelSize:Math.round(Math.min(button.textSize,Math.max(12,button.width*.42)));font.weight:Font.Normal;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;color:button.orange ? 'white':app.ink}
    Image{anchors.centerIn:parent;visible:button.keyValue==='mode';width:25;height:30;source:Quickshell.shellDir+'/calculator/mode.svg';fillMode:Image.PreserveAspectFit}
   }
   onClicked:{if(keyValue==='mode')modeMenu.open();else if(keyValue==='2nd')app.second=!app.second;else if(keyValue==='angle')app.send({action:'degrees'});else app.key(keyValue);keyboard.forceActiveFocus()}

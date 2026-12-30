@@ -70,6 +70,8 @@ ScrollView{
  function info(label,value){return row(label,'info',{value:value===undefined || value===null || value==='' ? I18n.tr('Not available'):String(value)})}
  function toggle(label,checked,action,extra){return row(label,'switch',Object.assign({checked:!!checked,action:action},extra || {}))}
  function choice(label,choices,index,action,extra){return row(label,'choice',Object.assign({choices:choices,selection:index,action:action},extra || {}))}
+ // A switched off button says what is missing.
+ function needs(program,present){return present ? {}:{available:false,description:I18n.tr('Requires %1, which is not installed.').arg(program)}}
  function button(label,caption,action,extra){return row(label,'button',Object.assign({buttonText:caption,action:action},extra || {}))}
  function pref(label,group,key,kind,extra){const value=SettingsPreferences[group][key];return row(label,kind,Object.assign({action:'pref',group:group,key:key,checked:value,value:value===undefined ? '':String(value),number:Number.isFinite(Number(value)) ? Number(value):0},extra || {}))}
  // A time of quickintosh-idled, in seconds, shown in minutes; all the way to the left is never.
@@ -80,6 +82,7 @@ ScrollView{
  function mediaUses(streams){
   const uses=[]
   for(const stream of streams){
+   if(stream.name==='quickshell' || stream.name==='Quickintosh')continue // the desktop's own sounds
    const media=String(stream.media),what=/Input\/Audio/.test(media) ? 'Using the microphone':/Output\/Audio/.test(media) ? 'Playing audio':/Video/.test(media) ? 'Using video':media
    if(!uses.some(use=>use.name===stream.name && use.what===what))uses.push({name:stream.name,what:what})
   }
@@ -228,7 +231,7 @@ ScrollView{
    else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state.replace(/ \(.*/,'')] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
    if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
-   if(pageId!=='sharing')result.push(card('Configuration',[button('Connections','Edit Connections…','network-editor',{available:cap.networkEditor})]))
+   if(pageId!=='sharing')result.push(card('Configuration',[button('Connections','Edit Connections…','network-editor',needs('nm-connection-editor',cap.networkEditor))]))
   }else if(pageId==='hotspot'){
    const h=Hotspot.state,bands=h.bands || {},on=Hotspot.active || Hotspot.starting,idle=!Hotspot.busy
    result.push(card('',[toggle('Mobile Hotspot',on,'hotspot',{description:Hotspot.summary,available:idle && (Hotspot.available || Hotspot.active)})]))
@@ -352,7 +355,7 @@ ScrollView{
    ],'Restart the application after changing sandbox permissions.'))
    else result.push(card('Applications',[info('Flatpak',I18n.tr('No sandboxed application is installed'))]))
   }else if(pageId==='passwords'){
-   result.push(card('Passwords & Keys',[button('Your Keyring','Open Passwords…','passwords',{available:cap.passwords}),button('Login Password','Change Password…','password')], 'Credentials remain in the system keyring. Quickintosh does not copy or display saved passwords.'))
+   result.push(card('Passwords & Keys',[button('Your Keyring','Open Passwords…','passwords',needs('Seahorse',cap.passwords)),button('Login Password','Change Password…','password')], 'Credentials remain in the system keyring. Quickintosh does not copy or display saved passwords.'))
   }else if(pageId==='accounts'){
    result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url}),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
    result.push(card('Add a Server',[
@@ -361,7 +364,7 @@ ScrollView{
    ],'Apple Account, iCloud and Exchange sign-in depend on their respective account providers and are not emulated.'))
   }else if(pageId==='games'){
    result.push(card('QuickGaming',[button('Game library','Open','gaming'),nav('controllers')]))
-   result.push(card('Game Mode',[toggle('Game Mode',stateData.main?.gameMode,'game-mode'),button('Steam','Open','steam',{available:cap.steam})], 'Game Mode uses the shell’s existing performance controls.'))
+   result.push(card('Game Mode',[toggle('Game Mode',stateData.main?.gameMode,'game-mode'),button('Steam','Open','steam',needs('Steam',cap.steam))], 'Game Mode uses the shell’s existing performance controls.'))
   }else if(['keyboard','mouse','trackpad'].includes(pageId)){
    if(pageId==='keyboard'){
     const layout=SettingsPreferences.inputOverrides['input:kb_layout'] || stateData.input?.values?.['input:kb_layout'] || 'us'
@@ -437,10 +440,10 @@ ScrollView{
     if(!scanners.length)scanRows.push(info('Scanners',I18n.tr('No scanners found')))
     scanners.forEach((device,i)=>scanRows.push(info('Scanner '+(i+1),device)))
    }
-   scanRows.push(button('Scan Documents','Open Scanner…','scanner',{available:devices.scanner}))
+   scanRows.push(button('Scan Documents','Open Scanner…','scanner',needs('Simple Scan',devices.scanner)))
    result.push(card('Scanners',scanRows))
   }else if(pageId==='backups'){
-   result.push(card('Back Up Files',[button('File Backups','Set Up Backup…','backups',{available:cap.backups})], 'Use the backup manager to choose folders, an archive location and a backup schedule.'))
+   result.push(card('Back Up Files',[button('File Backups','Set Up Backup…','backups',needs('Pika Backup',cap.backups))], 'Use the backup manager to choose folders, an archive location and a backup schedule.'))
    result.push(card('System Generations',(stateData.updates?.generations || []).map(generation=>info(generation.name,generation.date)), 'NixOS generations restore system configuration. They are separate from backups of your personal files.'))
   }else if(pageId==='auto-lock'){
    result.push(card('On Battery',[
@@ -611,7 +614,7 @@ ScrollView{
   padding:20
   header:null
   footer:null
-  background:Rectangle{radius:16;color:Theme.isLight ? '#f2f2f4':'#19191b'}
+  background:Rectangle{radius:16;color:Theme.isLight ? '#f2f2f4':'#28282a'}
   contentItem:ColumnLayout{
    spacing:12
    Text{text:I18n.tr('Add Printer');font.pixelSize:16;font.weight:Font.DemiBold;color:Theme.textPrimary}
@@ -642,7 +645,7 @@ ScrollView{
   footer:null
   background:Rectangle{
    radius:18
-   color:Theme.isLight ? '#f2f2f4':'#19191b'
+   color:Theme.isLight ? '#f2f2f4':'#28282a'
    border.width:SettingsPreferences.accessibility.increaseContrast ? 2:1
    border.color:SettingsPreferences.accessibility.increaseContrast ? Theme.textSecondary:Theme.isLight ? '#12000000':'#10ffffff'
   }
