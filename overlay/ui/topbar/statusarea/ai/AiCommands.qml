@@ -63,7 +63,8 @@ Singleton {
     }
 
     function isSlashCommand(line) {
-        return /^\/[a-z]+(\s|$)/i.test(line.trim()) // "/etc/fstab: what is noatime?" is a question
+        // "/etc/fstab: what is noatime?" and "/home is full" are questions.
+        return /^\/(?!(?:bin|boot|dev|etc|home|lib|media|mnt|opt|proc|root|run|srv|sys|tmp|usr|var)\b)[a-z]+(\s|$)/i.test(line.trim())
     }
 
     function tokenize(line) {
@@ -156,7 +157,8 @@ Singleton {
         }
         if (rest[0] === "set" && rest.length === 2) {
             var pid = root.providerId(rest[1])
-            if (pid !== "" && root.needsKey(pid)) {
+            if (pid === "") return []
+            if (root.needsKey(pid)) {
                 return root._filterList(["key"], typing, function(v) {
                     return { value: v, label: "key", sub: I18n.tr("<clé>"), desc: I18n.tr("Ajouter la clé API de ") + pid, insertSuffix: " ", freeform: false }
                 })
@@ -232,13 +234,13 @@ Singleton {
                 return { value: v, label: v, sub: "", desc: descs[v], insertSuffix: terminal ? "" : " ", freeform: false, terminal: terminal }
             })
         }
-        if ((rest[0] === "load" || rest[0] === "delete") && rest.length === 1) {
+        if (rest[0] === "load" || rest[0] === "delete") {
             var chats = AiChats.chats
             if (chats.length === 0) {
                 return [{ value: "", label: I18n.tr("Aucune conversation sauvegardée"), sub: "", desc: "", insertSuffix: "", freeform: true, nonInsertable: true }]
             }
             // By their titles: nobody knows the ids.
-            const wanted = typing.toLowerCase()
+            const wanted = rest.slice(1).concat(typing).join(" ").trim().toLowerCase()
             return chats.filter(c => c.title.toLowerCase().includes(wanted) || c.id === typing).map(c => {
                 return { value: c.id, label: c.title, sub: "", desc: new Date(c.updatedAt).toLocaleDateString(), insertSuffix: "", freeform: false, terminal: true }
             })

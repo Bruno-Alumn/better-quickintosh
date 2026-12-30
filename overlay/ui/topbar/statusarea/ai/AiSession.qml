@@ -64,7 +64,7 @@ Scope {
         "- One action per block; an answer may hold several blocks (they run in order, one by one, each after the user confirms it).",
         "- Run a shell command:\n  ```run\n  COMMAND\n  ```",
         "- Read a file:\n  ```read\n  /path/to/file\n  ```",
-        "- Write a WHOLE file (replaces it if it exists):\n  ```write path=/path/to/file\n  FULL CONTENT\n  ```\n  If the content has ``` lines of its own, put the whole block between lines of four backticks (````) instead.",
+        "- Write a WHOLE file (replaces it if it exists):\n  ```write path=/path/to/file\n  FULL CONTENT\n  ```\n  If the content has ``` lines of its own, begin with ````write path=/path/to/file and end with ```` (four backticks).",
         "- Change PART of an existing file (exact text replacement, one or more blocks):\n  ```edit path=/path/to/file\n  <<<OLD\n  exact current text\n  ===\n  replacement text\n  >>>\n  ```",
         "- The text in <<<OLD must match the content of the file EXACTLY (spaces, indentation), or the edit fails.",
         "- The user sees and confirms each action before it runs, so propose freely. The result comes back to you automatically; then continue the task.",

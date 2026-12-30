@@ -219,29 +219,11 @@ ContentPage {
 
             Item { Layout.fillWidth: true }
 
-            Rectangle {
+            TahoeButton {
+                settingsAction: true
                 Layout.preferredWidth: 76
-                Layout.preferredHeight: 28
-                radius: 8
-                color: _otherBtnMouse.containsMouse ? "#22ffffff" : (Theme.isLight ? '#10000000':'#18ffffff')
-                border.color: "#14ffffff"
-                border.width: 1
-                Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
-
-                CFText {font.family:'SF Pro Text';
-                    anchors.centerIn: parent
-                    text: I18n.tr("Autre…")
-                    font.pixelSize: 12
-                    color: Theme.textPrimary
-                }
-
-                MouseArea {
-                    id: _otherBtnMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.openManualJoin()
-                }
+                text: I18n.tr("Autre…")
+                onClicked: root.openManualJoin()
             }
         }
     }

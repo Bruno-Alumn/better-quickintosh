@@ -42,7 +42,16 @@ Item {
     property real _ctxX: 0
     property real _ctxY: 0
 
+    // The keys go on from the row the menu came from.
+    property Item _menuFrom: null
+    function leaveMenu() {
+        const from = root._menuFrom
+        closeContextMenu()
+        root._menuFrom = null
+        if (from && from.visible) from.forceActiveFocus(Qt.PopupFocusReason)
+    }
     function openContextMenu(net, x, y) {
+        root._menuFrom = root.Window.activeFocusItem
         root._ctxNet = net
         root._ctxX = x
         root._ctxY = y
@@ -290,12 +299,13 @@ Item {
 function padActivate() { _otherHeader._shown = !_otherHeader._shown }
 
                     }
-                    KeyTarget { name: I18n.tr("Autres réseaux"); toggles: true; on: _otherHeader._shown; radius: 6; onActivated: _otherHeader._shown = !_otherHeader._shown }
+                    KeyTarget { visible: _otherNets.count > 0; name: I18n.tr("Autres réseaux"); toggles: true; on: _otherHeader._shown; radius: 6; onActivated: _otherHeader._shown = !_otherHeader._shown }
                 }
 
                 Column {
                     width:   parent.width
                     height:  _otherHeader._shown ? implicitHeight : 0
+                    enabled: _otherHeader._shown // the keys pass over what cannot be seen
                     opacity: _otherHeader._shown ? 1 : 0
                     clip:    true
                     spacing: 0
@@ -636,7 +646,7 @@ function padActivate() {
         command: root._ctxNet?.active ? I18n.tr("Déconnecter") : I18n.tr("Connecter")
         removable: !!root._ctxNet && NetworkManager.networksKnown.includes(root._ctxNet)
         removal: I18n.tr("Oublier ce réseau")
-        onDismissed: root.closeContextMenu()
+        onDismissed: root.leaveMenu()
         onExecute: {
             if (!root._ctxNet) return
             if (root._ctxNet.active) {

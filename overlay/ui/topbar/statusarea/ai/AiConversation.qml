@@ -23,6 +23,7 @@ Scope {
     property var _results: []
     property string _refusal: ""
     property string _callFormat: ""
+    property int _retry: 0 // 1: an action was written so that it cannot be read; 2: the assistant was told, once a question
 
     ListModel { id: shown }
 
@@ -36,7 +37,7 @@ Scope {
     AiTools {
         id: toolQueue
         resultCallback: output => root._giveResult(output)
-        blockedCallback: (command, reason) => root._refuse(command, reason)
+        blockedCallback: (command, reason, again) => root._refuse(command, reason, again)
     }
 
     Component.onCompleted: {
@@ -56,6 +57,7 @@ Scope {
             return
         }
         _settle()
+        root._retry = 0
         _show("user", text)
         session.messages.push({ role: "user", content: text })
         _request()
@@ -186,6 +188,10 @@ Scope {
             session.messages.push({ role: "assistant", content })
             toolQueue.parseActions(content)
             _name()
+            if (root._retry === 1 && toolQueue.queue.length === 0) {
+                root._retry = 2
+                _request()
+            }
             return
         }
 
@@ -224,7 +230,13 @@ Scope {
         _request()
     }
 
-    function _refuse(command, reason) {
+    function _refuse(command, reason, again) {
+        if (again) {
+            _show("tool", I18n.tr("Not done: ") + command + "\n" + reason)
+            session.messages.push({ role: "user", content: "[Not done, the block could not be read]\n" + command + "\n" + reason + "\nWrite the whole block again." })
+            if (root._retry === 0) root._retry = 1
+            return
+        }
         const message = I18n.tr("Commande bloquée : ") + command + I18n.tr("\nRaison : ") + reason
         if (root._callFormat !== "") {
             root._refusal = message + I18n.tr("\n(Ne propose pas d'alternative dangereuse équivalente. Continue autrement si possible.)")

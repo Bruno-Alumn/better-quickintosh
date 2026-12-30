@@ -42,7 +42,16 @@ Item {
     property real _ctxX: 0
     property real _ctxY: 0
 
+    // The keys go on from the row the menu came from.
+    property Item _menuFrom: null
+    function leaveMenu() {
+        const from = root._menuFrom
+        closeContextMenu()
+        root._menuFrom = null
+        if (from && from.visible) from.forceActiveFocus(Qt.PopupFocusReason)
+    }
     function openContextMenu(dev, x, y) {
+        root._menuFrom = root.Window.activeFocusItem
         root._ctxDevice = dev
         root._ctxX = x
         root._ctxY = y
@@ -378,7 +387,7 @@ function padActivate() {
         command: root._ctxDevice?.connected ? I18n.tr("Déconnecter") : I18n.tr("Connecter")
         removable: !!root._ctxDevice && root._ctxDevice.paired
         removal: (I18n.lang === "pt_BR" ? "Esquecer dispositivo" : I18n.tr("Supprimer"))
-        onDismissed: root.closeContextMenu()
+        onDismissed: root.leaveMenu()
         onExecute: {
             if (root._ctxDevice) BluetoothState.toggleConnection(root._ctxDevice)
         }

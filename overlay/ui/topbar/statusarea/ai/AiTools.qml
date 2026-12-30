@@ -23,7 +23,7 @@ Item {
     property bool _stopped: false
 
     function _emit(text)    { if (root.resultCallback) root.resultCallback(text) }
-    function _blocked(cmd, reason) { if (root.blockedCallback) root.blockedCallback(cmd, reason) }
+    function _blocked(cmd, reason, again) { if (root.blockedCallback) root.blockedCallback(cmd, reason, again === true) }
 
     function isDangerous(cmd) {
         var c = cmd.trim()
@@ -74,45 +74,60 @@ Item {
     // last one, and a fence shorter than the first is text. Never guess where a file ends: `unclear` says that.
     function fencedBlocks(content) {
         const lines = String(content).split("\n"), out = []
-        const fence = line => /^[ \t]*(`{3,})[ \t]*([^`]*)$/.exec(line)
+        // Under a point of a list too, or in a quotation.
+        const fence = line => /^((?:[ \t]*(?:[-*+>]|\d+[.)])[ \t]+)*[ \t]*)(`{3,}|~{3,})[ \t]*((?!.*```).*)$/.exec(line)
+        const start = line => fence(line) || /^(.*?)(`{3,})((?:run|read)[ \t]*|(?:write|edit)[ \t]+path=(?!.*```).*)$/.exec(line)
         for (let i = 0; i < lines.length; i++) {
-            const open = fence(lines[i])
+            const open = start(lines[i])
             if (!open) continue
-            const length = open[1].length, body = []
+            const mark = open[2], indent = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*$/.test(open[1]) ? open[1].length : 0, body = []
             let depth = 1
             for (i++; i < lines.length; i++) {
                 const at = fence(lines[i])
-                if (at && at[1].length >= length) depth += at[2].trim() !== "" ? 1 : -1
+                if (at && at[2][0] === mark[0] && at[2].length >= mark.length) depth += at[3].trim() !== "" ? 1 : -1
                 if (depth === 0) break
-                body.push(lines[i])
+                body.push(lines[i].replace(new RegExp("^[ \\t]{0," + indent + "}"), ""))
             }
-            const next = lines.slice(i + 1).map(fence).find(at => at)
-            out.push({ info: open[2].trim(), body: body.join("\n"), unclear: depth > 0 || length === 3 && !!next && next[2].trim() === "" })
+            out.push({ info: open[3].trim(), body: body.join("\n"), open: depth > 0, unclear: depth > 0, mark: mark })
         }
+        // Three backticks also end at those of a block inside: a later block without a word may begin at the real end.
+        out.forEach((block, i) => { if (block.mark.length === 3 && out.slice(i + 1).some(later => later.info === "")) block.unclear = true })
         return out
+    }
+
+    // An action in lines of four backticks is that action, and those lines say where it ends.
+    function _unwrap(block) {
+        const lines = block.body.split("\n")
+        while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop()
+        const head = /^[ \t]*`{3,}[ \t]*((?:run|read|write|edit)(?:[ \t].*)?)$/.exec(lines[0] || "")
+        if (block.info !== "" || block.open || block.mark.length < 4 || !head || !/^[ \t]*`{3,}[ \t]*$/.test(lines[lines.length - 1])) return block
+        return { info: head[1].trim(), body: lines.slice(1, -1).join("\n"), open: false, unclear: false, mark: block.mark }
     }
 
     function parseActions(content) {
         let blocks = []
         const add = action => { blocks = blocks.concat(root._enqueueOrBlock(action) || []) }
-        for (const block of root.fencedBlocks(content)) {
+        for (const found of root.fencedBlocks(content)) {
+            const block = root._unwrap(found)
             const head = /^(run|read|write|edit)(?:\s+(.*))?$/.exec(block.info)
             if (!head) continue
             const kind = head[1], text = block.body.trim()
             if (kind === "run" || kind === "read") {
-                if (text !== "") add({ type: kind, cmd: text })
+                if (block.open) root._blocked(kind, I18n.tr("The block has no end, so something may be missing."), true)
+                else if (text !== "") add({ type: kind, cmd: text })
                 continue
             }
             const path = root._extractPath(head[2] || "")
             if (path === "") continue
             if (block.unclear) {
-                root._blocked(kind + " " + path, I18n.tr("It is not clear where the text ends. Put the block between lines of four backticks."))
+                root._blocked(kind + " " + path, I18n.tr("It is not clear where the text ends. Begin and end the block with four backticks."), true)
+                break // what follows may be part of the text
             } else if (kind === "write") {
                 add({ type: "write", path: path, newContent: block.body === "" ? "" : block.body + "\n" })
             } else {
-                const edits = root._parseEditBlocks(block.body)
-                if (edits.length === 0 || edits.length !== (block.body.match(/^<<<OLD$/gm) || []).length)
-                    root._blocked("edit " + path, I18n.tr("The change is not written as <<<OLD, ===, >>>."))
+                const edits = root._parseEditBlocks(block.body), count = line => (block.body.match(line) || []).length
+                if (edits.length === 0 || edits.length !== count(/^<<<OLD$/gm) || edits.length !== count(/^===$/gm))
+                    root._blocked("edit " + path, I18n.tr("The change is not written as <<<OLD, ===, >>>."), true)
                 else add({ type: "edit", path: path, edits: edits })
             }
         }
@@ -164,8 +179,8 @@ Item {
     }
 
     function _extractPath(argLine) {
-        const m = /path=(.*)$/.exec(argLine)
-        return m ? root._cleanPath(m[1]) : ""
+        const m = /path=(?:(["'`])(.+?)\1(?=\s|$)|(.*?)(?:\s+\w+=\S+)*\s*$)/.exec(argLine) // `lang=python` is not part of it
+        return m ? root._cleanPath(m[2] || m[3] || "") : ""
     }
 
     // With its spaces, without quotes around it, and "~" as the home folder: no shell reads it.
@@ -176,7 +191,7 @@ Item {
 
     function _parseEditBlocks(body) {
         var out = []
-        var re = /<<<OLD\n([\s\S]*?)\n===\n(?:([\s\S]*?)\n)??>>>/g // nothing after === takes the text out
+        var re = /<<<OLD\n([\s\S]*?)\n===\n(?:([\s\S]*?)\n)??>>>[ \t]*(?=\n|$)/g // nothing after === takes the text out
         var m
         while ((m = re.exec(body)) !== null) {
             out.push({ oldText: m[1], newText: m[2] || "" })
