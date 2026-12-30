@@ -1,4 +1,10 @@
 {
+ "Add a modifier key, such as Super.": "Add a modifier key, such as Super.",
+ "Add ⌘, ⌥ or ⌃": "Add ⌘, ⌥ or ⌃",
+ "Previous 30 Days": "Previous 30 Days",
+ "Previous 7 Days": "Previous 7 Days",
+ "Earlier": "Earlier",
+ "Not Charging": "Not Charging",
  "The change is not written as <<<OLD, ===, >>>.": "The change is not written as <<<OLD, ===, >>>.",
  "It is not clear where the text ends. Begin and end the block with four backticks.": "It is not clear where the text ends. Begin and end the block with four backticks.",
  "The block has no end, so something may be missing.": "The block has no end, so something may be missing.",

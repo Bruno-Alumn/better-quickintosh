@@ -4,6 +4,20 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+### Fixed
+
+- **Calculator.** √, x², sin and the others act on the last number, not on the whole sum: 10 + 9 √ is 13. `mr` puts the memory into the sum instead of replacing it. sin 30° is 0.5, tan 90° is an error, 1 ÷ 3 × 3 is 1, and (3 − 8)² is 25. The programmer's mode keeps open brackets. Pasting `1,234.56`, `$12` or `3,5` works, letters are ignored where they mean nothing, and ± pressed twice takes itself back. History is grouped by day.
+- **Battery history** is collected from login on, not only once Settings was opened. Several samples in one minute no longer count as ten minutes of use each. The page says "Not Charging" or "Fully Charged" when that is so.
+- **Weather** finds "Los Angeles, CA", "London, UK" and "Georgetown, Guyana".
+- **Spotlight**: 100 + 10% is 110, and conversions show seven digits: 1 mile is 1.609344 km.
+- **Keyboard shortcuts**: a letter, Return or an arrow without ⌘, ⌥ or ⌃ is refused, because it could no longer be typed anywhere. Shift with a number and keys such as ñ can be recorded.
+- **Emoji search** puts the best name first: "star" finds ⭐ before 🤩.
+- **Storage** finds files with accents whatever the case, and shows dates in local time.
+- **Timer**: a minute more leaves a paused timer paused and its progress right.
+- **Servers**: Connect pressed twice no longer saves the server twice.
+
 ## 0.7.16 - 2026-12-30
 
 A tenth pass, for bugs and for looks: the assistant, reminders, the lists of Control Center, and Settings.

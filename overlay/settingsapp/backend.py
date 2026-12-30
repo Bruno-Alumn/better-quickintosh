@@ -486,6 +486,9 @@ def save_shortcut(args):
         if (matches or label not in defaults) and (len(matches) != 1 or not editable_shortcut(matches[0], defaults)):
             raise ValueError('This shortcut is managed by the Hyprland configuration.')
         mask, key_normalized, mods, key = shortcut_signature(args['value'])
+        # A letter or Return alone would no longer be typed anywhere.
+        if not mask & ~1 and re.fullmatch(r'[a-z0-9]|kp_.*|code:.*|space|return|tab|backspace|delete|insert|home|end|prior|next|left|right|up|down|escape|plus|minus|equal|slash|backslash|comma|period|semicolon|apostrophe|bracketleft|bracketright|grave|asterisk', key_normalized):
+            raise ValueError('Add a modifier key, such as Super.')
         swap = args.get('swap')
         if swap:
             peers = [b for b in binds if b.get('description') == swap]

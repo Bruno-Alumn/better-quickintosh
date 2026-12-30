@@ -50,9 +50,18 @@ Singleton {
  function normalize(value){return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()}
  function label(item){return I18n.lang.startsWith('pt') ? item.pt:item.name}
  function glyph(item){return item.tones[String(root.tone)] || item.emoji}
+ // "star" is the star, before the face with stars in its eyes.
+ function rank(item,query){
+  let best=5
+  for(const name of [aliases[item.emoji],label(item),item.name].filter(Boolean).map(normalize)){
+   const words=name.split(/[^a-z0-9]+/),at=words.indexOf(query)
+   best=Math.min(best,name===query ? 0:at===0 ? 1:at>0 || (' '+name+' ').includes(' '+query+' ') ? 2:words.some(word=>word.startsWith(query)) ? 3:name.includes(query) ? 4:5)
+  }
+  return best
+ }
  function refresh(){
   const words=normalize(query).trim().split(/\s+/).filter(Boolean)
-  if(words.length)filtered=items.filter(item=>words.every(word=>item.search.includes(word) || item.emoji===word || normalize(aliases[item.emoji]).includes(word)))
+  if(words.length)filtered=items.filter(item=>words.every(word=>item.search.includes(word) || item.emoji===word || normalize(aliases[item.emoji]).includes(word))).map((item,index)=>({item:item,index:index,rank:rank(item,words.join(' '))})).sort((a,b)=>a.rank-b.rank || a.index-b.index).map(found=>found.item)
   else if(category<0){
    const defaults=['✅','❤️‍🔥','💻','❤️','😂','😍','😒','👌','☺️','😊','😘','😭','😩','💕','😔','😄','😁','😳','👍','✌️','😉','😌','🤷','🙈','😎','🎶','👀','😑','😴','😀']
    const list=recent.length ? recent:defaults
