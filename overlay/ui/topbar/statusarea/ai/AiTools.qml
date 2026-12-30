@@ -70,35 +70,53 @@ Item {
         return ""
     }
 
-    function parseActions(content) {
-        var blocks = []
-        var re = /```(run|read|write|edit)([^\n]*)\n([\s\S]*?)```/g
-        var m
-        while ((m = re.exec(content)) !== null) {
-            var kind    = m[1]
-            var argLine = m[2].trim()
-            var body    = m[3].replace(/\n$/, "")
+    // The fenced blocks of an answer. A file may hold blocks of its own: "```sh" opens one more, "```" closes the
+    // last one, and a fence shorter than the first is text. Never guess where a file ends: `unclear` says that.
+    function fencedBlocks(content) {
+        const lines = String(content).split("\n"), out = []
+        const fence = line => /^[ \t]*(`{3,})[ \t]*([^`]*)$/.exec(line)
+        for (let i = 0; i < lines.length; i++) {
+            const open = fence(lines[i])
+            if (!open) continue
+            const length = open[1].length, body = []
+            let depth = 1
+            for (i++; i < lines.length; i++) {
+                const at = fence(lines[i])
+                if (at && at[1].length >= length) depth += at[2].trim() !== "" ? 1 : -1
+                if (depth === 0) break
+                body.push(lines[i])
+            }
+            const next = lines.slice(i + 1).map(fence).find(at => at)
+            out.push({ info: open[2].trim(), body: body.join("\n"), unclear: depth > 0 || length === 3 && !!next && next[2].trim() === "" })
+        }
+        return out
+    }
 
-            if (kind === "run") {
-                var c = body.trim()
-                if (c !== "") blocks = blocks.concat(root._enqueueOrBlock({ type: "run", cmd: c }) || [])
-            } else if (kind === "read") {
-                var p0 = body.trim()
-                if (p0 !== "") blocks = blocks.concat(root._enqueueOrBlock({ type: "read", cmd: p0 }) || [])
+    function parseActions(content) {
+        let blocks = []
+        const add = action => { blocks = blocks.concat(root._enqueueOrBlock(action) || []) }
+        for (const block of root.fencedBlocks(content)) {
+            const head = /^(run|read|write|edit)(?:\s+(.*))?$/.exec(block.info)
+            if (!head) continue
+            const kind = head[1], text = block.body.trim()
+            if (kind === "run" || kind === "read") {
+                if (text !== "") add({ type: kind, cmd: text })
+                continue
+            }
+            const path = root._extractPath(head[2] || "")
+            if (path === "") continue
+            if (block.unclear) {
+                root._blocked(kind + " " + path, I18n.tr("It is not clear where the text ends. Put the block between lines of four backticks."))
             } else if (kind === "write") {
-                var pathW = _extractPath(argLine)
-                if (pathW) blocks = blocks.concat(root._enqueueOrBlock({ type: "write", path: pathW, newContent: body }) || [])
-            } else if (kind === "edit") {
-                var pathE = _extractPath(argLine)
-                if (pathE) {
-                    var edits = _parseEditBlocks(body)
-                    if (edits.length > 0) blocks = blocks.concat(root._enqueueOrBlock({ type: "edit", path: pathE, edits: edits }) || [])
-                }
+                add({ type: "write", path: path, newContent: block.body === "" ? "" : block.body + "\n" })
+            } else {
+                const edits = root._parseEditBlocks(block.body)
+                if (edits.length === 0 || edits.length !== (block.body.match(/^<<<OLD$/gm) || []).length)
+                    root._blocked("edit " + path, I18n.tr("The change is not written as <<<OLD, ===, >>>."))
+                else add({ type: "edit", path: path, edits: edits })
             }
         }
-        if (blocks.length > 0) {
-            root.queue = root.queue.concat(blocks)
-        }
+        if (blocks.length > 0) root.queue = root.queue.concat(blocks)
         return blocks.length
     }
 
@@ -124,6 +142,8 @@ Item {
     }
 
     function _enqueueOrBlock(action) {
+        if (action.path !== undefined) action.path = root._cleanPath(action.path)
+        if (action.type === "read") action.cmd = root._cleanPath(action.cmd)
         if (action.type === "run") {
             var reason = root.isDangerous(action.cmd)
             if (reason !== "") { root._blocked(action.cmd, reason); return [] }
@@ -144,16 +164,22 @@ Item {
     }
 
     function _extractPath(argLine) {
-        var m = /path=(\S+)/.exec(argLine)
-        return m ? m[1] : ""
+        const m = /path=(.*)$/.exec(argLine)
+        return m ? root._cleanPath(m[1]) : ""
+    }
+
+    // With its spaces, without quotes around it, and "~" as the home folder: no shell reads it.
+    function _cleanPath(path) {
+        const text = String(path).trim(), quoted = /^(["'`])(.*)\1$/.exec(text)
+        return (quoted ? quoted[2] : text).replace(/^~(?=\/|$)/, () => Quickshell.env("HOME") || "~")
     }
 
     function _parseEditBlocks(body) {
         var out = []
-        var re = /<<<OLD\n([\s\S]*?)\n===\n([\s\S]*?)\n>>>/g
+        var re = /<<<OLD\n([\s\S]*?)\n===\n(?:([\s\S]*?)\n)??>>>/g // nothing after === takes the text out
         var m
         while ((m = re.exec(body)) !== null) {
-            out.push({ oldText: m[1], newText: m[2] })
+            out.push({ oldText: m[1], newText: m[2] || "" })
         }
         return out
     }

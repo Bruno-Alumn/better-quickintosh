@@ -94,11 +94,13 @@ Item {
                             anchors.fill:parent
                             hoverEnabled:true
                             acceptedButtons:Qt.RightButton | Qt.LeftButton
-                            onClicked: mouse => {
-                                const p=mapToItem(root,mouse.x,mouse.y)
+                            onClicked: mouse => choose(mouse.x,mouse.y)
+                            function choose(x,y) {
+                                const p=mapToItem(root,x,y)
                                 root.px=p.x; root.py=p.y; root.target=row.modelData
                             }
                         }
+                        KeyTarget { name:row.modelData.profile || row.modelData.device; details:Wired.status(row.modelData); radius:6; onActivated:hit.choose(width/2,height/2); onMenuRequested:hit.choose(width/2,height/2) }
                     }
                 }
             }
@@ -109,6 +111,7 @@ Item {
             PanelText { x:12; anchors.verticalCenter:parent.verticalCenter; font.pixelSize:12; text:I18n.tr("Ethernet Settings…") }
             MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked: padActivate()
 function padActivate() { SettingsLauncher.open("network"); root.closeRequested() } }
+            KeyTarget { name:I18n.tr("Ethernet Settings…"); radius:6; onActivated: { SettingsLauncher.open("network"); root.closeRequested() } }
         }
     }
     ConnectionMenu {

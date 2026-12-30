@@ -35,7 +35,7 @@ Singleton {
 
     readonly property string panelStatus: {
         if (!adapter) return I18n.tr("Bluetooth unavailable")
-        if (!enabled) return I18n.tr("Bluetooth off")
+        if (!enabled) return I18n.tr("Bluetooth is off")
         if (failedDevice && !failedDevice.connected)
             return I18n.tr("Could not connect")
         if (devices.length) return ""

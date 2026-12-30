@@ -62,7 +62,8 @@ WlSessionLockSurface {
         precision: SystemClock.Seconds
     }
 
-    readonly property string timeText: I18n.date(clock.date, "h:mm")
+    // Like the menu bar. Qt's "h" counts to 23 where the format has no AM or PM.
+    readonly property string timeText: (/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? clock.hours : clock.hours % 12 || 12) + ":" + ("0" + clock.minutes).slice(-2)
     readonly property string dateText: I18n.date(clock.date, "ddd MMM d")
 
     function playUnlock() {
@@ -628,7 +629,7 @@ WlSessionLockSurface {
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
                             text: I18n.tr("Enter Password")
-                            color: Qt.rgba(1, 1, 1, 0.96)
+                            color: Qt.rgba(1, 1, 1, 0.65)
                             font.family: "SF Pro Text"
                             font.pixelSize: Math.max(15, Math.round(15 * root.layoutScale))
                             font.weight: Font.Medium

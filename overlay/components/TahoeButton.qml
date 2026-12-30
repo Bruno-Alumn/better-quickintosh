@@ -33,14 +33,14 @@ Button{
  Behavior on confirmationScale{NumberAnimation{duration:SettingsPreferences.accessibility.reduceMotion ? 0:180;easing.type:Easing.InOutSine}}
  readonly property bool settingsMaterial:!control.capsule && control.glassStyle && QsWindow.window && QsWindow.window.title==='Settings'
  readonly property int motionDuration:SettingsPreferences.accessibility.reduceMotion ? 0:110
- implicitHeight:capsule ? 26:32;implicitWidth:Math.max(64,label.implicitWidth+24)
- padding:capsule ? 4:7;leftPadding:12;rightPadding:12;font.family:'SF Pro Text';font.pixelSize:12
+ implicitHeight:settingsAction ? 26:32;implicitWidth:Math.max(64,label.implicitWidth+24)
+ padding:settingsAction ? 4:7;leftPadding:12;rightPadding:12;font.family:'SF Pro Text';font.pixelSize:12
  opacity:enabled ? 1:.7
  background:Item {
   scale:control.confirmationScale;transformOrigin:Item.Center
   Rectangle {
    anchors.fill:parent;visible:!control.settingsMaterial
-   radius:control.capsule ? height/2:9
+   radius:control.settingsAction ? height/2:9
    color:control.capsule ? control.actionFill : control.highlighted || control.checked ? (!control.enabled ? control.neutral:control.down ? Qt.darker(Theme.accent,1.12):Theme.accent):control.down ? '#40a0a6b0':control.hovered ? '#30a0a6b0':Theme.isLight ? '#c8ffffff':'#303f424c'
    border.width:control.capsule ? (control.visualFocus ? 2:SettingsPreferences.accessibility.increaseContrast ? 1:0):1
    border.color:control.capsule ? control.accentInk:Theme.isLight ? '#20000000':'#28ffffff'

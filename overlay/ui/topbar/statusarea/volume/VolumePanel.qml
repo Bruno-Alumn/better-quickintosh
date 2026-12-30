@@ -174,7 +174,7 @@ Item {
                     anchors.fill: parent
                     size: 14
                     muted: root.muted || root.volume === 0
-                    level: root.volume < 0.33 ? 'low' : root.volume < 0.66 ? 'medium' : 'high'
+                    level: 'low'
                     tintColor: Theme.ink(parent, true)
                 }
 
@@ -247,6 +247,7 @@ Item {
                         id: outputRow
                         required property var modelData
                         Layout.fillWidth: true
+                        Layout.leftMargin: -6; Layout.rightMargin: -6 // the text is in line with the headings
                         height: 28
                         radius: 6
                         color: outputMouse.containsMouse ? Theme.fillHover : "transparent"
@@ -312,6 +313,7 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.leftMargin: -6; Layout.rightMargin: -6
             height: 26
             radius: 6
             color: soundSettingsMouse.containsMouse ? Theme.fillHover : "transparent"

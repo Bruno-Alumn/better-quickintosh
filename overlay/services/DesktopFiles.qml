@@ -403,7 +403,7 @@ Singleton {
             rows.push({label:I18n.tr("Open With"),children:root.openChoices})
         }
         divider()
-        rows.push({label:single ? I18n.tr("Move to Trash"):I18n.tr("Move %1 Items to Trash").arg(count),action:"trash",danger:true})
+        rows.push({label:single ? I18n.tr("Move to Trash"):I18n.tr("Move %1 Items to Trash").arg(count),action:"trash"})
         divider()
         if(single){
             add(I18n.tr("Get Info"),"info")

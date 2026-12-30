@@ -144,6 +144,11 @@ Singleton {
 
     readonly property var weekdaysRu: ["воскресень", "понедельник", "вторник", "сред", "четверг", "пятниц", "суббот"]
     readonly property var weekdaysEn: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+    readonly property var monthsEn: ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    // "3 marbles" is no date.
+    function isMonth(text) {
+        return /(?:^|[^a-z])(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])/i.test(text);
+    }
     readonly property var monthsRu: ["январ", "феврал", "март", "апрел", "ма", "июн", "июл", "август", "сентябр", "октябр", "ноябр", "декабр"]
 
     function parse(raw, baseDay) {
@@ -157,6 +162,22 @@ Singleton {
         let dateSet = false;
         let h = -1, mi = 0;
         let rel = -1;
+        // No such day (31.02, 14.25): it is part of the name.
+        const dayOf = (y, mo, d) => {
+            const at = new Date(y, mo, d);
+            return at.getMonth() === mo && at.getDate() === d ? at : null;
+        };
+        // The next time this date comes, unless the year is given.
+        const next = (year, mo, d) => {
+            if (year)
+                return dayOf(year, mo, d);
+            for (let y = today.getFullYear(); y < today.getFullYear() + 9; y++) { // 29 February
+                const at = dayOf(y, mo, d);
+                if (at && at >= today)
+                    return at;
+            }
+            return null;
+        };
 
         const cut = (re) => {
             const m = s.match(re);
@@ -170,11 +191,15 @@ Singleton {
             const n = m[1] ? parseFloat(m[1].replace(",", ".")) : 1;
             const u = m[2].toLowerCase();
             const unit = /^(м|m|мин)/.test(u) ? 60000 : /^(ч|h|час)/.test(u) ? 3600000 : 86400000;
-            rel = n * unit;
+            // A day is not always 24 hours.
+            rel = unit === 86400000 && n % 1 === 0
+                ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, now.getHours(), now.getMinutes(), now.getSeconds()).getTime() - now.getTime()
+                : n * unit;
         } else if (cut(/\s(?:через\s+полчаса|in\s+half\s+an\s+hour)(?=\s)/i)) {
             rel = 1800000;
         }
 
+        const evening = /\stonight(?=\s)/i.test(s);
         if (cut(/\s(?:послезавтра|day after tomorrow)(?=\s)/i)) {
             day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2); dateSet = true;
         } else if (cut(/\s(?:завтра|tomorrow)(?=\s)/i)) {
@@ -202,29 +227,48 @@ Singleton {
         }
 
         if (!dateSet) {
-            const dm = s.match(/\s(\d{1,2})\s+([а-яё]+)(?=\s)/i);
-            if (dm) {
-                const w = dm[2].toLowerCase();
+            // "5 марта", "5 March", "March 5th"; "May" only with a day next to it.
+            const names = root.monthsEn.join("|");
+            const ru = s.match(/\s(\d{1,2})\s+([а-яё]+)(?=\s)/i);
+            const en = s.match(new RegExp("\\s(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(" + names + ")[a-z]*\\.?(?:,?\\s+(20\\d\\d))?(?=[\\s,])", "i"));
+            const us = s.match(new RegExp("\\s(?:on\\s+)?(" + names + ")[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d\\d))?(?=[\\s,])", "i"));
+            let found = null, text = "";
+            if (ru) {
+                const w = ru[2].toLowerCase();
                 const mo = root.monthsRu.findIndex(p => w.startsWith(p) && (p !== "ма" || w === "мая" || w === "май"));
                 if (mo >= 0) {
-                    day = new Date(today.getFullYear(), mo, parseInt(dm[1]));
-                    if (day < today)
-                        day = new Date(today.getFullYear() + 1, mo, parseInt(dm[1]));
-                    dateSet = true;
-                    s = s.replace(dm[0], " ");
+                    found = next(0, mo, parseInt(ru[1]));
+                    text = ru[0];
                 }
+            }
+            if (!found && en && root.isMonth(en[0])) {
+                found = next(parseInt(en[3] || 0), root.monthsEn.indexOf(en[2].toLowerCase()), parseInt(en[1]));
+                text = en[0];
+            }
+            if (!found && us && root.isMonth(us[0])) {
+                found = next(parseInt(us[3] || 0), root.monthsEn.indexOf(us[1].toLowerCase()), parseInt(us[2]));
+                text = us[0];
+            }
+            if (found) {
+                day = found;
+                dateSet = true;
+                s = s.replace(text, () => " ");
             }
         }
         if (!dateSet) {
-            m = cut(/\s(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?=\s)/);
-            if (m && parseInt(m[2]) >= 1 && parseInt(m[2]) <= 12) {
-                let y = m[3] ? parseInt(m[3]) : today.getFullYear();
-                if (y < 100)
+            m = s.match(/\s(?:on\s+)?(\d{1,2})([./])(\d{1,2})(?:[./](\d{4}|\d{2}))?(?=\s)/);
+            if (m) {
+                let y = m[4] ? parseInt(m[4]) : 0;
+                if (y > 0 && y < 100)
                     y += 2000;
-                day = new Date(y, parseInt(m[2]) - 1, parseInt(m[1]));
-                if (!m[3] && day < today)
-                    day = new Date(y + 1, parseInt(m[2]) - 1, parseInt(m[1]));
-                dateSet = true;
+                const first = parseInt(m[1]), second = parseInt(m[3]);
+                // Day first; 12/25 can only be the other way round. A number with a point is no date then.
+                const at = second <= 12 ? next(y, second - 1, first) : m[2] === "/" && first <= 12 ? next(y, first - 1, second) : null;
+                if (at) {
+                    day = at;
+                    dateSet = true;
+                    s = s.replace(m[0], () => " ");
+                }
             }
         }
 
@@ -245,13 +289,19 @@ Singleton {
         }
         if (h > 23 || mi > 59)
             h = -1;
+        // "Tonight at 8"; "today at 8:00" when it is past eight.
+        const half = m && !m[m.length - 1] && m[1][0] !== "0" && h < 12;
+        if (half && day.getTime() === today.getTime() && dateSet
+            && (evening ? h >= 5 : new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, mi) <= now))
+            h += 12;
 
         let at;
         if (rel >= 0) {
             at = now.getTime() + rel;
         } else if (h >= 0) {
             at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, mi).getTime();
-            if (at <= now.getTime() && !dateSet && day.getTime() === today.getTime())
+            // What is over never rings.
+            if (at <= now.getTime() && day.getTime() === today.getTime())
                 at = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, h, mi).getTime();
         } else if (day.getTime() !== today.getTime()) {
             at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0).getTime();
@@ -264,7 +314,7 @@ Singleton {
             .replace(/^(?:напомни(?:ть)?(?:\s+мне)?|remind\s+me(?:\s+to)?|нагадай(?:\s+мені)?)\s*/i, "")
             .replace(/^[,.:;\-–—\s]+|[,.:;\-–—\s]+$/g, "");
         if (title === "")
-            title = "Напоминание";
+            title = Native.I18n.tr("Reminder");
         title = title.charAt(0).toUpperCase() + title.slice(1);
 
         return { at: at, title: title, hasTime: h >= 0 || rel >= 0 };

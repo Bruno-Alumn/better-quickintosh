@@ -29,6 +29,12 @@ Item {
     readonly property bool _hasPaired: root._devices.some(function(d) { return d && d.paired })
     readonly property bool _hasOther:  root._devices.some(function(d) { return d && !d.paired })
 
+    // The list follows the keys.
+    function reveal(row) {
+        const list = _btScrollArea.contentItem, y = row.mapToItem(list.contentItem, 0, 0).y
+        list.contentY = Math.max(0, Math.min(y, Math.max(list.contentY, y + rowHeight - list.height)))
+    }
+
     property bool _settled: false
     Timer { interval: 700; running: true; onTriggered: root._settled = true }
 
@@ -230,6 +236,7 @@ function padActivate() {
                     root.closeRequested()
                 }
             }
+            KeyTarget { name: I18n.tr("Paramètres Bluetooth…"); radius: 6; onActivated: _btSettingsMouse.padActivate() }
         }
     }
 
@@ -321,7 +328,18 @@ function padActivate() {
             }
         }
 
+        KeyTarget {
+            visible: _dr.shown
+            name: _dr.modelData ? _dr.modelData.name : ""
+            details: _dr.modelData && _dr.modelData.connected ? I18n.tr("Connected") : ""
+            radius: 6
+            onActiveFocusChanged: if (activeFocus) root.reveal(_dr)
+            onActivated: _drArea.padActivate()
+            onMenuRequested: _drArea.padContext()
+        }
+
         MouseArea {
+            id: _drArea
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
