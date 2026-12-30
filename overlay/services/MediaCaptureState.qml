@@ -77,5 +77,6 @@ Singleton {
   }catch(error){console.warn('PipeWire metadata:',error)}}}
   onExited:{root._parse('[]');AudioActivity.checked=false;retry.restart()}
  }
- Timer{id:retry;interval:2000;onTriggered:monitor.running=true}
+ Timer{id:retry;interval:2000;onTriggered:{interval=Math.min(60000,interval*2);monitor.running=true}}
+ Timer{interval:60000;running:monitor.running;onTriggered:retry.interval=2000}
 }

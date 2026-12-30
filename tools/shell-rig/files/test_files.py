@@ -199,9 +199,11 @@ class Files(unittest.TestCase):
     def test_a_change_just_before_the_end_is_saved(self):
         self.write(CONFIG, "{}")
         shell = self.shell()
-        shell.call("slide")
+        slid = shell.call("slide")
         shell.end()
-        self.assertEqual(self.json(CONFIG)["dockAppearance"]["height"], 60)
+        # Failed once on GitHub (30 Dec 2026) with nothing written at all: say how the shell ended.
+        self.assertEqual(self.json(CONFIG).get("dockAppearance", {}).get("height"), 60,
+                         f"slide: {slid.returncode} {slid.stderr}, shell: {shell.process.returncode}\n" + shell.log.read_text(errors="replace")[-2500:])
 
     def test_an_option_with_a_new_name(self):
         self.write(SETTINGS, '{"inputOverrides": {"misc:vfr": false, "input:sensitivity": 0.5}}')

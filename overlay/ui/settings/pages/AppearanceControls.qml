@@ -34,7 +34,7 @@ ColumnLayout {
   Layout.fillWidth:true
   implicitHeight:body.implicitHeight+20
   radius:12
-  color:Theme.isLight ? '#f2f2f4':'#19191b'
+  color:Theme.isLight ? '#f2f2f4':'#28282a'
   border.width:SettingsPreferences.accessibility.increaseContrast ? 1:0
   border.color:Theme.textSecondary
   ColumnLayout{id:body;anchors{left:parent.left;right:parent.right;top:parent.top;margins:10}spacing:6}

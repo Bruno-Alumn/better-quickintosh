@@ -10,7 +10,7 @@ import qs.settingsapp
 ScrollView{
  ScrollBar.vertical:SettingsScrollBar{parent:root;x:root.width-width;y:0;height:root.height;z:20}
  id:root
- clip:true;contentWidth:availableWidth;contentHeight:body.implicitHeight;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff;leftPadding:16;rightPadding:16;topPadding:16;bottomPadding:24
+ clip:true;contentWidth:availableWidth;contentHeight:body.implicitHeight+24;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff;leftPadding:24;rightPadding:24;topPadding:16;bottomPadding:0
  property var data:SettingsState.data.compositor || ({})
  readonly property var chrome: ShellConfig.options.terminalChrome
  property bool chromeAvailable: false

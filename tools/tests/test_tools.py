@@ -1229,6 +1229,26 @@ if grep -q BROKEN {live}/*; then rm -f {self.home}/pid; else echo $n > {self.hom
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(idled.read_text(), "good")
 
+    def test_new_supervision_counts_at_once(self):
+        live = self.session()
+        bin = self.home / ".local/bin"
+        bin.mkdir(parents=True, exist_ok=True)
+        for name in ("quickintosh-helperd", "quickintosh-ambientd"):
+            (bin / name).write_text("#!/bin/sh\n")
+            (bin / name).chmod(0o755)
+        self.stub("pgrep", "exit 1\n")
+        self.stub("pkill", "exit 1\n")
+        self.stub("sleep", "exit 0\n")
+        out = self.deploy("hypr", {"hypr/a.lua": "-- a\n"})
+        self.assertNotIn("daemon", out.stdout)
+        self.env["DEPLOY_NO_RESTART"] = "1"
+        out = self.deploy("hypr", {"hypr/a.lua": "-- a\n", "hypr/keep-running.sh": "true\n"})
+        self.assertIn("not restarted: quickintosh-helperd quickintosh-ambientd", out.stdout)
+        del self.env["DEPLOY_NO_RESTART"]
+        out = self.deploy("hypr", {"hypr/a.lua": "-- a\n", "hypr/keep-running.sh": "true #\n"})
+        self.assertIn(f"hl.exec_cmd([==[{self.home}/.local/bin/quickintosh-helperd]==])", (self.home / "hyprctl.log").read_text().replace(f"{live}/keep-running.sh quickintosh", f"{self.home}/.local/bin/quickintosh"))
+        self.assertIn("quickintosh-ambientd]==]", (self.home / "hyprctl.log").read_text())
+
     def test_deploy_hypr_accepts_the_errors_the_old_config_had(self):
         live = self.session()
         (live / "a.lua").write_text("-- old\n-- ERROR: a.lua:2: unknown config key 'plugin.x'\n")

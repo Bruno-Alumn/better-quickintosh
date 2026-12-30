@@ -3,6 +3,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
+import qs.services as Native
 import QtQuick
 
 Singleton {
@@ -61,9 +62,9 @@ Singleton {
     }
 
     Timer {
-        interval: 300
+        interval: 500
         repeat: true
-        running: root.capsLeds.length > 0
+        running: root.capsLeds.length > 0 && !Native.SettingsPreferences.locked
         onTriggered: {
             for (let i = 0; i < leds.count; i++) {
                 const led = leds.objectAt(i)

@@ -19,7 +19,7 @@ Scope {
  id:root
  property bool nativeDockGlassAvailable:false
  property int nativeProbeAttempts:0
- Timer{id:dockNativeRetry;interval:1500;onTriggered:if(root.requestDockGlass && !dockNativeProbe.running)dockNativeProbe.running=true}
+ Timer{id:dockNativeRetry;interval:1500;onTriggered:if(!dockNativeProbe.running)dockNativeProbe.running=Qt.binding(()=>root.requestDockGlass)}
  Connections{target:Hyprland;function onRawEvent(event){
   // The plugin only comes and goes with the config. A workspace change is one more chance to find it, not ten.
   if(event.name==='configreloaded')root.nativeProbeAttempts=0
