@@ -1039,17 +1039,22 @@ check("Settings has the keyboard", lambda: (ask("activewindow") or {}).get("titl
 settings = SHELL.replace("shell.qml", "settings.qml")
 pages = state("settingsWindow", settings).get("pages", [])
 check("Settings has its pages", lambda: len(pages) > 40, lambda: pages)
-for page in pages:
-    ipc("settingsWindow", "navigate", page, of=settings)
-    now = {}
+for look in ("", "-light"):
+    if look:
+        ipc("rice", "theme")
+        time.sleep(1.5)
+    for page in pages:
+        ipc("settingsWindow", "navigate", page, of=settings)
+        now = {}
 
-    def loaded():
-        now.update(state("settingsWindow", settings))
-        return now.get("loaded") and not now.get("error")
-    if not wait(loaded, 6):
-        check(f"Settings: {page}", lambda: False, lambda: {k: v for k, v in now.items() if k != "pages"})
-    time.sleep(0.5)
-    shot(f"settings-{page}")
+        def loaded():
+            now.update(state("settingsWindow", settings))
+            return now.get("loaded") and not now.get("error")
+        if not wait(loaded, 6):
+            check(f"Settings: {page}{look}", lambda: False, lambda: {k: v for k, v in now.items() if k != "pages"})
+        time.sleep(0.5)
+        shot(f"settings-{page}{look}")
+ipc("rice", "theme")
 log = subprocess.run(["qs", "log", "-p", settings], capture_output=True, text=True, timeout=20).stdout
 (OUT / "settings.log").write_text(log)
 check(f"none of its {len(pages)} pages complains", lambda: log and not complaints(log), lambda: "\n      ".join(complaints(log) or ["no log"]))
