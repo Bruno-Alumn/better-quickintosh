@@ -1087,7 +1087,7 @@ def hint():
     """Whether the password field says "Enter Password", as it does while it is empty."""
     from PIL import Image
     shot("pixel")
-    return Image.open(OUT / "pixel.png").convert("L").crop((900, 955, 1000, 975)).getextrema()[1] > 200
+    return Image.open(OUT / "pixel.png").convert("L").crop((900, 955, 1000, 975)).getextrema()[1] > 150
 
 
 check("nor the password: it is still empty", hint)

@@ -202,7 +202,9 @@ WidgetBase {
         }
 
         Text {
-            width: parent.width
+            width: w.isLarge ? parent.width : w.width - 2 * w.pad
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(10 * w.s)
             horizontalAlignment: w.isLarge ? Text.AlignRight : Text.AlignLeft
             text: w.hasData ? WeatherState.description : I18n.tr("Weather Unavailable")
             elide: Text.ElideRight
