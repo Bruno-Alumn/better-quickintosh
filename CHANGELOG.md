@@ -4,7 +4,9 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.17 - 2026-12-31
+
+An eleventh pass: safer daemons, fewer wakeups, everyday bugs, and one look for Settings in Light and Dark.
 
 ### Fixed
 
@@ -31,6 +33,13 @@ under **Not tested**.
   stand out from the window in Dark. The buttons and sliders of the Dynamic Island page can be seen in Light. "Connected"
   is a green that can be read on white. A button that is off says which program is missing. Privacy no longer lists the
   desktop itself, and Game Controllers stops saying "Connecting…" when the service does not answer.
+
+### Not tested
+
+- **Nothing of this version ran on the laptop, nor did 0.7.15 and 0.7.16: it is offline.** They were checked offline
+  and on GitHub, in a real Hyprland with stand-ins for the network, Bluetooth, sound and battery.
+- Whether the daemons come back after a crash in a real session, and what the fewer wakeups save on battery.
+- Real Bluetooth devices, a second real display, Touch ID and closing the lid.
 
 ## 0.7.16 - 2026-12-30
 
