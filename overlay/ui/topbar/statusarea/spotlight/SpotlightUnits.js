@@ -72,8 +72,9 @@ function fromCelsius(value, symbol) { return symbol === "°F" ? value * 9 / 5 + 
 
 function round(value) {
     if (value === 0) return 0
-    var digits = Math.max(0, Math.min(8, 3 - Math.floor(Math.log10(Math.abs(value)))))
-    return Number(value.toFixed(Math.min(digits, Math.abs(value) >= 1 ? 4 : 8)))
+    // Seven digits, and with large numbers no fewer than two behind the point.
+    var size = Math.floor(Math.log10(Math.abs(value))) + 1
+    return Number(value.toPrecision(Math.min(15, Math.max(7, size + 2))))
 }
 
 // "100 Mb to MB" is bits to bytes. Only a "B" or "bit" on the other side says that the "b" was meant.

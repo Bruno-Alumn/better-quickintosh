@@ -43,8 +43,9 @@ Singleton {
     Timer {
         id: radioReconnect
         interval: 3000
-        onTriggered: radioEvents.running = true
+        onTriggered: { interval = Math.min(60000, interval * 2); radioEvents.running = true }
     }
+    Timer { interval: 60000; running: radioEvents.running; onTriggered: radioReconnect.interval = 3000 }
     Timer {
         id: radioCheck
         interval: 50
@@ -393,8 +394,9 @@ Singleton {
         id: _monitorRestartTimer
         interval: 2000
         repeat: false
-        onTriggered: _monitor.running = true
+        onTriggered: { interval = Math.min(60000, interval * 2); _monitor.running = true }
     }
+    Timer { interval: 60000; running: _monitor.running; onTriggered: _monitorRestartTimer.interval = 2000 }
 
     // Wired.qml asks once for everything about devices, radio and routes.
     function _adoptStatus() {

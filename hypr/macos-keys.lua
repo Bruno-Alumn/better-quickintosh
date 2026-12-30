@@ -1048,7 +1048,8 @@ physicalBind("SUPER", 49, "Mac: Next window of active app", function() cycleSame
 physicalBind("SUPER + SHIFT", 49, "Mac: Previous window of active app", function() cycleSameApp(-1) end)
 
 -- Unified native Rust background daemon (BatteryOSD dismiss + Suspend-Lock).
-hl.exec_cmd(HOME .. "/.local/bin/quickintosh-helperd")
+-- keep-running.sh starts it again after a crash: it locks the screen before sleep.
+hl.exec_cmd(HOME .. "/.config/quickintosh/hypr/keep-running.sh quickintosh-helperd")
 
 -- Idle dim / lock / sleep (battery only, see battery-idle-action.sh). Supervised by systemd so a
 -- crash can't silently disable auto-lock; `start` is a no-op when it is already running.

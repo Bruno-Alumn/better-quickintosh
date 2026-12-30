@@ -320,16 +320,27 @@ start_daemon() {
     echo "daemon: $name restarted (pid $pid, in session)"
 }
 
+# keep-running.sh starts a daemon again when it is killed: stop that first, and use it when it is there.
+stop_supervisor() {
+    pkill -u "$(id -u)" -f "/keep-running[.]sh $1\$" 2>/dev/null || true
+}
+
+supervised() {
+    if [ -x "$HY/keep-running.sh" ]; then echo "$HY/keep-running.sh $1"; else echo "$HOME/.local/bin/$1"; fi
+}
+
 restart_daemon() {
     local bin="$HOME/.local/bin"
     case "$1" in
         helperd|quickintosh-helperd)
+            stop_supervisor quickintosh-helperd
             stop_daemon quickintosh-helperd
-            start_daemon quickintosh-helperd "$bin/quickintosh-helperd" ;;
+            start_daemon quickintosh-helperd "$(supervised quickintosh-helperd)" ;;
         ambientd|quickintosh-ambientd)
             # It owns hyprsunset; never touch that process from here.
+            stop_supervisor quickintosh-ambientd
             stop_daemon quickintosh-ambientd
-            start_daemon quickintosh-ambientd "$bin/quickintosh-ambientd" ;;
+            start_daemon quickintosh-ambientd "$(supervised quickintosh-ambientd)" ;;
         snap|sequoia-snap-rs)
             # Its supervisor restarts the overlay when it is killed: stop that first.
             pkill -u "$(id -u)" -f '/start-snap-overlay[.]sh$' 2>/dev/null || true
@@ -448,13 +459,21 @@ install_rust() {
 }
 
 restart_changed_daemons() {
+    local d
+    # A daemon that runs already is not started again after a crash until keep-running.sh starts it.
+    if grep -q "^keep-running[.]sh"$'\t' <<<"$(printf '%s\n' ${HYPR_CHANGED[@]+"${HYPR_CHANGED[@]}"})"; then
+        for d in quickintosh-helperd quickintosh-ambientd; do
+            [ -x "$HOME/.local/bin/$d" ] || continue
+            grep -Fxq "$d" <<<"$(printf '%s\n' ${CHANGED_DAEMONS[@]+"${CHANGED_DAEMONS[@]}"})" || CHANGED_DAEMONS+=("$d")
+        done
+    fi
     [ "${#CHANGED_DAEMONS[@]}" -gt 0 ] || return 0
     if [ "${DEPLOY_NO_RESTART:-0}" = 1 ]; then
         echo "daemons: not restarted: ${CHANGED_DAEMONS[*]} (run: $0 restart-daemons)"
         return 0
     fi
     if [ "$LIVE" != 1 ]; then restart_daemons; return 0; fi
-    local d rc=0 one
+    local rc=0 one
     for d in "${CHANGED_DAEMONS[@]}"; do
         one=0
         restart_daemon "$d" || one=$?
@@ -943,7 +962,7 @@ find_session
 
 case "$ACTION" in
     overlay) deploy_sounds; deploy_menubar_plugins; deploy_overlay; deploy_launchers; restart_shell ;;
-    hypr) deploy_sounds; deploy_hypr; reload_hypr ;;
+    hypr) deploy_sounds; deploy_hypr; reload_hypr; restart_changed_daemons || RC=1 ;;
     sounds) deploy_sounds ;;
     rust) build_rust; install_rust; restart_changed_daemons || RC=1 ;;
     units) deploy_units ;;

@@ -1018,7 +1018,7 @@ hl.on("hyprland.start", function()
     -- Disabled KDE Connect autostart (replaced by TailClip + on-demand LocalSend)
     -- hl.exec_cmd("kdeconnect-indicator")
     hl.exec_cmd(HOME .. "/.local/share/quickintosh/bin/quickintosh-session-ready")
-    hl.exec_cmd(HOME .. "/.local/bin/quickintosh-ambientd")
+    hl.exec_cmd(HOME .. "/.config/quickintosh/hypr/keep-running.sh quickintosh-ambientd")
 end)
 
 -- Noctalia colour templates must not override Caelestia while it is active.

@@ -36,6 +36,7 @@ import qs.ui.widgets
 ShellRoot {
     id: appRoot
     property bool bootReady:false
+    readonly property var batteryHistory:BatteryHistoryState // or nobody would collect it before Settings opens
     // Only a boot or restart that puts up the startup screen has something to wait for.
     property bool startupCovered:Startup.Gate.pending || !!Quickshell.env("QUICKINTOSH_BOOT_QS")
     onStartupCoveredChanged: if (!startupCovered) Startup.Gate.pending = false
@@ -145,7 +146,9 @@ ShellRoot {
             monitorRetry.restart()
         }
     }
-    Timer { id: retryAudio; interval: 5000; onTriggered: shareRouter.running = true }
+    // Less and less often while there is no PipeWire.
+    Timer { id: retryAudio; interval: 5000; onTriggered: { interval = Math.min(60000, interval * 2); shareRouter.running = true } }
+    Timer { interval: 60000; running: shareRouter.running; onTriggered: retryAudio.interval = 5000 }
     Process {
         id: shareRouter
         command: ["python3", Quickshell.shellPath("intelligence/share_audio.py"), "--service"]

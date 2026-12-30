@@ -508,7 +508,7 @@ ColumnLayout {
     TahoeButton { settingsAction:true;
      objectName:"display-apply"
      Layout.minimumWidth:88
-     highlighted:true
+     highlighted:MonitorState.pending || MonitorState.dirty
      text:!MonitorState.started ? I18n.tr("Refresh"):MonitorState.pending ? I18n.tr("Keep Changes"):MonitorState.dirty ? I18n.tr("Apply"):I18n.tr("Refresh")
      enabled:!MonitorState.loading && (!MonitorState.started || !MonitorState.pending || MonitorState.secondsLeft>0)
      onClicked:{

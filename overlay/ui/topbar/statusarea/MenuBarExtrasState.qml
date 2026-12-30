@@ -191,6 +191,12 @@ Singleton {
                 command: root.expandCmd(poll.modelData.pollCommand)
                 stdout: StdioCollector { onStreamFinished: root.acceptPoll(poll.modelData.id, text.trim()) }
             }
+            Timer {
+                // A command that never returns, such as curl without a time limit, would be the last one.
+                interval: Math.max(10000, root.pollSeconds(poll.modelData) * 1000)
+                running: pollProc.running
+                onTriggered: pollProc.running = false
+            }
             Connections {
                 target: root
                 function onPollNow() { pollProc.running = true }
