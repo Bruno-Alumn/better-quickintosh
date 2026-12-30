@@ -4,7 +4,9 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.16 - 2026-12-30
+
+A tenth pass, for bugs and for looks: the assistant, reminders, the lists of Control Center, and Settings.
 
 ### Fixed
 
@@ -34,6 +36,13 @@ under **Not tested**.
 - Menus: rows are aligned with their headings, Cut has its icon, Move to Trash is not red, and dark glass is
   easier to read over a bright wallpaper.
 - The weather widget says so when there is no weather, in place of zeros.
+- The weather widget shows its text whole, and the speakers beside the volume slider have the same size.
+
+### Not tested
+
+- **Nothing of this version ran on the laptop, nor did 0.7.15: it was offline.** Both were checked offline and on
+  GitHub, in a real Hyprland with stand-ins for the network, Bluetooth, sound and battery.
+- Real Bluetooth devices, a second real display, Touch ID and closing the lid.
 
 ## 0.7.15 - 2026-12-30
 
