@@ -1,6 +1,8 @@
 {
  "The change is not written as <<<OLD, ===, >>>.": "The change is not written as <<<OLD, ===, >>>.",
- "It is not clear where the text ends. Put the block between lines of four backticks.": "It is not clear where the text ends. Put the block between lines of four backticks.",
+ "It is not clear where the text ends. Begin and end the block with four backticks.": "It is not clear where the text ends. Begin and end the block with four backticks.",
+ "The block has no end, so something may be missing.": "The block has no end, so something may be missing.",
+ "Not done: ": "Not done: ",
  "Steam": "Steam",
  "Not managed": "Not managed",
  "Using video": "Using video",
@@ -5976,6 +5978,8 @@
  "Used %1": "Used %1",
  "Used credits": "Used credits",
  "VPN": "VPN",
+ "Bridge": "Bridge",
+ "WireGuard": "WireGuard",
  "VRAM": "VRAM",
  "Variable frame scheduling": "Variable frame scheduling",
  "Vibrancy": "Vibrancy",

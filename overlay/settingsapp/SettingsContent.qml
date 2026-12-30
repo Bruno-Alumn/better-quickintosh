@@ -75,7 +75,7 @@ ScrollView{
  // A time of quickintosh-idled, in seconds, shown in minutes; all the way to the left is never.
  function idleTime(label,key,maximum,extra){const seconds=SettingsPreferences.session[key];return pref(label,'session',key,'slider',Object.assign({minimum:0,maximum:maximum,step:60,value:seconds>0 ? Math.round(seconds/60)+' min':I18n.tr('Never')},extra || {}))}
  readonly property var networkStates:({connected:'Connected',disconnected:'Not connected',unavailable:'Unavailable',unmanaged:'Not managed',connecting:'Connecting…'})
- readonly property var networkTypes:({'802-11-wireless':'Wi-Fi','802-3-ethernet':'Ethernet'})
+ readonly property var networkTypes:({'802-11-wireless':'Wi-Fi','802-3-ethernet':'Ethernet',bridge:'Bridge',vpn:'VPN',wireguard:'WireGuard'})
  // What PipeWire calls Stream/Output/Audio, in words, and each application once.
  function mediaUses(streams){
   const uses=[]
@@ -225,7 +225,7 @@ ScrollView{
     ]))
    }
    if(pageId==='sharing')result.push(...sharingCards(),card('Sharing',[info('Computer Name',network.hostname),button('Network Folders','Open Finder…','folder',{target:'network:///'})]))
-   else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
+   else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state.replace(/ \(.*/,'')] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
    if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
    if(pageId!=='sharing')result.push(card('Configuration',[button('Connections','Edit Connections…','network-editor',{available:cap.networkEditor})]))
@@ -456,7 +456,7 @@ ScrollView{
   }else if(pageId==='appearance'){
    result.push(card('Appearance',[
     choice('Appearance',['Light','Dark','Automatic'],SettingsPreferences.profile.autoAppearance ? 2:Theme.isLight ? 0:1,'appearance'),
-    choice('Liquid Glass',[I18n.tr('Clear','material'),'Tinted'],Theme.glassValue('*','tintAlpha')>.45 ? 1:0,'glass-look'),
+    choice('Liquid Glass',[I18n.tr('Clear','material'),'Tinted'],Theme.glassValue('*','tintAlpha')>.56 ? 1:0,'glass-look'),
     choice('Accent Color',['Wallpaper','Custom'],ShellConfig.options.appearance.accentMode==='auto' ? 0:1,'accent-source'),
     choice('Icon & Widget Style',['Automatic','Full Color',I18n.tr('Clear','style'),'Tinted','Transparent'],['auto','color','clear','tinted','transparent'].indexOf(WidgetState.widgetStyle),'widget-style'),
     pref('Show Network on Lock Screen','profile','showLockNetwork','switch'),

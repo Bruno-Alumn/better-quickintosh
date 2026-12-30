@@ -22,11 +22,20 @@ Item {
     readonly property bool needsKeyboard: !!target
     readonly property bool connectivityPanel: true
     implicitHeight: column.implicitHeight + 6
+    // The keys go on from the row the menu came from.
+    property Item _menuFrom: null
+    function leaveMenu() {
+        const from = root._menuFrom
+        closeContextMenu()
+        root._menuFrom = null
+        if (from && from.visible) from.forceActiveFocus(Qt.PopupFocusReason)
+    }
     function closeContextMenu() { target = null; confirming = false; removing = false }
     function request(d,forget) {
         // Repeater hands out copies of the link objects, so compare by device name.
         if (!d || !Wired.links.some(link => link.device === d.device)) return
         if (d.connected || forget) {
+            root._menuFrom = root.Window.activeFocusItem
             target = d
             removing = forget
             confirming = true
@@ -97,6 +106,7 @@ Item {
                             onClicked: mouse => choose(mouse.x,mouse.y)
                             function choose(x,y) {
                                 const p=mapToItem(root,x,y)
+                                root._menuFrom=root.Window.activeFocusItem
                                 root.px=p.x; root.py=p.y; root.target=row.modelData
                             }
                         }
@@ -127,7 +137,7 @@ function padActivate() { SettingsLauncher.open("network"); root.closeRequested()
         copyLabel: !root.confirming && (root.target?.ip || root.target?.ipv6) ? I18n.tr("Copy IP") : ""
         onExtra: { if (!root.confirming) { SettingsLauncher.open("network"); root.closeRequested() } }
         onCopyAddress: Quickshell.execDetached(["wl-copy",(root.target.ip || root.target.ipv6).split("/")[0]])
-        onDismissed:root.closeContextMenu()
+        onDismissed:root.leaveMenu()
         onExecute: {
             if (root.confirming) Wired.change(root.target,root.removing)
             else if (root.target?.connected) Qt.callLater(root.request,root.target,false)

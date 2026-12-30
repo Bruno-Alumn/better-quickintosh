@@ -668,6 +668,8 @@ Scope {
                     var lastSpace = text.lastIndexOf(" ")
                     var base = endsWithSpace ? text : text.substring(0, lastSpace + 1)
                     if (base === "") base = "/"
+                    const chat = /^\/chat\s+(?:load|delete)\s+/i.exec(text) // a title has several words
+                    if (chat && item.terminal) base = chat[0]
 
                     if (item.terminal) {
                         inputArea.text = ""

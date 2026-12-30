@@ -16,8 +16,8 @@ ContentPage {
  // The kernel counts what the firmware left over; this is what is built in, as in About This Mac.
  function installed(bytes){
   if(!bytes)return I18n.tr('Not available')
-  const size=Math.ceil(Number(bytes)/1073741824-.001)
-  return (({15:16,31:32,63:64})[size] || size)+' GB'
+  const size=Number(bytes)/1073741824
+  return ([2,4,6,8,12,16,24,32,40,48,64,96,128,192,256,512].find(whole=>whole>=size-.001 && whole-size<=whole*.07) || Math.ceil(size-.001))+' GB'
  }
  FileView{path:Quickshell.env('HOME')+'/.local/state/better-quickintosh/installed';printErrors:false
   onLoaded:{const f=text().split('\n')[0].split('\t');root.release=f.length>2 ? f[1]+' ('+f[2]+')':''}

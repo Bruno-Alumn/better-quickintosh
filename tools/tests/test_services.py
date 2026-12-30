@@ -1070,7 +1070,7 @@ class ReminderText(unittest.TestCase):
     def parse(self, *texts, now="2026-12-30T14:20:00", tz="Europe/Madrid"):
         source = (REPO / "overlay/rosa/services/Reminders.qml").read_text(encoding="utf-8")
         lists = "\n".join(f"root.{name} = {value};" for name, value in re.findall(r"readonly property var (\w+): (\[\".*?\])", source))
-        code = "const root = {}, Native = {I18n: {tr: s => s}}, Real = Date;\nDate = class extends Real { constructor(...a) { if (a.length) super(...a); else super('%s'); } };\n%s\n%s" % (now, lists, qml("rosa/services/Reminders.qml", "isMonth", "parse"))
+        code = "const root = {}, Native = {I18n: {tr: s => s}}, Real = Date;\nDate = class extends Real { constructor(...a) { if (a.length) super(...a); else super('%s'); } };\n%s\n%s" % (now, lists, qml("rosa/services/Reminders.qml", "parse"))
         return run_qml(f"process.env.TZ = '{tz}';\n" + code, "%s.map(t => { const r = root.parse(t), d = new Real(r.at), two = n => String(n).padStart(2, '0'); return r.title + ' | ' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); })" % json.dumps(texts))
 
     def check(self, wanted, **more):
@@ -1083,10 +1083,27 @@ class ReminderText(unittest.TestCase):
 
     def test_what_is_no_date_stays_in_the_name(self):
         self.check({"Buy 3 marbles tomorrow": "Buy 3 marbles | 2026-12-31 09:00", "Read page 14.25 tomorrow at 10:00": "Read page 14.25 | 2026-12-31 10:00",
-                    "Mark 5 papers tomorrow": "Mark 5 papers | 2026-12-31 09:00", "Pay 31/02 tomorrow": "Pay 31/02 | 2026-12-31 09:00"})
+                    "Mark 5 papers tomorrow": "Mark 5 papers | 2026-12-31 09:00", "Buy 3 marbles": "Buy 3 marbles | 2026-12-30 15:20",
+                    "Mark 5 papers": "Mark 5 papers | 2026-12-30 15:20", "Version 3 may break things": "Version 3 may break things | 2026-12-30 15:20",
+                    "Buy 1.5 l milk": "Buy 1.5 l milk | 2026-12-30 15:20",
+                    "Buy 3 marbles 5 March": "Buy 3 marbles | 2027-03-05 09:00", "Exam 5 may at 9:30": "Exam | 2027-05-05 09:30", "Pay 31/02 tomorrow": "Pay 31/02 | 2026-12-31 09:00"})
 
     def test_times_that_are_past_come_later(self):
         self.check({"Film tonight at 8": "Film | 2026-12-30 20:00", "Tea at 9:00": "Tea | 2026-12-31 09:00", "tomorrow at 7:00": "Reminder | 2026-12-31 07:00"})
+
+    def test_tonight_and_today(self):
+        self.check({"Call tonight at 12": "Call | 2026-12-31 00:00", "Call tonight at 12:00": "Call | 2026-12-31 00:00",
+                    "Party Dec 30 at 9:00": "Party | 2026-12-31 09:00", "сегодня в 8 часов позвонить": "Позвонить | 2026-12-30 20:00",
+                    "today at 8:00 call": "Call | 2026-12-30 20:00", "today at 9 am call": "Call | 2026-12-31 09:00"})
+        self.check({"today at 10 call": "Call | 2026-12-31 10:00"}, now="2026-12-30T23:30:00")
+
+    def test_dates_in_russian(self):
+        self.check({"Купить 3 яблока 5 марта": "Купить 3 яблока | 2027-03-05 09:00", "Встреча в 10 утра 5 марта": "Встреча | 2027-03-05 10:00",
+                    "Отпуск 5 мая 2028": "Отпуск | 2028-05-05 09:00", "Позвонить через 2 дня в 10:00": "Позвонить | 2027-01-01 10:00",
+                    "Позвонить завтра в 9 вечера": "Позвонить | 2026-12-31 21:00"})
+
+    def test_a_weekday_beside_a_date(self):
+        self.check({"Dentist Monday March 8 at 9:00": "Dentist | 2027-03-08 09:00", "Dentist on Monday at 9:00": "Dentist | 2027-01-04 09:00", "Gym Wednesday": "Gym | 2027-01-06 09:00"})
 
     def test_a_day_later_is_the_same_time(self):
         self.check({"Water in 1 day": "Water | 2027-03-28 14:20"}, now="2027-03-27T14:20:00")
@@ -1119,7 +1136,7 @@ class SettingsWords(unittest.TestCase):
 
     def test_memory_is_what_is_built_in(self):
         code = "const root = {}, I18n = {tr: s => s};\n" + qml("settingsapp/AboutPage.qml", "installed")
-        self.assertEqual(run_qml(code, "[16464244736, 33285996544, 8589934592, 25216311296, 0].map(root.installed)"), ["16 GB", "32 GB", "8 GB", "24 GB", "Not available"])
+        self.assertEqual(run_qml(code, "[16464244736, 33285996544, 8589934592, 25216311296, 0, 134970000000, 50358000000, 66035000000].map(root.installed)"), ["16 GB", "32 GB", "8 GB", "24 GB", "Not available", "128 GB", "48 GB", "64 GB"])
 
     def test_the_clock_of_a_widget(self):
         source = (REPO / "overlay/ui/widgets/types/PersonalClock.qml").read_text(encoding="utf-8")
@@ -1146,11 +1163,11 @@ const provider = {abort() {}, requestTitle() {}, send(m) { sent.push(JSON.parse(
     toolResults: (format, results) => [{role: "user", nativeToolResults: results.map(r => ({id: r.id, content: r.output}))}]};
 const toolQueue = (() => { const proc = {signals: [], signal(n) { this.signals.push(n); }}; const root = {queue: [], busy: false, _editPath: "", _editList: [], _abandoned: false, _stopped: false, longest: 600, runner: "RUN", writer: %s, get current() { return this.queue[0] || null; }};
 %s
-return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, fencedBlocks, _extractPath, _cleanPath, _parseEditBlocks}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
-const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", replyGrew() {}};
+return Object.assign(root, {proc, done: (out, err, status) => _finish(out, err || "", status || 0), _emit, _blocked, isDangerous, _enqueueOrBlock, _describeForBlock, _dangerousPath, fencedBlocks, _extractPath, _cleanPath, _parseEditBlocks, _unwrap}, {parseActions, enqueueFromToolCall, clearQueue, rejectCurrent, approveCurrent}); })();
+const root = {loading: false, _reply: "", _replyIndex: -1, _calls: [], _results: [], _refusal: "", _callFormat: "", _retry: 0, replyGrew() {}};
 %s
 Object.assign(root, {_settle, _save, _stop, _flush, _keepReply});
-toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why) => _refuse(c, why);
+toolQueue.resultCallback = o => _giveResult(o); toolQueue.blockedCallback = (c, why, again) => _refuse(c, why, again);
 const call = (id, cmd, name) => ({id, name: name || "run", args: {command: cmd}});
 // What the services check: each call has one result, in the message after it.
 function broken(messages) {
@@ -1238,6 +1255,41 @@ const answer = toolQueue.queue.length;"""), 1)
             queue, refused = self.written(text)
             self.assertEqual((queue, refused), ([], ["write /tmp/a.md"]), text)
 
+        self.assertEqual(self.written("```run\nrm -rf /home/me/old"), [[], ["run"]])
+
+    def test_what_may_be_part_of_a_file_is_not_run(self):
+        for text in ("```write path=/tmp/a.md\nIntro\n````\n```run\nrm x\n```\n````\nEnd\n```",
+                     "```write path=/tmp/a.js\nconst s = `\n```\n`\n```run\nrm x\n```\n```",
+                     "~~~md\n```run\nrm x\n```\n~~~"):
+            self.assertEqual(self.written(text)[0], [], text)
+        queue, _ = self.written("```write path=`/tmp/a.md`\n# T\n```run\nrm x\n```\n```")
+        self.assertEqual([(q["type"], q["path"]) for q in queue], [("write", "/tmp/a.md")])
+
+    def test_several_actions(self):
+        for text in ("1. ```run\n   ls\n   ```\n2. Then\n```run\npwd\n```", "Sure: ```run\nls\n```\n```run\npwd\n```\n```\nas text\n```"):
+            self.assertEqual([q["cmd"] for q in self.written(text)[0]], ["ls", "pwd"], text)
+        queue, refused = self.written("```write path=/tmp/a\none\n```\nand\n```run\nls\n```")
+        self.assertEqual(([q["type"] for q in queue], refused), (["write", "run"], []))
+
+    def test_an_action_in_lines_of_four_backticks(self):
+        queue, _ = self.written("````\n```write path=/tmp/a.md\na\n```\nb\n```\nc\n```\n````")
+        self.assertEqual([q["newContent"] for q in queue], ["a\n```\nb\n```\nc\n"])
+
+    def test_what_stands_behind_a_path(self):
+        for head in ("/tmp/a.py lang=python", '"/tmp/a.py" overwrite', "/tmp/a.py"):
+            self.assertEqual(self.written(f"```write path={head}\nx\n```")[0][0]["path"], "/tmp/a.py", head)
+
+    def test_a_python_prompt_in_an_edit(self):
+        queue, _ = self.written("```edit path=/tmp/a\n<<<OLD\nx = 1\n===\n>>> f(1)\n2\n>>>\n```")
+        self.assertEqual(queue[0]["edits"], [{"oldText": "x = 1", "newText": ">>> f(1)\n2"}])
+        self.assertEqual(self.written("```edit path=/tmp/a\n<<<OLD\nT\n===\nU\n===\nN\n>>>\n```"), [[], ["edit /tmp/a"]])
+
+    def test_the_assistant_is_told_once(self):
+        self.assertEqual(self.run_js("""
+send("hi"); session.chatId = "x"; const bad = "```write path=/tmp/a\\nhalf";
+root._reply = bad; _endReply("", []); root._reply = bad; _endReply("", []);
+const answer = sent.length;"""), 2)
+
     def test_an_edit_can_take_text_out(self):
         queue, _ = self.written("```edit path='/tmp/a b'\n<<<OLD\nx\n===\n>>>\n<<<OLD\ny\n===\nz\n>>>\n```")
         self.assertEqual(queue[0]["path"], "/tmp/a b")
@@ -1249,7 +1301,7 @@ const answer = toolQueue.queue.length;"""), 1)
                        + qml("ui/topbar/statusarea/ai/AiCommands.qml", "allProviders", "providerId", "modelKey", "activeModel", "isSlashCommand"), expression)
 
     def test_a_question_about_a_path_is_no_command(self):
-        self.assertEqual(self.commands("['/etc/fstab: what is noatime?', '/model big', '/clear', ' /help '].map(root.isSlashCommand)"), [False, True, True, True])
+        self.assertEqual(self.commands("['/etc/fstab: what is noatime?', '/model big', '/clear', ' /help ', '/home is full'].map(root.isSlashCommand)"), [False, True, True, True, False])
 
     def test_a_provider_is_found_however_it_is_written(self):
         self.assertEqual(self.commands("[root.providerId('mylab'), root.providerId('OpenAI'), root.providerId('nobody'), root.activeModel()]"), ["MyLab", "openai", "", "small"])

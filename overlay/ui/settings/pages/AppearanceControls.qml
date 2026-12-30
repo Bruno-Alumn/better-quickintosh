@@ -408,7 +408,7 @@ ColumnLayout {
   SettingsRow{objectName:'app-icons-navigation';label:I18n.tr('Application Icons');kind:'navigate';separator:false;onActivated:root.navigate('app-icons')}
  }
  Card{
-  SettingsRow{label:I18n.tr('Liquid Glass');kind:'choice';choices:[I18n.tr('Clear','material'),'Tinted'];selection:Theme.glassValue('*','tintAlpha')>.45 ? 1:0;separator:false;onPicked:index=>Theme.setGlassParam('*','tintAlpha',index===1 ? .62:.12)}
+  SettingsRow{label:I18n.tr('Liquid Glass');kind:'choice';choices:[I18n.tr('Clear','material'),'Tinted'];selection:Theme.glassValue('*','tintAlpha')>.56 ? 1:0;separator:false;onPicked:index=>Theme.setGlassParam('*','tintAlpha',index===1 ? .62:.12)}
   Rule{}
   SettingsRow{
    label:I18n.tr("Glass background")
