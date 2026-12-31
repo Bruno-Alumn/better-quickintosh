@@ -97,6 +97,11 @@ Singleton {
         root.nextAttempt = saved.at + 3600000
         return true
     }
+    // "Now" and "Today" move on without a new answer.
+    SystemClock {
+        precision: SystemClock.Hours
+        onHoursChanged: if (root._answer && root.resolvedPlace === root.configuredPlace) root._show(root._answer, root._answerAt)
+    }
     // Back on a network after failed attempts: do not wait out the pause.
     Connections {
         target: NetworkManager

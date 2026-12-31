@@ -130,6 +130,12 @@ ColumnLayout {
                         text: entry.modelData.header ? ((page.folded[entry.modelData.header] && !search.text ? '›  ':'⌄  ')+I18n.tr(entry.modelData.header)) : entry.modelData.caption || ''
                         SettingsTip { visible: caption.truncated && button.hovered && !button.down && !list.moving; text: caption.text }
                     }
+                    Text {
+                        visible: !entry.modelData.header && !entry.modelData.key
+                        text: I18n.tr('None')
+                        font.pixelSize: 13
+                        color: Theme.textSecondary
+                    }
                     Repeater {
                         model: (entry.modelData.key || '').split('+').filter(Boolean)
                         Rectangle {

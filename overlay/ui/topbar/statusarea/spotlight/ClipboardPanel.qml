@@ -42,7 +42,7 @@ FocusScope {
     function title(row) { return row.preview || (row.type === "image" ? I18n.tr("Image copied") : kind(row)) }
     function details(row) {
         return kind(row) + (row.domain ? " · " + row.domain : "") + " · " +
-            I18n.tr("Copied", "clipboard") + ": " + I18n.date(row.copied, "HH:mm")
+            I18n.tr("Copied", "clipboard") + ": " + I18n.date(row.copied, ShellConfig.timeFormat)
     }
     function badge(source) {
         if (!source) return ""

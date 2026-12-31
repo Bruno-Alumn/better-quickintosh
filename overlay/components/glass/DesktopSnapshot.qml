@@ -43,7 +43,7 @@ Item {
     }
 
     Repeater {
-        model:ScriptModel{values:root.snapshotRetained && WidgetState.showDesktopIcons ? DesktopFiles.layout.filter(cell=>
+        model:ScriptModel{values:root.snapshotRetained && WidgetState.iconsShown ? DesktopFiles.layout.filter(cell=>
             cell.x+Math.max(cell.w,WidgetState.iconSize)+16>=0 && cell.y+Math.max(cell.h,WidgetState.iconSize)+16>=0
             && cell.x-16<=root.width && cell.y-16<=root.height):[];objectProp:"path"}
 

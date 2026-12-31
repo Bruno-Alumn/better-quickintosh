@@ -208,7 +208,7 @@ ScrollView{
   }else if(pageId==='storage'){
    // StoragePanel owns a cancellable worker independent of SettingsState.
   }else if(pageId==='defaults'){
-   const labels={'x-scheme-handler/http':'Default web browser','x-scheme-handler/mailto':'Email','text/plain':'Text documents','application/pdf':'PDF documents','image/png':'PNG images','video/mp4':'MP4 videos','audio/mpeg':'MP3 audio'}
+   const labels={'x-scheme-handler/http':'Web browser','x-scheme-handler/mailto':'Email','text/plain':'Text documents','application/pdf':'PDF documents','image/png':'PNG images','video/mp4':'MP4 videos','audio/mpeg':'MP3 audio'}
    result.push(card('Default Applications',Object.keys(labels).map(mime=>choice(labels[mime],handlers(mime).map(a=>a.name),handlers(mime).findIndex(a=>a.id===stateData.apps?.defaults?.[mime]),'default-app',{mime:mime,available:handlers(mime).length>0})), 'These application associations belong to the Quickintosh desktop profile.'))
   }else if(pageId==='login'){
    result.push(card('Open at Login',(stateData.login?.items || []).map(item=>toggle(item.name,item.enabled,'login-toggle',{target:item.id,description:item.description})), 'Choose which applications start when you sign in. The original login-item preferences are restored when leaving this rice.'))
@@ -235,7 +235,7 @@ ScrollView{
   }else if(pageId==='hotspot'){
    const h=Hotspot.state,bands=h.bands || {},on=Hotspot.active || Hotspot.starting,idle=!Hotspot.busy
    result.push(card('',[toggle('Mobile Hotspot',on,'hotspot',{description:Hotspot.summary,available:idle && (Hotspot.available || Hotspot.active)})]))
-   if(h.reason==='dnsmasq' && !Hotspot.active)result.push(card('Required Component',[button('dnsmasq','Install…','hotspot-install',{description:Hotspot.reasonText,available:(h.installCommand || []).length>0})],'Install the package in the terminal that opens, then come back to this page.'))
+   if(h.reason==='dnsmasq' && !Hotspot.active)result.push(card('Required Component',[button('dnsmasq','Install…','hotspot-install',{available:(h.installCommand || []).length>0})],'Install the package in the terminal that opens, then come back to this page.'))
    const pinned=!!h.sourceChoice
    result.push(card('Sharing',[
     choice('Share my internet connection from',Hotspot.sourceOptionLabels,Math.max(0,Hotspot.sourceOptions.indexOf(h.sourceChoice || '')),'hotspot-source',
@@ -418,7 +418,7 @@ ScrollView{
    if(!devices)return result
    const running=devices.available, local=devices.mode==='private', ready=!SettingsState.changing
    const controls=[]
-   if(!running)controls.push(button(local ? 'Local printing':'Printing service','Start Printing','printer-start',{available:ready && devices.canStart}))
+   if(!running)controls.push(button(local ? 'Local printing':'Printing service','Start Printing','printer-start',devices.canStart ? {available:ready}:needs('CUPS',false)))
    else {
     if(local)controls.push(button('Local printing','Stop Printing','printer-stop',{available:ready && !devices.jobs.length}))
     else controls.push(button('Manage Printers','Open Printing…','printing'))

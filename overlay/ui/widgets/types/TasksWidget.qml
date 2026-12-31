@@ -252,6 +252,7 @@ function padActivate() {
                         Text {
                             Layout.fillWidth: true
                             text: taskRow.modelData.text
+                            textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.strikeout: taskRow.modelData.done
                             color: taskRow.modelData.done ? root.look.secondary : root.look.primary

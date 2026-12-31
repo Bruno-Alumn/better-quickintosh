@@ -12,7 +12,7 @@ Scope {
     property bool opened: false
     signal closeRequested()
     readonly property int winWidth: 315
-    readonly property int winHeight: 523
+    readonly property int winHeight: 470
 
     Loader {
         active: root.opened
@@ -49,7 +49,7 @@ PadUI.ControllerScope {
                 facts: [{label:I18n.tr('Processor'),value:cpu.result},
                         {label:I18n.tr('Memory'),value:ram.result},
                         {label:I18n.tr('Serial number'),value:device.fields[2]},
-                        {label:I18n.tr('System'),value:device.fields[3] || 'Linux'}]
+                        {label:I18n.tr('System'),value:device.fields[3] || 'Linux'}].filter((fact, at) => at !== 2 || fact.value)
                 onMoveRequested: window.startSystemMove()
                 onCloseRequested: root.closeRequested()
                 onMoreRequested: {SettingsLauncher.open('about');root.closeRequested()}
