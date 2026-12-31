@@ -1,6 +1,6 @@
 """Local Quick Look data, native Nautilus preview protocol and file transfers."""
 import codecs,contextlib,html,re,signal,tempfile,time,functools,importlib.util,uuid
-import concurrent.futures, errno, hashlib, json, mimetypes, os, shutil, subprocess, sys, stat as modes, tarfile, threading, urllib.parse, zipfile
+import concurrent.futures, errno, hashlib, json, lzma, mimetypes, os, shutil, subprocess, sys, stat as modes, tarfile, threading, urllib.parse, zipfile, zlib
 from pathlib import Path
 from xml.etree import ElementTree
 MAX_TEXT=2*1024*1024
@@ -84,8 +84,85 @@ def tar_entries(p,wanted):
      entries.append({'name':m.name,'size':m.size,'directory':m.isdir()})
      if len(entries)>=1000:break
      if not wanted():raise Superseded
-  except Enough:entries.append({'name':'…','size':0,'directory':False})
+  # One that was not downloaded to its end shows what there is of it.
+  except (Enough,EOFError,OSError,tarfile.TarError,zlib.error,lzma.LZMAError):entries.append({'name':'…','size':0,'directory':False})
  return entries
+
+def is_tar(p):
+ try:return tarfile.is_tarfile(p)
+ except (EOFError,OSError,zlib.error,lzma.LZMAError):return False
+
+TRUNCATED='\n… Preview truncated at 2 MiB.'
+class Words:
+ """The text of a document's XML: a paragraph is a line, and the pieces it is stored in belong together."""
+ LINES={'p','h','h1','h2','h3','h4','h5','h6','li','div','blockquote','tr','table-row'}
+ BREAKS={'br':'\n','cr':'\n','line-break':'\n','tab':'\t'}
+ # Settings, deleted text, field codes and second copies for older programs.
+ SKIPPED={'pPr','delText','instrText','Fallback','tracked-changes','automatic-styles','font-face-decls','head','script','style'}
+ def __init__(self,ext):self.ext=ext;self.out=[];self.skipping=0
+ def start(self,tag,attributes):
+  space,_,name=tag.rpartition('}')
+  if self.skipping or name in self.SKIPPED:self.skipping+=1;return
+  if name in self.BREAKS:self.out.append(self.BREAKS[name])
+  elif name=='s' and 'opendocument' in space:self.out.append(' '*min(1000,int(next((v for k,v in attributes.items() if k.endswith('}c')),1))))
+ def data(self,text):
+  if not self.skipping:self.out.append(re.sub(r'[ \t\r\n]+',' ',text) if self.ext=='.epub' else text)
+ def end(self,tag):
+  if self.skipping:self.skipping-=1;return
+  name=tag.rpartition('}')[2]
+  if self.ext=='.ods' and name in ('p','table-cell'):
+   if name=='table-cell' and self.out and self.out[-1]==' ':self.out.pop()
+   self.out.append('\t' if name=='table-cell' else ' ')
+  elif name in self.LINES:self.out.append('\n')
+ def close(self):return ''.join(self.out)
+def tidy(text):return re.sub(r'\n{3,}','\n\n','\n'.join(line.rstrip() for line in text.split('\n'))).strip('\n')
+def document_text(data,ext):
+ # XML knows five names of letters, a book uses those of HTML.
+ if ext=='.epub':data=re.sub(rb'&(?!(?:amp|lt|gt|quot|apos);)[A-Za-z]\w*;',lambda m:html.unescape(m[0].decode()).encode(),data)
+ words=Words(ext)
+ try:ElementTree.XMLParser(target=words).feed(data) # not closed: it may be the beginning only
+ except (ElementTree.ParseError,ValueError):
+  text=re.sub(r'(?is)<(head|script|style)\b.*?</\1\s*>|[ \t\r\n]+',' ',data.decode('utf-8','ignore'))
+  return tidy(html.unescape(re.sub(r'<[^>]*(?:>|$)','',re.sub(r'(?i)</(?:p|h[1-6]|li|div|tr)>|<br\b[^>]*>','\n',text))))
+ text=words.close()
+ return tidy(re.sub(r' *\n *','\n',re.sub(' {2,}',' ',text)).strip(' ') if ext=='.epub' else text)
+class Head:
+ """The first bytes of a file."""
+ def __init__(self,file,left):self.file=file;self.left=left;self.cut=False
+ def read(self,size=-1):
+  data=self.file.read(min(size,self.left) if size>=0 else self.left);self.left-=len(data)
+  if not self.left:self.cut=True
+  return data
+def parts(archive,name,tag,left):
+ with archive.open(name) as file:
+  head=Head(file,left)
+  try:
+   for _,node in ElementTree.iterparse(head):
+    if node.tag.rpartition('}')[2]==tag:yield node;node.clear()
+  except ElementTree.ParseError:pass
+  if head.cut:yield None
+def number_in(name):return int((re.findall(r'\d+',name) or [0])[-1])
+def sheet_text(archive,names):
+ def said(node):return ''.join(t.text or '' for run in node if not run.tag.endswith('}rPh') for t in run.iter() if t.tag.endswith('}t'))
+ strings=[];sheets=[];left=MAX_TEXT;cut=False
+ if 'xl/sharedStrings.xml' in names:
+  for node in parts(archive,'xl/sharedStrings.xml','si',MAX_TEXT):
+   if node is not None:strings.append(said(node))
+ for name in sorted((n for n in names if re.fullmatch(r'xl/worksheets/sheet\d*\.xml',n)),key=number_in):
+  if left<=0:cut=True;break
+  rows=[]
+  for row in parts(archive,name,'row',left):
+   if row is None:cut=True;break
+   cells=[]
+   for cell in row:
+    kind=cell.get('t');value=next((v.text or '' for v in cell if v.tag.endswith('}v')),'')
+    if kind=='s':value=strings[int(value)] if value.isdigit() and int(value)<len(strings) else '…' if value else ''
+    elif kind=='inlineStr':value=''.join(map(said,cell))
+    elif kind=='b':value='TRUE' if value=='1' else 'FALSE'
+    cells.append(value)
+   rows.append('\t'.join(cells).rstrip())
+  left-=archive.getinfo(name).file_size;sheets.append('\n'.join(rows).strip('\n'))
+ return '\n\n'.join(filter(None,sheets))+(TRUNCATED if cut else '')
 
 def describe(value,page=1,wanted=lambda:True):
  p=local_path(value);st=p.stat()
@@ -103,10 +180,10 @@ def cached_description(value,page,mtime,size,wanted=lambda:True):
  elif not regular:pass # reading a pipe or a device would wait for ever
  elif mime.startswith('image/') or p.suffix.lower() in ['.svg','.avif','.heic','.heif']:
   result['kind']='image';result['preview']=p.as_uri()
+  from PIL import Image
   try:
-   from PIL import Image
    with Image.open(p) as image:result.update(pixelWidth=image.width,pixelHeight=image.height)
-  except (OSError,ValueError):pass
+  except (OSError,ValueError,Image.DecompressionBombError):pass
  elif mime.startswith(('video/','audio/')):
   result['kind']='video' if mime.startswith('video/') else 'audio'
  elif mime=='application/pdf':
@@ -122,25 +199,23 @@ def cached_description(value,page,mtime,size,wanted=lambda:True):
   with zipfile.ZipFile(p) as archive:
    ext=p.suffix.lower();names=archive.namelist()
    if ext in ['.docx','.xlsx','.pptx','.odt','.ods','.odp','.epub']:
-    selected=[n for n in names if n in ['word/document.xml','content.xml','xl/sharedStrings.xml'] or n.startswith('ppt/slides/slide') and n.endswith('.xml') or ext=='.epub' and n.endswith(('.html','.xhtml'))][:100]
-    text=[];total=0
+    selected=[n for n in names if n in ['word/document.xml','content.xml'] or n.startswith('ppt/slides/slide') and n.endswith('.xml') or ext=='.epub' and n.endswith(('.html','.xhtml'))][:100]
+    if ext=='.pptx':selected.sort(key=number_in)
+    text=[sheet_text(archive,names)] if ext=='.xlsx' else [];total=0
     for name in selected:
      member=archive.getinfo(name)
      if total>=MAX_TEXT:break
-     if total+member.file_size>MAX_TEXT: # its beginning, without the tags
-      with archive.open(member) as f:data=f.read(MAX_TEXT-total).decode('utf-8','ignore')
-      total=MAX_TEXT;text.append(html.unescape(re.sub(r'\s+',' ',re.sub(r'<[^>]*(?:>|$)',' ',data))).strip()+'\n… Preview truncated at 2 MiB.');break
-     data=archive.read(member);total+=len(data)
-     try:text.append(' '.join(ElementTree.fromstring(data).itertext()))
-     except ElementTree.ParseError:continue
-    result.update(kind='text',text='\n\n'.join(text) or 'No readable text in this document.')
+     with archive.open(member) as f:data=f.read(MAX_TEXT-total)
+     cut=total+member.file_size>MAX_TEXT;total+=len(data);text.append(document_text(data,ext)+(TRUNCATED if cut else ''))
+     if cut:break
+    result.update(kind='text',text='\n\n'.join(filter(None,text)) or 'No readable text in this document.')
    else:result.update(kind='archive',entries=[{'name':m.filename,'size':m.file_size,'directory':m.is_dir()} for m in archive.infolist()[:1000]])
- elif p.suffix.lower() in TAR and tarfile.is_tarfile(p):result.update(kind='archive',entries=tar_entries(p,wanted))
+ elif p.suffix.lower() in TAR and is_tar(p):result.update(kind='archive',entries=tar_entries(p,wanted))
  elif p.suffix.lower() in ['.ttf','.otf','.woff','.woff2']:result['kind']='font'
  else:
   with p.open('rb') as f:data=f.read(MAX_TEXT+1)
   text=readable(data[:MAX_TEXT],len(data)<=MAX_TEXT)
-  if text is not None:result.update(kind='text',text=text+('\n… Preview truncated at 2 MiB.' if len(data)>MAX_TEXT else ''))
+  if text is not None:result.update(kind='text',text=text+(TRUNCATED if len(data)>MAX_TEXT else ''))
   else:result.update(kind='binary',text='\n'.join(f'{i:08x}  '+data[i:i+16].hex(' ') for i in range(0,min(4096,len(data)),16)))
  return result
 
@@ -420,7 +495,9 @@ def trim_media(value,start,end):
 def rotate_copy(value,degrees,document=None,page=1):
  from PIL import Image,ImageOps
  def produce(target):
-  with Image.open(local_path(value)) as original:
+  try:original=Image.open(local_path(value))
+  except Image.DecompressionBombError:raise ValueError('This picture is too large to rotate.') from None
+  with original:
    image=ImageOps.exif_transpose(original)
    if image.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):image=image.convert('RGB');image.info.pop('icc_profile',None) # CMYK, for one
    image.rotate(-float(degrees),expand=True).save(target,format='PNG')
@@ -437,7 +514,9 @@ def main():
   cached_description.cache_clear()
  monitor=Gio.AppInfoMonitor.get()
  monitor.connect('changed',invalidate_apps)
- loop=GLib.MainLoop();inspected=None;inspect_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);inspect_future=None;thumb_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);bus=None;sender=None;visible=False;last_geometry=None
+ loop=GLib.MainLoop();inspected=None;inspect_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);inspect_future=None;thumb_pool=concurrent.futures.ThreadPoolExecutor(max_workers=2);pool=concurrent.futures.ThreadPoolExecutor(max_workers=2)
+ # These can take minutes: each kind waits for its own only.
+ long_pools={name:concurrent.futures.ThreadPoolExecutor(max_workers=2) for name in ('transfer','fileOperation','trim')};bus=None;sender=None;visible=False;last_geometry=None
  def acquired(connection,name):
   nonlocal bus
   bus=connection
@@ -510,7 +589,7 @@ def main():
   elif req['action']=='inspect':
    if inspect_future:inspect_future.cancel()
    inspected=req['id'];inspect_future=inspect_pool.submit(work,req)
-  else:pool.submit(work,req)
+  else:long_pools.get(req['action'],pool).submit(work,req)
   return False
  def stdin():
   for line in sys.stdin:
@@ -523,5 +602,6 @@ def main():
   while _partial and time.monotonic()<end:time.sleep(.02)
   os._exit(0)
  signal.signal(signal.SIGTERM,lambda *_:stop())
- threading.Thread(target=stdin,daemon=True).start();pool.submit(lambda:[prune(CACHE),prune(CACHE.parent/'dock-thumbnails')]);emit('ready',ownerPid=os.getppid());loop.run();inspect_pool.shutdown(wait=False,cancel_futures=True);thumb_pool.shutdown(wait=False,cancel_futures=True);pool.shutdown(wait=False,cancel_futures=True)
+ threading.Thread(target=stdin,daemon=True).start();pool.submit(lambda:[prune(CACHE),prune(CACHE.parent/'dock-thumbnails')]);emit('ready',ownerPid=os.getppid());loop.run()
+ for each in (inspect_pool,thumb_pool,pool,*long_pools.values()):each.shutdown(wait=False,cancel_futures=True)
 if __name__=='__main__':main()

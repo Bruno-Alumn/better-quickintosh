@@ -8,7 +8,7 @@ if [ -z "${RAW// /}" ]; then
 fi
 
 RAW="${RAW:0:400}" # a whole selected document is not a word
-WORD="$(printf '%s' "$RAW" | tr '\n\r\t' '   ' | sed -E 's/^[^[:alnum:]]+//; s/[^[:alnum:] -].*$//' | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+WORD="$(printf '%s' "$RAW" | tr '\n\r\t' '   ' | sed -E "s/’/'/g; s/^[^[:alnum:]]+//; s/[^[:alnum:]' -].*$//" | awk '{print $1}' | sed -E "s/'s?$//" | tr '[:upper:]' '[:lower:]')"
 if [ -z "$WORD" ] || [ "${#WORD}" -gt 48 ]; then
     notify-send -a "Look Up" -i accessories-dictionary "Look Up" "Highlight or copy a word first, then press Cmd+Ctrl+D."
     exit 0

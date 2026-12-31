@@ -946,7 +946,10 @@ def action(name, args):
     elif name in {'network-up', 'network-down'}:
         if args['uuid'] not in {p['uuid'] for p in network_info()['profiles']}:
             raise ValueError('Unknown network profile.')
-        run(['nmcli', 'connection', 'up' if name.endswith('-up') else 'down', 'uuid', args['uuid']], timeout=45)
+        try:
+            run(['nmcli', 'connection', 'up' if name.endswith('-up') else 'down', 'uuid', args['uuid']], timeout=45)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError('The network did not respond. Check the connection and try again.') from exc
     elif name == 'login-toggle':
         item = next((i for i in login_items()['items'] if i['id'] == args['id']), None)
         if not item:
@@ -1002,6 +1005,7 @@ def emit(value):
 def worker():
     pool = ThreadPoolExecutor(max_workers=3)
     changes = ThreadPoolExecutor(max_workers=1)
+    networks = ThreadPoolExecutor(max_workers=2)  # one that does not answer takes 45 s
     def handle(request):
         try:
             kind = request['kind']
@@ -1017,13 +1021,14 @@ def worker():
             request = json.loads(line)
             if request.get('kind') not in {'query', 'action'}:
                 raise ValueError('Invalid request.')
-            (pool if request['kind'] == 'query' else changes).submit(handle, request)
+            (pool if request['kind'] == 'query' else networks if request['name'] in {'network-up', 'network-down'} else changes).submit(handle, request)
         except Exception as error:
             emit(dict(type='error', message=str(error)))
     import cloud
     if cloud._MANAGER is not None:cloud._MANAGER.close()
     pool.shutdown(wait=False, cancel_futures=True)
     changes.shutdown(wait=False, cancel_futures=True)
+    networks.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == '__main__':

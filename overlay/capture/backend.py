@@ -65,7 +65,9 @@ def filename(config,size,mode):
     text=str(config.get('filenameTemplate','Screenshot_{datetime}_{w}x{h}.png'))
     for k,v in values.items():text=text.replace('{'+k+'}',v)
     text=re.sub(r'[/\\\x00-\x1f]','_',text)
-    return (text[:180] or 'Screenshot.png') if text.lower().endswith('.png') else text[:175]+'.png'
+    # A dot in front would hide the picture.
+    text=(text[:-4] if text.lower().endswith('.png') else text).strip().lstrip('.')
+    return (text.encode()[:220].decode(errors='ignore') or 'Screenshot')+'.png'
 def save_png(source,config,mode,target=None):
     with Image.open(source) as image:size=image.size;image.verify()
     if target:
@@ -204,10 +206,13 @@ class Worker:
         sw,sh=monitor['width']/monitor.get('scale',1),monitor['height']/monitor.get('scale',1)
         if int(monitor.get('transform',0))%2:sw,sh=sh,sw
         ui_scale=interface_scale();sw/=ui_scale;sh/=ui_scale
-        fit=min(1,(sw-140)/image.width,(sh-180)/image.height);dw,dh=image.width*fit,image.height*fit;factor=min(2,1/fit)
+        fit=min(1,(sw-140)/image.width,(sh-180)/image.height);dw,dh=image.width*fit,image.height*fit;factor=max(1,min(1/fit,math.sqrt(50_000_000/(sw*sh)))) # as sharp as the picture is, within what fits in memory
         x,y=(sw-dw)/2,(sh-dh)/2
         self.prune();self.session=uuid.uuid4().hex;path=self.root/(self.session+'.png')
-        self.frame=Image.new('RGB',(round(sw*factor),round(sh*factor)),'#161619');image=image.resize((round(dw*factor),round(dh*factor)),Image.Resampling.LANCZOS);self.frame.paste(image,(round(x*factor),round(y*factor)),image);self.frame.save(path)
+        self.frame=Image.new('RGB',(round(sw*factor),round(sh*factor)),'#161619');size=(round(dw*factor),round(dh*factor));corner=(round(x*factor),round(y*factor))
+        if image.size!=size:image=image.resize(size,Image.Resampling.LANCZOS)
+        self.frame.paste('white',(*corner,corner[0]+size[0],corner[1]+size[1])) # paper behind what is transparent
+        self.frame.paste(image,corner,image);self.frame.save(path,compress_level=1)
         self.meta=dict(filename=Path(source).stem+' annotated.png',session=self.session,path=str(path),exportPath=str(self.root/(self.session+'-export.png')),monitor=monitor['name'],width=sw,height=sh,pixelWidth=self.frame.width,pixelHeight=self.frame.height,factor=factor,uiScale=ui_scale,windows=[],cursorX=sw/2,cursorY=sh/2,editSelection=dict(x=x,y=y,w=dw,h=dh))
         emit('prepared',mode='annotate',**self.meta)
     def command(self,r):

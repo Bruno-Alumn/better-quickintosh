@@ -6970,6 +6970,7 @@
  "Choose a PDF document.": "Choose a PDF document.",
  "Printing failed. Check the printer address, connection and permissions.": "Printing failed. Check the printer address, connection and permissions.",
  "The device did not respond. Check the connection and try again.": "The device did not respond. Check the connection and try again.",
+ "The network did not respond. Check the connection and try again.": "The network did not respond. Check the connection and try again.",
  "Choose Logo": "Choose Logo",
  "Choose Image…": "Choose Image…",
  "Change…": "Change…",
