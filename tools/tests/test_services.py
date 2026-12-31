@@ -2756,6 +2756,98 @@ class TrayFiles(unittest.TestCase):
             self.assertEqual(play(range(9), 0)[0], 0, "the chosen song is the first with shuffle too")
             self.assertEqual(player.load.call_args.args[0], player.queue[0]["handle"])
 
+    def music(self, tags):
+        """The music library on a new database, with these tags in place of what mutagen reads."""
+        class File(dict):
+            info, tags, pictures = mock.Mock(length=100), {}, []
+        mutagen = mock.Mock(MutagenError=type("MutagenError", (Exception,), {}), File=lambda path, easy=False: File(tags.get(Path(path).name, {})))
+        image = mock.Mock(DecompressionBombError=type("Bomb", (Exception,), {}))
+        fake = mock.patch.dict(sys.modules, {"mutagen": mutagen, "PIL": mock.Mock(Image=image), "gi": mock.Mock(), "gi.repository": mock.Mock(), "music_mpris": mock.Mock()})
+        places = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.home / "state"), "XDG_CACHE_HOME": str(self.home / "cache")})
+        for patch in (fake, places):
+            patch.start()
+            self.addCleanup(patch.stop)
+        library = load(REPO / "overlay/tahoedock/music_library.py", "music_library")
+        sys.modules["music_library"] = library
+        folder = self.home.resolve() / "songs"
+        folder.mkdir()
+        for name in tags:
+            (folder / name).write_bytes(b"x")
+        return library, folder
+
+    def test_songs_with_any_name(self):
+        library, folder = self.music({"plain.mp3": {}, "宇多田\u3000First\u3000Love.mp3": {}, "Two\u00a0words.mp3": {}})
+        wide = folder / "M\u3000x"
+        wide.mkdir()
+        (wide / "a.mp3").write_bytes(b"x")
+        db = library.database()
+        self.addCleanup(db.close)
+        names = library.local_paths
+        library.local_paths = lambda where: [*names(where), folder / "caf\udce9.mp3"]
+        done = library.import_music(db, str(folder))
+        self.assertEqual((done["added"], done["skipped"]), (4, 1), "a name that is not text costs only that song")
+        library.local_paths = names
+        self.assertEqual(library.import_music(db, str(wide))["added"], 1)
+        self.assertEqual({row["title"] for row in library.query(db, {})["items"]}, {"plain", "宇多田 First Love", "Two words", "a"})
+        with self.assertRaises(library.MusicError):
+            library.import_music(db, str(folder / "a\nb"))
+
+    def test_an_album_stays_together(self):
+        tags = {f"hit{n}.mp3": {"title": [f"hit {n}"], "artist": [f"singer {9 - n}"], "album": ["Hits"], "albumartist": ["Various"], "tracknumber": [f"{n}/3"]} for n in (1, 2, 3)}
+        tags |= {f"d{disc}{n}.mp3": {"title": [f"{disc}-{n}"], "artist": ["Band"], "album": ["Double"], "discnumber": [f"{disc}/2"], "tracknumber": [str(n)]} for disc in (1, 2) for n in (1, 2)}
+        library, folder = self.music(tags)
+        import sqlite3
+        library.state().joinpath("library.sqlite").unlink(missing_ok=True)
+        old = sqlite3.connect(library.state() / "library.sqlite")  # as 0.7.20 left it
+        old.executescript(library.SCHEMA.replace(",\n owner TEXT NOT NULL DEFAULT ''", ""))
+        old.execute("INSERT INTO songs VALUES ('x','/gone.mp3','local','t','a','b',1,1,'',77,'t a b',0,0,0,1)")
+        old.commit()
+        old.close()
+        db = library.database()
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT stamp FROM songs").fetchone()[0], 0, "songs from before are read again")
+        library.import_music(db, str(folder))
+        library.database().close()
+        self.assertGreater(db.execute("SELECT count(*) FROM songs WHERE stamp!=0").fetchone()[0], 6, "but only once")
+        albums = [(row["album"], row["artist"], row["size"]) for row in library.query(db, {"view": "albums"})["items"]]
+        self.assertEqual([album for album in albums if album[0] != "b"], [("Double", "Band", 4), ("Hits", "Various", 3)])
+        titles = lambda label, artist: [row["title"] for row in library.query(db, {"view": "album", "label": label, "artist": artist})["items"]]
+        for artist in ("Various", "singer 7"):
+            self.assertEqual(titles("Hits", artist), ["hit 1", "hit 2", "hit 3"])
+        self.assertEqual(titles("Double", "Band"), ["1-1", "1-2", "2-1", "2-2"])
+        self.assertEqual(titles("Hits", "Band"), [])
+
+    def test_a_song_that_is_gone_does_not_stop_the_music(self):
+        library, folder = self.music({f"{n}.mp3": {"title": [str(n)]} for n in range(4)})
+        db = library.database()
+        self.addCleanup(db.close)
+        library.import_music(db, str(folder))
+        module = load(REPO / "overlay/tahoedock/music_player.py", "music_player")
+        player = module.Playback(db, mock.Mock())
+        player.process, player.command = mock.Mock(), mock.Mock()
+        ids = [row["id"] for row in db.execute("SELECT id FROM songs ORDER BY title")]
+        player.insert(ids, "play")
+        player.event({"event": "file-loaded"})
+        (folder / "1.mp3").unlink()
+        player.event({"event": "end-file", "reason": "eof"})
+        self.assertEqual((player.index, player.pending, player.error), (2, True, ""))
+        player.event({"event": "end-file", "reason": "error"})  # and one that is damaged
+        self.assertEqual((player.index, player.pending), (3, True))
+        player.event({"event": "file-loaded"})
+        self.assertEqual(player.status, "Playing")
+        # A song that was asked for says so.
+        with self.assertRaises(library.MusicError):
+            player.action({"op": "jump", "handle": player.queue[1]["handle"]})
+        self.assertEqual((player.index, player.pending), (1, False))
+        # And with nothing left to play it ends, on repeat too.
+        player.preferences["loop"] = "Playlist"
+        player.load(player.queue[0]["handle"])
+        player.event({"event": "file-loaded"})
+        for n in (0, 2, 3):
+            (folder / f"{n}.mp3").unlink()
+        player.event({"event": "end-file", "reason": "eof"})
+        self.assertEqual((player.status, player.pending, player.error), ("Stopped", False, "missing"))
+
     def test_secrets_of_cloud_drives_are_not_shown(self):
         cloud = load(REPO / "overlay/settingsapp/cloud.py", "cloud_drives")
         hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("access_grant", True), ("sas_url", True), ("private_key", True), ("pass", False)]

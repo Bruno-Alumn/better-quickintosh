@@ -102,6 +102,8 @@ class Playback:
         self.loop=GLib.MainLoop()
         self.restore()
         self.finished=False
+        self.advancing=False
+        self.failures=0
 
     @property
     def index(self):
@@ -244,12 +246,10 @@ class Playback:
                 self.db.execute("UPDATE songs SET played=?,count=count+1 WHERE id=?",(time.time_ns(),self.track["id"]))
             self.publish(metadata=True,seek=True)
         elif event=="end-file" and ev.get("reason") in ("eof","error") and self.track:
-            if ev["reason"]=="error":
-                self.pending=False
-                self.status="Stopped"
-                self.error="playback"
-                self.publish(metadata=True)
-            elif not self.pending:self.next(1,auto=True)
+            if ev["reason"]=="error":self.failed("playback")
+            elif not self.pending:
+                self.failures=0
+                self.next(1,auto=True)
         elif event=="playback-restart" and not self.pending:
             self.command("get_property","time-pos",request=self.serial*10+2)
         elif ev.get("request_id")==self.serial*10+1 and ev.get("data"):
@@ -272,7 +272,9 @@ class Playback:
     def start(self,serial,location):
         if serial!=self.serial or self.finished:return False
         try:
-            if not location:raise MusicError("stream")
+            if not location:
+                self.failed("stream")
+                return False
             self.process()
             self.command("set_property","pause",self.paused)
             self.command("loadfile",location,"replace")
@@ -282,11 +284,22 @@ class Playback:
             self.publish(metadata=True)
         return False
 
-    def load(self,handle,at=0):
+    def failed(self,error):
+        """This song cannot be played. The queue goes on without it, unless it was asked for or nothing works."""
+        self.pending=False
+        self.status="Stopped"
+        self.error=error
+        self.failures+=1
+        if self.advancing and self.failures<min(len(self.queue),10):self.next(1,auto=True)
+        else:self.publish(metadata=True)
+
+    def load(self,handle,at=0,auto=False):
         track=next((t for t in self.queue if t["handle"]==handle),None)
         if not track:raise MusicError("missing")
         if not self.bus:self.bus=music_mpris.Service(self)
         self.error=""
+        self.advancing=auto
+        if not auto:self.failures=0
         self.pending=True
         self.paused=False
         self.current=handle
@@ -298,7 +311,10 @@ class Playback:
         self.publish(queue=True,metadata=True)
         if track["provider"]=="local":
             try:location=library.playable(track)
-            except MusicError:
+            except MusicError as exc:
+                if auto:
+                    self.failed(str(exc))
+                    return
                 self.pending=False
                 raise
             self.start(self.serial,location)
@@ -358,7 +374,7 @@ class Playback:
                 self.stop()
                 return
             index%=len(self.queue)
-        self.load(self.queue[index]["handle"])
+        self.load(self.queue[index]["handle"],auto=auto)
 
     def insert(self,keys,mode="append",after=None):
         if not isinstance(keys,list) or not keys or len(keys)>MAX_QUEUE:raise MusicError("queue")
