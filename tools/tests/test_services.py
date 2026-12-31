@@ -817,6 +817,8 @@ class DesktopIcons(unittest.TestCase):
         code = "const root = {desktopFocused: true, taking: true};\n" + qml("services/DesktopFiles.qml", "windowActive")
         self.assertIs(run_qml(code, "(root.windowActive(true), root.desktopFocused)"), True)
         self.assertIs(run_qml(code, "(root.taking = false, root.windowActive(true), root.desktopFocused)"), False)
+        self.assertIs(run_qml(code, "(root.clicked = true, root.windowActive(true), root.clicked)"), True)
+        self.assertIs(run_qml(code, "(root.clicked = true, root.taking = false, root.windowActive(true), root.clicked)"), False)
         self.assertIs(run_qml(code, "(root.desktopFocused = false, root.windowActive(false), root.desktopFocused)"), True)
 
     def test_several_files_are_one_step_for_undo(self):

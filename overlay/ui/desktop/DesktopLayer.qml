@@ -162,7 +162,7 @@ Scope {
             id: stage
             contextMenu: menu
             // Also without a window: the keyboard was nobody's after a click on the desktop.
-            onPressed: { win.take(); DesktopFiles.infoTarget = null }
+            onPressed: { DesktopFiles.clicked = true; win.take(); DesktopFiles.infoTarget = null }
             anchors.fill: parent
             anchors.topMargin: WidgetState.desktopOffsetY
             anchors.leftMargin: WidgetState.desktopOffsetX

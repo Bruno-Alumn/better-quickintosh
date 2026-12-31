@@ -29,7 +29,8 @@ Singleton {
     // From a click on the desktop until it has the keyboard (DesktopLayer.qml). What Hyprland says about
     // windows meanwhile is older than the click: right after a window opened, the desktop gave up again.
     property bool taking:false
-    function windowActive(active){if(!active || !root.taking)root.desktopFocused=!active}
+    property bool clicked:false // and no window became active since
+    function windowActive(active){if(active && root.taking)return;if(active)root.clicked=false;root.desktopFocused=!active}
     Connections{target:Hyprland;function onActiveToplevelChanged(){root.windowActive(!!Hyprland.activeToplevel)}function onRawEvent(event){if((event.name==="activewindow" || event.name==="activewindowv2") && String(event.data || "").replace(/,/g,"").trim())root.windowActive(true)}}
     property var queuedFileCommands:[]
     property bool fileWorkerReady:false
