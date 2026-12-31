@@ -929,7 +929,7 @@ Scope {
                                     id: player
                                     anchors.fill: parent
                                     opened: root.playerExpanded
-                                    art: root.musicArt
+                                    art: MprisState.expandedArtUrl || root.musicArt
                                     title: root.musicTitle
                                     onCloseRequested: root.playerExpanded = false
                                     onOutputsRequested: {

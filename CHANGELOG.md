@@ -17,6 +17,13 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
 - **Events that repeat are shown** in the island's calendar beyond the next three days, with skipped and moved days.
   They can be looked at there, not changed.
 - Several files selected in the tray can be dragged together: pressing one of them no longer drops the others.
+- **Music goes on past a song that is gone or damaged**; one missing file stopped the whole queue. Songs with Japanese
+  wide spaces in their name are found, and one odd file name no longer stops the import of a folder.
+- **Albums stay together**: a compilation was one album per singer, and a second disc was mixed into the first. For music
+  that is already there, refresh its folder once.
+- With two players, pausing one no longer hands the controls to the other.
+- The large player in Control Center shows the cover of the album, and a Bluetooth sign only for a Bluetooth speaker.
+- Dropping several songs on Playing Next adds all of them, and deleting a playlist does not leave you on its options.
 - Developer tools on the island work again after a date that is out of range.
 - Icons that should look dimmed, such as the lock beside a Wi-Fi network, are dimmed in Dark too.
 - Settings lists the keys that really work for the shortcuts this version replaced, not "None", and Login Items leaves
@@ -33,7 +40,9 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
 - **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
   Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
 - The calendar was checked with small test files, not with a real account, and dragging several files from the tray only
-  in the code.
+  in the code. The music fixes were checked with small tests or in the code, not with real players.
+- On GitHub, with the processor kept busy, the highlight of a menu can run past the row you want: Hyprland passes on the
+  release of the key late, and the key repeats until then. No key was lost; the shell cannot tell it from a held key.
 
 ## 0.7.20 - 2026-12-31
 
