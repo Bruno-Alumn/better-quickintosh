@@ -4,6 +4,49 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer look in Dark.
+
+### Fixed
+
+- **Clean up spares what is in use.** The folder with recordings that were cut off is never offered. The review leaves
+  what was used this week for you to choose, and the weekly clean-up skips a cache that is still read, where the disk
+  records that. When an app writes to one of the chosen items, only that one stays.
+- **Tasks from a synced calendar keep their day.** Changing the title of a task due late in the evening could move it by
+  a day, and a task without a date got one. A repeating task is no longer ended by checking it off.
+- **Events that repeat are shown** in the island's calendar from two months back to six months ahead, with skipped and
+  moved days, not only for the next three days. They can be looked at there, not changed.
+  With very many of them the range is shorter.
+- Several files selected in the tray can be dragged together: pressing one of them no longer drops the others.
+- **Music goes on past a song that is gone or damaged**; one missing file stopped the whole queue. Songs with Japanese
+  wide spaces in their name are found, and one odd file name no longer stops the import of a folder.
+- **Albums stay together**: a compilation was one album per singer, and a second disc was mixed into the first. For music
+  that is already there, refresh its folder once, or add single songs again.
+- With two players, pausing one no longer hands the controls to the other when that is silent.
+- The large player in Control Center shows the cover of the album, and a Bluetooth sign only for a Bluetooth speaker.
+- Dropping several songs on Playing Next adds all of them, and deleting a playlist does not leave you on its options.
+- Developer tools on the island work again after a date that is out of range.
+- Icons that should look dimmed, such as the lock beside a Wi-Fi network, are dimmed in Dark too.
+- Login Items leaves out parts of the system that are not meant to be seen.
+
+### Changed
+
+- Keyboard shortcuts start with the everyday ones, those of the Mac have their own group, and actions without a key come
+  last. Keys look as on the keyboard: "[", not "bracketleft".
+- Battery, VPN, privacy indicators, game controllers and the display menu say less.
+- GitHub runs the calendar tests too; they were skipped there.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- The calendar was checked with small test files, not with a real account, and dragging several files from the tray only
+  in the code. The music fixes were checked with small tests or in the code, not with real players.
+- On GitHub, letters typed right after Cmd+Ctrl+Space did not reach the emoji search once. The cause is not found.
+- On GitHub, with the processor kept busy, the highlight of a menu can run past the row you want: Hyprland passes on the
+  release of the key late, and the key repeats until then. No key was lost; the shell cannot tell it from a held key.
+
 ## 0.7.20 - 2026-12-31
 
 A fourteenth pass: Stage Manager, the tools on the island, music and cloud drives, and less in Settings.

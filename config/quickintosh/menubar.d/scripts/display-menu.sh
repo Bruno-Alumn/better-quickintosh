@@ -108,7 +108,6 @@ items += [
     {
         "type": "item",
         "label": "Low Power Mode",
-        "subtitle": "Quieter and slower",
         "checked": (profile == "power-saver"),
         "command": [power_sh, "power-saver"]
     },

@@ -250,7 +250,7 @@ FocusScope {
             MprisState.selectPlayer(MprisState.players[Number(key.slice(7))])
             open("now")
         } else if(["all","albums","artists","liked","recent"].includes(key))browse({view:key})
-        else if(key==="album" || key==="artist")browse({view:key,label:song[key],artist:song.artist})
+        else if(key==="album" || key==="artist")browse({view:key,label:song[key],artist:key==="album" && song.owner || song.artist})
         else if(key==="radio")browse({view:"radio",id:song.id})
         else if(key.startsWith("track:")) {
             let n=Number(key.slice(6))
@@ -321,7 +321,11 @@ FocusScope {
                 hub.to("home")
                 hub.deferBrowse(data.playlist?{view:"playlist",label:data.playlist}:{view:"all"})
             } else if(op==="add" || op==="make" && hub.mode==="addList")hub.back()
-            else if(op==="delete" || op==="rename" || op==="forget")hub.back()
+            else if(op==="delete") {
+                // Not to the options of a playlist that is gone.
+                if(hub.stack.length && hub.stack[hub.stack.length-1].mode==="listEdit")hub.stack=hub.stack.slice(0,-1)
+                hub.back()
+            } else if(op==="rename" || op==="forget")hub.back()
             else if(op==="drop"){hub.back();hub.deferBrowse(hub.request)}
             else if(data.song) {
                 hub.song=data.song

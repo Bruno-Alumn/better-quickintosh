@@ -281,7 +281,7 @@ Item {
                     spacing: 6
                     CFVI {
                         anchors.verticalCenter: parent.verticalCenter
-                        icon: "bluetooth/bluetooth.svg"
+                        icon: String(root.speaker?.name || "").startsWith("bluez_") ? "bluetooth/bluetooth.svg" : "volume/audio-volume-3.svg"
                         size: 12
                     }
                     CFText {
