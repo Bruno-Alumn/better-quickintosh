@@ -297,6 +297,8 @@ Scope {
  property int trashCount:0
  property var files:[]
  property string folder:''
+ property string stackRoot:'' // the item of the Dock it was opened from, also inside its subfolders
+ property int stackTotal:0
  property string stackTitle:''
  property bool stackOpen:false
  property bool stackPending:false
@@ -364,7 +366,7 @@ Scope {
  function requestWindows(full){if(!workerReady || Quickshell.env('QUICKINTOSH_ISOLATED')==='1')return false;send({action:'windows',full:!!full});return true}
  function preference(path,key){const setting=options.stackPreferences.find(p=>p.path===path);return setting && setting[key]!==undefined ? setting[key] : options[key==='display' ? 'stackDisplay' : key==='view' ? 'stackView' : 'stackSort']}
  function setPreference(path,key,value){let prefs=options.stackPreferences.slice();let i=prefs.findIndex(p=>p.path===path);const entry=i>=0 ? Object.assign({},prefs[i]) : {path:path};entry[key]=value;if(i>=0)prefs[i]=entry;else prefs.push(entry);options.stackPreferences=prefs;refreshPreviews();if(stackOpen && !stackMenuOnly && path===folder)send({action:'list',folder:path,sort:preference(path,'sort')})}
- function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
+ function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=stackRoot=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
  function dropFiles(urls,operation,destination){
   if(destination==='trash'){Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/move-to-trash.wav']);send({action:'trash',urls:urls})}
   else if(destination==='recent')send({action:'recentDrop',urls:urls})
@@ -565,7 +567,7 @@ Scope {
     else if(e.type==='windows'){if(e.failed)controller.queryWindows();else controller.applyWindows(e.clients,e.active)}
     else if(e.type==='emptied')root.emptyAsked=0
     else if(e.type==='apps')root.recentApps=e.apps
-    else if(e.type==='files' && e.folder===root.folder && (root.stackPending || root.stackOpen)){root.files=e.items;root.stackOpen=true;root.stackPending=false}
+    else if(e.type==='files' && e.folder===root.folder && (root.stackPending || root.stackOpen)){root.files=e.items;root.stackTotal=e.total;root.stackOpen=true;root.stackPending=false}
     else if(e.type==='preview'){if(JSON.stringify(root.folderPreviews[e.folder] || [])!==JSON.stringify(e.items)){const next=Object.assign({},root.folderPreviews);next[e.folder]=e.items;root.folderPreviews=next}}
     else if(e.type==='thumbnail')root.updateThumbnail(e.path,e.thumbnail)
     else if(e.type==='changed'){previewsDelay.restart();if(root.stackOpen && !root.stackMenuOnly && (e.folder===root.folder || root.folder==='recent' || root.folder==='trash'))stackRefresh.restart()}
@@ -881,9 +883,9 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
  TrashConfirm{opened:root.trashConfirm;count:root.trashCount;onCancelled:root.trashConfirm=false;onConfirmed:{root.trashConfirm=false;root.emptyTrash()}}
 
  // Keep one surface alive when a manually opened stack becomes a drop target.
- DockStack {id:sourceStack;screen:root.dockScreen;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
+ DockStack {id:sourceStack;screen:root.dockScreen;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;total:root.stackTotal;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
   onCloseRequested:if(!DockDrag.stackDragging && !DockDrag.desktopDragging){root.stackOpen=false;root.stackPending=false;root.stackDropMode=false;root.dragHoveredPath=''}
-  onRemoveRequested:{const path=root.folder;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===Quickshell.env('HOME')+'/Downloads')options.showDownloads=false;else controller.unpinFile(path)}
+  onRemoveRequested:{const path=root.stackRoot;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===Quickshell.env('HOME')+'/Downloads')options.showDownloads=false;else controller.unpinFile(path)}
   onPreferenceRequested:(key,value)=>root.setPreference(root.folder,key,value)
   onFileActionRequested:(operation,entries,name,destination)=>root.fileAction(operation,entries,name,destination)
   onClearRecentRequested:{root.stackOpen=false;root.clearRecentConfirm=true}
@@ -892,7 +894,7 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
   onEmptyRequested:{root.stackOpen=false;root.requestEmptyTrash()}
   onOpenRequested:paths=>{for(const path of paths)if(root.folder!=='trash')root.send({action:'recent',path:path});QuickLookState.show(paths,0,'stack')}
   onFileRequested:path=>{if(root.folder!=='trash')root.send({action:'recent',path:path});Quickshell.execDetached(['xdg-open',path]);root.stackOpen=false}
-  onFolderRequested:path=>root.openStack(path,path.split('/').pop(),root.stackPoint,root.stackDropMode || DockDrag.stackDragging)
+  onFolderRequested:path=>{const from=root.stackRoot;root.openStack(path,path.split('/').pop(),root.stackPoint,root.stackDropMode || DockDrag.stackDragging);root.stackRoot=from}
  }
 
 

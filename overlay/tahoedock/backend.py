@@ -191,9 +191,11 @@ class Watcher:
   # The folder does not exist before the first file is thrown away.
   return any([self.add(trash_root()/'files'),self.add(trash_root()/'info')])
 
-def listfiles(folder,sort,limit=100):
- if folder=='recent':return recent(limit)
- if folder=='trash':return trashfiles(sort,limit)
+def listfiles(folder,sort,limit=100):return listed(folder,sort,limit)[0]
+def listed(folder,sort,limit=100):
+ """The first items, and how many there are in all."""
+ if folder=='recent':items=recent(limit);return items,len(items)
+ if folder=='trash':items=trashfiles(sort,limit);return items,max(len(items),trashcount())
  p=Path(folder).expanduser()
  if not p.is_dir():raise ValueError('Folder is unavailable')
  items=[]
@@ -203,7 +205,7 @@ def listfiles(folder,sort,limit=100):
    stat=f.stat();items.append((f,stat))
   except OSError:pass
  key={'name':lambda x:x[0].name.casefold(),'kind':lambda x:(not x[0].is_dir(),x[0].suffix,x[0].name.casefold()),'modified':lambda x:x[1].st_mtime,'size':lambda x:x[1].st_size,'added':lambda x:x[1].st_ctime,'created':lambda x:getattr(x[1],'st_birthtime',x[1].st_ctime)}.get(sort,lambda x:x[1].st_mtime)
- return [fileitem(f,info) for f,info in sorted(items,key=key,reverse=sort in ['modified','size','added','created'])[:limit]]
+ return [fileitem(f,info) for f,info in sorted(items,key=key,reverse=sort in ['modified','size','added','created'])[:limit]],len(items)
 def trash_root():
  return Path(os.environ.get('XDG_DATA_HOME',str(HOME/'.local/share')))/'Trash'
 def trashfiles(sort='modified',limit=100):
@@ -285,7 +287,7 @@ def main():
    if action=='windows':windows.refresh(r.get('full',False))
    elif action=='list':
     if r['folder']!='recent':watcher.add(r['folder'])
-    emit('files',folder=r['folder'],items=listfiles(r['folder'],r.get('sort','modified')))
+    items,total=listed(r['folder'],r.get('sort','modified'));emit('files',folder=r['folder'],items=items,total=total)
    elif action=='previews':
     for folder in r['folders']:
      if folder!='recent':watcher.add(folder)

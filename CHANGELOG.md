@@ -4,6 +4,31 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.25 - 2026-12-31
+
+A nineteenth pass: the Trackpad page works on the laptop, Dock stacks tell how much is in a folder, and no sound setting ends in silence by accident.
+
+### Fixed
+
+- **Trackpad settings:** Tap to Click, Natural Scrolling, Disable While Typing, Two-Finger Secondary Click and Scrolling
+  Speed change the laptop's trackpad. It had values of its own that won over them. What it does by default is the same.
+  Scrolling Speed does not change browsers and Electron apps, which keep their own calibration.
+- **Dock stacks:** a folder with more than a hundred items says so ("100 of 300 items") instead of giving 100 as the total.
+  "Remove from Dock" works inside a subfolder of the stack too.
+- **Sound settings:** choosing "Custom File" without having picked one asks for the file, and goes back to the sound from
+  before when none is chosen. Notifications or calls were silent then.
+- **Network and VPN settings:** the page is up to date when it comes to the front, also after a change in the connection
+  editor or while Settings was closed. The loopback interface is no longer offered as a connection to switch off.
+- **Light and Dark:** switching twice in quick succession cannot leave GTK's style file empty, and a style file that is a
+  link stays one. An update no longer rewrites the settings of GTK 4 each time while the look is dark.
+- **Sandboxed apps:** turning the Home Folder on again keeps comments and everything else in the app's permission file.
+- **Stopwatch widget:** the copy behind glass panels no longer counts as one that shows hundredths.
+
+### Not tested
+
+- On the laptop: it was off. The trackpad settings follow from the source of Hyprland and were not tried on a trackpad.
+- A real VPN, a real Flatpak app, and incoming calls with a ringtone of one's own.
+
 ## 0.7.24 - 2026-12-31
 
 An eighteenth pass: other apps follow Light and Dark, and several controls in Settings do what they say.

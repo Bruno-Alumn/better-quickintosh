@@ -405,6 +405,28 @@ class NightShiftHours(unittest.TestCase):
         self.assertEqual(run_qml(code, "[(AmbientDisplay.ready = false, at(22)), session.nightHoursApplied, (AmbientDisplay.ready = true, at(22))]"), [False, "", True])
 
 
+class SoundOfOnesOwn(unittest.TestCase):
+    def test_a_file_that_was_never_chosen_is_asked_for(self):
+        code = "const log = [], picker = {before: '', open: () => log.push('open')}, SettingsPreferences = {notifications: {sound: 'glass', soundFile: ''}}, root = {};\n" \
+            + qml("settingsapp/SettingsContent.qml", "chooseSound") + "const n = SettingsPreferences.notifications, choose = s => { root.chooseSound('sound', s, 'soundFile', picker); return [n.sound, picker.before, log.length] };\n"
+        self.assertEqual(run_qml(code, "[choose('ping'), choose('custom'), choose('custom'), (n.soundFile = 'file:///a.wav', n.sound = 'ping', choose('custom'))]"),
+                         [["ping", "", 0], ["custom", "ping", 1], ["custom", "", 2], ["custom", "", 2]])
+
+
+class TrackpadSettings(unittest.TestCase):
+    def test_the_trackpad_has_nothing_of_its_own_that_settings_changes(self):
+        """What hl.device sets wins over the global option that Settings writes."""
+        page = (REPO / "overlay/settingsapp/SettingsContent.qml").read_text(encoding="utf-8")
+        offered = {name.replace("-", "_") for name in re.findall(r"'input:touchpad:([\w-]+)'", page)}
+        self.assertGreaterEqual(len(offered), 5)
+        shared = (REPO / "hypr/hyprland.lua").read_text(encoding="utf-8")
+        for path in (REPO / "hypr").glob("*.lua"):
+            for device in re.findall(r"hl\.device\(\{(.*?)\n\}\)", path.read_text(encoding="utf-8"), re.S):
+                self.assertEqual({line.split("=")[0].strip() for line in device.splitlines() if "=" in line and "--" not in line} & offered, set(), path.name)
+        for name in offered:
+            self.assertRegex(shared, rf"\n            {name} = ", "the default")
+
+
 class SoundOutputs(unittest.TestCase):
     def test_settings_offers_what_can_be_heard_and_what_is_in_use(self):
         code = "const node = (id, name, more) => Object.assign({id, name, audio: {}, isSink: true}, more), sink = node(3, 'echo_cancel_sink');\n" \
@@ -455,6 +477,16 @@ class LookOfOtherApps(unittest.TestCase):
         self.assertIn("gtk-application-prefer-dark-theme=false\n", ini)
         self.assertIn("/org/gnome/desktop/interface/color-scheme 'prefer-light'\n", (home / "told").read_text())
         self.assertEqual(switch(False), dark)
+        kept = home / "dotfiles.css"
+        ours.rename(kept)
+        ours.symlink_to(kept)
+        self.assertEqual(switch(True)[0], css)
+        self.assertTrue(ours.is_symlink())
+        self.assertEqual(switch(False), dark)
+        self.assertEqual([p.name for p in (home / ".config/gtk-3.0").iterdir() if p.name.endswith(".new")], [])
+        # A home that has what we install already holds every key the shell writes, or each update would write it again.
+        for name in ("gtk-3.0/settings.ini", "gtk-4.0/settings.ini"):
+            self.assertEqual((home / ".config" / name).read_text(), (REPO / "config" / name).read_text(), name)
         shutil.rmtree(home / "theme/MacTahoe-Light")
         self.assertEqual(switch(True)[0], dark[0], "a theme that is not there would leave no theme at all")
 
@@ -3447,6 +3479,20 @@ class SettingsBackend(unittest.TestCase):
                 self.assertFalse(turn(False))
                 self.assertTrue(turn(True), manifest)
                 self.assertEqual([t for line in re.findall("filesystems=(.*)", override.read_text()) for t in line.split(";") if t], left, manifest)
+
+    def test_the_rest_of_a_flatpak_override_stays_as_it_was(self):
+        real, link = self.home / "dotfiles/org.app", self.home / "org.app"
+        real.parent.mkdir()
+        link.symlink_to(real)
+        text = "# mine\n[Context]\n# files\nfilesystems=!home;xdg-music:ro;!host;\nSockets=!x11;\n\n[Environment]\nfilesystems=!home;\nA=100%;b=c\n"
+        real.write_text(text)
+        real.chmod(0o640)
+        self.assertTrue(self.backend.allow_home_again(link))
+        self.assertEqual(real.read_text(), text.replace("!home;xdg-music:ro;!host;", "xdg-music:ro;", 1))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((stat.S_IMODE(real.stat().st_mode), [p.name for p in real.parent.iterdir()]), (0o640, ["org.app"]))
+        self.assertFalse(self.backend.allow_home_again(link))
+        self.assertFalse(self.backend.allow_home_again(self.home / "nothing"))
 
     def test_audio_ports_of_every_kind(self):
         found = {"sinks": [{"name": "s", "ports": [{"name": "speaker", "description": "Speakers"}]}], "sources": [{"name": "m", "ports": []}],
