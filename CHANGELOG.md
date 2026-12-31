@@ -33,7 +33,7 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
 ### Changed
 
 - Keyboard shortcuts start with the everyday ones, those of the Mac have their own group, and actions without a key come
-  last.
+  last. Keys look as on the keyboard: "[", not "bracketleft".
 - Battery, VPN, privacy indicators, game controllers and the display menu say less.
 - GitHub runs the calendar tests too; they were skipped there.
 
@@ -43,6 +43,7 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
   Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
 - The calendar was checked with small test files, not with a real account, and dragging several files from the tray only
   in the code. The music fixes were checked with small tests or in the code, not with real players.
+- On GitHub, letters typed right after Cmd+Ctrl+Space did not reach the emoji search once. The cause is not found.
 - On GitHub, with the processor kept busy, the highlight of a menu can run past the row you want: Hyprland passes on the
   release of the key late, and the key repeats until then. No key was lost; the shell cannot tell it from a held key.
 

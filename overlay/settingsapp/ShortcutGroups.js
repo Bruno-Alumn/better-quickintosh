@@ -64,6 +64,12 @@ const finder = {
     "Shift Command period": "Show Hidden Files",
 }
 
+const keyCaps = {super: "⌘", shift: "⇧", alt: "⌥", ctrl: "⌃", slash: "/", backslash: "\\", comma: ",", period: ".", minus: "-", plus: "+", equal: "=",
+    bracketleft: "[", bracketright: "]", masculine: "º", left: "←", right: "→", up: "↑", down: "↓", return: "↩", tab: "⇥", backspace: "⌫", escape: "esc",
+    space: "Space"}
+function keyCap(key) {
+    return keyCaps[key.trim().toLowerCase()] || key
+}
 const quickintosh = {"Gaming Mode": "QuickGaming"}
 
 function normalized(value) {
@@ -128,7 +134,7 @@ function buildIndex(items, mac, translate) {
         take("Apps and windows", windows, item => item.editable && /^(Show desktop|Application overview|Force Quit)/.test(item.name))
         take("Editing and navigation", editing, item => item.editable && /^(Shift )?Command /.test(item.name))
         take("Finder", finder, item => item.editable && /^(Open Finder|Finder )/.test(item.name))
-        take("Mac shortcuts", {}, item => item.name.startsWith("Mac: ")) // of our hypr/*.lua
+        take("Mac shortcuts", {}, item => item.name.startsWith("Mac: ") && !item.key.includes("mouse:")) // of our hypr/*.lua
         special()
     }
     take("Screenshots and recording", {}, item => item.editable && /^(Screenshot|Capture|GPU Screen Recorder|OCR)/.test(item.name))
