@@ -68,7 +68,9 @@ Scope {
         root.lastNotifCount = count;
         root.notifStack = next;
         if (answered) {
-            root.notifIndex = Math.max(0, next.indexOf(answered)); // 0: this one took its place
+            const kept = next.indexOf(answered);
+            root.notifIndex = Math.max(0, kept);
+            if (kept < 0) root.fillNotif(); // from the same person: shown, and what the reply goes to
             return;
         }
         root.notifIndex = 0;
@@ -110,6 +112,11 @@ Scope {
     }
 
     function showNotif() {
+        root.fillNotif();
+        root.replyOn = "";
+    }
+
+    function fillNotif() {
         const e = root.notifStack[root.notifIndex];
         if (!e)
             return;
@@ -123,7 +130,6 @@ Scope {
         root.notifMsgs = e.msgs || [e.body];
         root.notifCritical = e.critical === true;
         root.notifLive = e.live || null;
-        root.replyOn = "";
     }
 
     function scrollNotif(step) {

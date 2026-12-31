@@ -609,7 +609,7 @@ class DesktopIcons(unittest.TestCase):
         run = lambda *steps: run_qml(code, json.dumps(steps) + ".map(([there, now]) => root.raiseStep(times, there, true, now))")
         self.assertEqual(run([False, 1000], [False, 1060], [False, 1300], [True, 1360]), ["ask", "wait", "ask", "stop"])
         self.assertEqual(run([True, 1000], [True, 1060], [True, 1900]), ["ask", "wait", "stop"])  # late ticks
-        self.assertEqual(run([False, 1000], [False, 2200]), ["ask", "stop"])
+        self.assertEqual(run([False, 1000], [False, 1700]), ["ask", "stop"])  # by then it may be another window that was chosen
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
@@ -2274,13 +2274,13 @@ const live = id => ({tracked: true, expire() { expired.push(id) }});
 
     def test_a_reply_being_written_stays(self):
         code = """const MessageSequence = {merge: (a, b) => a.concat([b])}; let shown = 0;
-const root = {notifStack: [], notifIndex: 0, replyOn: '', lastNotifKey: '', lastNotifAt: 0, lastNotifMsgs: [], hub: {flashKind: 'notif'}, showNotif() { shown++; root.replyOn = '' }};
+const root = {notifStack: [], notifIndex: 0, replyOn: '', lastNotifKey: '', lastNotifAt: 0, lastNotifMsgs: [], hub: {flashKind: 'notif'}, showNotif() { shown++; root.replyOn = '' }, fillNotif() { root.filled = front() + root.notifStack[root.notifIndex].count }};
 const push = who => root.pushNotif({app: 'a', summary: who, body: 'b'}), front = () => root.notifStack[root.notifIndex].summary;
 """ + qml("rosa/overlays/IslandNotices.qml", "pushNotif")
         self.assertEqual(run_qml(code, "(() => { push('Anna'); root.replyOn = 'eDP-1'; for (const n of [1, 2, 3, 4, 5, 6]) push('s' + n); "
                                        "return [front(), root.replyOn, shown, root.notifStack.length] })()"), ["Anna", "eDP-1", 1, 5])
-        self.assertEqual(run_qml(code, "(() => { push('Anna'); push('Ben'); root.notifIndex = 1; root.replyOn = 'eDP-1'; push('Anna'); return [front(), root.replyOn, root.notifIndex] })()"),
-                         ["Anna", "eDP-1", 0])
+        self.assertEqual(run_qml(code, "(() => { push('Anna'); push('Ben'); root.notifIndex = 1; root.replyOn = 'eDP-1'; push('Anna'); return [front(), root.replyOn, root.notifIndex, root.filled] })()"),
+                         ["Anna", "eDP-1", 0, "Anna2"])
         self.assertEqual(run_qml(code, "(() => { push('Anna'); push('Ben'); return [front(), shown] })()"), ["Ben", 2])
 
         code = """const notices = {replyOn: 'eDP-1'}, IslandConfig = {s: () => true, on: () => true, spec: {}}, flashLife = {restart() {}};
