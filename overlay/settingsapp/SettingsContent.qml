@@ -46,14 +46,14 @@ ScrollView{
   id:notificationSoundPicker;title:I18n.tr('Choose Notification Sound')
   nameFilters:['Audio files (*.wav *.ogg *.oga *.mp3 *.flac *.aiff *.caf *.m4a)']
   property string before:''
-  onAccepted:{SettingsPreferences.notifications.soundFile=selectedFile.toString();SettingsPreferences.notifications.sound='custom'}
+  onAccepted:{SettingsPreferences.notifications.soundFile=selectedFile.toString();SettingsPreferences.notifications.sound='custom';before=''}
   onRejected:root.soundNotChosen('sound','soundFile',this)
  }
 
  CallDialogs.FileDialog{
   id:callRingtonePicker;title:I18n.tr('Choose Call Ringtone');nameFilters:['Audio (*.wav *.ogg *.mp3 *.m4r *.m4a *.flac *.aiff *.caf)']
   property string before:''
-  onAccepted:{SettingsPreferences.notifications.callRingtoneFile=selectedFile.toString();SettingsPreferences.notifications.callRingtone='custom'}
+  onAccepted:{SettingsPreferences.notifications.callRingtoneFile=selectedFile.toString();SettingsPreferences.notifications.callRingtone='custom';before=''}
   onRejected:root.soundNotChosen('callRingtone','callRingtoneFile',this)
  }
 
@@ -827,6 +827,6 @@ ScrollView{
   }
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.accentMode==='manual';label:I18n.tr('Accent color');value:Theme.accent;onPicked:value=>Theme.setAccent(String(value))}
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:AppearanceState.iconColor;onPicked:value=>{ShellConfig.options.appearance.iconDarkColor=String(value);ShellConfig.options.appearance.iconLightColor=String(value)}}
-  BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''] && !(root.current.query==='network' && root.stateData.network);running:visible;implicitWidth:24;implicitHeight:24}
+  BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''] && !(root.current?.query==='network' && root.stateData.network);running:visible;implicitWidth:24;implicitHeight:24}
  }
 }

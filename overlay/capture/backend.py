@@ -32,6 +32,14 @@ def run(args,**kwargs):
         return result
 def output(args):return run(args,stdout=subprocess.PIPE,text=True,timeout=8).stdout
 def emit(kind,**data):print(json.dumps(dict(type=kind,**data)),flush=True)
+def ocr_languages(wanted):
+    """Those of the languages that are installed: one missing file makes tesseract fail outright."""
+    wanted=[name for name in re.split(r'[+,\s]+',str(wanted or '')) if name] or ['eng']
+    try:installed=output(['tesseract','--list-langs']).split('\n')[1:]
+    except (OSError,subprocess.SubprocessError):installed=[]
+    installed=[name.strip() for name in installed if name.strip() and name.strip()!='osd']
+    if not installed:return '+'.join(wanted)
+    return '+'.join([name for name in wanted if name in installed] or (['eng'] if 'eng' in installed else installed[:1]))
 def notify(title,body='',path=None):
     def worker():
         try:
@@ -328,7 +336,7 @@ class Worker:
                 subprocess.Popen(['xdg-open','https://lens.google.com/uploadbyurl?url='+urllib.parse.quote(url,safe='')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 emit('complete',action='lens',saved='');return
             if kind in ('ocr','ocrReview'):
-                text=output(['tesseract',str(source),'stdout','-l',config.get('ocrLanguages','eng'),'--psm','6']).strip()
+                text=output(['tesseract',str(source),'stdout','-l',ocr_languages(config.get('ocrLanguages','eng')),'--psm','6']).strip()
                 if not text:emit('emptyOcr');return
                 if kind=='ocrReview':emit('result',title='Text Capture',text=text);return
                 copy_data(text=text);emit('complete',action='ocr',saved='');return

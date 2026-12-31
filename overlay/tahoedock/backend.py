@@ -113,6 +113,7 @@ def capture_directory():
  try:return Path(json.loads((HOME/'.config/quickintosh/shell-config.json').read_text()).get('capture',{}).get('directory','~/Desktop')).expanduser()
  except (OSError,ValueError):return HOME/'Desktop'
 def recent(limit=100):
+ """The newest files, and how many there are in all."""
  times={}
  try:
   for entry in ET.parse(HOME/'.local/share/recently-used.xbel').getroot().findall('bookmark'):
@@ -129,13 +130,13 @@ def recent(limit=100):
   if folder.is_dir():
    for path in sorted(folder.glob('Screenshot*'),key=lambda p:p.stat().st_mtime if p.exists() else 0,reverse=True)[:100]:
     if path.is_file():times[str(path)]=max(times.get(str(path),0),path.stat().st_mtime)
- policy=recent_policy();items=[]
+ policy=recent_policy();items=[];more=0
  for path,stamp in sorted(times.items(),key=lambda x:x[1],reverse=True):
   if stamp<=max(policy.get('clearBefore',0),policy.get('paths',{}).get(path,0)):continue
+  if len(items)>=limit:more+=os.path.exists(path);continue
   try:items.append(fileitem(Path(path)))
   except OSError:continue
-  if len(items)>=limit:break
- return items
+ return items,len(items)+more
 
 class Watcher:
  def __init__(self):
@@ -194,7 +195,7 @@ class Watcher:
 def listfiles(folder,sort,limit=100):return listed(folder,sort,limit)[0]
 def listed(folder,sort,limit=100):
  """The first items, and how many there are in all."""
- if folder=='recent':items=recent(limit);return items,len(items)
+ if folder=='recent':return recent(limit)
  if folder=='trash':items=trashfiles(sort,limit);return items,max(len(items),trashcount())
  p=Path(folder).expanduser()
  if not p.is_dir():raise ValueError('Folder is unavailable')

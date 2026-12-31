@@ -4,6 +4,26 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.26 - 2026-12-31
+
+A twentieth pass: the lock screen follows the 12-hour clock, and looking at the AI page no longer changes the provider.
+
+### Fixed
+
+- **Lock screen:** with a 12-hour clock in the menu bar the lock screen shows 9:41 as well, not 21:41. If that ever fails
+  to start, the lock screen starts again with the clock it had before.
+- **AI settings:** opening the page while signed in to ChatGPT set the provider back to ChatGPT. Now only signing in does.
+- **Menu bar:** with the battery's icon off and its percentage on, only the percentage shows; the switch did nothing. With
+  the date hidden, a 12-hour clock stays one.
+- **Text capture:** works when one of the recognition languages is not installed. It uses those that are.
+- **Bluetooth settings:** "No device found" no longer stands below the devices that were found.
+- **Dock:** the stack of recent files tells how many there are when there are more than a hundred.
+
+### Not tested
+
+- On the laptop: it was off. Text capture was not run with real language files, nor the AI page with a real account, and
+  no Bluetooth device was near.
+
 ## 0.7.25 - 2026-12-31
 
 A nineteenth pass: the Trackpad page works on the laptop, Dock stacks tell how much is in a folder, and no sound setting ends in silence by accident.

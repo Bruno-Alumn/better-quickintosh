@@ -79,7 +79,8 @@ ContentPage {
             }
 
             CFText {font.family:'SF Pro Text';
-                text: BluetoothState.isScanning ? I18n.tr("Searching…") : I18n.tr("Aucun appareil trouvé")
+                text: BluetoothState.isScanning ? I18n.tr("Searching…")
+                    : BluetoothState.otherDevices.length > 0 ? "" : I18n.tr("Aucun appareil trouvé")
                 font.pixelSize: 13
                 gray: true
                 Layout.fillWidth: true

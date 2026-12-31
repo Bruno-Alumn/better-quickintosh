@@ -115,16 +115,27 @@ fi
 # ends with an uncaught C++ exception when that is no link: a clock in UTC is better than no lock.
 if [ -z "${TZ:-}" ] && [ ! -L "${QI_LOCALTIME:-/etc/localtime}" ]; then export TZ=UTC; fi
 
-trap 'rm -f "$RUNTIME/quickintosh-lock-active" "$RUNTIME/quickintosh-touchid-status"' EXIT
+# $TIME has 24 hours, and $TIME12 is "09:41 PM". With a 12-hour clock in the menu bar, hyprlock gets a
+# copy of its configuration whose clock says 9:41. Without the copy, or after a crash, it uses its own file.
+CLOCK12=()
+CONF="$HOME/.config/hypr/hyprlock.conf"
+if [ "$(jq -r '.topbar.clockFormat | strings | test("H") | not' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null)" = true ]; then
+    sed -E "s|^( *text = )(<span [^>]*>)[$]TIME</span>\$|\1cmd[update:2000] LC_ALL=C date +'\2%-I:%M</span>'|" "$CONF" \
+        > "$RUNTIME/quickintosh-hyprlock.conf" 2>/dev/null \
+        && grep -q '%-I:%M</span>' "$RUNTIME/quickintosh-hyprlock.conf" && CLOCK12=(--config "$RUNTIME/quickintosh-hyprlock.conf")
+fi
+
+trap 'rm -f "$RUNTIME/quickintosh-hyprlock.conf" "$RUNTIME/quickintosh-lock-active" "$RUNTIME/quickintosh-touchid-status"' EXIT
 crashes=0
 status=0
 while :; do
     touch "$RUNTIME/quickintosh-lock-active"
     printf '<span weight="medium">Touch ID or Enter Password</span>\n' > "$RUNTIME/quickintosh-touchid-status"
     started=$SECONDS
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$HYPRLOCK" 9>&-
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$HYPRLOCK" ${CLOCK12[@]+"${CLOCK12[@]}"} 9>&-
     rc=$?
     [ "$rc" -eq 0 ] && break
+    CLOCK12=()
     # hyprlock died without unlocking. The compositor keeps the session locked with nothing to
     # type into, so start it again (needs misc:allow_session_lock_restore). If it keeps dying
     # (bad config, broken GPU driver), hand over to the shell's lock instead of looping.
