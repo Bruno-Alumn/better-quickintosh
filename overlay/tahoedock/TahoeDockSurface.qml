@@ -474,9 +474,18 @@ Scope {
   const entry=root.entries.find(e=>e.kind==='app' && e.instances && e.instances.length &&
    (own!=='' && String(e.key || '').toLowerCase()===own || DesktopEntries.heuristicLookup(e.key || e.cmd)?.id===desktop.id))
   if(!entry)return false
-  raising.entry=entry;raising.waited=raising.asked=0
+  raising.entry=entry;raising.waited=0;raising.times=({})
   raising.restart()
   return true
+ }
+ // By the clock, not by the ticks: those come late on a busy laptop, and it then took the keyboard back from
+ // the window that was chosen next.
+ function raiseStep(times,there,visible,now){
+  if(times.first===undefined){times.first=times.last=now;return 'ask'}
+  if(now-times.first>=(there ? 300:1200))return 'stop'
+  if(there || !visible || now-times.last<300)return 'wait'
+  times.last=now
+  return 'ask'
  }
  // Not before the panel that asks is gone: until then Hyprland gives the keyboard to no window, and then to the
  // one behind the panel, which can come after our request. So look, and ask again.
@@ -484,13 +493,13 @@ Scope {
   id:raising;interval:60;repeat:true
   property var entry:null
   property int waited:0
-  property int asked:0
+  property var times:({})
   onTriggered:{
    if(Panels.spotlightOpened && ++waited<30)return
-   const there=asked>0 && entry.instances.some(w=>w.address===controller.focusedAddress)
-   if(there && asked>=5 || asked>=20){stop();entry=null;return}
-   if(!there && (asked===0 || asked%5===0 && entry.instances.some(w=>w.ws>=0)))root.bring(entry)
-   asked++
+   const there=entry.instances.some(w=>w.address===controller.focusedAddress)
+   const step=root.raiseStep(times,there,entry.instances.some(w=>w.ws>=0),Date.now())
+   if(step==='ask')root.bring(entry)
+   else if(step==='stop'){stop();entry=null}
   }
  }
  Component.onDestruction:if(RunningApps.dock===root)RunningApps.dock=null
