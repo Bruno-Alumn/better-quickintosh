@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """drive-lock.py OUT: walk away from the laptop and come back. It must lock, stay locked whatever dies, and open again
 with the password only."""
+import json
 import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 from person import OUT, Hands, ask, check, config_loads, finish, focused, shot, start, wait, window
 
@@ -94,6 +96,21 @@ check("a wrong password does not open it", locked)
 shot("wrong")
 opens("the right one does")
 check("the window has the keyboard back", lambda: focused() == "rig.One", focused)
+
+# --- the clock of the menu bar has 12 hours
+settings = Path(HOME) / ".config/quickintosh/shell-config.json"
+before = settings.read_text() if settings.exists() else "{}"
+twelve = json.loads(before)
+twelve.setdefault("topbar", {})["clockFormat"] = "ddd d MMM h:mm AP"
+settings.write_text(json.dumps(twelve))
+time.sleep(1)
+hands.combo("ctrl+cmd+q")
+check("it locks with a 12-hour clock", locked, hyprlocks)
+check("from the copy of the configuration", lambda: b"quickintosh-hyprlock.conf" in Path(f"/proc/{hyprlocks()[0]}/cmdline").read_bytes(), hyprlocks)
+check("and shows the time", drawn, seconds=15)
+shot("locked-12-hours")
+opens("the password opens that one too")
+settings.write_text(before)
 
 # --- many ask at once: the lid, the idle time and the shortcut
 several = [subprocess.Popen([LOCK]) for _ in range(4)]
