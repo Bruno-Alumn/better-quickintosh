@@ -152,11 +152,13 @@ Scope {
      Layout.fillWidth:true;spacing:0
      Repeater{model:EmojiState.categories
       delegate:Button {
+       id:tab
        required property var modelData
        Layout.fillWidth:true;Layout.preferredHeight:30
        Accessible.name:I18n.tr(modelData.name);checkable:true;checked:EmojiState.category===modelData.group && !EmojiState.query
        onClicked:{EmojiState.query='';EmojiState.category=modelData.group;search.forceActiveFocus()}
-       contentItem:Text{text:parent.modelData.icon;font.family:'Symbols Nerd Font Mono';font.pixelSize:18;color:parent.checked ? Theme.accent:win.inkQuiet;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+       contentItem:Image{source:Quickshell.shellDir+'/assets/icons/emoji/'+parent.modelData.icon+'.svg';sourceSize:Qt.size(36,36);fillMode:Image.PreserveAspectFit;mipmap:true;layer.enabled:true;layer.effect:MultiEffect{brightness:1;colorization:1;colorizationColor:tab.checked ? Theme.accent:win.inkQuiet}}
+       padding:6
        background:Rectangle{radius:8;color:parent.checked ? Qt.rgba(Theme.accent.r,Theme.accent.g,Theme.accent.b,.12):'transparent'}
        ToolTip.visible:hovered;ToolTip.delay:700;ToolTip.text:I18n.tr(modelData.name)
       }
