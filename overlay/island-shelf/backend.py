@@ -11,6 +11,8 @@ from vault_ops import VaultOperations
 from media_queue import MediaQueue
 from transcribe_backend import LANGUAGES as TRANSCRIBE_LANGUAGES
 
+def visible(folder):return [str(p) for p in Path(folder).iterdir() if not p.name.startswith('.')]
+
 class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,MediaQueue):
     def __init__(self,root=None):
         self.root=Path(root or Path.home()/'.local/state/quickintosh/island-shelf')
@@ -60,7 +62,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             try:count=sum(1 for _ in itertools.islice(p.iterdir(),10000)) if p.is_dir() else 0
             except OSError:count=0
             mime=mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
-            try:rows.append(dict(item,name=p.name,directory=p.is_dir(),size=s.st_size,uri=p.as_uri(),preview=self.thumbnail(p,mime),mime=mime,dimensions=self.dimensions(p,mime),textPreview=self.text_preview(p,mime),count=count))
+            try:rows.append(dict({k:v for k,v in item.items() if k!='seen'},name=p.name,directory=p.is_dir(),size=s.st_size,uri=p.as_uri(),preview=self.thumbnail(p,mime),mime=mime,dimensions=self.dimensions(p,mime),textPreview=self.text_preview(p,mime),count=count))
             except (OSError,ValueError):continue
         return sorted(rows,key=lambda x:(not x.get('pinned',False),-x.get('added',0)))
     def known(self,values):
@@ -230,15 +232,15 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         elif action=='track':
             self.managed(values)
             for x in self.items:
-                if x['path'] in values and Path(x['path']).is_dir():x['tracked']=not x.get('tracked',False);x['pinned']=True;x['seen']=[str(p) for p in Path(x['path']).iterdir()][:2048]
+                if x['path'] in values and Path(x['path']).is_dir():x['tracked']=not x.get('tracked',False);x['pinned']=True;x['seen']=visible(x['path'])
             self.save()
         elif action=='scanTracked':
             arrivals=[]
             for x in list(self.items):
                 if not x.get('tracked'):continue
-                try:current=[str(p) for p in Path(x['path']).iterdir() if not p.name.startswith('.')][:2048]
+                try:current=visible(x['path'])
                 except OSError:continue
-                arrivals.extend(p for p in current if p not in x.get('seen',[]));x['seen']=current
+                seen=set(x.get('seen',[]));arrivals.extend(p for p in current if p not in seen);x['seen']=current
             if arrivals:self.add(arrivals)
         elif action=='archive':self.archive(values)
         elif action=='copy':
