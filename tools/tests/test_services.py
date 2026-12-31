@@ -2569,6 +2569,55 @@ class TrayFiles(unittest.TestCase):
         self.assertEqual(json.loads(damaged.read_text()), {"keys": []})
         self.assertEqual((self.home / "tools/preferences.json.broken").read_text(), '{"keys": [{"id"')
 
+    def test_a_wrong_price_says_so_and_a_copied_key_can_be_pasted(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        event = {"tool": "keys", "action": "saveLicense", "name": "App", "credential": "K", "paid": "12,50"}
+        answer = io.StringIO()
+        with mock.patch.object(module.sys, "stdin", io.StringIO(json.dumps(event) + "\n")), mock.patch.object(module.sys, "stdout", answer), \
+                mock.patch.object(module.Path, "home", return_value=self.home):
+            module.main()
+        self.assertEqual(json.loads(answer.getvalue()), {"error": "Enter a valid price."})
+        tools = module.DashboardTools(self.home / "tools")
+        tools.save({"keys": [{"id": "a" * 32, "name": "mine"}]})
+        ran = mock.Mock(side_effect=lambda command, **_k: mock.Mock(returncode=int("--sensitive" in command)))  # an older wl-copy
+        with mock.patch.object(tools, "secret", return_value="K"), mock.patch.object(module.shutil, "which", return_value="wl-copy"), \
+                mock.patch.object(module.subprocess, "run", ran):
+            tools.licenses({"action": "copyLicense", "id": "a" * 32})
+        self.assertEqual([("--sensitive" in call.args[0], "--paste-once" in call.args[0], call.kwargs["input"], call.kwargs["stderr"])
+                          for call in ran.call_args_list], [(True, False, "K", subprocess.DEVNULL), (False, False, "K", subprocess.DEVNULL)])
+
+    def test_converted_sales_have_cents(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        tools = module.DashboardTools(self.home / "tools")
+        charge = {"id": "a", "type": "charge", "created": int(time.time()) - 2, "currency": "eur", "amount": 1999, "fee": 88}
+
+        def get(url, headers=None):
+            return {"data": [charge], "has_more": False} if "stripe" in url else [{"base": "USD", "quote": "EUR", "rate": 0.92, "date": "2026-12-30"}]
+        tools.save({"sales": {"providers": ["stripe"], "convertCurrency": True, "currency": "USD"}})
+        with mock.patch.object(tools, "secret", return_value="K"), mock.patch.object(tools, "get", get):
+            shown = json.dumps(tools.sales())
+        self.assertIn("21.73", shown)
+        self.assertNotRegex(shown, r"21\.\d{3}")
+
+    def test_results_of_tools_are_not_prompts(self):
+        usage = load(REPO / "overlay/island-shelf/ai_usage.py", "ai_usage")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+        lines = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": "fix the bug"}}]
+        for n in range(3):
+            lines += [{"type": "assistant", "timestamp": stamp, "message": {"id": f"m{n}", "role": "assistant", "content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {}}]}},
+                      {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}}]
+        self.file(".claude/projects/p/s.jsonl", "\n".join(map(json.dumps, lines)))
+        rows = {row["title"]: str(row["value"]) for row in usage.scan(self.home)["rows"]}
+        self.assertEqual((rows["Prompts"], rows["Tool calls"]), ("1", "3"))
+
+    def test_a_file_dialog_does_not_send_its_app_to_the_rail(self):
+        windows = json.dumps([{"address": "0xa", "class": "org.gimp", "workspace": {"id": 1, "name": "1"}},
+                              {"address": "0xb", "class": "org.quickintosh.Finder.FileChooser", "workspace": {"id": 1, "name": "1"}}])
+        rows = js("StageModel.js", f"groups({windows}, 1, {{}}, false, ['0xb', '0xa']).map(row => row.key)", folder=REPO / "overlay/workspaceoverview")
+        self.assertEqual(rows, ["0xa"])
+
     def test_licenses_saved_at_the_same_time(self):
         with mock.patch.dict(sys.modules, file_ops=self.ops):
             tools = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools").DashboardTools(self.home / "tools")

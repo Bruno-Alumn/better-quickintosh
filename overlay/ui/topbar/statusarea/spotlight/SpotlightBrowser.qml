@@ -243,7 +243,7 @@ Item {
             const jump = (k===Qt.Key_PageDown || k===Qt.Key_PageUp) ? Math.max(1,Math.floor((gridMode ? grid.height:results.height)/(gridMode ? 100:44)))*stride : stride
             select(!explicitSelection && gridMode ? 0 : i+((k===Qt.Key_Up || k===Qt.Key_PageUp)?-jump:jump))
         } else if (gridMode && (explicitSelection || !field.text) && (k===Qt.Key_Left || k===Qt.Key_Right))
-            select(i+(k===Qt.Key_Left?-1:1))
+            select(!explicitSelection ? 0 : i+(k===Qt.Key_Left?-1:1))
         // Cmd+Return arrives as Ctrl+Return.
         else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && ctrl && current?.path && !current.isWallpaper) openPath(current.path, true)
         else if (k === Qt.Key_Return || k === Qt.Key_Enter) activate(calculation || current)

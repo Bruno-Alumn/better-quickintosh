@@ -227,6 +227,7 @@ spacing:4
         }
         SettingsCard {
             Layout.leftMargin:24;Layout.rightMargin:24
+            visible:!!root.selectedApp || (root.stats.apps || []).length>0
             title:I18n.tr('Most Used Apps')
             Item {
                 Layout.fillWidth:true;implicitHeight:appsColumn.implicitHeight
@@ -263,6 +264,7 @@ separator:false}
         }
         SettingsCard {
             Layout.leftMargin:24;Layout.rightMargin:24
+            visible:(root.stats.timeline || []).length>0 || root.stats.sessions>0
             title:I18n.tr('Activity Timeline')
             Item {
                 Layout.fillWidth:true;implicitHeight:timelineColumn.implicitHeight
@@ -275,7 +277,6 @@ separator:false}
                             Text{text:root.duration(modelData.seconds);font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
                         }
                     }}
-                    Text{visible:!(root.stats.timeline || []).length;text:I18n.tr('Sessions will appear here as you use apps.');font.family:'SF Pro Text';font.pixelSize:12;color:Theme.textSecondary;wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.topMargin:8;Layout.bottomMargin:8}
                     MoreRow { total: (root.stats.timeline || []).length; limit: root.sessionLimit; onResizeList: count => root.sessionLimit=count }
                     Text{visible:root.stats.timelineLimited || false;text:I18n.tr('Showing the latest 200 sessions. Export to see all events.');font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary;wrapMode:Text.WordWrap;Layout.fillWidth:true}
                 }

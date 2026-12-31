@@ -6,7 +6,7 @@ import qs.ui.settings.widgets
 ContentPage {
  id:root
  readonly property var cfg:ShellConfig.options.capture
- SettingsCard{title:I18n.tr('Screenshots')
+ SettingsCard{
   SettingsRow{label:I18n.tr('Save a PNG automatically when copying');kind:'switch';checked:root.cfg.autoSave;onToggled:value=>root.cfg.autoSave=value}
   SettingsPathRow{label:I18n.tr('Save location');path:root.cfg.directory;onEdited:value=>root.cfg.directory=value}
   SettingsRow{label:I18n.tr('File name');kind:'field';value:root.cfg.filenameTemplate;onEdited:value=>root.cfg.filenameTemplate=value}
