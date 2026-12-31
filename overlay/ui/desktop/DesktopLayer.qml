@@ -68,6 +68,7 @@ Scope {
         readonly property bool held: stage.held || FileDragState.busy
         property bool wanted: false
         function take() {
+            if (WidgetState.galleryZone !== "") return // it has the keyboard, for its search and for Escape
             if (win.held) win.wanted = true
             else taking.restart()
         }

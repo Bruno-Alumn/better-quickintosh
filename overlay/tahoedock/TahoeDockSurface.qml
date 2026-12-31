@@ -607,7 +607,8 @@ Scope {
  Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
  // Where the keyboard is, or after a click on the Dock while it has the keyboard.
  function openAt(index,modifiers){keyPress.entry=entries[index];keyPress.index=index;keyPress.modifiers=modifiers;leaveKeys();keyPress.restart()}
- onDockDraggingChanged:if(dockDragging)leaveKeys()
+ // After the drag: Hyprland lets go of the button when the Dock gives the keyboard back, which dropped it at once.
+ onDockDraggingChanged:if(!dockDragging)leaveKeys()
  Connections{target:root.controller;function onMenuVisibleChanged(){if(root.controller.menuVisible)root.leaveKeys()}}
  // Hyprland ends every grab when a panel asks for the keyboard: take ours after that, or it would end our keys.
  property bool keysGrabbed:false
