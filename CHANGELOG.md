@@ -10,7 +10,8 @@ A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less
 
 ### Fixed
 
-- **Files dragged on the desktop go where they are dropped.** A file dropped on a folder goes into it; it only changed
+- **Files on the desktop can be dragged again.** Since 0.7.10 Hyprland let go of the mouse button as soon as a file or the
+  wallpaper was pressed, so no drag and no selection band began. A file dropped on a folder goes into it; it only changed
   places with the folder. Dragging a selected folder a little no longer moves the other selected files into it.
 - **A compressed picture looks the same.** Transparent PNGs with a palette lost their transparency, photos lost their
   colour profile and looked duller, and a transparent picture turned into JPEG or PDF got a black background; it is
