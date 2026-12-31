@@ -777,7 +777,9 @@ PadUI.ControllerScope {
       width:!separator ? tile.width : root.vertical ? root.actualSize+16 : 12
       height:!separator ? tile.height : root.vertical ? 12 : root.actualSize+16
       transform:Translate{x:root.vertical ? 0:root.lensLayout.offsets[slot.index] || 0;y:root.vertical ? root.lensLayout.offsets[slot.index] || 0:0}
-      Rectangle{visible:slot.separator;anchors.centerIn:parent;width:root.vertical ? root.actualSize*.7 : 1;height:root.vertical ? 1 : root.actualSize*.7;color:Theme.isLight ? Qt.rgba(0,0,0,0.22):'#50ffffff';radius:1}
+      Rectangle{visible:slot.separator;anchors.centerIn:parent;width:root.vertical ? root.actualSize*.7 : 1;height:root.vertical ? 1 : root.actualSize*.7;color:Theme.isLight ? Qt.rgba(0,0,0,0.22):'#50ffffff';radius:1
+       Rectangle{visible:Theme.isLight && !Theme.plainSurfaces;x:root.vertical ? 0:1;y:root.vertical ? 1:0;width:parent.width;height:parent.height;radius:1;color:'#59ffffff'}
+      }
       MouseArea{
        objectName:'dock-separator-target'
        anchors.fill:parent

@@ -29,6 +29,7 @@ Scope {
   WlrLayershell.keyboardFocus:EmojiState.opened ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
   mask:EmojiState.opened ? null:emptyMask
   Region{id:emptyMask}
+  TypeAhead{namespace:'quickintosh-emoji-picker'}
   property real progress:EmojiState.opened ? 1:0
   Behavior on progress{NumberAnimation{id:appearance;duration:ShellMotion.duration(100);easing.type:Easing.OutCubic}}
   Connections{target:EmojiState
@@ -95,7 +96,7 @@ Scope {
       // As in Spotlight (SpotlightQuery.js, heldLetter).
       Keys.onPressed:event=>{if(event.isAutoRepeat && event.text>=' ' && event.text!=='\x7f')event.accepted=true}
       Keys.onDownPressed:{grid.forceActiveFocus();grid.currentIndex=Math.max(0,grid.currentIndex)}
-      function chooseFirst(){if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])}
+      function chooseFirst(){EmojiState.settle();if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])}
       Keys.onReturnPressed:chooseFirst()
       Keys.onEnterPressed:chooseFirst()
      }

@@ -134,7 +134,7 @@ Singleton {
 
     function check(boot) {
         const now = Date.now();
-        let fire = [];
+        let fire = [], missed = [];
         let changed = false;
         const next = root.items.map(r => {
             if (r.fired || r.done || r.at > now)
@@ -143,12 +143,17 @@ Singleton {
             const late = now - r.at;
             if (!boot || late < 12 * 3600000)
                 fire.push(r);
+            else
+                missed.push(r);
             return Object.assign({}, r, { fired: true });
         });
         if (!changed)
             return;
         root.items = next;
         root.persist();
+        if (missed.length > 0)
+            Quickshell.execDetached(["notify-send", "-a", "Reminders", Native.I18n.tr("Missed while the computer was off"),
+                missed.map(r => r.title + " · " + Native.I18n.date(new Date(r.at), "d MMM " + Native.ShellConfig.timeFormat)).join("\n")]);
         for (const r of fire) {
             root.ring(r);
             root.due(r);
@@ -188,22 +193,28 @@ Singleton {
             return null;
         };
 
-        const cut = (re) => {
-            const m = s.match(re);
+        const cut = (re, fits) => {
+            let m = s.match(re);
+            if (m && fits && !fits(m))
+                m = null;
             if (m)
                 s = s.replace(re, " ");
             return m;
         };
 
-        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d)(?=\s)/i);
+        // "in 1 hour 30 minutes" is 90 minutes
+        s = s.replace(/(\s(?:через|in)\s+)(\d+)\s*(?:час(?:а|ов)?|ч|h|hours?|hrs?)\s+(?:and\s+|и\s+)?(\d+)\s*(?:минут[уы]?|мин\.?|м|m|mins?|minutes?)(?=\s)/i,
+                      (all, start, hours, minutes) => start + (Number(hours) * 60 + Number(minutes)) + " min");
+        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d|недел[юиь]|weeks?|w)(?=\s)/i, m => m[1] || !/^(?:w|недел)/i.test(m[2])); // "in week 3" is a name
         if (m) {
             const n = m[1] ? parseFloat(m[1].replace(",", ".")) : 1;
             const u = m[2].toLowerCase();
-            const unit = /^(м|m|мин)/.test(u) ? 60000 : /^(ч|h|час)/.test(u) ? 3600000 : 86400000;
+            const weeks = /^(нед|w)/.test(u) ? 7 : 1;
+            const unit = /^(м|m|мин)/.test(u) ? 60000 : /^(ч|h|час)/.test(u) ? 3600000 : 86400000 * weeks;
             // A day is not always 24 hours.
-            relDays = unit === 86400000 && n % 1 === 0 ? n : 0;
+            relDays = unit >= 86400000 && n % 1 === 0 ? n * weeks : 0;
             rel = relDays > 0
-                ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, now.getHours(), now.getMinutes(), now.getSeconds()).getTime() - now.getTime()
+                ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + relDays, now.getHours(), now.getMinutes(), now.getSeconds()).getTime() - now.getTime()
                 : n * unit;
         } else if (cut(/\s(?:через\s+полчаса|in\s+half\s+an\s+hour)(?=\s)/i)) {
             rel = 1800000;
@@ -381,6 +392,7 @@ Singleton {
         }
         function remove(id: int): void { root.remove(id); }
         function done(): void { root.finishRing(); }
+        function ringing(): string { return root.ringing ? root.ringing.title : ""; }
         function demo(): void {
             const r = { id: -1, title: "Позвонить маме", at: Date.now(), done: false, fired: true };
             root.ring(r);

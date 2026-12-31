@@ -24,6 +24,7 @@ ColumnLayout {
     property int offset: 0
     property int sortIndex: 0
     property bool pendingSummary: false
+    property bool filesNext: false // Large Files was asked for before the disk was measured
     property bool cancelled: false
     readonly property bool analyzing: worker.running && task==='scan'
     readonly property bool local: !!volume.path && !volume.remote
@@ -98,10 +99,13 @@ ColumnLayout {
         id:worker
         stdout: SplitParser { onRead: line => panel.accept(JSON.parse(line)) }
         onExited: code => {
+            const files=panel.filesNext && !panel.cancelled && !panel.pendingSummary && code===0 && !!panel.disk.scanned
+            panel.filesNext=false
             if (panel.cancelled || panel.pendingSummary) {
                 panel.pendingSummary=false
                 Qt.callLater(()=>panel.run('summary'))
             } else if (code!==0) panel.message=I18n.tr('Storage analysis failed')
+            else if (files) Qt.callLater(()=>panel.list('files'))
         }
     }
     FolderDialog {
@@ -145,7 +149,11 @@ ColumnLayout {
         visible:panel.local
         title:I18n.tr('Manage Storage')
         enabled:!worker.running
-        SettingsRow { label:I18n.tr('Large Files'); kind:'navigate'; onActivated:{panel.category='';panel.list('files')} available:!!panel.disk.scanned }
+        SettingsRow { label:I18n.tr('Large Files'); kind:'navigate'; onActivated:{
+            panel.category=''
+            if (panel.disk.scanned) panel.list('files')
+            else {panel.section='';panel.items=[];panel.run('scan');panel.filesNext=true}
+        } }
         SettingsRow { label:I18n.tr('Caches and Logs'); kind:'navigate'; onActivated:panel.list('cleanup') }
         SettingsRow { label:I18n.tr('Project outputs'); kind:'navigate'; onActivated:folder.open() }
         SettingsRow { label:I18n.tr('Applications'); kind:'navigate'; onActivated:panel.list('apps') }

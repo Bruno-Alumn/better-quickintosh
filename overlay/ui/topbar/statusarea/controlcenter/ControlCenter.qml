@@ -898,6 +898,8 @@ Scope {
                                         gh: 20
                                         kind: "prev"
                                         col: Theme.ink(parent, false)
+                                        hasPlayer: MprisState.hasPlayer
+                                        enabledBtn: MprisState.canGoPrevious
                                         onClicked: MprisState.previous()
                                     }
                                     PlayerBtn {
@@ -908,6 +910,7 @@ Scope {
                                         gh: 22
                                         kind: root.musicPlaying ? "pause" : "play"
                                         col: Theme.ink(parent, false)
+                                        hasPlayer: MprisState.hasPlayer
                                         onClicked: MprisState.togglePlaying()
                                     }
                                     PlayerBtn {
@@ -918,6 +921,8 @@ Scope {
                                         gh: 20
                                         kind: "next"
                                         col: Theme.ink(parent, false)
+                                        hasPlayer: MprisState.hasPlayer
+                                        enabledBtn: MprisState.canGoNext
                                         onClicked: MprisState.next()
                                     }
                                 }

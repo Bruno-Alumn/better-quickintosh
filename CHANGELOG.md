@@ -4,6 +4,40 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+### Fixed
+
+- **Notes on the island:** opening a note that has plain line breaks and closing it again no longer joins its lines. Such a
+  note is shown as it was typed, and a note that was only looked at is not saved.
+- **Alarms:** an alarm whose time passed less than ten minutes before the shell started rings after all.
+- **Timers** started from the widget or Control Center go on after the shell starts again, and ring if they ended meanwhile.
+- **Reminders:** those that came while the computer was off for more than twelve hours are named in a notification; before,
+  they were ticked off in silence. A click on the island puts a reminder away; it used to stay there until the shell
+  started again. "In 1 hour 30 minutes" and "in 2 weeks" are understood.
+- **Emoji and Spotlight:** what is typed right after the shortcut no longer gets lost now and then. The keys were sent as
+  soon as the panel was there, and a window drops them until it is active, a moment later.
+  Keys are also not held back for many seconds any more when the panel closes at once or the computer is busy.
+- **Emoji:** Return right after the last letter takes the emoji that was typed, not the first of the list before it.
+- **Weather:** "Madrid, ES", "Lima, PE", "Boston, MA" and others whose letters are also a state of Brazil find their city.
+- **Clipboard on the island:** what Spotlight does not show (history switched off, cleared or too old) is not shown there
+  either. Old entries are deleted also while recording is off.
+- **Compress and convert:** videos with odd sides work, and a failure says why. Photos and videos chosen together each stay
+  what they are. Grey pictures with 16 bits do not turn white as JPEG or WebP.
+- **ZIP from the file tray:** links and empty folders are in it, and a folder that may not be read is named instead of left
+  out. Unzip makes links too, as long as they stay inside the folder.
+- **A watched folder** no longer makes the shell read the whole file tray every three seconds, and rests while the screen is locked.
+
+### Changed
+
+- **12 or 24 hours:** World Clock, Digital Clock, the personal clock, the island and Spotlight's preview follow the menu bar.
+  A widget with a choice of its own keeps it. World Clock names the weekday in your language.
+- **Dock:** with the light look the running dot and the divider can be seen on a dark wallpaper.
+- **Control Center:** the music buttons are dimmed while nothing plays.
+- **Settings:** Large Files measures the disk first instead of being greyed out without a reason; the longest recording is
+  shown in minutes; the file name of screenshots has more room; Bluetooth hides Search while it searches; Find Scanners says
+  what is missing.
+
 ## 0.7.21 - 2026-12-31
 
 A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer look in Dark.

@@ -152,8 +152,13 @@ _G.PANEL_TAKES = panelTakes -- macos-windows.lua
 -- is there Hyprland gives it to the window behind: "blue" searched for "ue", and wrote "bl" in the
 -- letter being written. So the keys are held in a submap of their own, which takes every key, and sent
 -- on when the panel has the keyboard. If it does not come, the window gets them after all.
+-- Hyprland's word is not enough for that: Qt drops keys until its window is active, one round trip after
+-- the layer is there. The shell's panels say when they are (TypeAhead.qml); if one does not, and for
+-- Tinycast, the keys come a little later.
 local TYPE_AHEAD, TYPE_AHEAD_MS = "quickintosh-type-ahead", 700
+local SETTLE_MS, SETTLE_TINYCAST_MS = 2000, 40 -- a panel has always said so, but on a busy computer after a second
 local held = nil -- the keys while they are held
+local heldFor, cameSince = nil, false -- the panel they are for, and whether it was opened since
 hl.define_submap(TYPE_AHEAD, function()
     (hl._quickintoshNativeBind or hl.bind)("catchall", function() end, { ignore_mods = true })
 end)
@@ -180,25 +185,54 @@ end
 -- A reload of this file while keys are held forgets that they are.
 if hl.get_current_submap() == TYPE_AHEAD then hl.timer(letGo, { timeout = 1, type = "oneshot" }) end
 
+-- Not keyboardLayer(): the AI window can be open below, and it has an exclusive keyboard too.
+local function panelHasKeyboard(namespace)
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.mapped and l.keyboard_interactivity == 1 and l.namespace == namespace then return true end
+    end
+    return false
+end
+
 -- `namespace`: the layer that opens. To be called before what opens it.
 local function holdKeysFor(namespace, atMost)
     if held then return end
-    local layer = keyboardLayer()
-    if layer and layer.namespace == namespace then return end -- the shortcut closes it
+    if panelHasKeyboard(namespace) then return end -- the shortcut closes it
     -- Escape is Exposé's as long as that is open, and the panel would never see it.
     if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then MACOS_EXPOSE.exit(nil) end
-    held = {}
+    local mine = {}
+    held, heldFor, cameSince = mine, namespace, false
     hl.dispatch(hl.dsp.submap(TYPE_AHEAD))
-    local waited, timer = 0, nil
-    timer = hl.timer(function()
-        waited = waited + 10
-        local now = keyboardLayer()
-        if not (now and now.namespace == namespace) and waited < (atMost or TYPE_AHEAD_MS) then return end
-        timer:set_enabled(false)
-        letGo()
+    local function done()
+        if held == mine then letGo() end
+    end
+    -- Timers of their own for the longest it may take: on a busy machine the one that looks is late every time.
+    local there, look = false, nil
+    look = hl.timer(function()
+        if held ~= mine then look:set_enabled(false) return end
+        if there or not panelHasKeyboard(namespace) then return end
+        there = true
+        hl.timer(done, { timeout = namespace == TINYCAST_NS and SETTLE_TINYCAST_MS or SETTLE_MS, type = "oneshot" })
     end, { timeout = 10, type = "repeat" })
+    hl.timer(function()
+        if not (there or panelHasKeyboard(namespace)) then done() end
+    end, { timeout = atMost or TYPE_AHEAD_MS, type = "oneshot" })
 end
 _G.HOLD_KEYS_FOR = holdKeysFor
+function _G.KEYS_CAN_COME(namespace)
+    if held and heldFor == namespace and panelHasKeyboard(namespace) then letGo() end
+end
+-- Opened and closed again at once: nothing to wait for. Not so if it is still closing from the time before.
+hl.on("layer.opened", function(layer)
+    if held and layer and layer.namespace == heldFor then cameSince = true end
+end)
+hl.on("layer.closed", function(layer)
+    if not (held and cameSince and layer and layer.namespace == heldFor) then return end
+    local mine = held
+    hl.timer(function() -- it has the keyboard until after this event
+        if held == mine then letGo() end
+    end, { timeout = 10, type = "oneshot" })
+end)
 
 -- With the app switcher open, Cmd and an arrow choose an app.
 local SWITCHER_STEP = { left = "quickshell:switcher-prev", right = "quickshell:switcher-next" }

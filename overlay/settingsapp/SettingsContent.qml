@@ -437,7 +437,7 @@ ScrollView{
     }
     if(devices.jobs.length)result.push(card('Print Queue',devices.jobs.map((job,index)=>info(I18n.tr('Job %1').arg(index+1),job))))
    }
-   const scanRows=[button('Find Scanners','Search','scanner-search',{available:ready && devices.canScan})]
+   const scanRows=[button('Find Scanners','Search','scanner-search',ready ? needs('SANE',devices.canScan):{available:false})]
    if(scanners!==null){
     if(!scanners.length)scanRows.push(info('Scanners',I18n.tr('No scanners found')))
     scanners.forEach((device,i)=>scanRows.push(info('Scanner '+(i+1),device)))

@@ -77,6 +77,8 @@ Item {
  Rectangle {
   readonly property bool active:root.indicators && !!root.entry.running
   width:4;height:4;radius:2;color:Theme.textPrimary
+  // The Dock is clear glass: a dark dot on a dark wallpaper needs an edge to be seen.
+  Rectangle{z:-1;anchors.centerIn:parent;width:6;height:6;radius:3;color:'#99ffffff';visible:Theme.isLight && !Theme.plainSurfaces}
   opacity:active ? 1 : 0
   scale:active ? 1 : 0.4
   visible:opacity>0.01

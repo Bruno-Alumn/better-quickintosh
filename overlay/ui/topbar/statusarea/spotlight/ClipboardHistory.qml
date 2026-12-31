@@ -56,12 +56,12 @@ Scope {
     Timer { id: debounce; interval: 100; onTriggered: store.refresh() }
     Timer {
         // Out of sight it is only about what is too old; an hour kept may be a quarter of an hour more.
-        interval: store.presented ? 60000 : Math.max(60000, Math.min(900000, (store.options.retentionMinutes || 60) * 15000))
+        interval: store.presented && store.recording ? 60000 : !store.recording ? 3600000 : Math.max(60000, Math.min(900000, (store.options.retentionMinutes || 60) * 15000))
         repeat: true
-        running: store.recording
+        running: ShellConfig.ready // what is kept gets too old also when nothing more is recorded
         triggeredOnStart: true
         onTriggered: {
-            if (store.presented) store.refresh()
+            if (store.presented && store.recording) store.refresh()
             else if (!prune.running) prune.running = true
         }
     }

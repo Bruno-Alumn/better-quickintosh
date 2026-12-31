@@ -13,10 +13,21 @@ Singleton {
 
     readonly property string filePath: Quickshell.env("HOME") + "/.config/quickintosh/core/alarms.json"
     property alias alarms: alarmAdapter.list
+    onAlarmsChanged: if (root._begun) alarmAdapter.checked = Math.floor(Date.now() / 60000)
 
     property string firingAlarmId: ""
     property var _waiting: [] // { id, at }, due as well: each rings when the one before it is stopped, within an hour
     property int _lastCheckedMinute: -1
+    // An alarm of 7:00 rings too when the shell starts a little later. It has been looked at when the list last changed:
+    // one set at 7:05 for the next morning is not late.
+    property bool _begun: false
+    function _begin() {
+        if (root._begun) return
+        root._begun = true
+        const now = Math.floor(Date.now() / 60000)
+        root._lastCheckedMinute = alarmAdapter.checked > 0 && alarmAdapter.checked <= now ? Math.max(alarmAdapter.checked, now - 60) : now - 1
+        root._checkAlarms()
+    }
 
     // Keep ringing until dismissed, like macOS. The stop button lives in the
     // built-in notch, which the default "rosa" island replaces, so ring only
@@ -45,15 +56,17 @@ Singleton {
         path: root.filePath
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: DamagedFile.keep(alarmFileView)
+        onLoaded: { DamagedFile.keep(alarmFileView); Qt.callLater(root._begin) }
         onAdapterUpdated: writeAdapter()
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound) writeAdapter()
+            root._begin()
         }
 
         JsonAdapter {
             id: alarmAdapter
             property list<var> list: []
+            property double checked: 0 // the minute until which these alarms have been looked at
         }
     }
 
@@ -133,6 +146,7 @@ Singleton {
     }
 
     function _checkAlarms() {
+        if (!root._begun) return
         var now = Date.now()
         var due = Schedule.due(root.alarms, root._lastCheckedMinute, now)
         root._lastCheckedMinute = Math.floor(now / 60000)
@@ -143,6 +157,7 @@ Singleton {
             if (!a.repeatDays || a.repeatDays.length === 0) root.setAlarmEnabled(a.id, false)
         })
         root._waiting = ids.slice(1).map(id => ({ id: id, at: now })).concat(before)
+        alarmAdapter.checked = root._lastCheckedMinute
         root._ring(ids[0])
     }
 
@@ -164,7 +179,7 @@ Singleton {
         repeat: true
         onRunningChanged: {
             if (!running) return
-            root._lastCheckedMinute = Math.floor(Date.now() / 60000)
+            if (root._begun) root._lastCheckedMinute = Math.floor(Date.now() / 60000)
             interval = Schedule.untilNextMinute(Date.now())
         }
         onTriggered: {
@@ -172,6 +187,4 @@ Singleton {
             interval = Schedule.untilNextMinute(Date.now())
         }
     }
-
-    Component.onCompleted: root._checkAlarms()
 }
