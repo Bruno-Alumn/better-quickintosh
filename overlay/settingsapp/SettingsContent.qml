@@ -116,6 +116,7 @@ ScrollView{
    onStreamFinished:{
     try{root.remote=JSON.parse(text)}
     catch(e){root.remote=Object.assign({},root.remote,{error:'host'})}
+    if(root.remote.error)SettingsState.failed('remote',root.remote.error)
    }
   }
  }
@@ -347,15 +348,15 @@ ScrollView{
   }else if(pageId==='app-permissions'){
    const flatpaks=stateData.privacy?.flatpaks || [],id=selectedPermissionApp || flatpaks[0]?.id || '',permissions=stateData.permissions?.app===id ? stateData.permissions.context || {}:{}
    const shares=String(permissions.shared || '').split(';'),files=String(permissions.filesystems || '').split(';')
-   result.push(card('Sandboxed Applications',[choice('Application',flatpaks.map(a=>a.name),flatpaks.findIndex(a=>a.id===id),'permission-app',{available:flatpaks.length>0})], 'User overrides are isolated to the Quickintosh rice and restored when leaving it.'))
+   if(id)result.push(card('Sandboxed Applications',[choice('Application',flatpaks.map(a=>a.name),flatpaks.findIndex(a=>a.id===id),'permission-app')], 'User overrides are isolated to the Quickintosh rice and restored when leaving it.'))
    if(id)result.push(card('Access',[
     toggle('Network',!!stateData.permissions?.grants?.network,'permission',{permission:'network',target:id}),
     toggle('Home Folder',!!stateData.permissions?.grants?.home,'permission',{permission:'home',target:id}),
     toggle('Downloads Folder',!!stateData.permissions?.grants?.downloads,'permission',{permission:'downloads',target:id})
    ],'Restart the application after changing sandbox permissions.'))
-   else result.push(card('Applications',[info('Flatpak',I18n.tr('No sandboxed application is installed'))]))
+   else result.push(card('Sandboxed Applications',[info('Flatpak',I18n.tr('No sandboxed application is installed'))]))
   }else if(pageId==='passwords'){
-   result.push(card('Passwords & Keys',[button('Your Keyring','Open Passwords…','passwords',needs('Seahorse',cap.passwords)),button('Login Password','Change Password…','password')], 'Credentials remain in the system keyring. Quickintosh does not copy or display saved passwords.'))
+   result.push(card('Passwords',[button('Your Keyring','Open Passwords…','passwords',needs('Seahorse',cap.passwords)),button('Login Password','Change Password…','password')], 'Credentials remain in the system keyring. Quickintosh does not copy or display saved passwords.'))
   }else if(pageId==='accounts'){
    result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url}),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
    result.push(card('Add a Server',[
@@ -444,7 +445,7 @@ ScrollView{
    scanRows.push(button('Scan Documents','Open Scanner…','scanner',needs('Simple Scan',devices.scanner)))
    result.push(card('Scanners',scanRows))
   }else if(pageId==='backups'){
-   result.push(card('Back Up Files',[button('File Backups','Set Up Backup…','backups',needs('Pika Backup',cap.backups))], 'Use the backup manager to choose folders, an archive location and a backup schedule.'))
+   result.push(card('Backups',[button('File Backups','Set Up Backup…','backups',needs('Pika Backup',cap.backups))], 'Use the backup manager to choose folders, an archive location and a backup schedule.'))
    result.push(card('System Generations',(stateData.updates?.generations || []).map(generation=>info(generation.name,generation.date)), 'NixOS generations restore system configuration. They are separate from backups of your personal files.'))
   }else if(pageId==='auto-lock'){
    result.push(card('On Battery',[

@@ -606,12 +606,17 @@ class DesktopIcons(unittest.TestCase):
         for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
             self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
 
-    def test_an_app_that_came_forward_is_left_alone(self):
-        code = "const root = {}, times = {};\n" + qml("tahoedock/TahoeDockSurface.qml", "raiseStep")
-        run = lambda *steps: run_qml(code, json.dumps(steps) + ".map(([there, now]) => root.raiseStep(times, there, true, now))")
-        self.assertEqual(run([False, 1000], [False, 1060], [False, 1300], [True, 1360]), ["ask", "wait", "ask", "stop"])
-        self.assertEqual(run([True, 1000], [True, 1060], [True, 1900]), ["ask", "wait", "stop"])  # late ticks
-        self.assertEqual(run([False, 1000], [False, 1700]), ["ask", "stop"])  # by then it may be another window that was chosen
+    def test_spotlight_brings_an_app_forward_once(self):
+        code = """const asked = [], WorkspaceOverviewState = {opened: false}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: text => asked.push(text)};
+            const root = {}, raising = {entry: null, panels: 0, special: false, stop: () => {}}, bring = entry => asked.push('worker'), bringNow = () => root.bringNow();
+            const app = ws => ({instances: [{address: '0xb', ws: ws, focusOrder: 2}, {address: '0xa', ws: ws, focusOrder: 1}]});
+        """ + qml("tahoedock/TahoeDockSurface.qml", "panelEvent", "bringNow")
+        panel = "root.panelEvent('openlayer', 'quickshell:spotlight'), raising.entry = app(%s), root.panelEvent('closelayer', 'quickshell:dock'), asked.push('gone'), root.panelEvent('closelayer', 'quickshell:spotlight'), root.panelEvent('closelayer', 'quickshell:spotlight')"
+        focus = 'hl.dsp.focus({window="address:0xa"})'
+        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", focus])
+        self.assertEqual(run_qml(code, f"({panel % 2}, asked)"), ["gone", "worker"], "on another Space")
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), {panel % 1}, asked)"), ["gone", "worker"])
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", focus])
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
@@ -2568,6 +2573,126 @@ class TrayFiles(unittest.TestCase):
             tools.mutate(lambda data: data.update(keys=[]))
         self.assertEqual(json.loads(damaged.read_text()), {"keys": []})
         self.assertEqual((self.home / "tools/preferences.json.broken").read_text(), '{"keys": [{"id"')
+
+    def test_a_wrong_price_says_so_and_a_copied_key_can_be_pasted(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        event = {"tool": "keys", "action": "saveLicense", "name": "App", "credential": "K", "paid": "12,50"}
+        answer = io.StringIO()
+        with mock.patch.object(module.sys, "stdin", io.StringIO(json.dumps(event) + "\n")), mock.patch.object(module.sys, "stdout", answer), \
+                mock.patch.object(module.Path, "home", return_value=self.home):
+            module.main()
+        self.assertEqual(json.loads(answer.getvalue()), {"error": "Enter a valid price."})
+        tools = module.DashboardTools(self.home / "tools")
+        tools.save({"keys": [{"id": "a" * 32, "name": "mine"}]})
+        ran = mock.Mock(side_effect=lambda command, **_k: mock.Mock(returncode=int("--sensitive" in command)))  # an older wl-copy
+        with mock.patch.object(tools, "secret", return_value="K"), mock.patch.object(module.shutil, "which", return_value="wl-copy"), \
+                mock.patch.object(module.subprocess, "run", ran):
+            tools.licenses({"action": "copyLicense", "id": "a" * 32})
+        self.assertEqual([("--sensitive" in call.args[0], "--paste-once" in call.args[0], call.kwargs["input"], call.kwargs["stderr"])
+                          for call in ran.call_args_list], [(True, False, "K", subprocess.DEVNULL), (False, False, "K", subprocess.DEVNULL)])
+
+    def test_converted_sales_have_cents(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        tools = module.DashboardTools(self.home / "tools")
+        charge = {"id": "a", "type": "charge", "created": int(time.time()) - 2, "currency": "eur", "amount": 1999, "fee": 88}
+
+        def get(url, headers=None):
+            return {"data": [charge], "has_more": False} if "stripe" in url else [{"base": "USD", "quote": "EUR", "rate": 0.92, "date": "2026-12-30"}]
+        tools.save({"sales": {"providers": ["stripe"], "convertCurrency": True, "currency": "USD"}})
+        with mock.patch.object(tools, "secret", return_value="K"), mock.patch.object(tools, "get", get):
+            shown = json.dumps(tools.sales())
+        self.assertIn("21.73", shown)
+        self.assertNotRegex(shown, r"21\.\d{3}")
+
+    def test_a_song_of_a_long_list_brings_the_rest_of_it(self):
+        self.addCleanup(sys.path.remove, str(self.home))
+        sys.path.insert(0, str(self.home))
+        library = mock.Mock(MusicError=type("MusicError", (ValueError,), {}))
+        songs = [{"id": f"s{n}", "seconds": 1.0} for n in range(250)]
+        asked = []
+
+        def query(db, view, batch):
+            asked.append(view["view"])
+            if view["view"] == "gone":
+                raise library.MusicError("command")
+            return {"items": songs[view["start"]:view["start"] + batch]}
+        library.query = query
+        library.by_id = lambda db, key: next(song for song in songs if song["id"] == key)
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock(), "music_library": library, "music_mpris": mock.Mock()}):
+            module = load(REPO / "overlay/tahoedock/music_player.py", "music_player")
+        player = module.Playback.__new__(module.Playback)
+        player.db, player.queue, player.original, player.preferences, player.load = None, [], [], {"shuffle": False}, mock.Mock()
+
+        def play(shown, start, view="all"):
+            player.action({"op": "play", "ids": [f"s{n}" for n in shown], "view": {"view": view, "start": start}})
+            return [int(song["id"][1:]) for song in player.queue]
+        self.assertEqual(play([45, 46], 45), list(range(45, 245)))
+        self.assertEqual(play([240, 241], 240), [*range(240, 250), *range(190)])
+        self.assertEqual(play([3, 4], 9), [3, 4], "the list has changed")
+        self.assertEqual(play([3, 4], 3, "gone"), [3, 4])
+        player.action({"op": "play", "ids": ["s7"]})
+        self.assertEqual([song["id"] for song in player.queue], ["s7"])
+        player.preferences["shuffle"] = True
+        for _ in range(5):
+            self.assertEqual(play(range(9), 0)[0], 0, "the chosen song is the first with shuffle too")
+            self.assertEqual(player.load.call_args.args[0], player.queue[0]["handle"])
+
+    def test_secrets_of_cloud_drives_are_not_shown(self):
+        cloud = load(REPO / "overlay/settingsapp/cloud.py", "cloud_drives")
+        hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("access_grant", True), ("sas_url", True), ("private_key", True), ("pass", False)]
+        for name, sensitive in hidden:
+            view = cloud.option_view({"Name": name, "Sensitive": sensitive, "IsPassword": name == "pass", "Default": "x"})
+            self.assertEqual((view["secret"], view["default"]), (True, ""), name)
+        for name in ("access_key_id", "account", "user", "key_file"):
+            self.assertFalse(cloud.option_view({"Name": name, "Sensitive": True})["secret"], name)
+
+    def test_the_hotspot_password_is_not_on_the_command_line(self):
+        hotspot = load(REPO / "overlay/services/hotspot.py", "hotspot")
+        with mock.patch.object(hotspot, "configure", return_value={}) as configure, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict(os.environ, QI_HOTSPOT_CHANGES='{"password": "correct horse"}'):
+            hotspot.main(["hotspot.py", "set"])
+            self.assertNotIn("QI_HOTSPOT_CHANGES", os.environ, "nor do nmcli and the others get it")
+            hotspot.main(["hotspot.py", "set"])
+        self.assertEqual([call.args[0] for call in configure.call_args_list], [{"password": "correct horse"}, None])
+        self.assertNotIn("JSON.stringify(changes)])", (REPO / "overlay/services/Hotspot.qml").read_text())
+
+    def test_results_of_tools_are_not_prompts(self):
+        usage = load(REPO / "overlay/island-shelf/ai_usage.py", "ai_usage")
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+        lines = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": "fix the bug"}},
+                 {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": None}}]
+        for n in range(3):
+            lines += [{"type": "assistant", "timestamp": stamp, "message": {"id": f"m{n}", "role": "assistant", "content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {}}]}},
+                      {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}}]
+        self.file(".claude/projects/p/s.jsonl", "\n".join(map(json.dumps, lines)))
+        rows = {row["title"]: str(row["value"]) for row in usage.scan(self.home)["rows"]}
+        self.assertEqual((rows["Prompts"], rows["Tool calls"]), ("1", "3"))
+
+    def test_a_file_dialog_does_not_send_its_app_to_the_rail(self):
+        windows = json.dumps([{"address": "0xa", "class": "org.gimp", "workspace": {"id": 1, "name": "1"}},
+                              {"address": "0xb", "class": "org.quickintosh.Finder.FileChooser", "workspace": {"id": 1, "name": "1"}}])
+        rows = js("StageModel.js", f"groups({windows}, 1, {{}}, false, ['0xb', '0xa']).map(row => row.key)", folder=REPO / "overlay/workspaceoverview")
+        self.assertEqual(rows, ["0xa"])
+        for space, name in (1, "1"), (-98, "special:qistage_1"):  # and with a link it goes and comes back with its app
+            parked = json.dumps([dict(window, workspace={"id": space, "name": name}) for window in json.loads(windows)])
+            rows = js("StageModel.js", f"groups({parked}, 1, {{'0xb': '0xa'}}, false, []).map(row => row.windows.length)", folder=REPO / "overlay/workspaceoverview")
+            self.assertEqual(rows, [2])
+
+    def test_stocks_and_sales_say_what_is_wrong(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        tools = module.DashboardTools(self.home / "tools")
+        tools.save({"stocks": {"symbols": ["IBM"]}, "sales": {"providers": ["stripe"]}})
+        asked = [({"tool": "stocks", "action": "saveAlert", "symbol": "IBM", "mode": "above", "threshold": "x"}, "Choose a valid threshold."),
+                 ({"tool": "sales"}, "Configure this connection before refreshing.")]
+        for event, answer in asked:
+            out = io.StringIO()
+            with mock.patch.object(module, "DashboardTools", return_value=tools), mock.patch.object(tools, "secret", return_value=""), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event))), contextlib.redirect_stdout(out):
+                module.main()
+            self.assertEqual(json.loads(out.getvalue()), {"error": answer})
 
     def test_licenses_saved_at_the_same_time(self):
         with mock.patch.dict(sys.modules, file_ops=self.ops):
