@@ -139,8 +139,10 @@ Item {
     Connections {
         target: DesktopFiles
         function onSelectionChanged() {
-            if (DesktopFiles.selection.length > 0 && DesktopFiles.renaming === "" && !WidgetState.typing)
-                {WidgetState.resizingId="";DesktopFiles.desktopFocused=true;stage.forceActiveFocus()}
+            // The selection also changes when a copy ends or a file goes away: that must not take the
+            // keyboard from the window being typed in. Whoever presses something here asks for it there.
+            if (DesktopFiles.desktopFocused && DesktopFiles.selection.length > 0 && DesktopFiles.renaming === "" && !WidgetState.typing)
+                {WidgetState.resizingId="";stage.forceActiveFocus()}
         }
     }
 
@@ -419,6 +421,7 @@ Item {
                     onActiveChanged: {
                         stage.held = active
                         if (!active || DesktopFiles.renaming !== "" || WidgetState.typing) return
+                        WidgetState.resizingId = ""
                         DesktopFiles.desktopFocused = true
                         stage.forceActiveFocus()
                         stage.pressed()

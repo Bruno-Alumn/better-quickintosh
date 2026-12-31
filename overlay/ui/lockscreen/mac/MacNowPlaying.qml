@@ -530,13 +530,13 @@ Item {
         }
         return "";
     }
-    onTrackKeyChanged: { lyrFetchDelay.restart(); canvasDelay.restart(); }
+    onTrackKeyChanged: { lyrRetry.stop(); lyrFetchDelay.restart(); canvasDelay.restart(); }
     Timer {
         id: canvasDelay; interval: 500
         onTriggered: {
+            canvasProc.running = false;
             ls.canvasVideo = "";
             if (media.pl && (ls.spotifyTrackId !== "" || (media.pl.identity || "").toLowerCase().indexOf("spotify") >= 0)) {
-                canvasProc.running = false;
                 var arg = ls.spotifyTrackId !== "" ? ls.spotifyTrackId : ((media.pl.trackArtist || "") + " " + (media.pl.trackTitle || ""));
                 canvasProc.command = ["python3", Quickshell.shellDir + "/assets/lockscreen/spotify-canvas.py", arg];
                 canvasProc.running = true;
