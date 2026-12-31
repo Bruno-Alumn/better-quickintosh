@@ -101,7 +101,7 @@ function buildIndex(items, mac, translate) {
         const names = Object.keys(captions)
         const rows = []
         for (const name of names) {
-            const index = pending.findIndex(item => item.name === name && (item.editable || item.fixed))
+            const index = pending.findIndex(item => item.name === name && item.editable && (!mac || item.key))
             if (index >= 0) rows.push(pending.splice(index, 1)[0])
         }
         for (let i = 0; i < pending.length;) {
@@ -118,12 +118,13 @@ function buildIndex(items, mac, translate) {
         if (visible.length) result.push({title, items: visible})
     }
     const special = () => take("Super Workspaces", spaces, item => item.editable && item.name.startsWith("Stream:"))
+    // Our own shortcuts took the chord of some actions. Those have none now, and come last, not among the everyday ones.
     if (!mac) special()
     else {
         take("Everyday shortcuts", everyday)
-        take("Apps and windows", windows, item => item.editable && /^(Show desktop|Application overview|Force Quit)/.test(item.name))
-        take("Editing and navigation", editing, item => item.editable && /^(Shift )?Command /.test(item.name))
-        take("Finder", finder, item => item.editable && /^(Open Finder|Finder )/.test(item.name))
+        take("Apps and windows", windows, item => item.key && item.editable && /^(Show desktop|Application overview|Force Quit)/.test(item.name))
+        take("Editing and navigation", editing, item => item.key && item.editable && /^(Shift )?Command /.test(item.name))
+        take("Finder", finder, item => item.key && item.editable && /^(Open Finder|Finder )/.test(item.name))
         take("Mac shortcuts", {}, item => item.name.startsWith("Mac: ")) // of our hypr/*.lua
         special()
     }

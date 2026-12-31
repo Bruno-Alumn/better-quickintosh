@@ -1,7 +1,7 @@
 """Local calendar storage and optional synchronization through configured vdirsyncer pairs."""
 from pathlib import Path
 from datetime import date,datetime,timedelta,timezone
-import configparser,fcntl,hashlib,json,os,re,sqlite3,subprocess,sys,tempfile,uuid
+import configparser,contextlib,fcntl,hashlib,json,os,re,signal,sqlite3,subprocess,sys,tempfile,threading,uuid
 
 def text(value,limit,required=False):
  if not isinstance(value,str):raise ValueError('Expected text')
@@ -59,16 +59,32 @@ def after(start,event):
  if not isinstance(length,timedelta):length=timedelta(days=int(whole))
  if whole:return start+max(timedelta(days=1),length)
  return (start+timedelta(days=length.days)).astimezone(timezone.utc)+timedelta(seconds=length.seconds)
+@contextlib.contextmanager
+def within(seconds):
+ """Some rules never end, or look for a 30 February until the year 9999. Only the main thread has the clock for it."""
+ def stop(*_):raise TimeoutError
+ if threading.current_thread() is not threading.main_thread():
+  yield
+  return
+ before=signal.signal(signal.SIGALRM,stop);signal.setitimer(signal.ITIMER_REAL,seconds)
+ try:yield
+ finally:signal.setitimer(signal.ITIMER_REAL,0);signal.signal(signal.SIGALRM,before)
+def until(event):
+ """Where it starts and ends, with a time that has no zone only if the start has none."""
+ start=event.decoded('DTSTART');end=event.decoded('DTEND',None) or after(start,event)
+ if isinstance(start,datetime) and start.tzinfo is None and isinstance(end,datetime) and end.tzinfo:end=end.astimezone().replace(tzinfo=None)
+ return start,end
 def occurrences(events,first,last):
  """The days of a repeating event, from its rule, its exceptions and the ones that were moved: (event, start, end)."""
  from dateutil.rrule import rrulestr
  master=next((event for event in events if 'RECURRENCE-ID' not in event),None)
- if master is None:return []
- start=master.decoded('DTSTART');end=master.decoded('DTEND',None) or after(start,master)
+ moved=[event for event in events if 'RECURRENCE-ID' in event]
+ result=[(event,*until(event)) for event in moved if 'DTSTART' in event and str(event.get('STATUS','')).upper()!='CANCELLED']
+ if master is None:return result  # invited to one day of it
+ start,end=until(master)
  whole=not isinstance(start,datetime);zone=None if whole else start.tzinfo
  def wall(value):
   # Counted on the clock where the event is: ten o'clock stays ten o'clock in summer.
-  if isinstance(value,tuple):value=value[0]
   if not isinstance(value,datetime):return datetime.combine(value,datetime.min.time())
   return (value.astimezone(zone) if zone and value.tzinfo else value).replace(tzinfo=None)
  def back(value):
@@ -79,24 +95,23 @@ def occurrences(events,first,last):
   return [item.dt for part in (found if isinstance(found,list) else [found]) for item in part.dts]
  base=wall(start);length=wall(end)-base
  lowest=datetime.combine(first,datetime.min.time())-length-timedelta(days=1);highest=datetime.combine(last,datetime.max.time())
- found={base}|{wall(value) for value in days('RDATE')}
+ lengths={}
+ for value in days('RDATE'):
+  if isinstance(value,tuple):lengths[wall(value[0])]=value[1] if isinstance(value[1],timedelta) else wall(value[1])-wall(value[0])
+  else:lengths[wall(value)]=length
+ found={base}|set(lengths)
  rules=master.get('RRULE',[])
  for rule in rules if isinstance(rules,list) else [rules]:
-  if str((rule.get('FREQ') or [''])[0]).upper() in ('SECONDLY','MINUTELY','HOURLY'):continue
-  until=(rule.get('UNTIL') or [None])[0]
-  if until is not None:until=wall(until)+(timedelta(0) if isinstance(until,datetime) else timedelta(days=1,seconds=-1))
+  if str((rule.get('FREQ') or [''])[0]).upper() in ('SECONDLY','MINUTELY','HOURLY'):return []  # khal shows the next days
+  final=(rule.get('UNTIL') or [None])[0]
+  if final is not None:final=wall(final)+(timedelta(0) if isinstance(final,datetime) else timedelta(days=1,seconds=-1))
   words=';'.join(part for part in rule.to_ical().decode().split(';') if not part.upper().startswith('UNTIL='))
-  found|=set(rrulestr(words,dtstart=base).between(lowest,min(highest,until) if until else highest,inc=True))
+  found|=set(rrulestr(words,dtstart=base).between(lowest,min(highest,final) if final else highest,inc=True))
  skipped=days('EXDATE')
  found-={wall(value) for value in skipped}
  whole_days={value for value in skipped if not isinstance(value,datetime)}
- moved=[event for event in events if 'RECURRENCE-ID' in event]
  found-={wall(event.decoded('RECURRENCE-ID')) for event in moved}
- result=[(master,back(at),back(at+length)) for at in sorted(found) if lowest<=at<=highest and at.date() not in whole_days]
- for event in moved:
-  if 'DTSTART' in event and str(event.get('STATUS','')).upper()!='CANCELLED':
-   begin=event.decoded('DTSTART');result.append((event,begin,event.decoded('DTEND',None) or after(begin,event)))
- return result
+ return [(master,back(at),back(at+lengths.get(at,length))) for at in sorted(found) if lowest<=at<=highest and at.date() not in whole_days]+result
 def event_times(start,end):
  if isinstance(start,datetime):
   start=start.astimezone()
@@ -113,7 +128,8 @@ def synced_items(pairs, include_sources=False):
  from icalendar import Calendar
  tasks=[]
  seen=set()
- first,last=date.today()-timedelta(days=62),date.today()+timedelta(days=400)
+ first,last=date.today()-timedelta(days=62),date.today()+timedelta(days=186)
+ often=[]
  remote_lists=synced_calendar_lists(pairs)
  for directory in set(pairs.values()):
   for pattern in ('*.ics','*/*.ics'):
@@ -127,7 +143,7 @@ def synced_items(pairs, include_sources=False):
      repeating={}
      for todo in Calendar.from_ical(data).walk():
       if todo.name not in ('VTODO','VEVENT'):continue
-      if todo.name=='VEVENT' and 'DTSTART' not in todo:continue
+      if todo.name=='VEVENT' and 'DTSTART' not in todo and 'RECURRENCE-ID' not in todo:continue
       if todo.name=='VEVENT' and any(key in todo for key in ('RRULE','RDATE','RECURRENCE-ID')):
        repeating.setdefault(str(todo.get('UID','')),[]).append(todo)
        continue
@@ -149,6 +165,7 @@ def synced_items(pairs, include_sources=False):
                         priority=3 if 1<=priority<=4 else 2 if priority==5 else int(priority>5))
       row['uid']=str(todo.get('UID',''))
       if not due:row['undated']=True
+      if 'RRULE' in todo:row['repeats']=True
       if todo.name=='VEVENT':
        start=todo.decoded('DTSTART')
        end=todo.decoded('DTEND',None) or after(start,todo)
@@ -159,14 +176,19 @@ def synced_items(pairs, include_sources=False):
      if include_sources or agenda is None:continue
      for uid,events in repeating.items():
       if any('RECURRENCE-ID' not in event and str(event.get('STATUS','')).upper()=='CANCELLED' for event in events):continue
-      for event,start,end in occurrences(events,first,last):
+      try:
+       with within(.5):days=occurrences(events,first,last)
+      except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
+      for event,start,end in days:
        times=event_times(start,end)
        if times['end_day']<first.isoformat() or times['day']>last.isoformat():continue
        # Without an id it is only shown: saving one day would change them all.
-       tasks.append(dict(times,list_id=agenda['id'],list_name=agenda['name'],id='',external=True,title=str(event.get('SUMMARY','')),
-                         notes=str(event.get('DESCRIPTION','')),completed=False,priority=0,uid=uid))
+       often.append(dict(times,list_id=agenda['id'],list_name=agenda['name'],id='',external=True,title=str(event.get('SUMMARY','')),
+                         notes='',completed=False,priority=0,uid=uid))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
- return tasks
+ # The island reads all of it twice a minute: the days around today are what matters.
+ today=date.today()
+ return tasks+sorted(often,key=lambda row:abs((date.fromisoformat(row['day'])-today).days))[:2000]
 
 def set_event_dates(component,event):
  start_day=date.fromisoformat(day(event.get('day')))
@@ -243,7 +265,7 @@ def update_synced_item(event):
   elif event.get('operation')=='save':
    title=text(event.get('title',''),500,True)
    notes=text(event.get('notes',''),10000)
-   due=date.fromisoformat(day(event.get('day')))
+   due=date.fromisoformat(day(event.get('day'))) if event.get('day') or not row.get('undated') else None
    priority=event.get('priority',0)
    if type(priority) is not int or priority not in (0,1,2,3):raise ValueError('Choose a valid priority')
    todo['SUMMARY']=title
@@ -253,7 +275,7 @@ def update_synced_item(event):
     set_event_dates(todo,event)
    else:
     # The list shows the day it is here. The same day leaves the date alone, and a task without one stays without.
-    if due.isoformat()!=row['day']:
+    if due and (row.get('undated') or due.isoformat()!=row['day']):
      previous=todo.get('DUE')
      if previous and isinstance(previous.dt,datetime):
       if previous.dt.tzinfo:due=datetime.combine(due,previous.dt.astimezone().time()).astimezone().astimezone(previous.dt.tzinfo)

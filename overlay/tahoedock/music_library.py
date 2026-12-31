@@ -62,8 +62,11 @@ def database():
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
-    if "owner" not in [row["name"] for row in db.execute("PRAGMA table_info(songs)")]:
-        with suppress(sqlite3.OperationalError), db:  # another process was first
+    old=lambda:"owner" not in [row["name"] for row in db.execute("PRAGMA table_info(songs)")]
+    if old():
+        with db:
+            db.execute("BEGIN IMMEDIATE")  # both or nothing
+            if not old():return db  # another process was first
             db.execute("ALTER TABLE songs ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
             # The next look at the folders reads the album artists and the discs.
             db.execute("UPDATE songs SET stamp=0 WHERE provider='local'")
@@ -380,9 +383,10 @@ def query(db, options, *, batch=BATCH):
         test=saved+" AND "+view+"=?"
         args=[label]
         if view=="album" and options.get("artist"):
-            # From an album its owner comes, from a song its singer: both mean the whole album.
-            test+=f" AND {OWNER} IN (SELECT {OWNER} FROM songs WHERE album=? AND ({OWNER}=? OR artist=?))"
-            args+=[label,options["artist"],options["artist"]]
+            # From an album its owner comes, from a song its singer: then it is the album that song is on.
+            whose=OWNER if db.execute(f"SELECT 1 FROM songs WHERE {test} AND {OWNER}=? LIMIT 1",(label,options["artist"])).fetchone() else "artist"
+            test+=f" AND {OWNER} IN (SELECT {OWNER} FROM songs WHERE album=? AND {whose}=?)"
+            args+=[label,options["artist"]]
         if view=="album":order="position,title COLLATE NOCASE"
     elif view=="search":
         test=saved+" AND instr(query,?)"
