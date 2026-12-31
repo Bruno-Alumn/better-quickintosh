@@ -474,34 +474,32 @@ Scope {
   const entry=root.entries.find(e=>e.kind==='app' && e.instances && e.instances.length &&
    (own!=='' && String(e.key || '').toLowerCase()===own || DesktopEntries.heuristicLookup(e.key || e.cmd)?.id===desktop.id))
   if(!entry)return false
-  raising.entry=entry;raising.waited=0;raising.times=({})
-  raising.restart()
+  raising.entry=entry
+  if(raising.panels>0)raising.restart();else bringNow()
   return true
  }
- // By the clock, not by the ticks: those come late on a busy laptop, and it then took the keyboard back from
- // the window that was chosen next.
- function raiseStep(times,there,visible,now){
-  if(times.first===undefined){times.first=times.last=now;return 'ask'}
-  if(now-times.first>=(there ? 300:700))return 'stop'
-  if(there || !visible || now-times.last<300)return 'wait'
-  times.last=now
-  return 'ask'
+ // Hyprland gives the keyboard to the window behind the panel when the panel goes, and says so ("closelayer") before
+ // it does anything else: one request then comes after that, and before the window that is chosen next.
+ function panelEvent(name,data){
+  if(name==='activespecial')raising.special=!data.startsWith(',')
+  if(data!=='quickshell:spotlight')return
+  if(name==='openlayer')raising.panels++
+  if(name==='closelayer' && raising.panels>0 && --raising.panels===0)bringNow()
  }
- // Not before the panel that asks is gone: until then Hyprland gives the keyboard to no window, and then to the
- // one behind the panel, which can come after our request. So look, and ask again.
- Timer{
-  id:raising;interval:60;repeat:true
-  property var entry:null
-  property int waited:0
-  property var times:({})
-  onTriggered:{
-   if(Panels.spotlightOpened && ++waited<30)return
-   const there=entry.instances.some(w=>w.address===controller.focusedAddress)
-   const step=root.raiseStep(times,there,entry.instances.some(w=>w.ws>=0),Date.now())
-   if(step==='ask')root.bring(entry)
-   else if(step==='stop'){stop();entry=null}
-  }
+ function bringNow(){
+  raising.stop()
+  const entry=raising.entry
+  raising.entry=null
+  if(!entry)return
+  // Here on the desktop: without the worker, which asks Hyprland three things first and can be a second late.
+  const here=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)[0]
+  if(here && here.ws>0 && here.ws===Hyprland.focusedWorkspace?.id && !raising.special && !WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(here.address))
+   Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:'+here.address+'"})':'focuswindow address:'+here.address)
+  else bring(entry)
  }
+ Connections{target:Hyprland;function onRawEvent(event){root.panelEvent(event.name,event.data)}}
+ // Should the panel never say that it is gone.
+ Timer{id:raising;interval:3000;property var entry:null;property int panels:0;property bool special:false;onTriggered:{panels=0;root.bringNow()}}
  Component.onDestruction:if(RunningApps.dock===root)RunningApps.dock=null
  function menu(entry,index){
   if(!entry || entry.kind==='pin')return

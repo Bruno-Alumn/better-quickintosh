@@ -606,12 +606,17 @@ class DesktopIcons(unittest.TestCase):
         for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
             self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
 
-    def test_an_app_that_came_forward_is_left_alone(self):
-        code = "const root = {}, times = {};\n" + qml("tahoedock/TahoeDockSurface.qml", "raiseStep")
-        run = lambda *steps: run_qml(code, json.dumps(steps) + ".map(([there, now]) => root.raiseStep(times, there, true, now))")
-        self.assertEqual(run([False, 1000], [False, 1060], [False, 1300], [True, 1360]), ["ask", "wait", "ask", "stop"])
-        self.assertEqual(run([True, 1000], [True, 1060], [True, 1900]), ["ask", "wait", "stop"])  # late ticks
-        self.assertEqual(run([False, 1000], [False, 1700]), ["ask", "stop"])  # by then it may be another window that was chosen
+    def test_spotlight_brings_an_app_forward_once(self):
+        code = """const asked = [], WorkspaceOverviewState = {opened: false}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: text => asked.push(text)};
+            const root = {}, raising = {entry: null, panels: 0, special: false, stop: () => {}}, bring = entry => asked.push('worker'), bringNow = () => root.bringNow();
+            const app = ws => ({instances: [{address: '0xb', ws: ws, focusOrder: 2}, {address: '0xa', ws: ws, focusOrder: 1}]});
+        """ + qml("tahoedock/TahoeDockSurface.qml", "panelEvent", "bringNow")
+        panel = "root.panelEvent('openlayer', 'quickshell:spotlight'), raising.entry = app(%s), root.panelEvent('closelayer', 'quickshell:dock'), asked.push('gone'), root.panelEvent('closelayer', 'quickshell:spotlight'), root.panelEvent('closelayer', 'quickshell:spotlight')"
+        focus = 'hl.dsp.focus({window="address:0xa"})'
+        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", focus])
+        self.assertEqual(run_qml(code, f"({panel % 2}, asked)"), ["gone", "worker"], "on another Space")
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), {panel % 1}, asked)"), ["gone", "worker"])
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", focus])
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
