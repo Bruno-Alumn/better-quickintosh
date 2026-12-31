@@ -4,7 +4,9 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.22 - 2026-12-31
+
+A sixteenth pass: letters typed at once reach the emoji search, and the island's notes, reminders and timers keep what they hold.
 
 ### Fixed
 
@@ -37,6 +39,15 @@ under **Not tested**.
 - **Settings:** Large Files measures the disk first instead of being greyed out without a reason; the longest recording is
   shown in minutes; the file name of screenshots has more room; Bluetooth hides Search while it searches; Find Scanners says
   what is missing.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- With the processor kept busy on GitHub, the emoji search missed what was typed at once in 1 of 120 tries (39 of 80
+  before). Without that load it missed none.
+- With the processor kept busy, the highlight of a menu can still run past the row you want: the key repeats until
+  Hyprland passes on its release.
 
 ## 0.7.21 - 2026-12-31
 
