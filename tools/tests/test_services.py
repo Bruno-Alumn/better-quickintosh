@@ -2601,6 +2601,58 @@ class TrayFiles(unittest.TestCase):
         self.assertIn("21.73", shown)
         self.assertNotRegex(shown, r"21\.\d{3}")
 
+    def test_a_song_of_a_long_list_brings_the_rest_of_it(self):
+        self.addCleanup(sys.path.remove, str(self.home))
+        sys.path.insert(0, str(self.home))
+        library = mock.Mock(MusicError=type("MusicError", (ValueError,), {}))
+        songs = [{"id": f"s{n}", "seconds": 1.0} for n in range(250)]
+        asked = []
+
+        def query(db, view, batch):
+            asked.append(view["view"])
+            if view["view"] == "gone":
+                raise library.MusicError("command")
+            return {"items": songs[view["start"]:view["start"] + batch]}
+        library.query = query
+        library.by_id = lambda db, key: next(song for song in songs if song["id"] == key)
+        with mock.patch.dict(sys.modules, {"gi": mock.Mock(), "gi.repository": mock.Mock(), "music_library": library, "music_mpris": mock.Mock()}):
+            module = load(REPO / "overlay/tahoedock/music_player.py", "music_player")
+        player = module.Playback.__new__(module.Playback)
+        player.db, player.queue, player.original, player.preferences, player.load = None, [], [], {"shuffle": False}, mock.Mock()
+
+        def play(shown, start, view="all"):
+            player.action({"op": "play", "ids": [f"s{n}" for n in shown], "view": {"view": view, "start": start}})
+            return [int(song["id"][1:]) for song in player.queue]
+        self.assertEqual(play([45, 46], 45), list(range(45, 245)))
+        self.assertEqual(play([240, 241], 240), [*range(240, 250), *range(190)])
+        self.assertEqual(play([3, 4], 9), [3, 4], "the list has changed")
+        self.assertEqual(play([3, 4], 3, "gone"), [3, 4])
+        player.action({"op": "play", "ids": ["s7"]})
+        self.assertEqual([song["id"] for song in player.queue], ["s7"])
+        player.preferences["shuffle"] = True
+        for _ in range(5):
+            self.assertEqual(play(range(9), 0)[0], 0, "the chosen song is the first with shuffle too")
+            self.assertEqual(player.load.call_args.args[0], player.queue[0]["handle"])
+
+    def test_secrets_of_cloud_drives_are_not_shown(self):
+        cloud = load(REPO / "overlay/settingsapp/cloud.py", "cloud_drives")
+        hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("pass", False)]
+        for name, sensitive in hidden:
+            view = cloud.option_view({"Name": name, "Sensitive": sensitive, "IsPassword": name == "pass", "Default": "x"})
+            self.assertEqual((view["secret"], view["default"]), (True, ""), name)
+        for name in ("access_key_id", "account", "user", "key_file"):
+            self.assertFalse(cloud.option_view({"Name": name, "Sensitive": True})["secret"], name)
+
+    def test_the_hotspot_password_is_not_on_the_command_line(self):
+        hotspot = load(REPO / "overlay/services/hotspot.py", "hotspot")
+        with mock.patch.object(hotspot, "configure", return_value={}) as configure, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict(os.environ, QI_HOTSPOT_CHANGES='{"password": "correct horse"}'):
+            hotspot.main(["hotspot.py", "set"])
+            self.assertNotIn("QI_HOTSPOT_CHANGES", os.environ, "nor do nmcli and the others get it")
+            hotspot.main(["hotspot.py", "set"])
+        self.assertEqual([call.args[0] for call in configure.call_args_list], [{"password": "correct horse"}, None])
+        self.assertNotIn("JSON.stringify(changes)])", (REPO / "overlay/services/Hotspot.qml").read_text())
+
     def test_results_of_tools_are_not_prompts(self):
         usage = load(REPO / "overlay/island-shelf/ai_usage.py", "ai_usage")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))

@@ -116,6 +116,7 @@ ScrollView{
    onStreamFinished:{
     try{root.remote=JSON.parse(text)}
     catch(e){root.remote=Object.assign({},root.remote,{error:'host'})}
+    if(root.remote.error)SettingsState.failed('remote',root.remote.error)
    }
   }
  }
