@@ -49,10 +49,16 @@ function untilNextMinute(now) {
     return 60000 - now % 60000 + 50;
 }
 
-// "7:30", "07.30", "730" or "7" as [hour, minute]; null for anything else.
+// "7:30", "07.30", "730", "7", "7:30 PM" or "7 p. m." as [hour, minute]; null for anything else.
 function parseTime(text) {
-    const m = /^\s*(\d{1,2})\s*[:.h ]?\s*(\d{2})?\s*$/.exec(text)
-    if (!m) return null
-    const hour = Number(m[1]), minute = Number(m[2] || 0)
+    const m = /^\s*(\d{1,2})\s*[:.h ]?\s*(\d{2})?\s*(?:([ap])\.?\s*m\.?)?\s*$/i.exec(text)
+    if (!m || m[3] && (m[1] < 1 || m[1] > 12)) return null
+    const hour = m[3] ? m[1] % 12 + (/p/i.test(m[3]) ? 12 : 0) : Number(m[1]), minute = Number(m[2] || 0)
     return hour < 24 && minute < 60 ? [hour, minute] : null
+}
+
+// A time that can be typed again as it is shown: "19:30", or "7:30 PM" for a clock with 12 hours.
+function timeText(hour, minute, twelve) {
+    const minutes = ":" + String(minute).padStart(2, "0")
+    return twelve ? (hour % 12 || 12) + minutes + (hour < 12 ? " AM" : " PM") : String(hour).padStart(2, "0") + minutes
 }

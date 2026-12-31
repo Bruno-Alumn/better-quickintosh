@@ -162,6 +162,7 @@ Scope {
   function region():void {CaptureState.open('region')}
   function fullscreen():void {CaptureState.open('fullscreen')}
   function save():void {CaptureState.open('fullscreen','save')}
+  function saveArea():void {CaptureState.open('region','save')}
   function annotate():void {CaptureState.open('annotate')}
   function ocr():void {CaptureState.open('ocr')}
   function cancel():void {CaptureState.cancel()}

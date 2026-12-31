@@ -4,6 +4,28 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.27 - 2026-12-31
+
+A twenty-first pass: alarms take "7:30 PM", calendars follow the menu bar's clock, and the desktop sorts the right way round.
+
+### Fixed
+
+- **Alarms:** with a 12-hour clock the time is shown and typed as "7:30 PM". The field cut off the "PM" and saved the
+  morning. "7:30 pm" and "7 p. m." work with a 24-hour clock too.
+- **Desktop:** Sort By Date Modified puts the newest first and Size the largest. Both were the other way round.
+- **Calendars:** the island's calendar and the calendar widget show times with the 12-hour clock ("6:00–7:30 PM"). The
+  island's month begins on Sunday or Monday as the language has it, like the widget.
+- **Quick tasks:** "hoy", "mañana", "pasado mañana", "depois de amanhã" and "day after tomorrow" choose the day. "Por la
+  mañana" stays in the title. The example in the field names a list that exists; the Portuguese one was refused.
+- **Spotlight:** its screenshot actions save where Settings says. Those of the screen and of an area do the same as
+  Cmd+Shift+3 and Cmd+Shift+4.
+- **Bluetooth settings:** no search icon alone in an empty row.
+- **Menu bar:** a low battery shown as a percentage only is dark orange or dark red on a light bar, which can be read.
+
+### Not tested
+
+- On the laptop: it was off. A low battery on a light menu bar and found Bluetooth devices were not seen on a screen.
+
 ## 0.7.26 - 2026-12-31
 
 A twentieth pass: the lock screen follows the 12-hour clock, and looking at the AI page no longer changes the provider.

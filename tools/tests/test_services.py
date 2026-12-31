@@ -133,6 +133,19 @@ class SunTimes(unittest.TestCase):
 
 
 class AlarmSchedule(unittest.TestCase):
+    def test_a_time_with_twelve_hours(self):
+        texts = ["7:30 PM", "7:30pm", "12 am", "12:05 PM", "7 p. m.", "7:30 a.m.", "19:30 pm", "0:10 am", "7 x"]
+        self.assertEqual(js("AlarmSchedule.js", f"{json.dumps(texts)}.map(parseTime)"),
+                         [[19, 30], [19, 30], [0, 0], [12, 5], [19, 0], [7, 30], None, None, None])
+        self.assertEqual(js("AlarmSchedule.js", "[[0,5],[7,30],[12,0],[23,59]].map(t => [timeText(t[0],t[1],true),timeText(t[0],t[1],false)])"),
+                         [["12:05 AM", "00:05"], ["7:30 AM", "07:30"], ["12:00 PM", "12:00"], ["11:59 PM", "23:59"]])
+        # What the field shows can be typed again, and fits in it.
+        self.assertTrue(js("AlarmSchedule.js", "[true,false].every(half => Array.from({length:1440},(_,n)=>[Math.floor(n/60),n%60]).every(t => String(parseTime(timeText(t[0],t[1],half)))===String(t)))"))
+        field = (REPO / "overlay/ui/topbar/statusarea/controlcenter/AlarmControls.qml").read_text(encoding="utf-8")
+        whole = re.search(r"finish\((/.*?/i)\.test\(text\)", field)[1]
+        self.assertEqual(run_qml("", f"['7:30 PM', '19:30', '7:30 p. m.', '7', '7 PM', '7:3'].map(t => {whole}.test(t))"), [True] * 3 + [False] * 3)
+        self.assertGreaterEqual(int(re.search(r"maximumLength: (\d+)", field)[1]), len("12:30 p. m."))
+
     def test_a_typed_time(self):
         texts = ["7:30", "07.30", "730", "2359", "7", " 6 05 ", "24:00", "7:60", "", "x", "7:3"]
         self.assertEqual(js("AlarmSchedule.js", f"{json.dumps(texts)}.map(parseTime)"),
@@ -662,6 +675,23 @@ class DoneSound(unittest.TestCase):
 
 class SyncedCalendar(unittest.TestCase):
     """island-shelf/calendar_store.py"""
+    def test_a_task_in_words(self):
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        with tempfile.TemporaryDirectory() as folder:
+            tasks = store.CalendarStore(folder)
+            self.addCleanup(tasks.close)
+            said = lambda text: tuple(tasks.natural(text, store.date(2026, 12, 31))[key] for key in ("title", "day"))
+            for text, wanted in (("Read tomorrow @Personal", ("Read", "2027-01-01")), ("Leer mañana @Personal", ("Leer", "2027-01-01")),
+                                 ("Ler amanhã @Personal", ("Ler", "2027-01-01")), ("Leer hoy", ("Leer", "2026-12-31")),
+                                 ("Leer pasado mañana", ("Leer", "2027-01-02")), ("Ler depois de amanhã", ("Ler", "2027-01-02")),
+                                 ("Read day after tomorrow", ("Read", "2027-01-02")), ("Mañana leer por la mañana", ("leer por la mañana", "2027-01-01")),
+                                 ("Correr por la mañana", ("Correr por la mañana", "2026-12-31")), ("Correr esta mañana", ("Correr esta mañana", "2026-12-31"))):
+                self.assertEqual(said(text), wanted, text)
+        # The example names a list that there is, whatever a translation calls it.
+        code = "const lists = [], root = {};\n" + qml("island-shelf/ShelfCalendar.qml", "example")
+        self.assertEqual(run_qml(code, "[root.example('Ler amanhã @Pessoal'), (lists.push({id: 'x', name: 'Work $&'}), root.example('a @b')), (lists.push({id: 'personal', name: 'Me'}), root.example('a @b'))]"),
+                         ["Ler amanhã @Personal", "a @Work $&", "a @Me"])
+
     def test_times_other_calendars_understand(self):
         store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
         event, put = {"DURATION": 1}, {}
@@ -1694,7 +1724,7 @@ class CalendarDay(unittest.TestCase):
 class CalendarWidget(unittest.TestCase):
     CODE = """const two = n => String(n).padStart(2, '0'), Qt = {
         formatDate: d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()), formatTime: d => two(d.getHours()) + ':' + two(d.getMinutes())};
-        const I18n = {tr: t => t}, Locale = {ShortFormat: 1}, root = {loc: {dayName: d => 'day' + d}}, now = new Date(2026, 11, 31, 14, 30);
+        const I18n = {tr: t => t}, ShellConfig = {eventTime: t => t}, Locale = {ShortFormat: 1}, root = {loc: {dayName: d => 'day' + d}}, now = new Date(2026, 11, 31, 14, 30);
     """ + qml("ui/widgets/types/CalendarWidget.qml", "upcoming", "whenText")
 
     def test_what_is_over_goes(self):
@@ -1707,6 +1737,14 @@ class CalendarWidget(unittest.TestCase):
         said = lambda day, time="08:00–09:00": run_qml(self.CODE, "root.whenText(%s, now)" % json.dumps({"day": day, "time": time, "allDay": not time}))
         self.assertEqual([said("2026-12-31"), said("2026-12-31", ""), said("2027-01-01"), said("2027-01-02", "")],
                          ["08:00–09:00", "All day", "Tomorrow · 08:00–09:00", "day6 · All day"])
+
+
+class EventTimes(unittest.TestCase):
+    def test_as_in_the_menu_bar(self):
+        times = ["18:00–19:30", "09:00–13:00", "23:00–00:15", "08:05", "", "9:00 AM–10:00 AM"]
+        for form, wanted in (("h:mm AP", ["6:00–7:30 PM", "9:00 AM–1:00 PM", "11:00 PM–12:15 AM", "8:05 AM", "", "9:00 AM–10:00 AM"]), ("HH:mm", times)):
+            code = f"const root = {{}}, timeFormat = '{form}';\n" + qml("services/ShellConfig.qml", "eventTime")
+            self.assertEqual(run_qml(code, f"{json.dumps(times)}.map(root.eventTime)"), wanted)
 
 
 class EmojiSearch(unittest.TestCase):
@@ -2225,7 +2263,7 @@ class Search(unittest.TestCase):
         text = "\n".join(line for line in text.split("\n") if not line.startswith((".import", ".pragma")))
         fakes = ("const I18n = {tr: t => t, localeName: 'en'}; const Qt = {locale: () => ''}; const Rank = {has: (a, b) => a.toLowerCase().includes(b)};"
                  "const Library = {formatNumber: String}; const Calc = {evaluate: t => ({ok: true, value: t})};"
-                 "const Services = {ShellConfig: {options: {spotlight: {aliases: {sh: 'Run ', calc: '='}}}}};\n")
+                 "const Services = {ShellConfig: {options: {spotlight: {aliases: {sh: 'Run ', calc: '='}}, capture: {directory: \"~/My 'shots' $HOME\"}}}};\n")
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "q.js").write_text(fakes + re.sub(r"^const I18n\b.*$", "", text, flags=re.M), encoding="utf-8")
             return js("q.js", expression, folder=Path(folder))
@@ -2236,6 +2274,22 @@ class Search(unittest.TestCase):
         no = ["one", "2 e", "e2e tests", "3d print", "mp3"]
         self.assertEqual(self.query(f"{json.dumps(no[2:] + no[:1])}.map(isExpression)"), [False] * 4)
         self.assertEqual(js("SpotlightCalc.js", "['7 − 2', '3 × 4 ÷ 2', '2e3*2'].map(t => evaluate(t).value)", folder=self.FOLDER), [5, 6, 4000])
+
+    def test_a_picture_of_a_window_goes_where_the_settings_say(self):
+        """The two others are taken by the shell, as with the keys."""
+        area, screen, window = self.query("systemActions().filter(a => /^Screenshot/.test(a.id)).map(a => a.cmd)")
+        self.assertEqual([c.rsplit(" ", 1)[1] for c in (area, screen)], ["saveArea", "save"])
+        handler = (REPO / "overlay/capture/CaptureIntegration.qml").read_text(encoding="utf-8")
+        self.assertIn("function saveArea():void {CaptureState.open('region','save')}", handler)
+        with tempfile.TemporaryDirectory() as folder:
+            home, stubs = Path(folder) / "me", Path(folder) / "bin"
+            stubs.mkdir()
+            for name, body in (("sleep", ":"), ("hyprctl", "echo '{\"at\": [1, 2], \"size\": [30, 40]}'"), ("jq", "cat >/dev/null; echo '1,2 30x40'"), ("grim", 'echo "$2" > "$3"')):
+                (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
+                (stubs / name).chmod(0o755)
+            subprocess.run(["sh", "-c", window], env={"HOME": str(home), "PATH": f"{stubs}:/usr/bin:/bin"}, check=True)
+            [picture] = (home / "My 'shots' $HOME").iterdir()
+            self.assertEqual((picture.suffix, picture.read_text()), (".png", "1,2 30x40\n"))
 
     def test_an_alias_with_a_capital_letter(self):
         self.assertEqual(self.query("['>Run ls', '>run ls', '>sh ls'].map(t => (commandRows(t, {actions: []})[0] || {}).value)"), ["ls"] * 3)
@@ -4080,8 +4134,8 @@ class Capture(unittest.TestCase):
             with mock.patch.object(self.module, "output", lambda args: listing):
                 return self.module.ocr_languages(wanted)
         self.assertEqual([languages("eng+por", "eng", "osd"), languages("por+eng", "eng", "osd", "por"), languages("deu", "eng", "osd"),
-                          languages("deu", "osd", "spa"), languages("eng, por", "eng", "por"), languages("", "eng"), languages("eng+por")],
-                         ["eng", "por+eng", "eng", "spa", "eng+por", "eng", "eng+por"])
+                          languages("deu", "osd", "spa"), languages("eng, por", "eng", "por"), languages("", "eng"), languages("eng+por"), languages("eng+por+eng", "eng", "por")],
+                         ["eng", "por+eng", "eng", "spa", "eng+por", "eng", "eng+por", "eng+por"])
         with mock.patch.object(self.module, "output", side_effect=FileNotFoundError):
             self.assertEqual(self.module.ocr_languages("eng+por"), "eng+por")
 

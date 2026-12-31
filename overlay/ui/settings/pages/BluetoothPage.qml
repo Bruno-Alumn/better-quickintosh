@@ -73,12 +73,15 @@ ContentPage {
             spacing: 10
 
             CFVI {
+                visible: searchText.text !== ""
                 icon: "search.svg"
                 size: 13
                 gray: true
             }
 
-            CFText {font.family:'SF Pro Text';
+            CFText {
+                id: searchText
+                font.family:'SF Pro Text';
                 text: BluetoothState.isScanning ? I18n.tr("Searching…")
                     : BluetoothState.otherDevices.length > 0 ? "" : I18n.tr("Aucun appareil trouvé")
                 font.pixelSize: 13

@@ -32,6 +32,9 @@ Item {
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
     // The percentage alone, with "Show icon" off in Settings.
     readonly property bool textOnly: showText && !ShellConfig.options.topbar.batteryIconVisible
+    // As text on a light bar these two are hard to read: there it takes the darker ones of macOS.
+    readonly property color percentColor: levelColor === "" ? fgColor
+        : fgColor.hslLightness > 0.5 ? levelColor : batPercentage <= 0.10 ? "#D70015" : "#C93400"
     readonly property string levelColor: charging ? "" : batPercentage <= 0.10 ? "#FF453A" : batPercentage <= 0.20 ? "#FF9F0A" : ""
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
 
@@ -88,7 +91,7 @@ Item {
         visible: root.textOnly
         anchors.centerIn: parent
         text: root.pctInt + "%"
-        color: root.levelColor !== "" ? root.levelColor : root.fgColor
+        color: root.percentColor
         font.family: "SF Pro Text"
         font.pixelSize: 13
         font.weight: Font.Medium

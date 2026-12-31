@@ -35,6 +35,14 @@ def hyprlocks():
     return subprocess.run(["pgrep", "-x", "hyprlock"], capture_output=True, text=True).stdout.split()
 
 
+def from_the_copy():
+    """hyprlock runs, with the configuration that lock-screen.sh made."""
+    try:
+        return any(b"quickintosh-hyprlock.conf" in Path(f"/proc/{pid}/cmdline").read_bytes() for pid in hyprlocks())
+    except OSError:  # it ended meanwhile
+        return False
+
+
 def drawn():
     """The clock of hyprlock can be seen. Drawn by the processor that takes seconds, and keys typed before are lost."""
     try:
@@ -107,7 +115,7 @@ settings.write_text(json.dumps(twelve))
 time.sleep(1)
 hands.combo("ctrl+cmd+q")
 check("it locks with a 12-hour clock", locked, hyprlocks)
-check("from the copy of the configuration", lambda: b"quickintosh-hyprlock.conf" in Path(f"/proc/{hyprlocks()[0]}/cmdline").read_bytes(), hyprlocks)
+check("from the copy of the configuration", from_the_copy, hyprlocks)
 check("and shows the time", drawn, seconds=15)
 shot("locked-12-hours")
 opens("the password opens that one too")

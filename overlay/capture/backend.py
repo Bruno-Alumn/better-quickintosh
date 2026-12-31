@@ -35,6 +35,7 @@ def emit(kind,**data):print(json.dumps(dict(type=kind,**data)),flush=True)
 def ocr_languages(wanted):
     """Those of the languages that are installed: one missing file makes tesseract fail outright."""
     wanted=[name for name in re.split(r'[+,\s]+',str(wanted or '')) if name] or ['eng']
+    wanted=list(dict.fromkeys(wanted))
     try:installed=output(['tesseract','--list-langs']).split('\n')[1:]
     except (OSError,subprocess.SubprocessError):installed=[]
     installed=[name.strip() for name in installed if name.strip() and name.strip()!='osd']

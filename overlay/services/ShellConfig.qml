@@ -491,6 +491,14 @@ Singleton {
         return timeFormat.startsWith("H") ? String(date.getHours()).padStart(2, "0") + ":" + minutes
                                           : (date.getHours() % 12 || 12) + ":" + minutes
     }
+    // The "18:00–19:30" of a calendar, as in the menu bar: "6:00–7:30 PM".
+    function eventTime(text) {
+        const times = String(text || "").split("–").map(time => /^(\d\d):(\d\d)$/.exec(time))
+        if (timeFormat.startsWith("H") || times.some(time => !time)) return text
+        const half = time => time[1] < 12 ? " AM" : " PM"
+        return times.map((time, i) => (time[1] % 12 || 12) + ":" + time[2]
+            + (i + 1 < times.length && half(time) === half(times[i + 1]) ? "" : half(time))).join("–")
+    }
     readonly property var pinnedApps:  options.dock.pinnedApps
     readonly property var pinnedFiles: options.dock.pinnedFiles
 
