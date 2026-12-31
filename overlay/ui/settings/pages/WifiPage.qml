@@ -466,7 +466,7 @@ ContentPage {
             anchors.leftMargin: 44
             anchors.rightMargin: 12
             text: _nr._failMsg
-            color: "#FF6B6B"
+            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
             font.pixelSize: 11
             wrapMode: Text.WordWrap
         }
@@ -485,7 +485,7 @@ ContentPage {
                 id: _errorText
                 visible: _nr._showError
                 text: NetworkManager.failureMessage(_nr.net ? _nr.net.ssid : "") || I18n.tr("Mot de passe incorrect, réessayez")
-                color: "#FF6B6B"
+                color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                 font.pixelSize: 11
                 anchors.top:  parent.top
                 anchors.left: parent.left
@@ -899,7 +899,7 @@ ContentPage {
                             anchors.centerIn: parent
                             text: I18n.tr("Oublier ce réseau…")
                             font.pixelSize: 12
-                            color: "#FF6B6B"
+                            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                         }
 
                         MouseArea {
@@ -1066,7 +1066,7 @@ ContentPage {
                         CFText {font.family:'SF Pro Text';
                             text: I18n.tr("Un nom de réseau est requis")
                             font.pixelSize: 11
-                            color: "#FF6B6B"
+                            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                             visible: root._manualError
                         }
                     }
@@ -1119,7 +1119,7 @@ ContentPage {
                         text: root._manualWaiting ? I18n.tr("Connexion…") : root._manualFailure
                         font.pixelSize: 12
                         gray: root._manualWaiting
-                        color: root._manualWaiting ? Theme.textSecondary : "#FF6B6B"
+                        color: root._manualWaiting ? Theme.textSecondary : Theme.isLight ? "#AE2820" : "#FF6B6B"
                     }
 
                     RowLayout {
