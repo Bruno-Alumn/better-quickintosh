@@ -113,7 +113,7 @@ Scope {
             if (WidgetState.galleryZone === "desktop" || WidgetState.resizingId !== "" || DesktopFiles.infoTarget !== null)
                 add(0, 0, win.width || 4096, win.height || 4096)
             else {
-                if (WidgetState.showDesktopIcons) for (const icon of DesktopFiles.layout) add(icon.x, icon.y, icon.w, icon.h)
+                if (WidgetState.iconsShown) for (const icon of DesktopFiles.layout) add(icon.x, icon.y, icon.w, icon.h)
                 for (const r of stage.widgetRects()) add(stage.x + r.x, stage.y + r.y, r.w, r.h)
             }
             desktopHitboxesFile.setText(lines.join("\n") + "\n")
@@ -122,7 +122,7 @@ Scope {
             target: WidgetState
             function onDesktopChanged() { hitboxSyncTimer.restart() }
             function onShowDesktopWidgetsChanged() { hitboxSyncTimer.restart() }
-            function onShowDesktopIconsChanged() { hitboxSyncTimer.restart() }
+            function onIconsShownChanged() { hitboxSyncTimer.restart() }
             function onGalleryZoneChanged() { hitboxSyncTimer.restart() }
             function onResizingIdChanged() { hitboxSyncTimer.restart() }
         }

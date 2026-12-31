@@ -470,7 +470,7 @@ Scope {
                                 id: when
                                 x: 36
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: I18n.date(new Date(row.modelData.at), "HH:mm")
+                                text: I18n.date(new Date(row.modelData.at), RenderPolicy.ShellConfig.timeFormat)
                                 color: row.done ? Qt.rgba(1, 1, 1, 0.3) : Colors.warn
                                 font.family: Fonts.mono
                                 font.features: { "tnum": 1 }
@@ -626,7 +626,7 @@ Scope {
                             anchors.centerIn: parent
                             text: root.preview
                                 ? root.relDay(new Date(new Date(root.preview.at).setHours(0, 0, 0, 0)))
-                                  + " · " + I18n.date(new Date(root.preview.at), "HH:mm")
+                                  + " · " + I18n.date(new Date(root.preview.at), RenderPolicy.ShellConfig.timeFormat)
                                 : ""
                             color: Qt.lighter(Colors.warn, 1.2)
                             font.family: Fonts.display

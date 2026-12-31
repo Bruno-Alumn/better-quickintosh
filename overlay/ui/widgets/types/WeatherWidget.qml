@@ -75,8 +75,8 @@ WidgetBase {
     function hourLabel(iso, first) {
         if (first) return I18n.tr("Now")
         var h = parseInt(String(iso).substr(11, 2))
-        if (I18n.lang === "en") return (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? "AM" : "PM")
-        return h + "h"
+        if (!/H/.test(ShellConfig.timeFormat)) return (h % 12 === 0 ? 12 : h % 12) + (h < 12 ? "AM" : "PM")
+        return (h < 10 ? "0" : "") + h
     }
 
     function dayLabel(dateString, i) {

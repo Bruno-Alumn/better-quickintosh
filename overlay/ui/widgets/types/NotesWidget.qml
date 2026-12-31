@@ -216,6 +216,7 @@ function padActivate() { root.adding ? root.closeEditor() : root.openEditor() }
                             anchors.rightMargin: 20 * root.k
                             anchors.bottom: parent.bottom
                             text: row.modelData.text
+                            textFormat: Text.PlainText
                             wrapMode: Text.WrapAnywhere
                             maximumLineCount: root.size === "s" ? 5 : (root.size === "m" ? 2 : 3)
                             elide: Text.ElideRight
