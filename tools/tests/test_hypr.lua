@@ -731,7 +731,7 @@ test("a panel that never says it is ready gets the keys all the same", function(
     mock.type("", 33, "p")
     mock.advance(1900); eq(sent(), "", "still looking for the text cursor")
     panel("quickintosh-emoji-picker")
-    mock.advance(200); eq(sent(), "", "there, not yet ready")
+    mock.advance(1900); eq(sent(), "", "there, not yet ready")
     mock.advance(150); eq(sent(), "+code:33 -> keyboard"); eq(hl.get_current_submap(), "")
     mock.state.shortcuts = {}
     mock.state.layers = {}
