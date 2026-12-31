@@ -4,6 +4,29 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.29 - 2027-01-01
+
+A twenty-third pass: the classic island can stop an alarm, the Pomodoro keeps its lengths, and numbers and days follow the language.
+
+### Fixed
+
+- **Classic island:** a ringing alarm or a finished timer has its page with Stop, Snooze or Dismiss. The dashboard was
+  there instead, too narrow, and nothing in the island stopped the ringing. A finished timer says "Time is up", not
+  "Elapsed time".
+- **Classic island:** the days of the month view are those of the language, from Sunday or Monday on. They were always
+  the French ones.
+- **Pomodoro:** the lengths of the session and the break are still there after the next login.
+- **Date & Time settings:** the current time goes on while the page is open, and is not the one from the last visit.
+- **Edit Widget:** the list of sizes says "Small, Medium, Large", not "s, m, l".
+- **Calculator:** in Spanish it writes "1.234,5", as in Portuguese, and the key shows the comma.
+- **Wallpaper:** the first change of "Change wallpaper" does not choose a copy of the picture that is already there.
+- **Apple menu:** a key pressed while it closes does not open the menu beside it.
+
+### Not tested
+
+- On the laptop: it was off. The 12-hour times of the classic island (0.7.28) were now seen on a screen of the test
+  computer, with made-up events and an alarm.
+
 ## 0.7.28 - 2026-12-31
 
 A twenty-second pass: a Focus turns on with its apps, clearing the clipboard keeps what is pinned, and wallpapers take turns every day.

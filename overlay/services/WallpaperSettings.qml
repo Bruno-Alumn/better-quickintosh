@@ -94,7 +94,7 @@ Singleton{
   if(!options.shuffleLast || options.shuffleLast>now){options.shuffleLast=now;return}
   if(!Shuffle.due(options.shuffleLast,now,options.shuffleSeconds))return
   const list=Shuffle.candidates(WallpaperLibrary.personal,WallpaperLibrary.shipped,favorites,options.shuffleFavorites)
-  const item=Shuffle.pick(list,options.path,options.shuffleRandom ? Math.random():-1)
+  const item=Shuffle.pick(list,previewPath('','desktop'),options.shuffleRandom ? Math.random():-1,sameWallpaper)
   if(!item)return
   options.shuffleLast=now
   apply('','desktop',item)

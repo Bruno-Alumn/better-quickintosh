@@ -8,9 +8,10 @@ function candidates(personal, shipped, favorites, favoritesOnly) {
     return still(personal).length ? still(personal) : still(shipped)
 }
 
-// The next one, or null. `random` is a number from 0 up to 1, or -1 to go in order. Never the one that is there.
-function pick(list, current, random) {
-    const at = list.findIndex(item => item.path === current)
+// The next one, or null. `random` is a number from 0 up to 1, or -1 to go in order. Never the one that is there:
+// `same` tells whether two paths are one picture.
+function pick(list, current, random, same) {
+    const at = list.findIndex(item => same(current, item.path))
     if (!list.length || list.length === 1 && at === 0) return null
     if (random < 0) return list[(at + 1) % list.length]
     const others = list.filter((item, index) => index !== at)

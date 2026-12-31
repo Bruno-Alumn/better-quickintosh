@@ -57,6 +57,7 @@ Item {
             [Qt.Key_Return]: "enter", [Qt.Key_Enter]: "enter", [Qt.Key_Space]: "enter" })[event.key]
         event.accepted = key !== undefined
         if (!event.accepted || key === "enter" && event.isAutoRepeat) return // one press, one command
+        if (!root.opened) return // while it closes, a key would open the menu beside it
         const list = rows()
         const next = AppleMenuKeys.press(key, { row: root.recentIndex >= 0 ? list.indexOf(recentRow) : list.findIndex(row => row._hovered),
             rows: list.length, submenu: list.indexOf(recentRow), item: root.recentIndex, items: recentSub.items.length })

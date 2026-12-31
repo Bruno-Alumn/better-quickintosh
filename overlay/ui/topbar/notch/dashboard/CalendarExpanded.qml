@@ -11,10 +11,11 @@ Item {
 
     readonly property date today: new Date()
     readonly property date shown: new Date(root.today.getFullYear(), root.today.getMonth() + root.monthOffset, 1)
-    readonly property int firstOffset: (root.shown.getDay() + 6) % 7
+    readonly property int firstDay: Qt.locale(I18n.localeName).firstDayOfWeek % 7
+    readonly property int firstOffset: (root.shown.getDay() - root.firstDay + 7) % 7
     readonly property int daysInMonth: new Date(root.shown.getFullYear(), root.shown.getMonth() + 1, 0).getDate()
     readonly property int rows: Math.ceil((root.firstOffset + root.daysInMonth) / 7)
-    readonly property var weekdays: ["L", "M", "M", "J", "V", "S", "D"]
+    readonly property var weekdays: [0, 1, 2, 3, 4, 5, 6].map(day => (day + root.firstDay) % 7)
     readonly property var events: CalendarState.available ? CalendarState.events.slice(0, 4) : []
     readonly property string monthTitle: {
         var n = Qt.locale(I18n.lang).monthName(root.shown.getMonth(), Locale.LongFormat)
@@ -121,15 +122,14 @@ Item {
                     model: root.weekdays
 
                     delegate: Item {
-                        required property string modelData
-                        required property int index
+                        required property int modelData
                         width: header.width / 7
                         height: header.height
 
                         Text {
                             anchors.centerIn: parent
-                            text: parent.modelData
-                            color: parent.index >= 5 ? "#EC4899" : "#8A8A8A"
+                            text: Qt.locale(I18n.localeName).dayName(parent.modelData, Locale.ShortFormat).slice(0, 1).toUpperCase()
+                            color: parent.modelData % 6 === 0 ? "#EC4899" : "#8A8A8A"
                             font.pixelSize: 11
                             font.bold: true
                             font.family: "SF Pro Text"
@@ -155,7 +155,7 @@ Item {
                         readonly property date cellDate: new Date(root.shown.getFullYear(), root.shown.getMonth(), 1 - root.firstOffset + cell.index)
                         readonly property bool inMonth: cell.cellDate.getMonth() === root.shown.getMonth()
                         readonly property bool isToday: cell.cellDate.toDateString() === root.today.toDateString()
-                        readonly property bool isWeekend: (cell.index % 7) >= 5
+                        readonly property bool isWeekend: cell.cellDate.getDay() % 6 === 0
 
                         width: grid.width / 7
                         height: gridArea.cellH
