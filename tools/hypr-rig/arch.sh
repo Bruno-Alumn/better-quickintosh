@@ -13,10 +13,14 @@ tmp="$(mktemp -d)"
 chmod 755 "$tmp"
 # The session is one of an ordinary user, as on the laptop: the lock of the shell refuses to work for root.
 useradd -m -G video,render,input,seat rig 2>/dev/null || useradd -m rig
-# get PACMAN-ARGUMENTS: the archive sometimes drops a download, so try again before giving up.
+# get PACMAN-ARGUMENTS: the archive sometimes does not answer for a minute or two, so try again before giving up.
+# What has arrived is kept from one try to the next.
 get() {
-    local k
-    for k in 1 2 3; do pacman --noconfirm --needed "$@" > "$tmp/pacman.log" 2>&1 && return 0; sleep 5; done
+    local pause
+    for pause in 5 15 30 60 90 0; do
+        pacman --noconfirm --needed "$@" > "$tmp/pacman.log" 2>&1 && return 0
+        sleep "$pause"
+    done
     tail -n 20 "$tmp/pacman.log"; return 1
 }
 get -Syyuu base-devel hyprland mesa seatd dbus grim python python-gobject gtk4 \
