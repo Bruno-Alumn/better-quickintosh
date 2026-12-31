@@ -64,6 +64,8 @@ const finder = {
     "Shift Command period": "Show Hidden Files",
 }
 
+const quickintosh = {"Gaming Mode": "QuickGaming"}
+
 function normalized(value) {
     return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[ +]/g, "")
 }
@@ -99,13 +101,14 @@ function buildIndex(items, mac, translate) {
     const result = []
     function take(title, captions, match) {
         const names = Object.keys(captions)
+        const last = title === "Without a shortcut"
         const rows = []
         for (const name of names) {
-            const index = pending.findIndex(item => item.name === name && item.editable && (!mac || item.key))
+            const index = pending.findIndex(item => item.name === name && item.editable && (last || !mac || item.key))
             if (index >= 0) rows.push(pending.splice(index, 1)[0])
         }
         for (let i = 0; i < pending.length;) {
-            if (match && match(pending[i])) rows.push(pending.splice(i, 1)[0])
+            if (match && (last || !mac || pending[i].key || !pending[i].editable) && match(pending[i])) rows.push(pending.splice(i, 1)[0])
             else ++i
         }
         const visible = []
@@ -118,19 +121,20 @@ function buildIndex(items, mac, translate) {
         if (visible.length) result.push({title, items: visible})
     }
     const special = () => take("Super Workspaces", spaces, item => item.editable && item.name.startsWith("Stream:"))
-    // Our own shortcuts took the chord of some actions. Those have none now, and come last, not among the everyday ones.
+    // Our own shortcuts took the chord of some actions. Those have none now, and come last.
     if (!mac) special()
     else {
         take("Everyday shortcuts", everyday)
-        take("Apps and windows", windows, item => item.key && item.editable && /^(Show desktop|Application overview|Force Quit)/.test(item.name))
-        take("Editing and navigation", editing, item => item.key && item.editable && /^(Shift )?Command /.test(item.name))
-        take("Finder", finder, item => item.key && item.editable && /^(Open Finder|Finder )/.test(item.name))
+        take("Apps and windows", windows, item => item.editable && /^(Show desktop|Application overview|Force Quit)/.test(item.name))
+        take("Editing and navigation", editing, item => item.editable && /^(Shift )?Command /.test(item.name))
+        take("Finder", finder, item => item.editable && /^(Open Finder|Finder )/.test(item.name))
         take("Mac shortcuts", {}, item => item.name.startsWith("Mac: ")) // of our hypr/*.lua
         special()
     }
     take("Screenshots and recording", {}, item => item.editable && /^(Screenshot|Capture|GPU Screen Recorder|OCR)/.test(item.name))
     take("Workspaces", {}, item => item.editable && /workspace/i.test(item.name))
-    take("Quickintosh", {"Gaming Mode": "QuickGaming"}, item => item.editable)
+    take("Quickintosh", quickintosh, item => item.editable)
     take("Hyprland", {}, () => true)
+    if (mac) take("Without a shortcut", Object.assign({}, everyday, windows, editing, finder, spaces, quickintosh), () => true)
     return result
 }

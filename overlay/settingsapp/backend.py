@@ -543,9 +543,12 @@ def audio_devices(kind):
     return devices
 
 
+SYSTEM_AUTOSTART = Path('/etc/xdg/autostart')
+
+
 def login_items():
     result = []
-    system = Path('/etc/xdg/autostart')
+    system = SYSTEM_AUTOSTART
     personal = HOME / '.config/autostart'
     paths = {p.name: p for d in [system, personal] if d.exists() for p in d.glob('*.desktop')}
     for name, path in paths.items():
@@ -555,7 +558,8 @@ def login_items():
             entry = conf['Desktop Entry']
             enabled = entry.get('Hidden', 'false').lower() != 'true' and entry.get('X-GNOME-Autostart-enabled', 'true').lower() != 'false'
             # A part of the system, not an application. One that was turned on or off here stays in the list.
-            if enabled and path.parent == system and entry.get('NoDisplay', 'false').lower() == 'true':
+            changed_here = path.parent == personal and (system / name).exists()
+            if enabled and not changed_here and entry.get('NoDisplay', 'false').lower() == 'true':
                 continue
             result.append(dict(id=name, name=entry.get('Name', name), icon=entry.get('Icon', ''), enabled=enabled,
                                description=entry.get('Comment', ''), system=path.parent == system))
@@ -959,7 +963,7 @@ def action(name, args):
             raise ValueError('Unknown login item.')
         target = HOME/'.config/autostart'/item['id']
         remember_file(target)
-        source = target if target.exists() else Path('/etc/xdg/autostart')/item['id']
+        source = target if target.exists() else SYSTEM_AUTOSTART/item['id']
         conf = configparser.ConfigParser(interpolation=None, strict=False)
         conf.optionxform = str
         conf.read(source)

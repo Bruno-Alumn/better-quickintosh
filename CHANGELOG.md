@@ -17,6 +17,7 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
   a day, and a task without a date got one. A repeating task is no longer ended by checking it off.
 - **Events that repeat are shown** in the island's calendar from two months back to six months ahead, with skipped and
   moved days, not only for the next three days. They can be looked at there, not changed.
+  With very many of them the range is shorter.
 - Several files selected in the tray can be dragged together: pressing one of them no longer drops the others.
 - **Music goes on past a song that is gone or damaged**; one missing file stopped the whole queue. Songs with Japanese
   wide spaces in their name are found, and one odd file name no longer stops the import of a folder.

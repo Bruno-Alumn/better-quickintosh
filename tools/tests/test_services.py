@@ -549,7 +549,7 @@ class SyncedCalendar(unittest.TestCase):
         code = lambda n: (date.today() + timedelta(days=n)).strftime("%Y%m%d")
         event = lambda uid, *lines: "\n".join(["BEGIN:VEVENT", f"UID:{uid}", *lines, "END:VEVENT"])
         start = f"DTSTART:{code(0)}T100000"
-        _, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
+        store, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
                                  event("hourly", start, "RRULE:FREQ=HOURLY"), event("unknown", start, "RRULE:RSCALE=HEBREW;FREQ=DAILY"),
                                  event("floating", start, "DURATION:PT1H", "RRULE:FREQ=DAILY;COUNT=3"), event("floating", f"RECURRENCE-ID:{code(1)}T100000", "STATUS:CANCELLED"),
                                  event("guest", f"RECURRENCE-ID:{code(5)}T100000", f"DTSTART:{code(5)}T100000", "DURATION:PT1H"),
@@ -564,8 +564,10 @@ class SyncedCalendar(unittest.TestCase):
         self.assertEqual(shown("guest"), [(day(5), "10:00", "11:00")])
         self.assertEqual(shown("spans"), [(day(0), "10:00", "11:00"), (day(3), "10:00", "13:00")])
         self.assertFalse({"stuck", "hourly"} & {row["uid"] for row in found}, "khal shows those")
-        self.assertEqual(len(found), 2000)
-        self.assertLess(len(json.dumps(found)), 1_000_000)
+        near = store.nearest(found)
+        self.assertEqual(sum(not row["id"] for row in near), 2000)
+        self.assertLess(max(abs((date.fromisoformat(row["day"]) - date.today()).days) for row in near), 101)
+        self.assertLess(len(json.dumps(near)), 1_000_000)
 
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_ten_o_clock_stays_ten_o_clock(self):
@@ -2842,6 +2844,8 @@ class TrayFiles(unittest.TestCase):
         for artist in ("Various", "singer 7"):
             self.assertEqual(titles("Hits", artist), ["hit 1", "hit 2", "hit 3"])
         self.assertEqual(titles("Double", "Band"), ["1-1", "1-2", "2-1", "2-2"])
+        by_name = {row["title"]: row["owner"] for row in library.query(db, {})["items"]}
+        self.assertEqual((by_name["hit 3"], by_name["own"]), ("Various", "singer 6"), "a song knows its album")
         self.assertEqual((titles("Hits", "Band"), titles("Hits", "singer 6")), ([], ["own"]))
 
     def test_a_song_that_is_gone_does_not_stop_the_music(self):
@@ -3073,20 +3077,25 @@ class SettingsBackend(unittest.TestCase):
         (folder / "good.desktop").write_text("[Desktop Entry]\nName=Good\n")
         parts = self.home / "xdg/autostart"
         parts.mkdir(parents=True)
-        (parts / "part.desktop").write_text("[Desktop Entry]\nName=Bus\nNoDisplay=true\n")
+        hidden = lambda name: f"[Desktop Entry]\nName={name}\nNoDisplay=true\n"
+        (parts / "part.desktop").write_text(hidden("Bus"))
+        (folder / "ours.desktop").write_text(hidden("Ours"))
+        for place in (parts, folder):
+            (place / "again.desktop").write_text(hidden("Again"))
         (folder / "off.desktop").write_text("[Desktop Entry]\nName=Off\nNoDisplay=true\nHidden=true\n")
-        names = [item["name"] for item in self.backend.login_items()["items"]]
-        self.assertTrue({"Good", "Off"} <= set(names) and "Bus" not in names, names)
+        with mock.patch.object(self.backend, "SYSTEM_AUTOSTART", parts):
+            names = {item["name"] for item in self.backend.login_items()["items"]}
+        self.assertEqual(names & {"Good", "Off", "Again", "Bus", "Ours"}, {"Good", "Off", "Again"})
 
     def test_shortcuts_without_keys_come_last(self):
         binds = [{"description": "Mac: Save", "modmask": 64, "key": "S"}, {"description": "Spotlight", "modmask": 64, "key": "space"}]
-        defaults = {"Close window": "Super+Q", "Toggle fullscreen": "Super+F", "Spotlight": "Super+space"}
+        defaults = {"Rice file manager": "Super+E", "Toggle fullscreen": "Super+F", "Spotlight": "Super+space"}
         with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps(binds)), mock.patch.object(self.backend, "shortcut_defaults", lambda: defaults), \
                 mock.patch.object(self.backend, "shortcut_overrides", lambda: {}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
             items = self.backend.shortcuts_info()["items"]
         groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => [item.caption, item.key, item.editable])])", folder=REPO / "overlay/settingsapp")
         self.assertEqual(groups, [["Everyday shortcuts", [["Spotlight", "Super+space", True]]], ["Mac shortcuts", [["Save", "Super+S", False]]],
-                                  ["Quickintosh", [["Close window", "", True], ["Toggle fullscreen", "", True]]]])
+                                  ["Without a shortcut", [["Toggle fullscreen", "", True], ["Open Finder", "", True]]]])
 
 
 class DockState(unittest.TestCase):
