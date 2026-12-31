@@ -48,8 +48,15 @@ ContentPage {
                     delete root._failedSSIDs[NetworkManager.active.ssid]
                     root._failedSSIDsChanged()
                 }
-                root._passwordForSSID = ""
+                // Falling back to the network from before must not close the field for the password.
+                if (NetworkManager.active.ssid === root._passwordForSSID) root._passwordForSSID = ""
             }
+        }
+        function onAttemptEnded(ssid, message) {
+            if (!root._manualJoinOpen || !root._manualWaiting) return
+            root._manualWaiting = false
+            root._manualFailure = message
+            if (message === "") root.closeManualJoin()
         }
         function onConnectionFailed(ssid, reason, message) {
             root._passwordForSSID = ""
@@ -57,7 +64,8 @@ ContentPage {
         function onPasswordRequired(ssid) {
             root._failedSSIDs[ssid] = true
             root._failedSSIDsChanged()
-            root._passwordForSSID = ssid
+            // The sheet says it: a field in the row behind it would take the keyboard.
+            if (!root._manualJoinOpen || !root._manualWaiting) root._passwordForSSID = ssid
         }
         function onBusyChanged() {
             if (!NetworkManager.busy) root._connectingSSID = ""
@@ -201,7 +209,7 @@ ContentPage {
 
     ContentSection {
         title: I18n.tr("Autres réseaux")
-        visible: NetworkManager.wifiEnabled && _otherNets.count > 0
+        visible: NetworkManager.wifiEnabled // also with none in reach: a hidden one can be typed
 
         Repeater {
             id: _otherNets
@@ -325,12 +333,18 @@ ContentPage {
     property string _manualPassword: ""
     property bool   _manualSecure:   true
     property bool   _manualError:    false
+    property bool   _manualWaiting:  false
+    property string _manualFailure:  ""
+    on_ManualSSIDChanged: _manualFailure = ""
+    on_ManualPasswordChanged: _manualFailure = ""
 
     function openManualJoin() {
         root._manualSSID     = ""
         root._manualPassword = ""
         root._manualSecure   = true
         root._manualError    = false
+        root._manualWaiting  = false
+        root._manualFailure  = ""
         root._manualJoinOpen = true
     }
 
@@ -339,13 +353,16 @@ ContentPage {
     }
 
     function submitManualJoin() {
+        if (NetworkManager.busy) return
         if (root._manualSSID.trim().length === 0) {
             root._manualError = true
             return
         }
         root._connectingSSID = root._manualSSID
+        root._manualFailure = ""
+        root._manualWaiting = true // the sheet has the answer: a hidden network has no row to show it in
         NetworkManager.connectToNetwork(root._manualSSID, root._manualSecure ? root._manualPassword : "")
-        root.closeManualJoin()
+        if (NetworkManager.simulating) root.closeManualJoin()
     }
 
     component NetRow: Item {
@@ -449,7 +466,7 @@ ContentPage {
             anchors.leftMargin: 44
             anchors.rightMargin: 12
             text: _nr._failMsg
-            color: "#FF6B6B"
+            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
             font.pixelSize: 11
             wrapMode: Text.WordWrap
         }
@@ -468,7 +485,7 @@ ContentPage {
                 id: _errorText
                 visible: _nr._showError
                 text: NetworkManager.failureMessage(_nr.net ? _nr.net.ssid : "") || I18n.tr("Mot de passe incorrect, réessayez")
-                color: "#FF6B6B"
+                color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                 font.pixelSize: 11
                 anchors.top:  parent.top
                 anchors.left: parent.left
@@ -882,7 +899,7 @@ ContentPage {
                             anchors.centerIn: parent
                             text: I18n.tr("Oublier ce réseau…")
                             font.pixelSize: 12
-                            color: "#FF6B6B"
+                            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                         }
 
                         MouseArea {
@@ -1049,7 +1066,7 @@ ContentPage {
                         CFText {font.family:'SF Pro Text';
                             text: I18n.tr("Un nom de réseau est requis")
                             font.pixelSize: 11
-                            color: "#FF6B6B"
+                            color: Theme.isLight ? "#AE2820" : "#FF6B6B"
                             visible: root._manualError
                         }
                     }
@@ -1095,6 +1112,16 @@ ContentPage {
                         }
                     }
 
+                    CFText {font.family:'SF Pro Text';
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        wrapMode: Text.WordWrap
+                        text: root._manualWaiting ? I18n.tr("Connexion…") : root._manualFailure
+                        font.pixelSize: 12
+                        gray: root._manualWaiting
+                        color: root._manualWaiting ? Theme.textSecondary : Theme.isLight ? "#AE2820" : "#FF6B6B"
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 4
@@ -1131,6 +1158,7 @@ ContentPage {
                             Layout.preferredWidth: 70
                             Layout.preferredHeight: 28
                             radius: 7
+                            opacity: NetworkManager.busy ? 0.5 : 1
                             color: _manualJoinMouse.containsMouse ? Qt.lighter(Theme.accent, 1.15) : Theme.accent
                             Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
 

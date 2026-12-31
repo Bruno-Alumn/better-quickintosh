@@ -486,6 +486,11 @@ class MissionControl(unittest.TestCase):
         code = "const log = [], root = {opened: true, output: 'DP-1', leaveThen: a => log.push(a), close: () => log.push('close')}, gone = data => { const event = {name: 'monitorremoved', data}; " + line + "\n};"
         self.assertEqual(run_qml(code, "(() => { gone('DP-2'); gone('DP-1'); root.opened = false; gone('DP-1'); return log })()"), [None], "and the other display keeps its Space")
 
+    def test_a_shortcut_to_another_space_is_not_taken_back(self):
+        code = "const asked = [], root = {opened: true, output: 'DP-1', leaveThen: then => root.then = then, targetOn: () => root.space, focusWorkspace: id => asked.push(id)};" \
+            " const opened = true, output = 'DP-1', targetOn = root.targetOn, leaveThen = root.leaveThen, focusWorkspace = root.focusWorkspace; let closedHere = %s; root.space = 1;\n" + qml("services/WorkspaceOverviewState.qml", "close")
+        self.assertEqual([run_qml(code % closed, "(root.close(), root.space = 2, root.then(), asked)") for closed in ("false", "true")], [[], [1]])
+
 
 class DoneSound(unittest.TestCase):
     def test_plays_once(self):
@@ -802,10 +807,23 @@ class DesktopIcons(unittest.TestCase):
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
-        code = "let runs = 0; const root = {}, WidgetState = {galleryZone: ''}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
+        code = "let runs = 0; const root = {}, WidgetState = {galleryZone: ''}, win = {held: true, wanted: false}, taking = {begin: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
         self.assertEqual(run_qml(code, "(root.take(), [runs, win.wanted])"), [0, True])
         self.assertEqual(run_qml(code, "(win.held = false, root.take(), [runs, win.wanted])"), [1, False])
         self.assertEqual(run_qml(code, "(win.held = false, WidgetState.galleryZone = 'desktop', root.take(), [runs, win.wanted])"), [0, False])
+
+    def test_a_click_on_the_desktop_outlives_late_news(self):
+        # A window opened and the desktop was clicked while the shell was busy: it heard of the window last.
+        code = "const root = {desktopFocused: true, taking: true};\n" + qml("services/DesktopFiles.qml", "windowActive")
+        self.assertIs(run_qml(code, "(root.windowActive(true), root.desktopFocused)"), True)
+        self.assertIs(run_qml(code, "(root.taking = false, root.windowActive(true), root.desktopFocused)"), False)
+        self.assertIs(run_qml(code, "(root.clicked = true, root.windowActive(true), root.clicked)"), True)
+        self.assertIs(run_qml(code, "(root.clicked = true, root.taking = false, root.windowActive(true), root.clicked)"), False)
+        self.assertIs(run_qml(code, "(root.desktopFocused = false, root.windowActive(false), root.desktopFocused)"), True)
+
+    def test_several_files_are_one_step_for_undo(self):
+        code = "const asked = [], root = {targetsOf: () => ['/d/a', '/d/b'], fileCommand: (...a) => asked.push(a)};\n" + qml("services/DesktopFiles.qml", "handle")
+        self.assertEqual(run_qml(code, "(root.handle('duplicate', {}), root.handle('compress', {}), asked)"), [["duplicate", ["/d/a", "/d/b"]], ["compress", ["/d/a", "/d/b"]]])
 
     def test_a_resumed_timer_shows_its_own_time(self):
         code = "let clock = 600000; const Date = {now: () => clock}, root = {now: 0, commit: () => {}, find: () => root.t, t: {running: false, left: 120}};\n" + qml("rosa/services/Timers.qml", "resume")
@@ -1284,7 +1302,7 @@ case "$*" in
 "connection delete uuid "*) rm "$4" ;;
 "connection delete id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && rm "$p"; done; exit 0 ;;
 "connection modify id "*) for p in *; do [ "$(cat "$p")" = "$4" ] && echo "$6" > "$p"; done; exit 0 ;;
-"--wait 25 device wifi connect "*) echo "${10}" > new; [ -n "$SLOW" ] && exec sleep 20; [ "$8" = right ] || { echo "Error: Secrets were required" >&2; exit 4; } ;;
+"--wait 25 device wifi connect "*) echo "${10}" > new; echo "$*" > "$PROFILES.asked"; [ -n "$SLOW" ] && exec sleep 20; [ "$8" = right ] || { echo "Error: Secrets were required" >&2; exit 4; } ;;
 *) echo "unknown: $*" >&2; exit 8 ;;
 esac
 '''
@@ -1328,6 +1346,14 @@ esac
     def test_a_new_network(self):
         self.assertEqual(self.connect("wrong")[2], {})
         self.assertEqual(self.connect("right"), (0, "", {"new": "Home: 5G"}))
+
+    def test_one_that_does_not_broadcast_its_name(self):
+        asked = self.profiles.with_name("profiles.asked")
+        self.connect("right")
+        self.assertNotIn("hidden", asked.read_text())
+        self.env["LK_HIDDEN"] = "hidden yes"
+        self.assertEqual(self.connect("right")[0], 0)
+        self.assertTrue(asked.read_text().endswith(" hidden yes\n"))
 
     def test_stopped_halfway(self):
         (self.profiles / "old").write_text("Home: 5G")
@@ -1481,6 +1507,24 @@ class CalendarDay(unittest.TestCase):
         # Also while it is turning: December is on the screen, January is coming.
         self.assertEqual(run_qml(code + "\nroot.select(new Date(2026, 11, 5, 18)); root.select(new Date(2027, 0, 5)); swap.running = true; root.select(new Date(2027, 0, 6)); root.select(new Date(2026, 11, 6));",
                                  "log.concat(root.sel.getHours())"), ["stay", "0 1", "stay", "11 -1", 0])
+
+
+class CalendarWidget(unittest.TestCase):
+    CODE = """const two = n => String(n).padStart(2, '0'), Qt = {
+        formatDate: d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()), formatTime: d => two(d.getHours()) + ':' + two(d.getMinutes())};
+        const I18n = {tr: t => t}, Locale = {ShortFormat: 1}, root = {loc: {dayName: d => 'day' + d}}, now = new Date(2026, 11, 31, 14, 30);
+    """ + qml("ui/widgets/types/CalendarWidget.qml", "upcoming", "whenText")
+
+    def test_what_is_over_goes(self):
+        event = lambda day, time: {"day": day, "time": time, "allDay": not time}
+        events = [event("2026-12-31", t) for t in ("09:00–10:00", "14:00–14:30", "14:00–15:00", "08:00", "", "9:00 AM–10:00 AM")] + [dict(event("2026-12-31", "23:00–01:00"), spans=True), event("2027-01-01", "08:00–09:00")]
+        left = run_qml(self.CODE, f"root.upcoming({json.dumps(events)}, now).map(e => e.time)")
+        self.assertEqual(left, ["14:00–15:00", "", "9:00 AM–10:00 AM", "23:00–01:00", "08:00–09:00"])
+
+    def test_another_day_is_named(self):
+        said = lambda day, time="08:00–09:00": run_qml(self.CODE, "root.whenText(%s, now)" % json.dumps({"day": day, "time": time, "allDay": not time}))
+        self.assertEqual([said("2026-12-31"), said("2026-12-31", ""), said("2027-01-01"), said("2027-01-02", "")],
+                         ["08:00–09:00", "All day", "Tomorrow · 08:00–09:00", "day6 · All day"])
 
 
 class EmojiSearch(unittest.TestCase):
@@ -1864,16 +1908,18 @@ class RecentItems(unittest.TestCase):
             command = js("command.js", "it", folder=Path(folder))
             share = Path(folder) / ".local/share"
             share.mkdir(parents=True)
+            for name in ("R&D plan.pdf", "it's.txt", "a&lt;b"):
+                (Path(folder) / name).touch()
             (share / "recently-used.xbel").write_text("".join(
-                f'<bookmark href="file:///h/{name}" added="x" modified="x" visited="2026-12-0{day}T1">\n'
-                for day, name in enumerate(("R&amp;D%20plan.pdf", "it&apos;s.txt", "a&amp;lt;b"), 1)))
+                f'<bookmark href="file://{folder}/{name}" added="x" modified="x" visited="2026-12-0{day}T1">\n'
+                for day, name in enumerate(("R&amp;D%20plan.pdf", "it&apos;s.txt", "deleted.txt", "a&amp;lt;b"), 1)))
             sed = shutil.which("gsed")
             if sys.platform == "darwin" and not sed:
                 self.skipTest("needs GNU sed")
             if sed:
                 (Path(folder) / "sed").symlink_to(sed)
             out = subprocess.run(["bash", "-c", command], env={"HOME": folder, "PATH": f"{folder}:/usr/bin:/bin"}, capture_output=True, text=True)
-        self.assertEqual(out.stdout.splitlines(), ["/h/a&lt;b", "/h/it's.txt", "/h/R&D plan.pdf"], out.stderr)
+        self.assertEqual(out.stdout.splitlines(), [f"{folder}/a&lt;b", f"{folder}/it's.txt", f"{folder}/R&D plan.pdf"], out.stderr)
 
 
 class AppleMenu(unittest.TestCase):
@@ -2273,6 +2319,11 @@ class QuickLook(unittest.TestCase):
     def show(self, name, data):
         (self.folder / name).write_bytes(data)
         return self.backend.describe(str(self.folder / name))
+
+    def test_a_failed_program_is_not_quoted(self):
+        failed = lambda *command: self.backend.said(subprocess.CalledProcessError(1, command))
+        self.assertEqual([failed("pdfinfo", "/a/secret plan.pdf"), failed("ffmpeg", "-i", "/a"), self.backend.said(subprocess.TimeoutExpired(["pdftoppm", "/a"], 20)), self.backend.said(ValueError("No."))],
+                         ["This PDF is locked or damaged.", "The file could not be changed.", "This took too long.", "No."])
 
     def test_text_of_any_age(self):
         self.assertEqual(self.show("a.txt", "Ñandú".encode("utf-16"))["text"], "Ñandú")
@@ -3482,16 +3533,6 @@ class DesktopFiles(unittest.TestCase):
         self.assertEqual(self.ops.undo_stack[-1], [{"kind": "trash", "path": str(self.desk / "Archive.zip")}])
         self.assertEqual([p.name for p in self.desk.glob(".*")], [])
 
-    def test_the_archive_of_the_menu_replaces_nothing(self):
-        source = (REPO / "overlay/services/DesktopFiles.qml").read_text(encoding="utf-8")
-        script = re.search(r"function compress\(path\) \{\s*root\.run\('(.*)', \[path\]\)", source)[1]
-        note = self.file("-a: b")
-        for _ in range(3):
-            subprocess.run(["sh", "-c", script, "sh", note], check=True)
-        self.assertEqual(sorted(p.name for p in self.desk.iterdir()), ["-a: b", "-a: b 2.tar.gz", "-a: b 3.tar.gz", "-a: b.tar.gz"])
-        inside = subprocess.run(["tar", "-tzf", "./-a: b 3.tar.gz"], cwd=self.desk, check=True, capture_output=True, text=True).stdout
-        self.assertEqual(inside.strip(), "-a: b")
-
     @unittest.skipUnless(shutil.which("bsdtar"), "no bsdtar")
     def test_compress_fails(self):
         if os.geteuid() == 0:
@@ -3916,11 +3957,21 @@ class Capture(unittest.TestCase):
 
 
 class AppMenuBroker(unittest.TestCase):
-    def test_lines_that_come_together(self):
+    def module(self):
         errors = type("Error", (Exception,), {})
         gi = mock.Mock(repository=mock.Mock(GLib=mock.Mock(Error=errors)))
         with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": gi.repository}):
-            module = load(SERVICES / "appmenu-broker.py", "appmenu_broker")
+            return load(SERVICES / "appmenu-broker.py", "appmenu_broker")
+
+    def test_back_to_the_same_app(self):
+        registrar = self.module().Registrar.__new__(self.module().Registrar)
+        registrar.last, seen = "the menus of the app before", []
+        registrar.refresh = lambda: seen.append((registrar.pid, registrar.last))
+        registrar.command({"focus": 7})
+        self.assertEqual(seen, [(7, None)])
+
+    def test_lines_that_come_together(self):
+        module = self.module()
         registrar = module.Registrar.__new__(module.Registrar)
         registrar.unread, seen = b"", []
         registrar.command = lambda data: seen.append(data["focus"])

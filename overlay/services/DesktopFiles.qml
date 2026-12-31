@@ -18,8 +18,20 @@ Singleton {
     property bool folderReady: false
     readonly property var model: folderReady ? folderModel : noFiles
     ListModel { id: noFiles }
+    // When a file gets new contents, Qt has the new size and date but says so for the last row only.
+    property int contents: 0
+    Connections { target: folderModel; function onDataChanged() { root.contents++ } }
+    function versionAt(index) {
+        const size = root.model.get(index, "fileSize")
+        return size === undefined ? "" : size + ":" + Number(root.model.get(index, "fileModified")) // none: the row is going away
+    }
     property bool desktopFocused:false
-    Connections{target:Hyprland;function onActiveToplevelChanged(){root.desktopFocused=!Hyprland.activeToplevel}function onRawEvent(event){if((event.name==="activewindow" || event.name==="activewindowv2") && String(event.data || "").replace(/,/g,"").trim())root.desktopFocused=false}}
+    // From a click on the desktop until it has the keyboard (DesktopLayer.qml). What Hyprland says about
+    // windows meanwhile is older than the click: right after a window opened, the desktop gave up again.
+    property bool taking:false
+    property bool clicked:false // and no window became active since
+    function windowActive(active){if(active && root.taking)return;if(active)root.clicked=false;root.desktopFocused=!active}
+    Connections{target:Hyprland;function onActiveToplevelChanged(){root.windowActive(!!Hyprland.activeToplevel)}function onRawEvent(event){if((event.name==="activewindow" || event.name==="activewindowv2") && String(event.data || "").replace(/,/g,"").trim())root.windowActive(true)}}
     property var queuedFileCommands:[]
     property bool fileWorkerReady:false
     function fileCommand(operation,paths,name,destination,mode,token){
@@ -293,12 +305,6 @@ Singleton {
         return names
     }
 
-    function duplicate(path) {root.fileCommand('duplicate',[path])}
-
-    function compress(path) {
-        root.run('cd "$(dirname -- "$1")" || exit; b=$(basename -- "$1"); a=$b.tar.gz; n=2; until (set -C; : > "./$a") 2>/dev/null; do [ -e "./$a" ] || [ -L "./$a" ] || exit; a="$b $n.tar.gz"; n=$((n+1)); done; tar -czf "./$a" -- "$b"; [ $? -le 1 ] || gzip -t "./$a" 2>/dev/null || rm -f -- "./$a"', [path])
-    }
-
     function trashMany(paths) {if(paths.length)root.fileCommand('trash',paths)}
 
     function trash(path) {
@@ -453,8 +459,8 @@ Singleton {
         else if (action === "info") root.infoTarget = target
         else if (action === "copy-path") root.copyPath(root.targetsOf(target).join("\n"))
         else if (action === "open") root.targetsOf(target).forEach(function(path) { root.open(path, root.nameOfPath(path)) })
-        else if (action === "duplicate") root.targetsOf(target).forEach(function(path) { root.duplicate(path) })
-        else if (action === "compress") root.targetsOf(target).forEach(function(path) { root.compress(path) })
+        else if (action === "duplicate") root.fileCommand("duplicate", root.targetsOf(target)) // one step for Undo
+        else if (action === "compress") root.fileCommand("compress", root.targetsOf(target))
         else if (action === "trash") root.trashMany(root.targetsOf(target))
     }
 }

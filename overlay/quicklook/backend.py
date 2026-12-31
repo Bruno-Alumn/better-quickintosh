@@ -503,6 +503,11 @@ def trim_media(value,start,end):
     if way is ways[-1]:raise
  return saved_copy(str(source),'trimmed',suffix,produce)
 
+def said(error):
+ # Not the whole command line of the program that failed.
+ if isinstance(error,subprocess.TimeoutExpired):return 'This took too long.'
+ if isinstance(error,subprocess.CalledProcessError):return 'This PDF is locked or damaged.' if str(error.cmd[0]).startswith('pdf') else 'The file could not be changed.'
+ return str(error)
 def rotate_copy(value,degrees,document=None,page=1):
  from PIL import Image,ImageOps
  def produce(target):
@@ -562,7 +567,7 @@ def main():
    paths=getattr(error,'paths',[])
    if paths and req['action']=='transfer':emit('transferred',id=req.get('id',0),paths=paths)
    elif paths and req['action']=='fileOperation':emit('fileOperation',id=req.get('id',0),operation=req['operation'],paths=paths,changes=[])
-   emit('error',id=req.get('id',-1),operation=req.get('action',''),message=str(error))
+   emit('error',id=req.get('id',-1),operation=req.get('action',''),message=said(error))
  def dispatch(req):
   nonlocal visible,inspect_future,inspected
   if req['action']=='visible':

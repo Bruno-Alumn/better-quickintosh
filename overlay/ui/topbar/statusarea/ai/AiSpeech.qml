@@ -15,6 +15,7 @@ Item {
     property string _binCache: ""
     property string _modelPath: ""
     property string _pendingBin: ""
+    property double _startedAt: 0
 
     function start() {
         if (root.recording || root.transcribing) return
@@ -23,12 +24,15 @@ Item {
         recProc._stderrText = ""
         recProc.running = true
         root.recording = true
+        root._startedAt = Date.now()
     }
 
     function stop() {
         if (!root.recording) return
         recProc.running = false
         root.recording = false
+        // A slow computer needs several times as long as was spoken.
+        globalTimer.interval = 25000 + 6 * (Date.now() - root._startedAt)
     }
 
     // What was said does not stay on the disk.
@@ -52,7 +56,7 @@ Item {
         interval: 25000
         repeat: false
         onTriggered: {
-            root._fail(I18n.tr("Timeout : aucune étape n'a abouti en 25s (micro, whisper-cli, ou modèle). Vérifie manuellement en CLI : pw-record test.wav puis whisper-cli -m <modele> -f test.wav"))
+            root._fail(I18n.tr("The transcription took too long and was stopped. A smaller Whisper model is faster."))
         }
     }
 

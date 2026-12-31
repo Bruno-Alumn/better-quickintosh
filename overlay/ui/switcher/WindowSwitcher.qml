@@ -256,10 +256,11 @@ property bool individual:false
     Timer { id: settleTimer; interval: 150; onTriggered: if (root.pending !== "") root.activate(root.pending) }
     Timer { id: expiryTimer; interval: 1500; onTriggered: root.pending = "" }
 
+    // Letting go of the key decides. This is only for a release that never came.
     Timer {
         id: idleTimer
-        interval: 6000
-        onTriggered: root.commit()
+        interval: 60000
+        onTriggered: root.cancel()
     }
 
     Connections {

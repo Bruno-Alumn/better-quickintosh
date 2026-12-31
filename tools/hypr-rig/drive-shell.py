@@ -520,9 +520,32 @@ hands.move(1700, 218)
 check("a click on a file gives the desktop the keyboard", lambda: not typed("rig.First", "a"), lambda: keys_of("rig.First"))
 hands.click(W / 2, H / 2)
 check("a click on the window gives it back", lambda: typed("rig.First", "a"), lambda: (focused(), keys_of("rig.First")))
+first_keys = len(keys_of("rig.First"))
 hands.move(1700, 218)
 hands.move(1690, 230)
 time.sleep(0.6)
+# The shell hears of the new window and of the click at once, the window last or not.
+shells = subprocess.run(["pgrep", "-f", SHELL], capture_output=True, text=True).stdout.split()
+for turn in range(4):
+    for pid in shells:
+        os.kill(int(pid), signal.SIGSTOP)
+    late = start("rig.Late")
+    hands.click(1860, 218)
+    time.sleep(0.2)
+    for pid in shells:
+        os.kill(int(pid), signal.SIGCONT)
+    time.sleep(1.5)
+    hands.combo("a")
+    time.sleep(0.5)
+    check("a click on a file right after a window opened gives the desktop the keyboard", lambda: "a" not in keys_of("rig.Late") + keys_of("rig.First")[first_keys:],
+          lambda: (shells, keys_of("rig.Late"), keys_of("rig.First")), 0)
+    late.kill()
+    check("that window is gone", lambda: not window("rig.Late"), frames_now)
+    hands.click(W / 2, H / 2)
+    time.sleep(0.4)
+    first_keys = len(keys_of("rig.First"))
+hands.move(1700, 218)
+hands.move(1690, 230)
 check("the window keeps it while the pointer is over the desktop", lambda: typed("rig.First", "a"), lambda: (focused(), keys_of("rig.First")))
 hands.combo("delete")
 time.sleep(1.5)
@@ -546,7 +569,6 @@ def press(*keys):
 
 before = desk()
 first = start("rig.First", 420, 300)
-time.sleep(1) # the shell asks Hyprland for the new window, and a click before the answer does not count
 # The file is still selected.
 quiet = len(keys_of("rig.First"))
 hands.click(1860, 218)

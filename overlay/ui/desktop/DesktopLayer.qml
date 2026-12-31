@@ -64,7 +64,16 @@ Scope {
         // another layer has the keyboard for itself: this one, as long as the menu is open.
         // Never while a button is down: Hyprland lets go of the buttons for a layer that takes the keyboard,
         // so that no file could be dragged and no band drawn.
-        Timer { id: taking; interval: 120 }
+        // Until it has it: a busy shell may show a frame only after a fixed time is over.
+        Timer {
+            id: taking
+            property int tries: 0
+            interval: 120
+            repeat: true
+            onTriggered: if (stage.Window.active || ++tries >= 8) stop()
+            function begin() { tries = 0; restart() }
+        }
+        Binding { target: DesktopFiles; property: "taking"; value: win.wanted || taking.running }
         // The gallery gives way to the menu, and takes the keyboard again when it closes.
         Binding { target: WidgetState; property: "desktopMenuOpen"; value: menu.visible }
         readonly property bool held: stage.held || FileDragState.busy
@@ -72,12 +81,12 @@ Scope {
         function take() {
             if (WidgetState.galleryZone !== "") return // it has the keyboard, for its search and for Escape
             if (win.held) win.wanted = true
-            else taking.restart()
+            else taking.begin()
         }
         onHeldChanged: {
             if (win.held || !win.wanted) return
             win.wanted = false
-            if (DesktopFiles.desktopFocused) taking.restart()
+            if (DesktopFiles.desktopFocused) taking.begin()
         }
         Connections {
             target: menu
@@ -153,7 +162,7 @@ Scope {
             id: stage
             contextMenu: menu
             // Also without a window: the keyboard was nobody's after a click on the desktop.
-            onPressed: { win.take(); DesktopFiles.infoTarget = null }
+            onPressed: { DesktopFiles.clicked = true; win.take(); DesktopFiles.infoTarget = null }
             anchors.fill: parent
             anchors.topMargin: WidgetState.desktopOffsetY
             anchors.leftMargin: WidgetState.desktopOffsetX
@@ -276,8 +285,6 @@ Scope {
                         WidgetState.applyAction("desktop",id,action)
                     })
                 }
-                // DesktopFiles' own makes one archive per file, over one that has the name already.
-                else if (action === "compress") DesktopFiles.fileCommand("compress", DesktopFiles.targetsOf(menu.target))
                 else DesktopFiles.handle(action, menu.target)
             }
         }

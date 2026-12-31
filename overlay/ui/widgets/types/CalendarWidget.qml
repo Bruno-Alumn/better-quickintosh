@@ -28,7 +28,25 @@ WidgetBase {
     readonly property int firstDay:widgetData?.calendarFirstDay>=0 ? widgetData.calendarFirstDay:root.loc.firstDayOfWeek % 7
     readonly property int monthOffset: (new Date(root.today.getFullYear(), root.today.getMonth(), 1).getDay() - root.firstDay + 7) % 7
     readonly property int monthDays: new Date(root.today.getFullYear(), root.today.getMonth() + 1, 0).getDate()
-    readonly property var events: CalendarState.available ? CalendarState.events : []
+    readonly property var events: CalendarState.available ? root.upcoming(CalendarState.events, root.today) : []
+    // Without those of today that are over.
+    function upcoming(events, now) {
+        const day = Qt.formatDate(now, "yyyy-MM-dd"), time = Qt.formatTime(now, "HH:mm"), clock = /^\d\d:\d\d$/
+        return events.filter(event => {
+            const [start, end] = (event.time || "").split("–")
+            if (event.day !== day) return event.day > day
+            return event.spans || !clock.test(start) || !clock.test(end || start) || (end || start) > time
+        })
+    }
+    function whenText(event, now) {
+        const time = event.allDay ? I18n.tr("All day") : event.time
+        if (event.day === Qt.formatDate(now, "yyyy-MM-dd")) return time
+        const [year, month, day] = event.day.split("-").map(Number)
+        const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+        const name = next.getMonth() === month - 1 && next.getDate() === day ? I18n.tr("Tomorrow")
+            : root.loc.dayName(new Date(year, month - 1, day).getDay(), Locale.ShortFormat)
+        return name + " · " + time
+    }
     readonly property bool showEvents: root.isMedium && root.events.length > 0 && widgetData?.calendarEvents!==false
 
     readonly property var gridSpec: root.isSmall ? { x: 12, y: 32, w: 134, wdH: 16, rowH: 16.7, wdPx: 10.5, dayPx: 11.5, circ: 17 }
@@ -212,7 +230,7 @@ WidgetBase {
 
                     Text {
                         width: parent.width
-                        text: modelData.time
+                        text: root.whenText(modelData, root.today)
                         elide: Text.ElideRight
                         color: root.fgSub
                         font.family:root.widgetData?.widgetFont || root.fam

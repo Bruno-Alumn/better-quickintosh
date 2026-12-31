@@ -117,7 +117,7 @@ Singleton {
     readonly property string _upScript:
         "u=$(" + _findScript + " | head -n1); " +
         "if [ -n \"$u\" ]; then exec nmcli --wait 25 connection up uuid \"$u\"; fi; " +
-        "exec nmcli --wait 25 device wifi connect \"$LK_SSID\""
+        "exec nmcli --wait 25 device wifi connect \"$LK_SSID\" $LK_HIDDEN"
 
     readonly property string _downScript:
         "u=$(" + _findScript + " | head -n1); " +
@@ -132,7 +132,7 @@ Singleton {
         "old=\" $(echo $(" + _findScript + ")) \"; n=\"$LK_SSID (new $$)\"; " +
         "drop() { for u in $(" + _findScript + "); do case \"$old\" in *\" $u \"*) ;; *) nmcli connection delete uuid \"$u\" >/dev/null 2>&1 ;; esac; done; }; " +
         "trap 'kill \"$p\" 2>/dev/null; drop; exit 143' TERM HUP INT; " +
-        "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" & p=$!; wait \"$p\"; rc=$?; " +
+        "nmcli --wait 25 device wifi connect \"$LK_SSID\" password \"$LK_PW\" name \"$n\" $LK_HIDDEN & p=$!; wait \"$p\"; rc=$?; " +
         "if [ \"$rc\" != 0 ]; then drop; exit \"$rc\"; fi; " +
         "for u in $old; do nmcli connection delete uuid \"$u\" >/dev/null 2>&1; done; " +
         "nmcli connection modify id \"$n\" connection.id \"$LK_SSID\" >/dev/null 2>&1; exit 0"
@@ -240,6 +240,7 @@ Singleton {
 
     signal connectionFailed(string ssid, string reason, string message)
     signal passwordRequired(string ssid)
+    signal attemptEnded(string ssid, string message)
 
     function _classify(raw, timedOut) {
         if (timedOut)
@@ -293,6 +294,7 @@ Singleton {
             if (passwordCause) root.passwordRequired(ssid)
             else root.connectionFailed(ssid, f.reason, f.message)
         }
+        root.attemptEnded(ssid, root.failureMessage(ssid))
         _getNetworks.running = true
         root.refreshKnownNetworks()
     }
@@ -311,16 +313,18 @@ Singleton {
         root._timedOut    = false
         root._setFailure(ssid, "")
         _connectTimeoutTimer.restart()
+        // nmcli finds one that does not broadcast its name only when told so.
+        const hidden = root.realNetworks.some(n => n.ssid === ssid) ? "" : "hidden yes"
 
         if (password === "") {
             // Without the list of profiles, take it for saved: a failure must not delete it.
             root._hadProfile = !root.profilesReady || root.networksKnown.some(function(n) { return n.ssid === ssid })
-            _connect.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid })
+            _connect.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_HIDDEN: hidden })
             _connect.command = ["sh", "-c", root._upScript]
             _connect.running = true
         } else {
             root._hadProfile = true // the script removes what it made
-            _connectFresh.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_PW: password })
+            _connectFresh.environment = ({ LANG: "C", LC_ALL: "C", LK_SSID: ssid, LK_PW: password, LK_HIDDEN: hidden })
             _connectFresh.command = ["sh", "-c", root._freshScript]
             _connectFresh.running = true
         }

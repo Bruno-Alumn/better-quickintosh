@@ -19,7 +19,7 @@ Item {
 
     property string previewVersion: ''
     readonly property bool videoFile: !root.fileIsDir && DesktopFiles.isVideo(root.fileName)
-    readonly property string videoPreview: root.videoFile ? QuickLookState.thumbnail(root.filePath,root.previewVersion):''
+    readonly property string videoPreview: root.videoFile && root.previewVersion ? QuickLookState.thumbnail(root.filePath,root.previewVersion):''
     property real followX: 0
     property real followY: 0
     property bool instant: false
@@ -32,7 +32,13 @@ Item {
 
     readonly property bool selected: DesktopFiles.selection.indexOf(root.filePath) >= 0
     readonly property bool editing: DesktopFiles.renaming === root.filePath
-    readonly property bool thumbnail: !root.fileIsDir && (DesktopFiles.isImage(root.fileName) || root.videoPreview!=='')
+    // Half written, or no picture at all: the icon of its type. Nobody says when a file is written on,
+    // only when it is replaced or another one comes: look again a few times.
+    property bool broken: false
+    property int tries: 0
+    onPreviewVersionChanged: { tries = 0; broken = false }
+    Timer { interval: 1500 << root.tries; running: root.broken && root.tries < 4; onTriggered: { root.tries++; root.broken = false } }
+    readonly property bool thumbnail: root.previewVersion !== '' && !root.broken && !root.fileIsDir && (DesktopFiles.isImage(root.fileName) || root.videoPreview!=='')
 
     x: root.cellX + root.followX
     y: root.cellY + root.followY
@@ -101,10 +107,13 @@ Item {
         anchors.topMargin: 8
         width: WidgetState.iconSize
         height: width
-        source: root.thumbnail ? (root.videoFile ? root.videoPreview:QuickLookState.urlFor(root.filePath)) : DesktopFiles.iconPathFor(root.fileName, root.fileIsDir)
+        source: root.thumbnail ? (root.videoFile ? root.videoPreview:QuickLookState.urlFor(root.filePath)+'?v='+root.previewVersion+'.'+root.tries) : DesktopFiles.iconPathFor(root.fileName, root.fileIsDir)
         sourceSize: Qt.size(width*2,height*2)
         fillMode: Image.PreserveAspectFit
         asynchronous: true
+        // Later: an Image that gets another source while it reports an error does not load the next one.
+        function giveUp() { if (status === Image.Error && root.thumbnail) root.broken = true }
+        onStatusChanged: if (status === Image.Error) Qt.callLater(giveUp)
     }
 
     Text {

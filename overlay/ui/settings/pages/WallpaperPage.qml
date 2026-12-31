@@ -50,6 +50,7 @@ Item {
     }
     readonly property var prefs: WallpaperSettings.options
     property string display: ""
+    Connections {target:Quickshell;function onScreensChanged(){if(root.display && !Quickshell.screens.some(s=>s.name===root.display))root.display=""}}
     property string activeTarget: "desktop"
     property string group: ""
     property string query: ""
@@ -363,7 +364,7 @@ Item {
                         Rectangle {visible:!root.group && !root.customize && !root.advanced;Layout.fillWidth:true;implicitHeight:1;color:root.panel}
                         RowLayout {
                             Layout.fillHeight:true
-                            TahoeCombo { Layout.fillWidth:true;model:[root.width<590 ? I18n.tr("All"):I18n.tr("All Displays")].concat(Quickshell.screens.map(s=>s.name));onActivated:i=>root.display=i ? model[i]:"" }
+                            TahoeCombo { Layout.fillWidth:true;model:[root.width<590 ? I18n.tr("All"):I18n.tr("All Displays")].concat(Quickshell.screens.map(s=>s.name));currentIndex:Math.max(0,root.display ? model.indexOf(root.display):0);onActivated:i=>root.display=i ? model[i]:"" }
                             TahoeCombo {model:["Fill","Fit","Stretch","Center"].map(v=>I18n.tr(v));currentIndex:["fill","fit","stretch","center"].indexOf(root.prefs.fit);onActivated:i=>root.prefs.fit=["fill","fit","stretch","center"][i]}
                         }
                     }
