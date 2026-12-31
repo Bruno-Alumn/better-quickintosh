@@ -174,7 +174,8 @@ WidgetBase {
     Text {
         x: w.pad - 1 * w.s
         y: 30 * w.s
-        text: w.hasData ? (w.temp + w.unit) : "––"
+        visible: w.hasData
+        text: w.temp + w.unit
         color: w.fg
         font.family:w.widgetData?.widgetFont || w.fam
         font.pixelSize: 46 * w.s
@@ -229,7 +230,7 @@ WidgetBase {
     }
 
     Rectangle {
-        visible: w.isMedium
+        visible: w.isMedium && w.hasData
         x: 164 * w.s
         y: 16 * w.s
         width: 1

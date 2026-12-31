@@ -198,11 +198,11 @@ ScrollView{
     ...(update.available ? [info('Available Version',update.available.slice(0,12))]:[]),
     ...(pending ? [info('Prepared Version',update.pending.revision.slice(0,12))]:[]),
     ...(update.error ? [info('Details',I18n.tr(update.error))]:[]),
-    button('Check for Updates',busy?'Working…':'Check Now','check-updates',{available:!busy && update.supported}),
-    ...(!pending ? [button('Update Quickintosh','Update Now','quickintosh-update-install',{available:!busy && !!update.available})]:[]),
-    ...(!pending ? [button('Prepare for Next Login','Download in Background','quickintosh-update-download',{available:!busy && !!update.available})]:[]),
+    ...(update.supported===false ? []:[button('Check for Updates',busy?'Working…':'Check Now','check-updates',{available:!busy && update.supported})]),
+    ...(!pending && update.supported!==false ? [button('Update Quickintosh','Update Now','quickintosh-update-install',{available:!busy && !!update.available})]:[]),
+    ...(!pending && update.supported!==false ? [button('Prepare for Next Login','Download in Background','quickintosh-update-download',{available:!busy && !!update.available})]:[]),
     ...((update.localBuild || update.pending?.localBuild) ? [info('Local build',I18n.tr('Choose an update manually to return to public releases.'))]:[]),
-    toggle('Download Updates Automatically',!!update.autoDownload,'quickintosh-update-auto',{available:update.supported})
+    ...(update.supported===false ? []:[toggle('Download Updates Automatically',!!update.autoDownload,'quickintosh-update-auto',{available:update.supported})])
    ],pending && update.pending.rebootRequired ? 'System integration prepared. Restart the computer to apply Quickintosh.':pending && update.pending.systemSetup ? 'The download is complete. Prepare the required NixOS system integration, then restart when convenient.':pending?'Update prepared. Sign out and back in when convenient. Applications can stay open while the download runs.':'Updates the complete Quickintosh desktop and its bundled components. Compatible updates restart the shell automatically. Compositor changes are applied at the next login.'))
    if(pending && update.pending.reasons?.length)result.push(card('Next Login',update.pending.reasons.map(reason=>info(reason,I18n.tr('Update prepared')))))
   }else if(pageId==='storage'){
@@ -280,7 +280,7 @@ ScrollView{
    // The notification and ringtone adapters prepend their own sections.
    result.unshift(...result.splice(-3))
   }else if(pageId==='notifications'){
-   result.push(card('Notification Settings',[
+   result.push(card('',[
     button('Notification Sound','Sound Settings…','navigate',{target:'sound'}),
     pref('Allow Notification Banners','notifications','banners','switch'),
     choice('Banner Location',['Dynamic Island','Upper Right'],SettingsPreferences.notifications.placement==='corner' ? 1:0,'notification-placement'),
@@ -410,7 +410,8 @@ ScrollView{
      input('Scrolling Speed','input:touchpad:scroll_factor','slider',{minimum:.1,maximum:3,step:.1})
     ]))
    }
-   result.push(card('Profile',[button(pageId==='keyboard' ? 'Restore Keyboard Settings':pageId==='trackpad' ? 'Restore Trackpad Settings':'Restore Mouse Settings',I18n.tr('Restore Original Settings'),'input-reset',{available:Object.keys(SettingsPreferences.inputOverrides).some(key=>pageId==='trackpad' ? key.startsWith('input:touchpad:'):pageId==='keyboard' ? key.startsWith('input:kb_') || key.startsWith('input:repeat_'):(key.startsWith('cursor:') || key.startsWith('qi-cursor:')) || ['input:sensitivity','input:accel_profile','input:natural_scroll','input:scroll_factor'].includes(key))})],'Input overrides are active only in Quickintosh and are restored when switching to another rice.'))
+   if(Object.keys(SettingsPreferences.inputOverrides).some(key=>pageId==='trackpad' ? key.startsWith('input:touchpad:'):pageId==='keyboard' ? key.startsWith('input:kb_') || key.startsWith('input:repeat_'):(key.startsWith('cursor:') || key.startsWith('qi-cursor:')) || ['input:sensitivity','input:accel_profile','input:natural_scroll','input:scroll_factor'].includes(key)))
+    result.push(card('',[button(pageId==='keyboard' ? 'Restore Keyboard Settings':pageId==='trackpad' ? 'Restore Trackpad Settings':'Restore Mouse Settings','Restore','input-reset')],'Input overrides are active only in Quickintosh and are restored when switching to another rice.'))
   }else if(pageId==='shortcuts'){
    // A dedicated viewport owns the search field and recycled delegates.
   }else if(pageId==='printers'){
@@ -779,7 +780,7 @@ ScrollView{
   Repeater{
    model:ScriptModel{values:root.sections;objectProp:'id'}
    delegate:SettingsCard{
-    id:section;required property var modelData;visible:modelData.rows.length>0;title:modelData.title;footer:modelData.footer
+    id:section;required property var modelData;visible:modelData.rows.length>0;title:I18n.tr(modelData.title)===I18n.tr(SettingsCatalog.page(root.pageId)?.title || '') ? '':modelData.title;footer:modelData.footer
     Repeater{
      model:ScriptModel{values:section.modelData.rows;objectProp:'id'}
      delegate:SettingsRow{

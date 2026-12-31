@@ -78,10 +78,11 @@ ContentPage {
                     wrapMode: Text.WordWrap
                     gray: true
                     font.pixelSize: 12
+                    visible: text !== ""
                     text: NetworkManager.simulating ? (I18n.lang === "pt_BR" ? "Simulação" : "Simulation")
                         : !NetworkManager.wifiAvailable ? I18n.tr("No Wi-Fi adapter available")
                         : !NetworkManager.networks.length ? NetworkManager.emptyMessage
-                        : I18n.tr("Configurer le Wi-Fi pour connecter cet appareil à internet.")
+                        : ""
                 }
             }
             WifiSwitch { enabled: NetworkManager.wifiAvailable; implicitWidth: 46; implicitHeight: 26 }
@@ -434,6 +435,7 @@ ContentPage {
             CFVI {
                 icon: "lock.svg"
                 size: 13
+                gray: true
                 visible: _nr.net && _nr.net.isSecure
                 gray: true
             }
