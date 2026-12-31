@@ -151,6 +151,8 @@ class LintQml(unittest.TestCase):
         self.assertEqual(self.lines("Item {\n gray: true\n visible: a ? b : c\n gray: true\n}"), [4])
         self.assertEqual(self.lines("Item {\n font.bold: true; font.bold: false\n Item { font.bold: true }\n}"), [2])
         self.assertEqual(self.lines("Item {\n property var a: ({\n b: 1\n })\n Item {\n b: 1\n }\n Item {\n b: 1\n }\n}"), [])
+        self.assertEqual(self.lines("Item {\n anchors {\n top: a\n top: b\n }\n}"), [4])
+        self.assertEqual(self.lines("Item {\n x: a ?\n b : c\n y: a ?\n b : c\n}"), [])
         self.assertEqual(self.lines("var a = {\n b: 1,\n c: {\n b: 2 } }"), [])
 
     def test_handler_named_properties(self):

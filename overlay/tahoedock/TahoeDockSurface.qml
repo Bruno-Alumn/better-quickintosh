@@ -482,7 +482,7 @@ Scope {
  // the window that was chosen next.
  function raiseStep(times,there,visible,now){
   if(times.first===undefined){times.first=times.last=now;return 'ask'}
-  if(now-times.first>=(there ? 300:1200))return 'stop'
+  if(now-times.first>=(there ? 300:700))return 'stop'
   if(there || !visible || now-times.last<300)return 'wait'
   times.last=now
   return 'ask'

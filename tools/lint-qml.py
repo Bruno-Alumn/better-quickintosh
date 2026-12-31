@@ -28,7 +28,8 @@ ROUNDED = re.compile(r"\bMath\.(?:round|floor|ceil|trunc)\b")
 PROPERTY_DECL = re.compile(r"\bproperty\s+[\w.<>]+\s+(\w+)")
 FUNCTION_DECL = re.compile(r"\bfunction\s+(\w+)\s*\(")
 ONCE = re.compile(r"(?:^|[;{}])[ \t]*((?:[A-Z]\w*\.)?[a-z]\w*(?:\.\w+)*)[ \t]*:", re.M)
-OBJECT = re.compile(r"(?<![\w.])(?:\w+\.)?[A-Z]\w*(?:\s+on\s+[\w.]+)?\s*$") # what stands before the brace of one
+OBJECT = re.compile(r"(?<![\w.])(?:\w+\.)?[A-Z]\w*(?:\s+on\s+[\w.]+)?\s*$"
+                    r"|(?:^|[;{}\n])[ \t]*(?!(?:else|try|do|finally)\b)[a-z]\w*[ \t]*$") # what stands before the brace of one
 MISSING_JS = re.compile(r"\.(flat|flatMap|toSorted|toReversed|findLast|findLastIndex|replaceAll|matchAll|trimStart|trimEnd|"
                         r"fromEntries|hasOwn|groupBy|allSettled)\s*\(|(\?\?|\|\||&&)=")
 TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
@@ -69,6 +70,8 @@ def lint(text):
         key = (scope[m.start(1)], m.group(1))
         if key[0] not in objects:
             continue # the names in a JavaScript object, a label
+        if code[:m.start(1)].rstrip()[-1:] == "?":
+            continue # a ? b : c over two lines
         if key in once:
             found.append((m.start(1), f"'{m.group(1)}' is set twice in one object"))
         once.add(key)
