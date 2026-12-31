@@ -30,7 +30,6 @@ ContentPage {
     }
 
     ContentSection {
-        title: I18n.tr("Spotlight")
         ConfigSwitch {
             Layout.fillWidth: true
             text: I18n.lang === "pt_BR" ? "Buscar ou perguntar" : I18n.lang === "es" ? "Buscar o preguntar" : "Search or Ask"

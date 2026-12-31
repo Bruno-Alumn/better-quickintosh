@@ -969,17 +969,34 @@ def open_menu(x=0):
     time.sleep(0.8)
 
 
+def press_until(key, there):
+    """On a busy computer the keyboard comes later than the menu: what is pressed before that is the app's."""
+    for _ in range(4):
+        hands.combo(key)
+        if wait(there, 1.5):
+            return
+
+
+def lit():
+    """Whether a row of the Apple menu is blue."""
+    from PIL import Image
+    shot("pixel")
+    menu = Image.open(OUT / "pixel.png").convert("RGB")
+    return any(b > 220 and r < 40 and 120 < g < 170 for r, g, b in (menu.getpixel((205, y)) for y in range(40, 330)))
+
+
 MENU = ("quickshell:applemenu", "quickshell:globalmenu")
 open_menu()
-hands.combo("right")
+press_until("right", lambda: MENU[1] in layers() and MENU[0] not in layers())
 check("Right in the Apple menu goes to the menu with the name of the app", lambda: MENU[1] in layers() and MENU[0] not in layers(), layers)
 time.sleep(0.6)
-hands.combo("left")
+press_until("left", lambda: MENU[0] in layers() and MENU[1] not in layers())
 check("and Left back to it", lambda: MENU[0] in layers() and MENU[1] not in layers(), layers)
 time.sleep(0.8)
-for _ in range(4):
+press_until("down", lit)
+for _ in range(3):
     hands.combo("down")
-    time.sleep(0.1)
+    time.sleep(0.2)
 time.sleep(0.5)
 shot("recent-items-row")
 hands.combo("right")
@@ -1026,11 +1043,15 @@ time.sleep(0.5)
 SAVED = OUT / "home/.config/quickintosh/core/settings-preferences.json"
 
 
-def banners_in(place):
+def prefer(group, **values):
     saved = json.loads(SAVED.read_text())
-    saved.setdefault("notifications", {})["placement"] = place
+    saved.setdefault(group, {}).update(values)
     SAVED.write_text(json.dumps(saved))
     time.sleep(1.5)
+
+
+def banners_in(place):
+    prefer("notifications", placement=place)
 
 
 def reply_button(name):
@@ -1117,6 +1138,64 @@ check("so does a click on a window", lambda: text_of("rig.Writer") == "abc" and 
 banners_in("corner")
 writer.kill()
 check("the replies leave nothing behind", lambda: not ask("clients"), frames_now)
+time.sleep(0.5)
+
+# --- Stage Manager: one app on the desktop, the others in a rail beside it
+RAIL = "special:qistage_1"
+
+
+def stage():
+    return {name: space(name) for name in ("rig.One", "rig.Two", "rig.Three") if window(name)}
+
+
+def shown_over():
+    return ask("monitors")[0]["specialWorkspace"]["name"]
+
+
+one, two, three = (start(name, 500, 360) for name in ("rig.One", "rig.Two", "rig.Three"))
+prefer("stageManager", enabled=True)
+check("Stage Manager keeps the app in use", lambda: stage() == {"rig.One": RAIL, "rig.Two": RAIL, "rig.Three": "1"}, stage)
+time.sleep(1)
+shot("stage")
+address = window("rig.One")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("an app of the rail that comes to the front by itself takes the stage", lambda: stage() == {"rig.One": "1", "rig.Two": RAIL, "rig.Three": RAIL}
+      and not shown_over() and focused() == "rig.One", lambda: (stage(), shown_over(), focused()))
+time.sleep(1)
+ipc("rice", "closePanels")
+hands.combo("f11")
+time.sleep(1.5)
+check("Show Desktop shows the desktop", lambda: stage() == {"rig.One": "special:desktop_reveal", "rig.Two": RAIL, "rig.Three": RAIL}, stage, 0)
+shot("stage-desktop")
+hands.combo("f11")
+check("and brings the app back", lambda: stage().get("rig.One") == "1" and focused() == "rig.One", lambda: (stage(), focused()))
+time.sleep(1)
+CHOOSER = "org.quickintosh.Finder.FileChooser"
+chooser = start(CHOOSER, 400, 300)
+time.sleep(1.5)
+check("the dialog to open a file leaves its app where it is", lambda: stage().get("rig.One") == "1" and space(CHOOSER) == "1",
+      lambda: (stage(), space(CHOOSER)), 0)
+address = window("rig.Two")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("and goes to the rail with it", lambda: stage() == {"rig.One": RAIL, "rig.Two": "1", "rig.Three": RAIL} and space(CHOOSER) == RAIL,
+      lambda: (stage(), space(CHOOSER)))
+time.sleep(1)
+address = window("rig.One")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("and back", lambda: stage() == {"rig.One": "1", "rig.Two": RAIL, "rig.Three": RAIL} and space(CHOOSER) == "1",
+      lambda: (stage(), space(CHOOSER)))
+chooser.kill()
+wait(lambda: not window(CHOOSER))
+time.sleep(1)
+one.kill()
+check("after the last window is closed the next app has the keyboard", lambda: list(stage().values()).count("1") == 1 and stage().get(focused()) == "1",
+      lambda: (stage(), focused()))
+time.sleep(1)
+prefer("stageManager", enabled=False)
+check("without Stage Manager all are back", lambda: set(stage().values()) == {"1"}, stage)
+two.kill()
+three.kill()
+check("the stage is empty", lambda: not ask("clients"), frames_now)
 time.sleep(0.5)
 
 # --- windows

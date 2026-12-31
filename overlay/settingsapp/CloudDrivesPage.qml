@@ -35,11 +35,11 @@ ScrollView {
  ColumnLayout {
   id:body
   width:root.availableWidth-48;x:24;y:12;spacing:22
-  Text {Layout.fillWidth:true;text:I18n.tr('Connect cloud storage and file servers as drives in Finder. Connections stay here until you disconnect them.');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary;wrapMode:Text.WordWrap}
+  Text {Layout.fillWidth:true;visible:root.data.available!==false && !root.drives.length;text:I18n.tr('Connect cloud storage and file servers as drives in Finder. Connections stay here until you disconnect them.');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary;wrapMode:Text.WordWrap}
   Text {Layout.fillWidth:true;visible:!!root.error;text:root.error;textFormat:Text.PlainText;font.family:'SF Pro Text';font.pixelSize:13;color:Theme.isLight ? '#b42318':'#ff9b92';wrapMode:Text.WordWrap;Accessible.role:Accessible.AlertMessage}
   SettingsCard {
+   visible:root.data.available!==false || root.drives.length>0
    title:I18n.tr('Cloud Drives')
-   Text {Layout.fillWidth:true;visible:!root.drives.length && !SettingsState.loading.cloud;text:I18n.tr('No cloud drives connected.');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary;wrapMode:Text.WordWrap;Layout.topMargin:10;Layout.bottomMargin:10}
    Repeater {model:root.drives;delegate:ColumnLayout {
     id:drive;required property var modelData
     Layout.fillWidth:true;spacing:8
@@ -75,7 +75,7 @@ ScrollView {
     label:modelData.name;value:modelData.url;kind:'navigate';onActivated:SettingsState.change('open-server',{url:modelData.url})
    }}
   }
-  Text {Layout.fillWidth:true;text:I18n.tr('Disconnecting removes the drive from this computer. It does not delete files from your cloud account.');font.family:'SF Pro Text';font.pixelSize:12;color:Theme.textSecondary;wrapMode:Text.WordWrap}
+  Text {Layout.fillWidth:true;visible:root.drives.length>0;text:I18n.tr('Disconnecting removes the drive from this computer. It does not delete files from your cloud account.');font.family:'SF Pro Text';font.pixelSize:12;color:Theme.textSecondary;wrapMode:Text.WordWrap}
  }
  Loader {
   id:connectionLoader

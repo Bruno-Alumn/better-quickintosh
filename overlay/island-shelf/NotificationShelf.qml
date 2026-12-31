@@ -27,7 +27,8 @@ Item {
    Text{Layout.fillWidth:true;text:I18n.tr('Notifications');font.family:ShelfStyle.textFamily;font.pixelSize:15;font.weight:Font.DemiBold;color:'white'}
    ShelfButton{flat:true;icon:NotifService.dndEnabled ? 'notch/moon.svg':'notch/bell.svg';selected:NotifService.dndEnabled;accessibleLabel:I18n.tr('Do Not Disturb');onClicked:NotifService.dndEnabled=!NotifService.dndEnabled}
   }
-  ListView{id:list;objectName:'shelf-notification-list';Layout.fillWidth:true;Layout.fillHeight:true;spacing:12;clip:true;model:root.notices;boundsBehavior:Flickable.StopAtBounds
+  ListView{id:list;objectName:'shelf-notification-list';Layout.fillWidth:true;Layout.fillHeight:true;spacing:12;clip:true;model:ScriptModel{values:root.notices} // an array makes every card anew, with the reply in it
+   boundsBehavior:Flickable.StopAtBounds
    ScrollBar.vertical:ShelfScrollBar{}
    delegate:Rectangle {
     id:card;objectName:'shelf-notification-card';required property var modelData
