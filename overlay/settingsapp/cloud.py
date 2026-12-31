@@ -153,7 +153,7 @@ LABELS={'client_id':'OAuth Client ID','client_secret':'OAuth Client Secret','con
 def option_view(option):
     name=option['Name'];secret=bool(option.get('IsPassword') or name in {'config_2fa','config_2fa_sms','config_verification_code','config_token','client_secret','secret_access_key','key'}
         # rclone calls these sensitive, not a password: it does not obscure them, but they are nobody's to see either.
-        or option.get('Sensitive') and re.search(r'secret|token|passw|credentials|api_key',name))
+        or option.get('Sensitive') and re.search(r'secret|token|pass|credential|key$|key_pem|access_grant|sas_url|connection_string|cookie',name))
     default=option.get('Default','')
     if default is None:default=''
     if isinstance(default,bool):default='true' if default else 'false'

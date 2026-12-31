@@ -1170,6 +1170,23 @@ shot("stage-desktop")
 hands.combo("f11")
 check("and brings the app back", lambda: stage().get("rig.One") == "1" and focused() == "rig.One", lambda: (stage(), focused()))
 time.sleep(1)
+CHOOSER = "org.quickintosh.Finder.FileChooser"
+chooser = start(CHOOSER, 400, 300)
+time.sleep(1.5)
+check("the dialog to open a file leaves its app where it is", lambda: stage().get("rig.One") == "1" and space(CHOOSER) == "1",
+      lambda: (stage(), space(CHOOSER)), 0)
+address = window("rig.Two")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("and goes to the rail with it", lambda: stage() == {"rig.One": RAIL, "rig.Two": "1", "rig.Three": RAIL} and space(CHOOSER) == RAIL,
+      lambda: (stage(), space(CHOOSER)))
+time.sleep(1)
+address = window("rig.One")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("and back", lambda: stage() == {"rig.One": "1", "rig.Two": RAIL, "rig.Three": RAIL} and space(CHOOSER) == "1",
+      lambda: (stage(), space(CHOOSER)))
+chooser.kill()
+wait(lambda: not window(CHOOSER))
+time.sleep(1)
 one.kill()
 check("after the last window is closed the next app has the keyboard", lambda: list(stage().values()).count("1") == 1 and stage().get(focused()) == "1",
       lambda: (stage(), focused()))

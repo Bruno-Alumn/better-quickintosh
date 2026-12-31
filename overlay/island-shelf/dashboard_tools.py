@@ -366,9 +366,10 @@ def main():
         raw=sys.stdin.readline(131073)
         if len(raw)>131072:raise Told('Request is too large.')
         print(json.dumps(DashboardTools().handle(json.loads(raw))))
-    except Told as problem:
-        print(json.dumps({'error':str(problem)}))
-    except (ValueError,OSError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
+    except (ValueError,OSError,KeyError,TypeError,AttributeError,subprocess.SubprocessError) as problem:
+        # Of this file, of market_data.py or of sales_data.py: each run has its own class.
+        if type(problem).__name__=='Told':
+            print(json.dumps({'error':str(problem)}));return
         # Public, non-sensitive wording only; credentials never appear in logs.
         print(json.dumps({'error':'Unable to complete this request. Check the configuration, provider availability and unlocked login keyring.'}))
 

@@ -6,26 +6,30 @@ from decimal import Decimal,InvalidOperation
 from urllib.parse import urlencode
 import re,time,os,fcntl
 
+class Told(ValueError):
+    """In words for the user: dashboard_tools.py shows it as it is, by the name of the class."""
+
+
 ZERO={'BIF','CLP','DJF','GNF','JPY','KMF','KRW','MGA','PYG','RWF','UGX','VND','VUV','XAF','XOF','XPF'}
 THREE={'BHD','JOD','KWD','OMR','TND'}
 
 def amount(value,currency,minor=True):
     try:n=Decimal(str(value))
-    except InvalidOperation:raise ValueError('Invalid provider amount.') from None
-    if not n.is_finite():raise ValueError('Invalid provider amount.')
+    except InvalidOperation:raise Told('Invalid provider amount.') from None
+    if not n.is_finite():raise Told('Invalid provider amount.')
     return n/(Decimal(10)**(0 if currency in ZERO else 3 if currency in THREE else 2)) if minor else n
 
 
 def date(value):
     if isinstance(value,(int,float)):return datetime.fromtimestamp(value,timezone.utc)
     try:return datetime.fromisoformat(str(value).replace('Z','+00:00')).astimezone(timezone.utc)
-    except (ValueError,TypeError,OverflowError):raise ValueError('Invalid provider timestamp.') from None
+    except (ValueError,TypeError,OverflowError):raise Told('Invalid provider timestamp.') from None
 
 
 def transaction(identifier,stamp,currency,gross,fee=0,tax=None,provider='stripe',label='Sale',minor=True):
     currency=str(currency).upper()
-    if not re.fullmatch('[A-Z]{3}',currency):raise ValueError('Invalid provider currency.')
-    if not identifier:raise ValueError('Provider transaction ID is missing.')
+    if not re.fullmatch('[A-Z]{3}',currency):raise Told('Invalid provider currency.')
+    if not identifier:raise Told('Provider transaction ID is missing.')
     moment=date(stamp)
     return dict(id=provider+':'+str(identifier),created=moment.timestamp(),currency=currency,gross=amount(gross,currency,minor),fee=amount(fee,currency,minor),tax=None if tax is None else amount(tax,currency,minor),provider=provider,label=str(label)[:100])
 
@@ -37,13 +41,13 @@ def stripe(client,key,since,until):
         if cursor:params['starting_after']=cursor
         response=client.get('https://api.stripe.com/v1/balance_transactions?'+urlencode(params),{'Authorization':'Bearer '+key})
         items=response.get('data')
-        if not isinstance(items,list):raise ValueError('Invalid Stripe response.')
+        if not isinstance(items,list):raise Told('Invalid Stripe response.')
         for item in items:
-            if not isinstance(item,dict):raise ValueError('Invalid Stripe transaction.')
+            if not isinstance(item,dict):raise Told('Invalid Stripe transaction.')
             if item.get('type') not in ('charge','payment','refund','payment_refund'):continue
             result.append(transaction(item.get('id',''),item.get('created'),item.get('currency'),item.get('amount'),item.get('fee',0),provider='stripe',label='Refund' if 'refund' in item.get('type','') else 'Sale'))
         if not response.get('has_more'):break
-        if not items or not items[-1].get('id'):raise ValueError('Incomplete Stripe pagination.')
+        if not items or not items[-1].get('id'):raise Told('Incomplete Stripe pagination.')
         cursor=items[-1]['id']
     else:partial=True
     return result,partial,['Stripe balance entries do not expose sale tax; tax is retained.']
@@ -54,9 +58,9 @@ def polar(client,key,since,until):
     for page in range(1,11):
         params={'created_after':since.isoformat(),'created_before':until.isoformat(),'limit':100,'page':page,'sorting':'-created_at'}
         data=client.get('https://api.polar.sh/v1/orders/?'+urlencode(params),headers);items=data.get('items')
-        if not isinstance(items,list):raise ValueError('Invalid Polar orders.')
+        if not isinstance(items,list):raise Told('Invalid Polar orders.')
         for order in items:
-            if not isinstance(order,dict):raise ValueError('Invalid Polar order.')
+            if not isinstance(order,dict):raise Told('Invalid Polar order.')
             if not order.get('paid') and order.get('status') not in ('paid','refunded','partially_refunded'):continue
             currency=str(order.get('currency','')).upper();fee=order.get('platform_fee_amount',0) if str(order.get('platform_fee_currency') or currency).upper()==currency else 0
             result.append(transaction(order['id'],order['created_at'],currency,order['total_amount'],fee,order.get('tax_amount',0),'polar',str(order.get('description') or 'Order')))
@@ -65,7 +69,7 @@ def polar(client,key,since,until):
     else:partial=True
     for page in range(1,11):
         data=client.get('https://api.polar.sh/v1/refunds/?'+urlencode({'limit':100,'page':page,'sorting':'-created_at','succeeded':'true'}),headers);items=data.get('items')
-        if not isinstance(items,list):raise ValueError('Invalid Polar refunds.')
+        if not isinstance(items,list):raise Told('Invalid Polar refunds.')
         older=False
         for refund in items:
             moment=date(refund['created_at'])
@@ -82,7 +86,7 @@ def lemon(client,key,since,until):
     for page in range(1,11):
         data=client.get('https://api.lemonsqueezy.com/v1/orders?'+urlencode({'page[number]':page,'page[size]':100,'sort':'-created_at'}),headers)
         items=data.get('data')
-        if not isinstance(items,list):raise ValueError('Invalid Lemon Squeezy orders.')
+        if not isinstance(items,list):raise Told('Invalid Lemon Squeezy orders.')
         for order in items:
             values=order['attributes'];created=date(values['created_at']);currency=values['currency'];gross=values['total'];tax=values.get('tax',0)
             if values.get('test_mode') or values.get('status') not in ('paid','refunded','partial_refund'):continue
@@ -108,7 +112,7 @@ def dodo(client,key,since,until):
         for page in range(10):
             params={'created_at_gte':since.isoformat(),'created_at_lte':until.isoformat(),'page_size':100,'page_number':page,'status':'succeeded'}
             data=client.get('https://live.dodopayments.com/'+endpoint+'?'+urlencode(params),headers);items=data.get('items')
-            if not isinstance(items,list):raise ValueError('Invalid Dodo response.')
+            if not isinstance(items,list):raise Told('Invalid Dodo response.')
             for item in items:
                 if item.get('status','succeeded')!='succeeded':continue
                 if endpoint=='payments':
@@ -131,7 +135,7 @@ def paddle(client,key,since,until):
             else:params['action']='refund'
             if cursor:params['after']=cursor
             data=client.get('https://api.paddle.com/'+endpoint+'?'+urlencode(params),headers);items=data.get('data')
-            if not isinstance(items,list):raise ValueError('Invalid Paddle response.')
+            if not isinstance(items,list):raise Told('Invalid Paddle response.')
             for item in items:
                 if endpoint=='transactions':
                     if item.get('status')!='completed':continue
@@ -146,7 +150,7 @@ def paddle(client,key,since,until):
                     result.append(transaction('refund-'+item['id'],stamp.timestamp(),currency,-abs(amount(totals['total'],currency,False)),retained,None if tax is None else -abs(amount(tax,currency,False)),'paddle','Refund'))
             pagination=(data.get('meta') or {}).get('pagination') or {}
             if not pagination.get('has_more'):break
-            if not items or not items[-1].get('id'):raise ValueError('Incomplete Paddle pagination.')
+            if not items or not items[-1].get('id'):raise Told('Incomplete Paddle pagination.')
             cursor=items[-1]['id']
         else:partial=True
     return result,partial,warnings
@@ -159,7 +163,7 @@ def gumroad(client,key,since,until):
         params={'after':since.date().isoformat(),'before':(until+timedelta(days=1)).date().isoformat()}
         if cursor:params['page_key']=cursor
         data=client.get('https://api.gumroad.com/v2/sales?'+urlencode(params),{'Authorization':'Bearer '+key})
-        if data.get('success') is not True or not isinstance(data.get('sales'),list):raise ValueError('Invalid Gumroad sales.')
+        if data.get('success') is not True or not isinstance(data.get('sales'),list):raise Told('Invalid Gumroad sales.')
         for item in data['sales']:
             if item.get('test') or item.get('test_mode'):continue
             if item.get('refunded') or item.get('partially_refunded') or item.get('chargedback'):
@@ -190,9 +194,9 @@ def shopify(client,key,since,until):
     # No customer names, addresses, emails or order mutations are requested.
     for page in range(10):
         data=client.shopify_query(shop,key,SHOPIFY_QUERY,{'after':cursor,'search':"updated_at:>='"+since.isoformat()+"'"})
-        if data.get('errors'):raise ValueError('Shopify orders could not be read. Check read_orders access.')
+        if data.get('errors'):raise Told('Shopify orders could not be read. Check read_orders access.')
         orders=(data.get('data') or {}).get('orders')
-        if not isinstance(orders,dict) or not isinstance(orders.get('nodes'),list):raise ValueError('Invalid Shopify orders.')
+        if not isinstance(orders,dict) or not isinstance(orders.get('nodes'),list):raise Told('Invalid Shopify orders.')
         for order in orders['nodes']:
             if order.get('test'):continue
             payments=order.get('transactions',[]);count=order.get('transactionsCount') or {}
@@ -208,7 +212,7 @@ def shopify(client,key,since,until):
         pagination=orders.get('pageInfo') or {}
         if not pagination.get('hasNextPage'):break
         next_cursor=pagination.get('endCursor')
-        if not next_cursor or next_cursor==cursor:raise ValueError('Incomplete Shopify pagination.')
+        if not next_cursor or next_cursor==cursor:raise Told('Incomplete Shopify pagination.')
         cursor=next_cursor
     else:partial=True
     return result,partial,['Shopify payment totals include tax and fees; this read-only receipt does not allocate order tax or processing fees across partial captures. Older orders require read_all_orders access.']
@@ -224,14 +228,15 @@ def query(client):
 
 def _query(client):
     config=client.load().get('sales',{});providers=config.get('providers',['stripe']);now=datetime.now(timezone.utc);today=now.replace(hour=0,minute=0,second=0,microsecond=0);yesterday=today-timedelta(days=1)
-    rows=[];warnings=[];partial=False;transactions=[];successful=[]
+    rows=[];warnings=[];partial=False;transactions=[];successful=[];told=None
     for provider in providers:
-        if provider not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify'):raise ValueError('Unknown sales provider.')
+        if provider not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify'):raise Told('Unknown sales provider.')
         try:
             key=client.require_key('sales' if provider=='stripe' else 'sales-'+provider)
             events,incomplete,notes=globals()[provider](client,key,yesterday,now);transactions.extend(events);partial|=incomplete;warnings.extend(notes);successful.append(provider)
-        except (ValueError,KeyError,TypeError,AttributeError,OverflowError):warnings.append(provider.title()+' unavailable; its sales are excluded.');partial=True
-    if not successful:raise ValueError('No sales provider is available.')
+        except (ValueError,KeyError,TypeError,AttributeError,OverflowError) as problem:told=problem;warnings.append(provider.title()+' unavailable; its sales are excluded.');partial=True
+    if len(providers)==1 and type(told).__name__=='Told':raise told
+    if not successful:raise Told('No sales provider is available.')
     # Provider IDs prevent double-counting at page boundaries.
     transactions=list({item['id']:item for item in transactions if yesterday.timestamp()<=item['created']<now.timestamp()}.values())
     if config.get('convertCurrency'):
@@ -243,12 +248,12 @@ def _query(client):
                     rates={code:Decimal(value) for code,value in cache['rates'].items()};rate_dates=cache.get('dates',[])
                 else:
                     response=client.get('https://api.frankfurter.dev/v2/rates?'+urlencode({'base':target,'quotes':','.join(sources)}))
-                    if not isinstance(response,list):raise ValueError('Invalid exchange rates.')
+                    if not isinstance(response,list):raise Told('Invalid exchange rates.')
                     rates={};rate_dates=[]
                     for row in response:
                         if row.get('base')!=target or row.get('quote') not in sources:continue
                         rate=amount(row['rate'],target,False)
-                        if rate<=0:raise ValueError('Invalid exchange rate.')
+                        if rate<=0:raise Told('Invalid exchange rate.')
                         rates[row['quote']]=rate;rate_dates.append(str(row.get('date','')))
                     client.mutate(lambda data:data.update(salesRates={'base':target,'rates':{k:str(v) for k,v in rates.items()},'dates':sorted(set(rate_dates)),'fetchedAt':time.time()}))
                 cent=Decimal(1).scaleb(-(0 if target in ZERO else 3 if target in THREE else 2))

@@ -14,11 +14,11 @@ A fourteenth pass: Stage Manager, the tools on the island, music and cloud drive
   read, and the secret key of an S3 or Backblaze drive was shown as plain text in Settings.
 - **Stage Manager.** Closing the last window of a stage gives the keyboard to the next one, Show Desktop does not
   rearrange the stages, an app that comes forward by itself or from its notification brings its stage, and an open or
-  save dialog no longer sends its app to the rail.
+  save dialog goes to the rail with its app, not in place of it.
 - **Music plays the whole list.** A song from a long list brought only the 40 songs of its page; now up to 200 follow.
   With shuffle on, the song you choose is the first to play.
 - Tools on the island say what is wrong instead of a general error, converted sales have cents, a copied license key is
-  marked as a secret for clipboard managers, and AI usage does not count the results of tools as prompts.
+  marked as a secret for clipboard managers where the installed `wl-copy` can, and AI usage does not count the results of tools as prompts.
 - The teleprompter keeps what you type while it saves, starts again from the top after the end, and stops when the island
   closes; so does a voice recording.
 - The progress bar of the media widget moves, and a slideshow goes on after a video that cannot be played.
@@ -29,8 +29,8 @@ A fourteenth pass: Stage Manager, the tools on the island, music and cloud drive
 ### Changed
 
 - **Settings says less.** Cards do not repeat the name of their page, empty lists and a picker with nothing to pick are
-  hidden, and the sound devices are called "Output device" and "Input device".
-- Without a printer, the shell looks for one every ten minutes instead of every 20 seconds.
+  hidden, and in English the sound devices are called "Output device" and "Input device".
+- Without a printer, the shell looks for one every two minutes instead of every 20 seconds.
 
 ### Not tested
 

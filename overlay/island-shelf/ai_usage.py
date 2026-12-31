@@ -138,7 +138,7 @@ def scan(home=None,scope='all',seconds=3):
                             day=days[date.isoformat()];day['input']+=delta_in;day['output']+=delta_out
                             for identifier in tools:
                                 if identifier not in tools_seen:day['toolCalls']+=1;tools_seen.add(identifier)
-                            if role=='user' and text.strip(): # results of tools come as the user too, without a text
+                            if role=='user' and isinstance(text,str) and text.strip(): # results of tools come as the user too, without a text
                                 identifier=str(word_identifier)
                                 if identifier not in prompt_seen:
                                     day['prompts']+=1;prompt_seen.add(identifier)
