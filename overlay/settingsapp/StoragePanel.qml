@@ -114,7 +114,7 @@ ColumnLayout {
             Layout.fillWidth:true
             Layout.minimumWidth:80
             enabled:!worker.running
-            model:panel.volumes.map(v=>[v.path,v.device,v.fs,v.encrypted ? I18n.tr('Encrypted'):'',
+            model:panel.volumes.map(v=>[v.path,v.device===v.fs ? '':v.device,v.fs,v.encrypted ? I18n.tr('Encrypted'):'',
                 v.external ? I18n.tr('External'):'',v.remote ? I18n.tr('Remote'):''].filter(Boolean).join(' · '))
             currentIndex:panel.selected
             Accessible.name:I18n.tr('Storage')

@@ -271,6 +271,10 @@ Singleton {
         if (target.window) {
             const nativeWindow = Hyprland.toplevels.values.find(item => item.wayland === target.window)
             if (nativeWindow) {
+                if (StageManagerState.selectAddress("0x" + String(nativeWindow.address).replace(/^0x/i, ""))) {
+                    if (action) action.invoke()
+                    return
+                }
                 const navigation = workspaceNavigation.createObject(root, {
                     windowAddress: nativeWindow.address,
                     senderWindow: target.window,

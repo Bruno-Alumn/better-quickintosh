@@ -9,11 +9,14 @@ import json, os, re, shutil, subprocess, sys, time, tempfile, fcntl, math
 from urllib.parse import urlencode, urlparse, quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
+class Told(ValueError):
+    """In words for the user. Others can quote what they choked on, a key too."""
+
 class SameOriginRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old=urlparse(req.full_url);new=urlparse(newurl)
         if (old.scheme,old.hostname,old.port)!=(new.scheme,new.hostname,new.port):
-            raise ValueError('Cross-origin provider redirects are not allowed.')
+            raise Told('Cross-origin provider redirects are not allowed.')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 def urlopen(request,timeout):
@@ -22,7 +25,7 @@ def urlopen(request,timeout):
 TOOLS={'keys','openrouter','aiStats','plane','stocks','sales'}
 
 def mapping(value):
-    if not isinstance(value,dict):raise ValueError('Invalid provider response.')
+    if not isinstance(value,dict):raise Told('Invalid provider response.')
     return value
 
 class DashboardTools:
@@ -56,7 +59,7 @@ class DashboardTools:
             fcntl.flock(lock,fcntl.LOCK_EX);data=self.load(repair=True);result=operation(data);self.save(data);return result
     def plane_local(self,event):
         action=event.get('action');identifier=str(event.get('id',''))
-        if action=='pinTask' and not re.fullmatch('[A-Za-z0-9_-]{1,128}',identifier):raise ValueError('Choose a task.')
+        if action=='pinTask' and not re.fullmatch('[A-Za-z0-9_-]{1,128}',identifier):raise Told('Choose a task.')
         def update(data):
             state=mapping(data.get('planeState',{}))
             if action=='pinTask':
@@ -66,42 +69,42 @@ class DashboardTools:
         return self.mutate(update)
     def secret(self, tool, value=None, remove=False):
         binary=shutil.which('secret-tool')
-        if not binary:raise ValueError('Secret Service is unavailable. Install libsecret and unlock your login keyring.')
+        if not binary:raise Told('Secret Service is unavailable. Install libsecret and unlock your login keyring.')
         args=[binary]
         if remove:args+=['clear']
         elif value is None:args+=['lookup']
         else:args+=['store','--label=Quickintosh shelf '+tool]
         args+=['application','quickintosh-shelf','item',tool]
         try:r=subprocess.run(args,input=value,text=True,capture_output=True,timeout=10)
-        except subprocess.TimeoutExpired:raise ValueError('Unlock your login keyring before saving credentials.') from None
-        if value is not None and r.returncode:raise ValueError('The login keyring did not save the credential.')
+        except subprocess.TimeoutExpired:raise Told('Unlock your login keyring before saving credentials.') from None
+        if value is not None and r.returncode:raise Told('The login keyring did not save the credential.')
         return r.stdout.strip() if value is None and not remove else ''
     def get(self, url, headers=None):
         return self.request_json(url,headers)
     def shopify_query(self,shop,key,query,variables):
-        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com',shop):raise ValueError('Use your myshopify.com store domain.')
-        if not query.startswith('query ShelfSales('):raise ValueError('Only the shelf sales query is supported.')
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com',shop):raise Told('Use your myshopify.com store domain.')
+        if not query.startswith('query ShelfSales('):raise Told('Only the shelf sales query is supported.')
         return self.request_json('https://'+shop+'/admin/api/2026-10/graphql.json',{'X-Shopify-Access-Token':key,'Content-Type':'application/json'},{'query':query,'variables':variables})
     def request_json(self, url, headers=None, payload=None):
         # Only adapters construct URLs; no arbitrary URL fetch action is exposed.
         remaining=self.deadline-time.monotonic()
-        if remaining<=0:raise ValueError('Provider refresh time limit reached.')
+        if remaining<=0:raise Told('Provider refresh time limit reached.')
         request=Request(url,data=None if payload is None else json.dumps(payload).encode(),headers=dict({'User-Agent':'Quickintosh-Shelf/1.0','Accept':'application/json'},**(headers or {})))
         try:
             with urlopen(request,timeout=min(12,remaining)) as response:
                 raw=response.read(2_000_001)
-                if len(raw)>2_000_000:raise ValueError('Provider response is too large.')
+                if len(raw)>2_000_000:raise Told('Provider response is too large.')
                 return json.loads(raw)
         except Exception:
             # Do not echo URLs, provider bodies or exception strings: some
             # providers require their API key in the query string.
-            raise ValueError('Provider request failed. Check the connection, API key and permissions.') from None
+            raise Told('Provider request failed. Check the connection, API key and permissions.') from None
     @staticmethod
     def base_url(value):
         value=str(value).strip().rstrip('/');parsed=urlparse(value)
         local=parsed.hostname in ('localhost','127.0.0.1','::1')
         if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme!='https' and not(local and parsed.scheme=='http')):
-            raise ValueError('Use an HTTPS provider address, or HTTP on localhost.')
+            raise Told('Use an HTTPS provider address, or HTTP on localhost.')
         return value
     def configure(self, tool, event):
         data=self.load();previous=mapping(data.get(tool,{}))
@@ -112,16 +115,16 @@ class DashboardTools:
             fields['project']=str(event.get('project','')).strip()
             for key in ['workspace','project']:
                 if key=='project' and not fields[key]:continue
-                if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',fields[key]):raise ValueError('Enter a valid workspace and project ID.')
+                if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',fields[key]):raise Told('Enter a valid workspace and project ID.')
         if tool=='stocks':
             import runpy
             helpers=runpy.run_path(str(Path(__file__).with_name('market_data.py')))
             fields['symbols']=helpers['symbols'](event.get('symbols',','.join(previous.get('symbols',['IBM']))))
             provider=event.get('provider',previous.get('provider','yahoo'))
-            if provider not in ('yahoo','alpha'):raise ValueError('Choose a quote provider.')
+            if provider not in ('yahoo','alpha'):raise Told('Choose a quote provider.')
             fields['provider']=provider;fields['intraday']=bool(event.get('intraday',previous.get('intraday',True)))
             ticker=str(event.get('ticker',previous.get('ticker',''))).upper()
-            if ticker and ticker not in fields['symbols']:raise ValueError('Choose a watchlist symbol for the ticker.')
+            if ticker and ticker not in fields['symbols']:raise Told('Choose a watchlist symbol for the ticker.')
             fields['ticker']=ticker;fields['monitor']=bool(event.get('monitor',previous.get('monitor',False)))
             if str(event.get('credential','')).strip():fields['alphaKey']=True
             crypto_key=str(event.get('cryptoCredential','')).strip()
@@ -130,37 +133,37 @@ class DashboardTools:
             if twelve_key:fields['twelveKey']=True
         if tool=='aiStats':
             fields['currency']=str(event.get('currency',previous.get('currency','USD'))).strip().upper()
-            if not re.fullmatch('[A-Z]{3}',fields['currency']):raise ValueError('Use a three-letter currency.')
+            if not re.fullmatch('[A-Z]{3}',fields['currency']):raise Told('Use a three-letter currency.')
             for name in ['inputRate','outputRate','monthlyPlan']:
                 value=str(event.get(name,previous.get(name,''))).strip()
                 if value:
                     try:number=Decimal(value)
-                    except InvalidOperation:raise ValueError('Use a valid optional price.') from None
-                    if not number.is_finite() or not 0<=number<=Decimal('1000000000000'):raise ValueError('Use a valid optional price.')
+                    except InvalidOperation:raise Told('Use a valid optional price.') from None
+                    if not number.is_finite() or not 0<=number<=Decimal('1000000000000'):raise Told('Use a valid optional price.')
                     value=str(number)
                 fields[name]=value
             fields['notifyReceipt']=bool(event.get('notifyReceipt',previous.get('notifyReceipt',False)))
             fields['receiptTime']=str(event.get('receiptTime',previous.get('receiptTime','21:00')))
-            if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',fields['receiptTime']):raise ValueError('Use local 24-hour time, HH:MM.')
-            if str(event.get('credential','')).strip():raise ValueError('Local AI statistics do not use credentials.')
+            if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',fields['receiptTime']):raise Told('Use local 24-hour time, HH:MM.')
+            if str(event.get('credential','')).strip():raise Told('Local AI statistics do not use credentials.')
         if tool=='sales':
             providers=event.get('providers',previous.get('providers',['stripe']))
-            if not isinstance(providers,list) or not providers or any(p not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify') for p in providers):raise ValueError('Choose a supported sales provider.')
+            if not isinstance(providers,list) or not providers or any(p not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify') for p in providers):raise Told('Choose a supported sales provider.')
             fields['providers']=list(dict.fromkeys(providers))
             fields['shop']=str(event.get('shop',previous.get('shop',''))).strip().lower()
-            if ('shopify' in providers or fields['shop']) and not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com',fields['shop']):raise ValueError('Use your myshopify.com store domain.')
+            if ('shopify' in providers or fields['shop']) and not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,61}\.myshopify\.com',fields['shop']):raise Told('Use your myshopify.com store domain.')
             for name in ['excludeFees','excludeTax','hideAmounts','hideWhileSharing','convertCurrency','monitor']:fields[name]=bool(event.get(name,previous.get(name,name=='hideWhileSharing')))
             fields['currency']=str(event.get('currency',previous.get('currency','USD'))).upper().strip()
-            if not re.fullmatch('[A-Z]{3}',fields['currency']):raise ValueError('Choose a three-letter goal currency.')
+            if not re.fullmatch('[A-Z]{3}',fields['currency']):raise Told('Choose a three-letter goal currency.')
             goal=str(event.get('goal',previous.get('goal','0'))).strip() or '0'
             try:number=Decimal(goal)
-            except InvalidOperation:raise ValueError('Enter a valid goal.') from None
-            if not number.is_finite() or number<0 or number>Decimal('1000000000000'):raise ValueError('Enter a valid goal.')
+            except InvalidOperation:raise Told('Enter a valid goal.') from None
+            if not number.is_finite() or number<0 or number>Decimal('1000000000000'):raise Told('Enter a valid goal.')
             fields['goal']=str(number)
             credential_provider=event.get('credentialProvider','stripe')
-            if credential_provider not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify'):raise ValueError('Choose the provider for this credential.')
+            if credential_provider not in ('stripe','polar','lemon','dodo','paddle','gumroad','shopify'):raise Told('Choose the provider for this credential.')
         interval=event.get('refreshSeconds',previous.get('refreshSeconds',0))
-        if not isinstance(interval,int) or interval not in ((0,3600,21600,43200,86400) if tool=='aiStats' else (0,60,300,900)):raise ValueError('Choose an available refresh interval.')
+        if not isinstance(interval,int) or interval not in ((0,3600,21600,43200,86400) if tool=='aiStats' else (0,60,300,900)):raise Told('Choose an available refresh interval.')
         fields['refreshSeconds']=interval
         credential=str(event.get('credential','')).strip()
         if credential:self.secret('sales-'+credential_provider if tool=='sales' and credential_provider!='stripe' else tool,credential)
@@ -178,7 +181,7 @@ class DashboardTools:
         return {'configuration':config,'keyringAvailable':bool(shutil.which('secret-tool')),'monitoring':bool(config.get('monitor') and (tool=='sales' or tool=='stocks' and (config.get('ticker') or any(not a.get('fired') for a in config.get('alerts',[])))))}
     def require_key(self, tool):
         key=self.secret(tool)
-        if not key:raise ValueError('Configure this connection before refreshing.')
+        if not key:raise Told('Configure this connection before refreshing.')
         return key
     def openrouter(self,event=None):
         event=event or {};headers={'Authorization':'Bearer '+self.require_key('openrouter')}
@@ -190,7 +193,7 @@ class DashboardTools:
             for page in range(5):
                 response=mapping(self.get('https://openrouter.ai/api/v1/keys?'+urlencode({'include_disabled':'true','include_expired':'true','offset':len(keys)}),headers))
                 batch=response.get('data')
-                if not isinstance(batch,list) or any(not isinstance(k,dict) for k in batch):raise ValueError('Invalid key list.')
+                if not isinstance(batch,list) or any(not isinstance(k,dict) for k in batch):raise Told('Invalid key list.')
                 keys.extend(batch)
                 if len(batch)<100:break
             else:partial=True
@@ -198,15 +201,15 @@ class DashboardTools:
             selected=event.get('scope','account')
             if selected!='account':
                 payload=next((k for k in keys if k.get('hash')==selected),None)
-                if payload is None:raise ValueError('Choose an available API key.')
+                if payload is None:raise Told('Choose an available API key.')
             else:
                 account=True;payload={'label':'Account credits','usage':credits.get('total_usage',0),'limit':credits.get('total_credits')}
                 for period in ['daily','weekly','monthly']:
                     payload['usage_'+period]=sum(k.get('usage_'+period,0) for k in keys if isinstance(k.get('usage_'+period),(int,float)))
         usage=payload.get('usage',0);limit=payload.get('limit');rows=[];remaining=None
         valid=lambda value:isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
-        if not valid(usage):raise ValueError('Invalid usage amount.')
-        if limit is not None and not valid(limit):raise ValueError('Invalid spending limit.')
+        if not valid(usage):raise Told('Invalid usage amount.')
+        if limit is not None and not valid(limit):raise Told('Invalid spending limit.')
         for field,label in [('usage','Used'),('usage_daily','Today'),('usage_weekly','This week'),('usage_monthly','This month')]:
             if valid(payload.get(field)):rows.append({'title':label,'value':'USD %.4f'%payload[field]})
         progress=None
@@ -218,23 +221,23 @@ class DashboardTools:
         return {'title':'OpenRouter Usage','rows':rows,'scopes':scopes,'progress':progress,'balance':remaining,'used':usage,'limit':limit,'periods':{period:payload.get(field) if valid(payload.get(field)) else None for period,field in [('today','usage_daily'),('week','usage_weekly'),('month','usage_monthly')]},'updatedAt':datetime.now(timezone.utc).isoformat(),'label':str(payload.get('name') or payload.get('label','OpenRouter')),'note':'Read-only usage; this key is sent only to openrouter.ai. '+('Per-key period totals are partial (first 500 keys).' if partial else '')}
     def plane(self):
         config=mapping(self.load().get('plane',{}))
-        if not config.get('workspace'):raise ValueError('Configure your Plane workspace.')
+        if not config.get('workspace'):raise Told('Configure your Plane workspace.')
         base=self.base_url(config.get('base','https://api.plane.so'));headers={'X-API-Key':self.require_key('plane')}
         me=mapping(self.get(base+'/api/v1/users/me/',headers));identifier=me.get('id')
-        if not identifier:raise ValueError('Plane did not identify the account.')
+        if not identifier:raise Told('Plane did not identify the account.')
         workspace=base+'/api/v1/workspaces/'+quote(config['workspace'],safe='')
         if config.get('project'):projects=[{'id':config['project'],'name':config['project']}]
         else:
             data=self.get(workspace+'/projects/?per_page=100',headers)
             projects=data.get('results',[]) if isinstance(data,dict) else data
-            if not isinstance(projects,list):raise ValueError('Invalid project list.')
+            if not isinstance(projects,list):raise Told('Invalid project list.')
         items=[];partial=len(projects)>20
         for project in projects[:20]:
             project=mapping(project)
             if not project.get('id'):continue
             url=workspace+'/projects/'+quote(str(project['id']),safe='')+'/issues/?'+urlencode({'assignees':identifier,'per_page':100})
             data=self.get(url,headers);tasks=data.get('results',[]) if isinstance(data,dict) else data
-            if not isinstance(tasks,list):raise ValueError('Plane returned an invalid task list.')
+            if not isinstance(tasks,list):raise Told('Plane returned an invalid task list.')
             if isinstance(data,dict) and data.get('next_page_results'):partial=True
             for task in tasks:
                 task=mapping(task);task=dict(task,project_name=project.get('name',''),project_id=project['id']);items.append(task)
@@ -281,30 +284,30 @@ class DashboardTools:
 
     def licenses(self, event):
         data=self.load();items=data.get('keys',[]);action=event.get('action')
-        if not isinstance(items,list) or any(not isinstance(i,dict) or not re.fullmatch('[a-f0-9]{32}',str(i.get('id',''))) or not isinstance(i.get('name'),str) for i in items):raise ValueError('Invalid license index.')
+        if not isinstance(items,list) or any(not isinstance(i,dict) or not re.fullmatch('[a-f0-9]{32}',str(i.get('id',''))) or not isinstance(i.get('name'),str) for i in items):raise Told('Invalid license index.')
         if action=='saveLicense':
             name=str(event.get('name','')).strip();identifier=str(event.get('id') or __import__('uuid').uuid4().hex)
-            if not name or len(name)>120 or not re.fullmatch('[a-f0-9]{32}',identifier):raise ValueError('Enter a license name.')
+            if not name or len(name)>120 or not re.fullmatch('[a-f0-9]{32}',identifier):raise Told('Enter a license name.')
             value=str(event.get('credential','')).strip()
             existing=next((i for i in items if i.get('id')==identifier),None)
-            if not value and not existing:raise ValueError('Enter the product key.')
+            if not value and not existing:raise Told('Enter the product key.')
             metadata={}
             for key,limit in [('vendor',200),('email',320),('notes',3000),('url',2000)]:
                 text=str(event.get(key,(existing or {}).get(key,''))).strip()
-                if len(text)>limit:raise ValueError('License details are too long.')
+                if len(text)>limit:raise Told('License details are too long.')
                 metadata[key]=text
             if metadata['url']:
                 parsed=urlparse(metadata['url'])
-                if parsed.scheme not in ('https','http') or not parsed.hostname or parsed.username or parsed.password:raise ValueError('Use a valid product/download URL.')
+                if parsed.scheme not in ('https','http') or not parsed.hostname or parsed.username or parsed.password:raise Told('Use a valid product/download URL.')
             currency=str(event.get('currency',(existing or {}).get('currency','USD'))).upper().strip()
-            if not re.fullmatch('[A-Z]{3}',currency):raise ValueError('Use a three-letter currency code.')
+            if not re.fullmatch('[A-Z]{3}',currency):raise Told('Use a three-letter currency code.')
             metadata['currency']=currency
             for key in ['paid','retail']:
                 text=str(event.get(key,(existing or {}).get(key,''))).strip()
                 if text:
                     try:number=Decimal(text)
-                    except InvalidOperation:raise ValueError('Enter a valid price.') from None
-                    if not number.is_finite() or number<0 or number>Decimal('1000000000000'):raise ValueError('Enter a valid price.')
+                    except InvalidOperation:raise Told('Enter a valid price.') from None
+                    if not number.is_finite() or number<0 or number>Decimal('1000000000000'):raise Told('Enter a valid price.')
                     text=format(number.quantize(Decimal('.01')),'f')
                 metadata[key]=text
             if value:self.secret('license-'+identifier,value)
@@ -313,14 +316,18 @@ class DashboardTools:
             items=self.mutate(put)
         elif action in ('revealLicense','copyLicense','deleteLicense'):
             identifier=event.get('id');item=next((i for i in items if i.get('id')==identifier),None)
-            if not item:raise ValueError('Choose a saved license.')
+            if not item:raise Told('Choose a saved license.')
             if action=='revealLicense':return {'secret':self.secret('license-'+identifier),'id':identifier}
             if action=='copyLicense':
                 binary=shutil.which('wl-copy')
-                if not binary:raise ValueError('Wayland clipboard is unavailable.')
-                result=subprocess.run([binary,'--paste-once'],input=self.secret('license-'+identifier),text=True,capture_output=True,timeout=5)
-                if result.returncode:raise ValueError('Unable to copy this license.')
-                return {'message':'Copied for one paste.'}
+                if not binary:raise Told('Wayland clipboard is unavailable.')
+                # Not --paste-once: a clipboard history takes that one paste. And wl-copy stays behind with the pipes it got.
+                key=self.secret('license-'+identifier)
+                for extra in (['--sensitive'],[]): # before 2.3 it does not know that one
+                    result=subprocess.run([binary,*extra,'--type','text/plain;charset=utf-8'],input=key,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+                    if not result.returncode:break
+                if result.returncode:raise Told('Unable to copy this license.')
+                return {'message':'Copied.'}
             self.secret('license-'+identifier,remove=True)
             def drop(data):data['keys']=[i for i in data.get('keys',[]) if i.get('id')!=identifier];return data['keys']
             items=self.mutate(drop)
@@ -336,19 +343,19 @@ class DashboardTools:
     def handle(self,event):
         event=mapping(event)
         tool=event.get('tool');action=event.get('action','query')
-        if tool not in TOOLS:raise ValueError('Unknown shelf tool.')
+        if tool not in TOOLS:raise Told('Unknown shelf tool.')
         if tool=='stocks' and action in ('saveAlert','deleteAlert','rearmAlert'):
             import runpy
             return runpy.run_path(str(Path(__file__).with_name('market_data.py')))['local_action'](self,event)
         if tool=='plane' and action in ('pinTask','readTasks'):return self.plane_local(event)
         if tool=='aiStats' and action=='dueReceipt':return self.due_receipt()
-        if tool=='aiStats' and action not in ('query','configuration','configure'):raise ValueError('Unknown local statistics action.')
+        if tool=='aiStats' and action not in ('query','configuration','configure'):raise Told('Unknown local statistics action.')
         if action=='configuration':return self.configuration(tool)
         if tool=='keys':
-            if action not in ('query','saveLicense','revealLicense','copyLicense','deleteLicense'):raise ValueError('Unknown license action.')
+            if action not in ('query','saveLicense','revealLicense','copyLicense','deleteLicense'):raise Told('Unknown license action.')
             return self.licenses(event)
         if action=='configure':return self.configure(tool,event)
-        if action!='query':raise ValueError('Unknown shelf action.')
+        if action!='query':raise Told('Unknown shelf action.')
         result=self.openrouter(event) if tool=='openrouter' else self.ai_stats(event) if tool=='aiStats' else getattr(self,tool)()
         config=mapping(self.load().get(tool,{}));interval=config.get('refreshSeconds',0)
         result['refreshSeconds']=interval if interval in ((0,3600,21600,43200,86400) if tool=='aiStats' else (0,60,300,900)) else 0
@@ -357,8 +364,10 @@ class DashboardTools:
 def main():
     try:
         raw=sys.stdin.readline(131073)
-        if len(raw)>131072:raise ValueError('Request is too large.')
+        if len(raw)>131072:raise Told('Request is too large.')
         print(json.dumps(DashboardTools().handle(json.loads(raw))))
+    except Told as problem:
+        print(json.dumps({'error':str(problem)}))
     except (ValueError,OSError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
         # Public, non-sensitive wording only; credentials never appear in logs.
         print(json.dumps({'error':'Unable to complete this request. Check the configuration, provider availability and unlocked login keyring.'}))

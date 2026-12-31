@@ -1026,11 +1026,15 @@ time.sleep(0.5)
 SAVED = OUT / "home/.config/quickintosh/core/settings-preferences.json"
 
 
-def banners_in(place):
+def prefer(group, **values):
     saved = json.loads(SAVED.read_text())
-    saved.setdefault("notifications", {})["placement"] = place
+    saved.setdefault(group, {}).update(values)
     SAVED.write_text(json.dumps(saved))
     time.sleep(1.5)
+
+
+def banners_in(place):
+    prefer("notifications", placement=place)
 
 
 def reply_button(name):
@@ -1117,6 +1121,47 @@ check("so does a click on a window", lambda: text_of("rig.Writer") == "abc" and 
 banners_in("corner")
 writer.kill()
 check("the replies leave nothing behind", lambda: not ask("clients"), frames_now)
+time.sleep(0.5)
+
+# --- Stage Manager: one app on the desktop, the others in a rail beside it
+RAIL = "special:qistage_1"
+
+
+def stage():
+    return {name: space(name) for name in ("rig.One", "rig.Two", "rig.Three") if window(name)}
+
+
+def shown_over():
+    return ask("monitors")[0]["specialWorkspace"]["name"]
+
+
+one, two, three = (start(name, 500, 360) for name in ("rig.One", "rig.Two", "rig.Three"))
+prefer("stageManager", enabled=True)
+check("Stage Manager keeps the app in use", lambda: stage() == {"rig.One": RAIL, "rig.Two": RAIL, "rig.Three": "1"}, stage)
+time.sleep(1)
+shot("stage")
+address = window("rig.One")["address"]
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("an app of the rail that comes to the front by itself takes the stage", lambda: stage() == {"rig.One": "1", "rig.Two": RAIL, "rig.Three": RAIL}
+      and not shown_over() and focused() == "rig.One", lambda: (stage(), shown_over(), focused()))
+time.sleep(1)
+ipc("rice", "closePanels")
+hands.combo("f11")
+time.sleep(1.5)
+check("Show Desktop shows the desktop", lambda: stage() == {"rig.One": "special:desktop_reveal", "rig.Two": RAIL, "rig.Three": RAIL}, stage, 0)
+shot("stage-desktop")
+hands.combo("f11")
+check("and brings the app back", lambda: stage().get("rig.One") == "1" and focused() == "rig.One", lambda: (stage(), focused()))
+time.sleep(1)
+one.kill()
+check("after the last window is closed the next app has the keyboard", lambda: list(stage().values()).count("1") == 1 and stage().get(focused()) == "1",
+      lambda: (stage(), focused()))
+time.sleep(1)
+prefer("stageManager", enabled=False)
+check("without Stage Manager all are back", lambda: set(stage().values()) == {"1"}, stage)
+two.kill()
+three.kill()
+check("the stage is empty", lambda: not ask("clients"), frames_now)
 time.sleep(0.5)
 
 # --- windows
