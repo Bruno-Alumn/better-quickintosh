@@ -486,6 +486,124 @@ class SyncedCalendar(unittest.TestCase):
         minutes = lambda text: int(text[:2]) * 60 + int(text[3:])
         self.assertEqual((minutes(row["end_time"]) - minutes(row["time"])) % 1440, 90)
 
+    def synced(self, *parts, tz="UTC"):
+        """A synced calendar with these parts in one file."""
+        zone = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", zone) if zone else os.environ.pop("TZ", None), time.tzset()))
+        os.environ["TZ"] = tz
+        time.tzset()
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, folder, True)
+        lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:x", *(line for part in parts for line in part.strip().split("\n")), "END:VCALENDAR", ""]
+        (folder / "a.ics").write_text("\r\n".join(line.strip() for line in lines))
+        pairs = {"p": folder}
+        store.calendar_sync_pairs = lambda: pairs
+        return store, folder / "a.ics", lambda: store.synced_items(pairs)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_events_that_repeat_are_shown(self):
+        from datetime import date, timedelta
+        day = lambda n: date.today() + timedelta(days=n)
+        code = lambda n: day(n).strftime("%Y%m%d")
+        store, _, rows = self.synced(f"""BEGIN:VEVENT
+            UID:1
+            SUMMARY:stand-up
+            DTSTART;TZID=Europe/Madrid:{code(0)}T100000
+            DTEND;TZID=Europe/Madrid:{code(0)}T103000
+            RRULE:FREQ=DAILY;COUNT=5
+            EXDATE;TZID=Europe/Madrid:{code(1)}T100000
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:1
+            SUMMARY:moved
+            RECURRENCE-ID;TZID=Europe/Madrid:{code(2)}T100000
+            DTSTART;TZID=Europe/Madrid:{code(9)}T120000
+            DTEND;TZID=Europe/Madrid:{code(9)}T123000
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:2
+            SUMMARY:birthday
+            DTSTART;VALUE=DATE:19900228
+            RRULE:FREQ=YEARLY
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:3
+            SUMMARY:over
+            DTSTART:20200101T100000Z
+            RRULE:FREQ=DAILY;UNTIL=20200301T100000Z
+            END:VEVENT""", tz="Europe/Madrid")
+        found = rows()
+        self.assertEqual([(row["title"], row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == "1"],
+                         [("stand-up", str(day(n)), "10:00", "10:30") for n in (0, 3, 4)] + [("moved", str(day(9)), "12:00", "12:30")])
+        self.assertTrue(all(row["all_day"] and row["day"].endswith("02-28") and row["end_day"] == row["day"] for row in found if row["uid"] == "2"))
+        self.assertIn(sum(row["uid"] == "2" for row in found), (1, 2))
+        self.assertFalse([row for row in found if row["uid"] == "3"])
+        # Without an id the island opens no editor for them.
+        self.assertEqual({row["id"] for row in found}, {""})
+        self.assertEqual({row["list_id"] for row in found}, {next(iter(store.synced_calendar_lists({"p": _.parent}).values()))["id"]})
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_odd_rules_cost_only_themselves(self):
+        from datetime import date, timedelta
+        code = lambda n: (date.today() + timedelta(days=n)).strftime("%Y%m%d")
+        event = lambda uid, *lines: "\n".join(["BEGIN:VEVENT", f"UID:{uid}", *lines, "END:VEVENT"])
+        start = f"DTSTART:{code(0)}T100000"
+        store, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
+                                 event("hourly", start, "RRULE:FREQ=HOURLY"), event("unknown", start, "RRULE:RSCALE=HEBREW;FREQ=DAILY"),
+                                 event("floating", start, "DURATION:PT1H", "RRULE:FREQ=DAILY;COUNT=3"), event("floating", f"RECURRENCE-ID:{code(1)}T100000", "STATUS:CANCELLED"),
+                                 event("guest", f"RECURRENCE-ID:{code(5)}T100000", f"DTSTART:{code(5)}T100000", "DURATION:PT1H"),
+                                 event("spans", start, "DURATION:PT1H", f"RDATE;VALUE=PERIOD:{code(3)}T100000/PT3H"),
+                                 *(event(f"many{n}", start, "DESCRIPTION:" + "x" * 900, "RRULE:FREQ=DAILY") for n in range(20)), tz="America/New_York")
+        began = time.monotonic()
+        found = rows()
+        self.assertLess(time.monotonic() - began, 20)
+        shown = lambda uid: [(row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == uid]
+        day = lambda n: str(date.today() + timedelta(days=n))
+        self.assertEqual(shown("floating"), [(day(0), "10:00", "11:00"), (day(2), "10:00", "11:00")])
+        self.assertEqual(shown("guest"), [(day(5), "10:00", "11:00")])
+        self.assertEqual(shown("spans"), [(day(0), "10:00", "11:00"), (day(3), "10:00", "13:00")])
+        self.assertFalse({"stuck", "hourly"} & {row["uid"] for row in found}, "khal shows those")
+        near = store.nearest(found)
+        self.assertEqual(sum(not row["id"] for row in near), 2000)
+        self.assertLess(max(abs((date.fromisoformat(row["day"]) - date.today()).days) for row in near), 101)
+        self.assertLess(len(json.dumps(near)), 1_000_000)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_ten_o_clock_stays_ten_o_clock(self):
+        import icalendar
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        event = icalendar.Calendar.from_ical("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=Europe/Madrid:20270320T100000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;UNTIL=20270403T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").walk("VEVENT")
+        days = store.occurrences(event, store.date(2027, 3, 1), store.date(2027, 5, 1))
+        self.assertEqual([start.astimezone(store.timezone.utc).strftime("%m-%d %H") for _, start, _ in days], ["03-20 09", "03-27 09", "04-03 08"])
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_a_task_keeps_its_day(self):
+        # 01:00 UTC on the 11th is the evening of the 10th in São Paulo.
+        store, path, rows = self.synced("BEGIN:VTODO\nUID:1\nSUMMARY:a\nDUE:20270711T010000Z\nEND:VTODO", "BEGIN:VTODO\nUID:2\nSUMMARY:b\nEND:VTODO",
+                                        "BEGIN:VTODO\nUID:3\nSUMMARY:done\nSTATUS:COMPLETED\nEND:VTODO",
+                                        "BEGIN:VTODO\nUID:4\nSUMMARY:weekly\nDUE:20270710\nRRULE:FREQ=WEEKLY\nEND:VTODO", tz="America/Sao_Paulo")
+
+        def change(uid, **values):
+            row = next(row for row in rows() if row["uid"] == uid)
+            store.update_synced_item(dict(dict(operation="save", id=row["id"], revision=row["revision"], title="new", day=row["day"]), **values))
+            return next((line for line in next(part for part in path.read_text().split("BEGIN:VTODO") if f"UID:{uid}" in part).splitlines() if line.startswith("DUE")), "")
+        self.assertEqual([(row["uid"], row["day"] if row["uid"] == "1" else "", row.get("undated", False)) for row in rows()],
+                         [("1", "2027-07-10", False), ("2", "", True), ("4", "", False)])
+        self.assertEqual(change("1"), "DUE:20270711T010000Z")
+        self.assertEqual(change("1", day="2027-07-20"), "DUE:20270721T010000Z")
+        self.assertEqual(change("2", day=""), "")
+        self.assertIn(store.date.today().strftime("%Y%m%d"), change("2", day=str(store.date.today())), "today is a date too")
+        self.assertIn("20270801", change("2", day="2027-08-01"))
+        self.assertEqual([row["uid"] for row in rows() if row.get("repeats")], ["4"])
+        with self.assertRaises(ValueError):
+            change("4", operation="complete", completed=True)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_a_whole_day_that_ends_on_itself(self):
+        rows = self.synced("BEGIN:VEVENT\nUID:1\nDTSTART;VALUE=DATE:20270710\nDTEND;VALUE=DATE:20270710\nEND:VEVENT")[2]()
+        self.assertEqual((rows[0]["day"], rows[0]["end_day"]), ("2027-07-10", "2027-07-10"))
+
 
 class SmallFixes(unittest.TestCase):
     def test_the_quote_changes_at_midnight_in_summer(self):
@@ -2402,7 +2520,7 @@ class DamagedStores(unittest.TestCase):
         cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
         home = self.home.resolve()
         cleanup.root = home / "state"
-        for name in ("quickshell", "thumbnails"):
+        for name in ("quickshell", "quickintosh", "thumbnails"):
             (home / ".cache" / name).mkdir(parents=True)
             (home / ".cache" / name / "file").write_text("x")
         with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}):
@@ -2416,6 +2534,33 @@ class DamagedStores(unittest.TestCase):
             with mock.patch("subprocess.run") as run:
                 self.assertEqual(cleanup.cleanup_tick(time.time() + 30 * 86400)["last"]["skipped"], [str(shell)])
                 run.assert_not_called()
+
+    def test_what_changed_since_the_review_stays(self):
+        cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
+        home = self.home.resolve()
+        cleanup.root = home / "state"
+        for name in ("one", "two"):
+            (home / ".cache" / name).mkdir(parents=True)
+            (home / ".cache" / name / "file").write_text("x")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}):
+            review = cleanup.cleanup_review({"scopes": ["cache"]})
+            paths = {Path(row["path"]).name: row["path"] for row in review["items"]}
+            (home / ".cache/two/file").write_text("changed")
+            clean = lambda *names: cleanup.cleanup_apply({"token": review["token"], "paths": [paths[name] for name in names], "confirmed": True})
+            with mock.patch("subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    clean("two")
+                run.assert_not_called()
+                self.assertEqual(clean("one", "two")["failed"], [paths["two"]])
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list], [paths["one"]])
+
+    def test_a_cache_in_use_is_not_old(self):
+        cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
+        file = self.home / "model"
+        file.write_text("x")
+        now = time.time()
+        os.utime(file, (now, now - 90 * 86400))
+        self.assertGreater(cleanup.cleanup_snapshot(self.home, time.monotonic() + 9)["newest"], now - 60)
 
 
 class TrayFiles(unittest.TestCase):
@@ -2639,6 +2784,101 @@ class TrayFiles(unittest.TestCase):
             self.assertEqual(play(range(9), 0)[0], 0, "the chosen song is the first with shuffle too")
             self.assertEqual(player.load.call_args.args[0], player.queue[0]["handle"])
 
+    def music(self, tags):
+        """The music library on a new database, with these tags in place of what mutagen reads."""
+        class File(dict):
+            info, tags, pictures = mock.Mock(length=100), {}, []
+        mutagen = mock.Mock(MutagenError=type("MutagenError", (Exception,), {}), File=lambda path, easy=False: File(tags.get(Path(path).name, {})))
+        image = mock.Mock(DecompressionBombError=type("Bomb", (Exception,), {}))
+        fake = mock.patch.dict(sys.modules, {"mutagen": mutagen, "PIL": mock.Mock(Image=image), "gi": mock.Mock(), "gi.repository": mock.Mock(), "music_mpris": mock.Mock()})
+        places = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.home / "state"), "XDG_CACHE_HOME": str(self.home / "cache")})
+        for patch in (fake, places):
+            patch.start()
+            self.addCleanup(patch.stop)
+        library = load(REPO / "overlay/tahoedock/music_library.py", "music_library")
+        sys.modules["music_library"] = library
+        folder = self.home.resolve() / "songs"
+        folder.mkdir()
+        for name in tags:
+            (folder / name).write_bytes(b"x")
+        return library, folder
+
+    def test_songs_with_any_name(self):
+        library, folder = self.music({"plain.mp3": {}, "宇多田\u3000First\u3000Love.mp3": {}, "Two\u00a0words.mp3": {}})
+        wide = folder / "M\u3000x"
+        wide.mkdir()
+        (wide / "a.mp3").write_bytes(b"x")
+        db = library.database()
+        self.addCleanup(db.close)
+        names = library.local_paths
+        library.local_paths = lambda where: [*names(where), folder / "caf\udce9.mp3"]
+        done = library.import_music(db, str(folder))
+        self.assertEqual((done["added"], done["skipped"]), (4, 1), "a name that is not text costs only that song")
+        library.local_paths = names
+        self.assertEqual(library.import_music(db, str(wide))["added"], 1)
+        self.assertEqual({row["title"] for row in library.query(db, {})["items"]}, {"plain", "宇多田 First Love", "Two words", "a"})
+        with self.assertRaises(library.MusicError):
+            library.import_music(db, str(folder / "a\nb"))
+
+    def test_an_album_stays_together(self):
+        tags = {f"hit{n}.mp3": {"title": [f"hit {n}"], "artist": [f"singer {9 - n}"], "album": ["Hits"], "albumartist": ["Various"], "tracknumber": [f"{n}/3"]} for n in (1, 2, 3)}
+        tags |= {f"d{disc}{n}.mp3": {"title": [f"{disc}-{n}"], "artist": ["Band"], "album": ["Double"], "discnumber": [f"{disc}/2"], "tracknumber": [str(n)]} for disc in (1, 2) for n in (1, 2)}
+        tags["own.mp3"] = {"title": ["own"], "artist": ["singer 6"], "album": ["Hits"]}  # and an album of the same name
+        library, folder = self.music(tags)
+        import sqlite3
+        library.state().joinpath("library.sqlite").unlink(missing_ok=True)
+        old = sqlite3.connect(library.state() / "library.sqlite")  # as 0.7.20 left it
+        old.executescript(library.SCHEMA.replace(",\n owner TEXT NOT NULL DEFAULT ''", ""))
+        old.execute("INSERT INTO songs VALUES ('x','/gone.mp3','local','t','a','b',1,1,'',77,'t a b',0,0,0,1)")
+        old.commit()
+        old.close()
+        db = library.database()
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT stamp FROM songs").fetchone()[0], 0, "songs from before are read again")
+        library.import_music(db, str(folder))
+        library.database().close()
+        self.assertGreater(db.execute("SELECT count(*) FROM songs WHERE stamp!=0").fetchone()[0], 6, "but only once")
+        albums = [(row["album"], row["artist"], row["size"]) for row in library.query(db, {"view": "albums"})["items"]]
+        self.assertCountEqual([album for album in albums if album[0] != "b"], [("Double", "Band", 4), ("Hits", "Various", 3), ("Hits", "singer 6", 1)])
+        titles = lambda label, artist: [row["title"] for row in library.query(db, {"view": "album", "label": label, "artist": artist})["items"]]
+        for artist in ("Various", "singer 7"):
+            self.assertEqual(titles("Hits", artist), ["hit 1", "hit 2", "hit 3"])
+        self.assertEqual(titles("Double", "Band"), ["1-1", "1-2", "2-1", "2-2"])
+        by_name = {row["title"]: row["owner"] for row in library.query(db, {})["items"]}
+        self.assertEqual((by_name["hit 3"], by_name["own"]), ("Various", "singer 6"), "a song knows its album")
+        self.assertEqual((titles("Hits", "Band"), titles("Hits", "singer 6")), ([], ["own"]))
+
+    def test_a_song_that_is_gone_does_not_stop_the_music(self):
+        library, folder = self.music({f"{n}.mp3": {"title": [str(n)]} for n in range(4)})
+        db = library.database()
+        self.addCleanup(db.close)
+        library.import_music(db, str(folder))
+        module = load(REPO / "overlay/tahoedock/music_player.py", "music_player")
+        player = module.Playback(db, mock.Mock())
+        player.process, player.command = mock.Mock(), mock.Mock()
+        ids = [row["id"] for row in db.execute("SELECT id FROM songs ORDER BY title")]
+        player.insert(ids, "play")
+        player.event({"event": "file-loaded"})
+        (folder / "1.mp3").unlink()
+        player.event({"event": "end-file", "reason": "eof"})
+        self.assertEqual((player.index, player.pending, player.error), (2, True, ""))
+        player.event({"event": "end-file", "reason": "error"})  # and one that is damaged
+        self.assertEqual((player.index, player.pending), (3, True))
+        player.event({"event": "file-loaded"})
+        self.assertEqual(player.status, "Playing")
+        # A song that was asked for says so.
+        with self.assertRaises(library.MusicError):
+            player.action({"op": "jump", "handle": player.queue[1]["handle"]})
+        self.assertEqual((player.index, player.pending), (1, False))
+        # And with nothing left to play it ends, on repeat too.
+        player.preferences["loop"] = "Playlist"
+        player.load(player.queue[0]["handle"])
+        player.event({"event": "file-loaded"})
+        for n in (0, 2, 3):
+            (folder / f"{n}.mp3").unlink()
+        player.event({"event": "end-file", "reason": "eof"})
+        self.assertEqual((player.status, player.pending, player.error), ("Stopped", False, "missing"))
+
     def test_secrets_of_cloud_drives_are_not_shown(self):
         cloud = load(REPO / "overlay/settingsapp/cloud.py", "cloud_drives")
         hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("access_grant", True), ("sas_url", True), ("private_key", True), ("pass", False)]
@@ -2835,7 +3075,29 @@ class SettingsBackend(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / "bad.desktop").write_bytes(b"[Desktop Entry]\nName=caf\xe9\n")
         (folder / "good.desktop").write_text("[Desktop Entry]\nName=Good\n")
-        self.assertIn("Good", [item["name"] for item in self.backend.login_items()["items"]])
+        parts = self.home / "xdg/autostart"
+        parts.mkdir(parents=True)
+        hidden = lambda name: f"[Desktop Entry]\nName={name}\nNoDisplay=true\n"
+        (parts / "part.desktop").write_text(hidden("Bus"))
+        (folder / "ours.desktop").write_text(hidden("Ours"))
+        for place in (parts, folder):
+            (place / "again.desktop").write_text(hidden("Again"))
+        (folder / "off.desktop").write_text("[Desktop Entry]\nName=Off\nNoDisplay=true\nHidden=true\n")
+        with mock.patch.object(self.backend, "SYSTEM_AUTOSTART", parts):
+            names = {item["name"] for item in self.backend.login_items()["items"]}
+        self.assertEqual(names & {"Good", "Off", "Again", "Bus", "Ours"}, {"Good", "Off", "Again"})
+
+    def test_shortcuts_without_keys_come_last(self):
+        binds = [{"description": "Mac: Save", "modmask": 64, "key": "S"}, {"description": "Spotlight", "modmask": 64, "key": "space"}]
+        defaults = {"Rice file manager": "Super+E", "Toggle fullscreen": "Super+F", "Spotlight": "Super+space"}
+        with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps(binds)), mock.patch.object(self.backend, "shortcut_defaults", lambda: defaults), \
+                mock.patch.object(self.backend, "shortcut_overrides", lambda: {}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
+            items = self.backend.shortcuts_info()["items"]
+        caps = js("ShortcutGroups.js", "['Super', 'bracketleft', 'F5', 'W'].map(keyCap)", folder=REPO / "overlay/settingsapp")
+        self.assertEqual(caps, ["⌘", "[", "F5", "W"])
+        groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => [item.caption, item.key, item.editable])])", folder=REPO / "overlay/settingsapp")
+        self.assertEqual(groups, [["Everyday shortcuts", [["Spotlight", "Super+space", True]]], ["Mac shortcuts", [["Save", "Super+S", False]]],
+                                  ["Without a shortcut", [["Toggle fullscreen", "", True], ["Open Finder", "", True]]]])
 
 
 class DockState(unittest.TestCase):

@@ -72,7 +72,7 @@ Item {
  }
  readonly property var scheduled: localEntries.filter(item => belongsToAgenda(item))
   .map(item => Object.assign({}, item, {
-   displayTime: item.all_day ? I18n.tr('All day') : item.kind === 'task' ? item.day : item.time+'–'+item.end_time
+   displayTime: item.all_day ? I18n.tr('All day') : item.kind === 'task' ? (item.undated ? '' : item.day) : item.time+'–'+item.end_time
   })).concat(CalendarState.available
    ? CalendarState.events.filter(item => item.day === agendaDay && !root.managedEventUids.includes(item.uid)).map(item => Object.assign({},item,{external:true,displayTime:item.allDay ? I18n.tr('All day') : item.time})) : [])
  readonly property string holiday:holidays[agendaDay] || ''
@@ -112,11 +112,11 @@ Item {
     opacity:modelData.completed ? .5:1
     TapHandler{onTapped:if(!modelData.external || !!modelData.id)root.begin(modelData)}
     Rectangle{anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;anchors.margins:4;width:3;radius:2;color:['#168fff','#ffb23e','#9a79ff'][index%3]}
-    ColumnLayout{anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:modelData.kind==='task' ? 34:8;anchors.topMargin:4;anchors.bottomMargin:4;spacing:1
+    ColumnLayout{anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:modelData.kind==='task' && !modelData.repeats ? 34:8;anchors.topMargin:4;anchors.bottomMargin:4;spacing:1
      Text{Layout.fillWidth:true;text:(modelData.priority>0 ? ['','! ','!! ','!!! '][modelData.priority]:'')+(modelData.title || '');textFormat:Text.PlainText;elide:Text.ElideRight;color:parent.parent.labelColor;font.family:ShelfStyle.textFamily;font.pixelSize:root.detailView ? 15:18;font.weight:Font.DemiBold}
      Text{Layout.fillWidth:true;text:modelData.displayTime || modelData.time || '';textFormat:Text.PlainText;elide:Text.ElideRight;color:parent.parent.labelColor;opacity:.8;font.family:ShelfStyle.textFamily;font.pixelSize:16}
     }
-    ShelfButton{visible:modelData.kind==='task';anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;implicitWidth:28;implicitHeight:28;flat:true;icon:modelData.completed ? 'check-circle':'circle';accessibleLabel:I18n.tr('Toggle task completion');enabled:!worker.running;onClicked:root.mutate({operation:'complete',id:modelData.id,revision:modelData.revision,completed:!modelData.completed})}
+    ShelfButton{visible:modelData.kind==='task' && !modelData.repeats;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;implicitWidth:28;implicitHeight:28;flat:true;icon:modelData.completed ? 'check-circle':'circle';accessibleLabel:I18n.tr('Toggle task completion');enabled:!worker.running;onClicked:root.mutate({operation:'complete',id:modelData.id,revision:modelData.revision,completed:!modelData.completed})}
    }
    Text{anchors.centerIn:parent;width:parent.width;visible:!root.upcoming.length;text:root.agendaDay===root.dayKey(root.today) ? I18n.tr('Nothing planned today'):I18n.tr('No events');color:ShelfStyle.secondary;font.family:ShelfStyle.textFamily;font.pixelSize:13;wrapMode:Text.WordWrap}
   }

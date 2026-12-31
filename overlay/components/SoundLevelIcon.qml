@@ -31,11 +31,12 @@ Item {
         fillMode: Image.PreserveAspectFit
         smooth: true
         mipmap: true
+        opacity: root.tintColor.a // the effect does not take it from the colour
         layer.enabled: root.needsTint
         layer.textureSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio * 2), Math.ceil(height * Screen.devicePixelRatio * 2))
         layer.effect: MultiEffect {
             colorization: 1
-            colorizationColor: root.tintColor
+            colorizationColor: Qt.rgba(root.tintColor.r, root.tintColor.g, root.tintColor.b, 1)
         }
     }
 }
