@@ -158,7 +158,7 @@ ContentPage {
             CFVI {
                 icon: "lock.svg"
                 size: 13
-                gray: true
+                color: Theme.textSecondary
                 visible: NetworkManager.active && NetworkManager.active.isSecure
             }
 
@@ -435,9 +435,8 @@ ContentPage {
             CFVI {
                 icon: "lock.svg"
                 size: 13
-                gray: true
+                color: Theme.textSecondary
                 visible: _nr.net && _nr.net.isSecure
-                gray: true
             }
         }
 
