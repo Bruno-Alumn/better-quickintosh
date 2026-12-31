@@ -195,7 +195,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         elif action=='developerTool':
             from developer_tools import transform
             try:return dict(type='developerResult',text=transform(event.get('text',''),event.get('operation','')),error='')
-            except (ValueError,TypeError,UnicodeError,RecursionError) as error:return dict(type='developerResult',text='',error=str(error))
+            except (ValueError,TypeError,UnicodeError,RecursionError,OverflowError,OSError) as error:return dict(type='developerResult',text='',error=str(error))
         elif action=='copyText':
             text=str(event.get('text',''))
             if len(text)>1024*1024:raise ValueError('Text is too large')

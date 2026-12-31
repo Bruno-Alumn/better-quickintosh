@@ -28,8 +28,8 @@ class CleanupOperations:
         return result
 
     def cleanup_kept(self, path):
-        """The shell's own folder: pinned clips and the backgrounds in use are in it, not a cache."""
-        return path.name == 'quickshell' and path.parent == self.cleanup_roots().get('cache')
+        """The shell's own folders: pinned clips, the backgrounds in use and recordings that were cut off are in them."""
+        return path.name in ('quickshell', 'quickintosh') and path.parent == self.cleanup_roots().get('cache')
 
     def cleanup_projects(self, values):
         """Only explicitly chosen, recognizable local projects; no recursive search."""
@@ -92,7 +92,8 @@ class CleanupOperations:
             if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 raise ValueError('Linked or special files are not eligible for cleanup')
             count += 1
-            newest = max(newest, info.st_mtime)
+            # A model or an index is read every day and never written again. Folders are read by this very look.
+            newest = max(newest, info.st_mtime, info.st_atime if stat.S_ISREG(info.st_mode) else 0)
             if count > 20000 or time.monotonic() > deadline:
                 raise ValueError('Directory is too large to review in this pass')
             digest.update(json.dumps([str(current.relative_to(path)), info.st_dev, info.st_ino,
@@ -244,7 +245,8 @@ class CleanupOperations:
         project_paths = {str(path) for outputs in self.cleanup_projects(record.get('projects', [])).values() for path in outputs}
         deadline = time.monotonic() + 5
         selected = []
-        # Validate the entire selection before moving the first item.
+        changed = []
+        # Validate the entire selection before moving the first item. What an app wrote to since stays, and only that.
         for value in dict.fromkeys(paths):
             row = known.get(value)
             path = Path(value)
@@ -252,9 +254,13 @@ class CleanupOperations:
             allowed = value in project_paths and str(path.parent) == row.get('project') if project else row and path.parent == roots.get(row['scope'])
             if not allowed:
                 raise ValueError('Choose files from the current cleanup review')
-            if self.cleanup_snapshot(path, deadline)['revision'] != row['revision']:
-                raise ValueError('Files changed since review; refresh before cleaning')
-            selected.append(value)
+            try:
+                same = self.cleanup_snapshot(path, deadline)['revision'] == row['revision']
+            except (OSError, ValueError):
+                same = False
+            (selected if same else changed).append(value)
+        if not selected:
+            raise ValueError('Files changed since review; refresh before cleaning')
         target.unlink()  # Consume approval even if a later filesystem operation fails.
         moved = []
         errors = []
@@ -265,4 +271,4 @@ class CleanupOperations:
                 moved.append(value)
             except (OSError, subprocess.SubprocessError):
                 errors.append(value)
-        return dict(type='cleanupDone', moved=moved, failed=errors)
+        return dict(type='cleanupDone', moved=moved, failed=errors + changed)

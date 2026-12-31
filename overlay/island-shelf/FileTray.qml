@@ -68,8 +68,11 @@ id:sharePopup;objectName:'nearby-share-popup';visible:false;color:'transparent';
      Text{anchors.left:parent.left;anchors.right:parent.right;anchors.margins:5;y:107;text:tile.modelData.name;color:'white';font.family:ShelfStyle.textFamily;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideMiddle;horizontalAlignment:Text.AlignHCenter;textFormat:Text.PlainText}
      Text{anchors.left:parent.left;anchors.right:parent.right;anchors.margins:4;y:128;text:(tile.modelData.pinned ? I18n.tr('Pinned · '):'')+(tile.modelData.directory ? I18n.plural('%1 item','%1 items',tile.modelData.count || 0).arg(tile.modelData.count || 0):root.sizeText(tile.modelData.size)+(tile.modelData.dimensions ? ' · '+tile.modelData.dimensions:''));color:tile.picked ? '#d9eeff':'#a1a1a6';font.family:ShelfStyle.textFamily;font.pixelSize:12;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight}
      MouseArea{id:mouse;objectName:'tray-item-'+tile.index;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;drag.target:dragProxy;drag.threshold:8
-      onPressed:e=>{if(e.button===Qt.RightButton){if(!tile.picked)root.selected=[tile.modelData.path]}else root.choose(tile.modelData.path,!!(e.modifiers&Qt.ControlModifier))}
-      onClicked:e=>{if(e.button===Qt.RightButton)fileMenu.toggleAt(mouse,e.x,e.y)}
+      onPressed:e=>{if(e.button===Qt.RightButton){if(!tile.picked)root.selected=[tile.modelData.path]}else{wasPicked=tile.picked;if(!wasPicked)root.choose(tile.modelData.path,!!(e.modifiers&Qt.ControlModifier))}}
+      // One that was selected changes when it is let go: pressed, it can be the start of dragging all of them.
+      property bool wasPicked:false
+      drag.onActiveChanged:if(drag.active)wasPicked=false
+      onClicked:e=>{if(e.button===Qt.RightButton)fileMenu.toggleAt(mouse,e.x,e.y);else if(wasPicked)root.choose(tile.modelData.path,!!(e.modifiers&Qt.ControlModifier))}
       onDoubleClicked:Quickshell.execDetached(['xdg-open',tile.modelData.uri]) /* the path of a name that is not UTF-8 is not whole here */
       onPositionChanged:e=>{if(drag.active){const dir=e.x>dragProxy.lastX ? 1:-1;if(dir!==dragProxy.direction && Math.abs(e.x-dragProxy.lastX)>6){dragProxy.reversals++;dragProxy.direction=dir;if(dragProxy.reversals>=6){ShelfState.trayOpen=true;dragProxy.reversals=0}}dragProxy.lastX=e.x}}
       onReleased:{dragProxy.reversals=0}
