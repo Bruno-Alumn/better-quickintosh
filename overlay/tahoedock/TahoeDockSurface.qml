@@ -366,7 +366,7 @@ Scope {
  function requestWindows(full){if(!workerReady || Quickshell.env('QUICKINTOSH_ISOLATED')==='1')return false;send({action:'windows',full:!!full});return true}
  function preference(path,key){const setting=options.stackPreferences.find(p=>p.path===path);return setting && setting[key]!==undefined ? setting[key] : options[key==='display' ? 'stackDisplay' : key==='view' ? 'stackView' : 'stackSort']}
  function setPreference(path,key,value){let prefs=options.stackPreferences.slice();let i=prefs.findIndex(p=>p.path===path);const entry=i>=0 ? Object.assign({},prefs[i]) : {path:path};entry[key]=value;if(i>=0)prefs[i]=entry;else prefs.push(entry);options.stackPreferences=prefs;refreshPreviews();if(stackOpen && !stackMenuOnly && path===folder)send({action:'list',folder:path,sort:preference(path,'sort')})}
- function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=stackRoot=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
+ function openStack(path,title,point,dropMode){if(root.stackOpen && root.folder===path && !root.stackMenuOnly){stackRoot=path;if(!dropMode)root.stackDropMode=false;return;}stackDropMode=!!dropMode;stackMenuOnly=false;folder=stackRoot=path;stackTitle=title;stackPoint=point;frozenZoomIndex=hoveredIndex;stackPending=true;send({action:'list',folder:path,sort:preference(path,'sort')})}
  function dropFiles(urls,operation,destination){
   if(destination==='trash'){Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/move-to-trash.wav']);send({action:'trash',urls:urls})}
   else if(destination==='recent')send({action:'recentDrop',urls:urls})
@@ -511,7 +511,7 @@ Scope {
   const anchor=Qt.point(origin.x+(vertical ? edge:along),origin.y+(vertical ? along:edge))
   hoverLabel=''
   if(entry.kind==='stack'){
-   folder=entry.path;stackTitle=entry.name;stackPoint=anchor;frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true
+   folder=stackRoot=entry.path;stackTitle=entry.name;stackPoint=anchor;frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true
    return
   }
   controller.menuEntry=entry

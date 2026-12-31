@@ -651,10 +651,10 @@ def permissions(app):
 
 def allow_home_again(override):
     """Take back what turning the Home Folder off wrote: what the app itself asks for, maybe all files, holds again."""
-    override = override.resolve()
     try:
+        override = override.resolve()
         lines = override.read_text(encoding='utf-8').splitlines(keepends=True)
-    except (OSError, UnicodeDecodeError):
+    except (OSError, RuntimeError, UnicodeDecodeError):
         return False
     # Only that line: the rest of the file, comments too, may be somebody's own.
     group, result, found = '', [], False
@@ -672,9 +672,13 @@ def allow_home_again(override):
         result.append(line)
     if found:
         temporary = override.with_name(f'{override.name}.{os.getpid()}.{threading.get_ident()}.tmp')
-        temporary.write_text(''.join(result), encoding='utf-8')
-        shutil.copymode(override, temporary)
-        temporary.replace(override)
+        try:
+            temporary.touch(mode=0o600)
+            temporary.write_text(''.join(result), encoding='utf-8')
+            shutil.copymode(override, temporary)
+            temporary.replace(override)
+        finally:
+            temporary.unlink(missing_ok=True)
     return found
 
 

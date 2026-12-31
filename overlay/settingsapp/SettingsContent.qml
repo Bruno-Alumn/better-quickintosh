@@ -47,14 +47,14 @@ ScrollView{
   nameFilters:['Audio files (*.wav *.ogg *.oga *.mp3 *.flac *.aiff *.caf *.m4a)']
   property string before:''
   onAccepted:{SettingsPreferences.notifications.soundFile=selectedFile.toString();SettingsPreferences.notifications.sound='custom'}
-  onRejected:if(!SettingsPreferences.notifications.soundFile && before)SettingsPreferences.notifications.sound=before
+  onRejected:root.soundNotChosen('sound','soundFile',this)
  }
 
  CallDialogs.FileDialog{
   id:callRingtonePicker;title:I18n.tr('Choose Call Ringtone');nameFilters:['Audio (*.wav *.ogg *.mp3 *.m4r *.m4a *.flac *.aiff *.caf)']
   property string before:''
   onAccepted:{SettingsPreferences.notifications.callRingtoneFile=selectedFile.toString();SettingsPreferences.notifications.callRingtone='custom'}
-  onRejected:if(!SettingsPreferences.notifications.callRingtoneFile && before)SettingsPreferences.notifications.callRingtone=before
+  onRejected:root.soundNotChosen('callRingtone','callRingtoneFile',this)
  }
 
  // A file of one's own that was never chosen is silence: ask for it, and go back to the sound from before without one.
@@ -62,6 +62,11 @@ ScrollView{
   const notifications=SettingsPreferences.notifications,before=notifications[key]
   notifications[key]=sound
   if(sound==='custom' && !notifications[fileKey]){picker.before=before==='custom' ? '':before;picker.open()}
+ }
+ function soundNotChosen(key,fileKey,picker){
+  const notifications=SettingsPreferences.notifications
+  if(notifications[key]==='custom' && !notifications[fileKey] && picker.before)notifications[key]=picker.before
+  picker.before=''
  }
  property bool shellLock:false
  Process{command:["test","-x","/usr/bin/hyprlock"];running:true;onExited:code=>root.shellLock=code!==0}

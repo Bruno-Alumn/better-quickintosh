@@ -405,12 +405,33 @@ class NightShiftHours(unittest.TestCase):
         self.assertEqual(run_qml(code, "[(AmbientDisplay.ready = false, at(22)), session.nightHoursApplied, (AmbientDisplay.ready = true, at(22))]"), [False, "", True])
 
 
+class DockStackRemoval(unittest.TestCase):
+    """Remove from Dock takes away the item that was clicked, however its stack or menu was opened."""
+    def test_what_was_clicked_goes(self):
+        source = (REPO / "overlay/tahoedock/TahoeDockSurface.qml").read_text(encoding="utf-8")
+        handler = lambda name: re.search(rf"\n  {name}:(.*)", source)[1]
+        # Every place that shows a stack or its menu for an item of the Dock says which item.
+        self.assertEqual(len(re.findall(r"(?<![\w.])folder=", source)), len(re.findall(r"(?<![\w.])folder=stackRoot=", source)))
+        steps = "openStack(p('Downloads')); sub(p('Downloads/Sub')); remove()", "openStack(p('Downloads')); rightClick(p('Work')); remove()", "rightClick('recent'); remove()", "openStack('trash'); rightClick(p('Downloads')); remove()", \
+            "openStack(p('Downloads')); sub(p('Work')); root.stackOpen = true; openStack(p('Work')); remove()"
+        code = "const log = [], p = name => '/home/me/' + name, Quickshell = {env: () => '/home/me'}, Qt = {point: () => 0}, DockDrag = {stackDragging: false};\n" \
+            + "const options = {set showTrash(v) { log.push('trash') }, set showRecentFiles(v) { log.push('recent') }, set showDownloads(v) { log.push('downloads') }}, controller = {unpinFile: path => log.push(path)};\n" \
+            + "const scope = {folder: '', stackRoot: '', stackOpen: false, stackMenuOnly: false, stackDropMode: false, stackTitle: '', stackPoint: 0, frozenZoomIndex: 0, hoveredIndex: 0, stackPending: false, send() {}, preference() {}}, root = scope;\n" \
+            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "openStack") + "\nvar remove = () => " + handler("onRemoveRequested") + ", sub = " + handler("onFolderRequested") \
+            + ";\nvar rightClick = path => { const entry = {path}; " + re.search(r"folder=(?:stackRoot=)?entry\.path;", source)[0] + " stackOpen = stackMenuOnly = true } }\nconst openStack = root.openStack;\n"
+        self.assertEqual([run_qml(code, f"(() => {{ {step}; return log }})()") for step in steps], [["downloads"], ["/home/me/Work"], ["recent"], ["downloads"], ["/home/me/Work"]])
+
+
 class SoundOfOnesOwn(unittest.TestCase):
     def test_a_file_that_was_never_chosen_is_asked_for(self):
         code = "const log = [], picker = {before: '', open: () => log.push('open')}, SettingsPreferences = {notifications: {sound: 'glass', soundFile: ''}}, root = {};\n" \
-            + qml("settingsapp/SettingsContent.qml", "chooseSound") + "const n = SettingsPreferences.notifications, choose = s => { root.chooseSound('sound', s, 'soundFile', picker); return [n.sound, picker.before, log.length] };\n"
+            + qml("settingsapp/SettingsContent.qml", "chooseSound", "soundNotChosen") + "const cancel = () => { root.soundNotChosen('sound', 'soundFile', picker); return n.sound };\n" \
+            + "const n = SettingsPreferences.notifications, choose = s => { root.chooseSound('sound', s, 'soundFile', picker); return [n.sound, picker.before, log.length] };\n"
         self.assertEqual(run_qml(code, "[choose('ping'), choose('custom'), choose('custom'), (n.soundFile = 'file:///a.wav', n.sound = 'ping', choose('custom'))]"),
                          [["ping", "", 0], ["custom", "ping", 1], ["custom", "", 2], ["custom", "", 2]])
+        # The last one: "Choose File…" and Cancel, long after, does not bring back a sound from before.
+        self.assertEqual(run_qml(code, "[(choose('ping'), choose('custom'), cancel()), (choose('basso'), cancel()), (choose('custom'), n.soundFile = 'file:///a.wav', cancel())]"),
+                         ["ping", "basso", "custom"])
 
 
 class TrackpadSettings(unittest.TestCase):
@@ -483,7 +504,7 @@ class LookOfOtherApps(unittest.TestCase):
         self.assertEqual(switch(True)[0], css)
         self.assertTrue(ours.is_symlink())
         self.assertEqual(switch(False), dark)
-        self.assertEqual([p.name for p in (home / ".config/gtk-3.0").iterdir() if p.name.endswith(".new")], [])
+        self.assertEqual([p.name for p in (home / ".config/gtk-3.0").iterdir() if ".new" in p.name], [])
         # A home that has what we install already holds every key the shell writes, or each update would write it again.
         for name in ("gtk-3.0/settings.ini", "gtk-4.0/settings.ini"):
             self.assertEqual((home / ".config" / name).read_text(), (REPO / "config" / name).read_text(), name)
@@ -3493,6 +3514,13 @@ class SettingsBackend(unittest.TestCase):
         self.assertEqual((stat.S_IMODE(real.stat().st_mode), [p.name for p in real.parent.iterdir()]), (0o640, ["org.app"]))
         self.assertFalse(self.backend.allow_home_again(link))
         self.assertFalse(self.backend.allow_home_again(self.home / "nothing"))
+        loop = self.home / "loop"
+        loop.symlink_to(loop)
+        self.assertFalse(self.backend.allow_home_again(loop))
+        real.write_text(text)
+        with mock.patch.object(self.backend.shutil, "copymode", side_effect=OSError), self.assertRaises(OSError):
+            self.backend.allow_home_again(link)
+        self.assertEqual((real.read_text(), [p.name for p in real.parent.iterdir()]), (text, ["org.app"]))
 
     def test_audio_ports_of_every_kind(self):
         found = {"sinks": [{"name": "s", "ports": [{"name": "speaker", "description": "Speakers"}]}], "sources": [{"name": "m", "ports": []}],

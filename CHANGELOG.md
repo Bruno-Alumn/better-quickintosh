@@ -27,7 +27,7 @@ A nineteenth pass: the Trackpad page works on the laptop, Dock stacks tell how m
 ### Not tested
 
 - On the laptop: it was off. The trackpad settings follow from the source of Hyprland and were not tried on a trackpad.
-- A real VPN, a real Flatpak app, and incoming calls with a ringtone of one's own.
+- A real VPN, a real Flatpak app, incoming calls with a ringtone of one's own, and Cancel in the window that picks a sound.
 
 ## 0.7.24 - 2026-12-31
 

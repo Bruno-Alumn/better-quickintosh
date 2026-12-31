@@ -523,7 +523,7 @@ Singleton {
             // This one names the theme's folder, and wins over the name above. Written beside it first: this may be stopped halfway.
             + "css=$(readlink -f \"$HOME/.config/gtk-3.0/gtk.css\"); if [ -w \"$css\" ]; then new=$(sed -E \"s#/MacTahoe-(Light|Dark)/#/$5/#\" \"$css\"); "
             + "theme=$(printf '%s\\n' \"$new\" | sed -n 's/^@import url(\"\\(.*\\)\");.*/\\1/p' | head -n 1); "
-            + "if [ -f \"$theme\" ] && printf '%s\\n' \"$new\" > \"$css.new\"; then mv -f \"$css.new\" \"$css\"; fi; fi; "
+            + "if [ -f \"$theme\" ]; then rm -f \"$css\".new.*; printf '%s\\n' \"$new\" > \"$css.new.$$\" && mv -f \"$css.new.$$\" \"$css\"; fi; fi; "
             + "for d in \"$HOME/.local/share/icons\" \"$HOME/.icons\" /usr/share/icons; do "
             + "if [ -d \"$d/$2\" ]; then setkey icon-theme \"$2\"; "
             + "for g in \"$HOME/.config/gtk-3.0/settings.ini\" \"$HOME/.config/gtk-4.0/settings.ini\"; do "
