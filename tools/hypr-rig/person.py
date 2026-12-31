@@ -136,6 +136,18 @@ class Hands:
             self.move(x + (x2 - x) * i / 10, y + (y2 - y) * i / 10)
         self.dev.button("left", False)
 
+    def carry(self, x, y, x2, y2):
+        """Drag what is under the pointer, such as a file, and let it go there."""
+        self.move(x, y)
+        time.sleep(0.2)
+        self.dev.button("left", True)
+        time.sleep(0.2)
+        for i in range(1, 21):
+            self.move(x + (x2 - x) * i / 20, y + (y2 - y) * i / 20)
+            time.sleep(0.03)
+        time.sleep(0.5)
+        self.dev.button("left", False)
+
     def drag(self, x, y, x2, y2, to_edge=False):
         """Move the window under the pointer with Cmd+drag; at an edge, until it shows where it will go. Returns where windows were before it is let go."""
         self.move(x, y)

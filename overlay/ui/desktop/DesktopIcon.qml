@@ -178,9 +178,12 @@ Item {
 
     DropArea {
         id:folderDrop;anchors.fill:parent;enabled:root.fileIsDir
-        onEntered:drag=>{drag.accepted=drag.hasUrls}
+        // Dragged a little, or with the files beside it: a move on the desktop, not of all of them into this folder.
+        function own(drag){return drag.formats.indexOf('application/x-quickintosh-desktop')!==-1 && root.selected}
+        onEntered:drag=>{drag.accepted=drag.hasUrls && !own(drag)}
         onDropped:drop=>{
             if(!drop.hasUrls)return
+            if(own(drop)){drop.accepted=false;return}
             const operation=DesktopFiles.dropOperation(drop)
             if(!operation){drop.accepted=false;return}
             // Not QuickLookState: Undo has to know about it.
@@ -208,6 +211,7 @@ Item {
         property int pressModifiers: 0
         property bool moved: false
         property bool ctrlPressed: false
+        property bool deselecting: false
 
         anchors.fill: parent
         enabled: !root.editing
@@ -221,9 +225,12 @@ onWheel: function(event) {
             if(delta){WidgetState.resizeDesktopIcons(WidgetState.iconSize+(delta>0 ? 4:-4));event.accepted=true}
         }
                 onPressed: function(mouse) {
-            area.pressModifiers=mouse.modifiers;area.moved=false
+            area.pressModifiers=mouse.modifiers;area.moved=false;area.deselecting=false
+            DesktopFiles.grabbed=root.filePath
             if (mouse.button === Qt.LeftButton && (mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
-                DesktopFiles.toggleSelected(root.filePath)
+                // Only when released: it may be the start of a drag of the whole selection.
+                if (root.selected) deselecting = true
+                else DesktopFiles.toggleSelected(root.filePath)
                 ctrlPressed = true
             } else if (!root.selected) {
                 DesktopFiles.selectOnly(root.filePath)
@@ -234,7 +241,8 @@ onWheel: function(event) {
         }
         onReleased: function(mouse) {
             if(!moved && mouse.button===Qt.LeftButton && !ctrlPressed && DesktopFiles.selection.length>1)DesktopFiles.selectOnly(root.filePath)
-            ctrlPressed=false
+            if(!moved && deselecting)DesktopFiles.toggleSelected(root.filePath)
+            ctrlPressed=false;deselecting=false
         }
         onClicked: function(mouse) {
             if (mouse.button === Qt.RightButton) root.contextRequested(root.x + mouse.x, root.y + mouse.y)

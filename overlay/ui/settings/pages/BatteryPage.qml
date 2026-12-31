@@ -105,7 +105,7 @@ ContentPage {
       Secondary {
        x:root.daily ? (parent.width-width)/2:0;y:parent.height+6 // the first one would leave the chart
        visible:root.daily || index%(chart.bins.length/4)===0
-       text:visible ? I18n.date(new Date(modelData.time),root.daily ? "ddd":"hh:mm"):""
+       text:visible ? I18n.date(new Date(modelData.time),root.daily ? "ddd":ShellConfig.timeFormat):""
        font.pixelSize:10
       }
      }

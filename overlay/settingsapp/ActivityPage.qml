@@ -270,7 +270,7 @@ separator:false}
                     Repeater{model:(root.stats.timeline || []).slice(0,root.sessionLimit);delegate:Item{
                         required property var modelData;Layout.fillWidth:true;implicitHeight:modelData.title ? 64:45
                         RowLayout{anchors.fill:parent;spacing:12
-                            Text{Layout.preferredWidth:105;text:I18n.date(new Date(modelData.start*1000),root.period===0 ? 'hh:mm':'d MMM hh:mm');font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
+                            Text{Layout.preferredWidth:105;text:I18n.date(new Date(modelData.start*1000),(root.period===0 ? '':'d MMM ')+ShellConfig.timeFormat);font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
                             ColumnLayout{Layout.fillWidth:true;spacing:3;Text{Layout.fillWidth:true;textFormat:Text.PlainText;text:modelData.name || root.appName(modelData.app);font.family:'SF Pro Text';font.pixelSize:12;color:Theme.textPrimary;elide:Text.ElideRight}Text{visible:!!modelData.title;Layout.fillWidth:true;textFormat:Text.PlainText;text:modelData.title;font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary;elide:Text.ElideRight}}
                             Text{text:root.duration(modelData.seconds);font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
                         }

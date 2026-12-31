@@ -590,6 +590,25 @@ class ShortcutKeys(unittest.TestCase):
         self.assertEqual(self.chord("Key_Asterisk", 63, "Meta", "Keypad"), "Super+KP_Multiply")
 
 
+class DesktopIcons(unittest.TestCase):
+    def test_a_renamed_file_keeps_its_place(self):
+        code = "const root = {};\n" + qml("services/WidgetState.qml", "renameIcon")
+        places = [{"name": "report", "col": 7, "row": 5}, {"name": "draft", "col": 0, "row": 0}]
+        ask = lambda old, new: f"(root.iconPositions = {json.dumps(places)}, root.renameIcon('{old}', '{new}'), root.iconPositions)"
+        self.assertEqual(run_qml(code, ask("draft", "report")), [{"name": "report", "col": 0, "row": 0}])
+        self.assertEqual(run_qml(code, ask("draft", "draft")), places)
+        self.assertEqual(run_qml(code, ask("new", "report")), places)
+
+    def test_hidden_icons_are_out_of_reach(self):
+        # Stage Manager hides them too: only WidgetState itself may look at the setting alone.
+        for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
+            self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
+
+    def test_a_resumed_timer_shows_its_own_time(self):
+        code = "let clock = 600000; const Date = {now: () => clock}, root = {now: 0, commit: () => {}, find: () => root.t, t: {running: false, left: 120}};\n" + qml("rosa/services/Timers.qml", "resume")
+        self.assertEqual(run_qml(code, "(root.resume(1), (root.t.endsAt - root.now) / 1000)"), 120)
+
+
 class KeepRunning(unittest.TestCase):
     """hypr/keep-running.sh, which starts the daemon that locks before sleep again."""
 
@@ -716,6 +735,14 @@ class WeatherCache(unittest.TestCase):
         self.assertEqual((old["temp"], old["code"], old["isDay"]), (106, 3, False))
         self.assertEqual(old["hourly"][0]["time"], "2026-12-24T06:00")
         self.assertEqual((old["forecast"][0]["date"], old["sunrise"]), ("2026-12-24", "08:34"))
+
+    def test_after_midnight_today_is_the_new_day(self):
+        code = '''(()=>{const day=d=>'2026-12-'+d,time=[];for(const d of [30,31])for(let h=0;h<24;h++)time.push(day(d)+'T'+String(h).padStart(2,'0')+':00');
+            const at=Date.UTC(2026,11,30,22,30),two=[30,31].map(day);
+            const json={utc_offset_seconds:3600,current:{time:day(30)+'T23:30',temperature_2m:5},hourly:{time:time,temperature_2m:time.map(()=>1),weather_code:time.map(()=>1),is_day:time.map(()=>0)},
+              daily:{time:two,weather_code:[1,1],temperature_2m_max:[1,2],temperature_2m_min:[0,0]}};
+            const w=view(json,at,at+55*60000);return [w.temp,w.hourly[0].time,w.forecast[0].date]})()'''
+        self.assertEqual(js("WeatherCache.js", code), [5, "2026-12-31T00:00", "2026-12-31"])
 
     def test_too_old_or_from_the_future(self):
         self.assertIsNone(self.view(49))
