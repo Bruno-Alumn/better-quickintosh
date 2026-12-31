@@ -294,7 +294,7 @@ def prune_local(db, removed=None):
 
 
 def public(row):
-    return {key:row[key] for key in ("id","title","artist","album","seconds","art","provider","liked","saved")}
+    return {key:row[key] for key in ("id","title","artist","album","seconds","art","provider","liked","saved")}|{"owner":row["owner"] or row["artist"]}
 
 
 def by_id(db, key):
@@ -400,7 +400,7 @@ def query(db, options, *, batch=BATCH):
         fields="songs.*"
     sql=f"SELECT {fields} FROM {table} WHERE {test}{by} ORDER BY {order} LIMIT ? OFFSET ?"
     rows=db.execute(sql,(*args,batch+1,start)).fetchall()
-    result=[{**public(r),**({"size":r["size"]} if group else {}),**({"artist":r["whose"]} if group=="album" else {})} for r in rows[:batch]]
+    result=[{**public(r),**({"size":r["size"]} if group else {}),**({"artist":r["whose"],"owner":r["whose"]} if group=="album" else {})} for r in rows[:batch]]
     return {"items":result,"more":len(rows)>batch,"start":start}
 
 

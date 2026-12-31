@@ -250,7 +250,7 @@ FocusScope {
             MprisState.selectPlayer(MprisState.players[Number(key.slice(7))])
             open("now")
         } else if(["all","albums","artists","liked","recent"].includes(key))browse({view:key})
-        else if(key==="album" || key==="artist")browse({view:key,label:song[key],artist:song.artist})
+        else if(key==="album" || key==="artist")browse({view:key,label:song[key],artist:key==="album" && song.owner || song.artist})
         else if(key==="radio")browse({view:"radio",id:song.id})
         else if(key.startsWith("track:")) {
             let n=Number(key.slice(6))

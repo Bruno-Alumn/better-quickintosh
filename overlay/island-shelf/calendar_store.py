@@ -1,7 +1,7 @@
 """Local calendar storage and optional synchronization through configured vdirsyncer pairs."""
 from pathlib import Path
 from datetime import date,datetime,timedelta,timezone
-import configparser,contextlib,fcntl,hashlib,json,os,re,signal,sqlite3,subprocess,sys,tempfile,threading,uuid
+import configparser,contextlib,fcntl,hashlib,json,os,re,signal,sqlite3,subprocess,sys,tempfile,threading,time,uuid
 
 def text(value,limit,required=False):
  if not isinstance(value,str):raise ValueError('Expected text')
@@ -130,6 +130,7 @@ def synced_items(pairs, include_sources=False):
  seen=set()
  first,last=date.today()-timedelta(days=62),date.today()+timedelta(days=186)
  often=[]
+ patience=time.monotonic()+3
  remote_lists=synced_calendar_lists(pairs)
  for directory in set(pairs.values()):
   for pattern in ('*.ics','*/*.ics'):
@@ -165,7 +166,7 @@ def synced_items(pairs, include_sources=False):
                         priority=3 if 1<=priority<=4 else 2 if priority==5 else int(priority>5))
       row['uid']=str(todo.get('UID',''))
       if not due:row['undated']=True
-      if 'RRULE' in todo:row['repeats']=True
+      if 'RRULE' in todo or 'RECURRENCE-ID' in todo:row['repeats']=True
       if todo.name=='VEVENT':
        start=todo.decoded('DTSTART')
        end=todo.decoded('DTEND',None) or after(start,todo)
@@ -177,6 +178,7 @@ def synced_items(pairs, include_sources=False):
      for uid,events in repeating.items():
       if any('RECURRENCE-ID' not in event and str(event.get('STATUS','')).upper()=='CANCELLED' for event in events):continue
       try:
+       if time.monotonic()>patience:raise TimeoutError
        with within(.5):days=occurrences(events,first,last)
       except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
       for event,start,end in days:
@@ -186,9 +188,15 @@ def synced_items(pairs, include_sources=False):
        often.append(dict(times,list_id=agenda['id'],list_name=agenda['name'],id='',external=True,title=str(event.get('SUMMARY','')),
                          notes='',completed=False,priority=0,uid=uid))
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
- # The island reads all of it twice a minute: the days around today are what matters.
+ return tasks+sorted(often,key=lambda row:(row['day'],row['time']))
+def nearest(rows,limit=2000):
+ """The island reads all of it twice a minute: of the repeating events, the days around today matter most."""
  today=date.today()
- return tasks+sorted(often,key=lambda row:abs((date.fromisoformat(row['day'])-today).days))[:2000]
+ far=lambda row:abs((date.fromisoformat(row['day'])-today).days)
+ often=[row for row in rows if not row['id']]
+ if len(often)<=limit:return rows
+ kept={id(row) for row in sorted(often,key=far)[:limit]}
+ return [row for row in rows if row['id'] or id(row) in kept]
 
 def set_event_dates(component,event):
  start_day=date.fromisoformat(day(event.get('day')))
@@ -395,8 +403,8 @@ CREATE INDEX IF NOT EXISTS entries_day ON entries(day);''')
    agenda['external']=agenda['id'] in remote_lists
   visibility={agenda['id']:agenda['visible'] for agenda in lists}
   remote_items=synced_items(pairs)
-  remote_rows=[task for task in remote_items if visibility.get(task['list_id'])]
-  return dict(entries=rows+remote_rows,lists=lists,canSync=bool(pairs),managedEventUids=[item['uid'] for item in remote_items if item['kind']=='event'])
+  remote_rows=nearest([task for task in remote_items if visibility.get(task['list_id'])])
+  return dict(entries=rows+remote_rows,lists=lists,canSync=bool(pairs),managedEventUids=sorted({item['uid'] for item in remote_items if item['kind']=='event'}))
 
 def main():
  store=CalendarStore()
