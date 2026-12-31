@@ -39,6 +39,8 @@ Scope {
  signal clearRecentRequested()
  signal fileActionRequested(string operation,var entries,string name,string destination)
  property var files:[]
+ property int total:0 // in the folder; the list ends after the first hundred
+ readonly property bool cut:total>files.length
  property var thumbnailMap:({})
  property point point:Qt.point(0,0)
  property string dockPosition:'bottom'
@@ -313,7 +315,7 @@ PadUI.ControllerScope {
    }
    Rectangle{
     anchors.bottom:parent.bottom;anchors.bottomMargin:9;anchors.horizontalCenter:parent.horizontalCenter;width:parent.width-28;height:29;radius:9;color:folderMouse.containsMouse ? MenuBarMetrics.selectedFill:root.fan ? MenuBarMetrics.submenuFill:MenuBarMetrics.menuBorder
-    Text{anchors.centerIn:parent;text:root.fan && fileModel.count>9 ? I18n.tr('Show all %1 items').arg(fileModel.count)+'  ↗':I18n.tr('Open in File Manager')+'  ↗';color:Theme.textPrimary;font.pixelSize:12}
+    Text{anchors.centerIn:parent;text:(root.fan && fileModel.count>9 ? (root.cut ? I18n.tr('Show %1 of %2 items').arg(fileModel.count).arg(root.total):I18n.tr('Show all %1 items').arg(fileModel.count)):(root.cut ? I18n.tr('%1 of %2 items').arg(fileModel.count).arg(root.total)+' · ':'')+I18n.tr('Open in File Manager'))+'  ↗';color:Theme.textPrimary;font.pixelSize:12}
     MouseArea{id:folderMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{if(root.fan && fileModel.count>9)root.preferenceRequested('view','grid');else{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}}
    }
   }

@@ -651,23 +651,35 @@ def permissions(app):
 
 def allow_home_again(override):
     """Take back what turning the Home Folder off wrote: what the app itself asks for, maybe all files, holds again."""
-    conf = configparser.ConfigParser(interpolation=None, strict=False, delimiters=('=',))
-    conf.optionxform = str
     try:
-        conf.read(override)
-        tokens = [token for token in conf['Context']['filesystems'].split(';') if token]
-    except (configparser.Error, KeyError, UnicodeDecodeError):
+        override = override.resolve()
+        lines = override.read_text(encoding='utf-8').splitlines(keepends=True)
+    except (OSError, RuntimeError, UnicodeDecodeError):
         return False
-    if '!home' not in tokens:
-        return False
-    kept = [token for token in tokens if token not in ('!home', '!host')]
-    if kept:
-        conf['Context']['filesystems'] = ';'.join(kept)+';'
-    else:
-        del conf['Context']['filesystems']
-    with open(override, 'w') as file:
-        conf.write(file, space_around_delimiters=False)
-    return True
+    # Only that line: the rest of the file, comments too, may be somebody's own.
+    group, result, found = '', [], False
+    for line in lines:
+        if line.lstrip().startswith('['):
+            group = line.strip()
+        key, _, value = line.partition('=')
+        tokens = [token.strip() for token in value.split(';') if token.strip()]
+        if group == '[Context]' and key.strip() == 'filesystems' and '!home' in tokens:
+            found = True
+            kept = [token for token in tokens if token not in ('!home', '!host')]
+            if not kept:
+                continue
+            line = 'filesystems='+';'.join(kept)+';\n'
+        result.append(line)
+    if found:
+        temporary = override.with_name(f'{override.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+        try:
+            temporary.touch(mode=0o600)
+            temporary.write_text(''.join(result), encoding='utf-8')
+            shutil.copymode(override, temporary)
+            temporary.replace(override)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return found
 
 
 def validate_input(key, value):

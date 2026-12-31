@@ -20,6 +20,9 @@ ScrollView{
  Connections{target:Hotspot;function onErrorChanged(){if(Hotspot.error)SettingsState.error=Hotspot.error}}
  readonly property var ethernetMonitor: pageId === 'network' ? NetworkManager : null
  onEthernetMonitorChanged: if (ethernetMonitor) Wired.refresh()
+ // Connections change elsewhere too: in the editor this page opens, in the menu bar, or while Settings is closed.
+ readonly property bool networkInFront:['network','vpn'].includes(pageId) && visible && Window.active
+ onNetworkInFrontChanged:if(networkInFront)SettingsState.query('network',true)
  LiveSettingsAudio{id:liveAudio;active:root.pageId==='sound' && root.visible && !!QsWindow.window?.visible}
  AccountDialogs.FileDialog{
   id:accountPhotoPicker;title:I18n.tr('Choose Account Picture');fileMode:AccountDialogs.FileDialog.OpenFile
@@ -42,14 +45,29 @@ ScrollView{
  Dialogs.FileDialog{
   id:notificationSoundPicker;title:I18n.tr('Choose Notification Sound')
   nameFilters:['Audio files (*.wav *.ogg *.oga *.mp3 *.flac *.aiff *.caf *.m4a)']
+  property string before:''
   onAccepted:{SettingsPreferences.notifications.soundFile=selectedFile.toString();SettingsPreferences.notifications.sound='custom'}
+  onRejected:root.soundNotChosen('sound','soundFile',this)
  }
 
  CallDialogs.FileDialog{
   id:callRingtonePicker;title:I18n.tr('Choose Call Ringtone');nameFilters:['Audio (*.wav *.ogg *.mp3 *.m4r *.m4a *.flac *.aiff *.caf)']
+  property string before:''
   onAccepted:{SettingsPreferences.notifications.callRingtoneFile=selectedFile.toString();SettingsPreferences.notifications.callRingtone='custom'}
+  onRejected:root.soundNotChosen('callRingtone','callRingtoneFile',this)
  }
 
+ // A file of one's own that was never chosen is silence: ask for it, and go back to the sound from before without one.
+ function chooseSound(key,sound,fileKey,picker){
+  const notifications=SettingsPreferences.notifications,before=notifications[key]
+  notifications[key]=sound
+  if(sound==='custom' && !notifications[fileKey]){picker.before=before==='custom' ? '':before;picker.open()}
+ }
+ function soundNotChosen(key,fileKey,picker){
+  const notifications=SettingsPreferences.notifications
+  if(notifications[key]==='custom' && !notifications[fileKey] && picker.before)notifications[key]=picker.before
+  picker.before=''
+ }
  property bool shellLock:false
  Process{command:["test","-x","/usr/bin/hyprlock"];running:true;onExited:code=>root.shellLock=code!==0}
  readonly property var current:SettingsCatalog.page(pageId)
@@ -230,7 +248,7 @@ ScrollView{
    }
    if(pageId==='sharing')result.push(...sharingCards(),card('Sharing',[info('Computer Name',network.hostname),button('Network Folders','Open Finder…','folder',{target:'network:///'})]))
    else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state.replace(/ \(.*/,'')] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
-   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
+   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard','loopback'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
    if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN':'Configuration',[button('Connections','Edit Connections…','network-editor',needs('nm-connection-editor',cap.networkEditor))]))
   }else if(pageId==='hotspot'){
@@ -517,9 +535,9 @@ ScrollView{
   if(name==='clock-format'){ShellConfig.options.topbar.clockFormat=value;return}
   if(name==='holiday-region'){SettingsPreferences.holidayRegion=['auto','BR','US','ES','PT','MX','GB','CA'][value];return}
   if(name==='language'){ShellConfig.options.general.language=['auto','en','es','pt_BR'][value];return}
-  if(name==='call-ringtone'){SettingsPreferences.notifications.callRingtone=['opening','reflection','custom'][value];return}
+  if(name==='call-ringtone'){chooseSound('callRingtone',['opening','reflection','custom'][value],'callRingtoneFile',callRingtonePicker);return}
   if(name==='call-ringtone-file'){callRingtonePicker.open();return}
-  if(name==='notification-sound'){SettingsPreferences.notifications.sound=NotificationAudio.keys[value];return}
+  if(name==='notification-sound'){chooseSound('sound',NotificationAudio.keys[value],'soundFile',notificationSoundPicker);return}
   if(name==='notification-file'){notificationSoundPicker.open();return}
   if(name==='notification-preview'){NotificationAudio.play(true,null,null);return}
   if(name==='notification-placement'){SettingsPreferences.notifications.placement=value===1 ? 'corner':'island';return}
@@ -809,6 +827,6 @@ ScrollView{
   }
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.accentMode==='manual';label:I18n.tr('Accent color');value:Theme.accent;onPicked:value=>Theme.setAccent(String(value))}
   ColorSetting{visible:root.pageId==='appearance' && ShellConfig.options.appearance.iconStyle==='tinted' && ShellConfig.options.appearance.iconTintMode==='manual';label:I18n.tr('Icon tint');value:AppearanceState.iconColor;onPicked:value=>{ShellConfig.options.appearance.iconDarkColor=String(value);ShellConfig.options.appearance.iconLightColor=String(value)}}
-  BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''];running:visible;implicitWidth:24;implicitHeight:24}
+  BusyIndicator{Layout.alignment:Qt.AlignHCenter;visible:!!SettingsState.loading[root.current?.query || ''] && !(root.current.query==='network' && root.stateData.network);running:visible;implicitWidth:24;implicitHeight:24}
  }
 }

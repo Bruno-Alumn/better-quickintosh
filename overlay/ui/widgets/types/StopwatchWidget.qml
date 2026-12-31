@@ -6,7 +6,7 @@ import qs.ui.widgets
 
 WidgetBase {
     id: root
-    readonly property bool watched: visible && !!QsWindow.window?.visible
+    readonly property bool watched: visible && !isSnapshot && !!QsWindow.window?.visible
     onWatchedChanged: StopwatchState.watchers += watched ? 1 : -1
     Component.onDestruction: if (watched) StopwatchState.watchers--
 

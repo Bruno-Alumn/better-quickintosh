@@ -6771,6 +6771,8 @@
  "Hide Dock automatically": "Hide Dock automatically",
  "%1 selected": "%1 selected",
  "Show all %1 items": "Show all %1 items",
+ "Show %1 of %2 items": "Show %1 of %2 items",
+ "%1 of %2 items": "%1 of %2 items",
  "Clear Recent Files?": "Clear Recent Files?",
  "Clear History": "Clear History",
  "Remove the recent file history?\nYour files will stay in their folders.": "Remove the recent file history?\nYour files will stay in their folders.",

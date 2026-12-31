@@ -68,12 +68,9 @@ hl.device({
     name = "syna328e:00-06cb:cd50-touchpad",
     accel_profile = MACOS_POINTER_CURVE,
     scroll_points = macosScrollActive and "1 0 1" or APPLE_SCROLL_POINTS,
-    scroll_factor = 0.65,
-    natural_scroll = true,
-    disable_while_typing = true,
-    clickfinger_behavior = true,
+    -- Not here but in hyprland.lua: scroll_factor, natural_scroll, disable_while_typing, clickfinger_behavior and
+    -- tap_to_click. What a device has of its own wins over what Settings > Trackpad changes.
     middle_button_emulation = false,
-    tap_to_click = true,
     tap_and_drag = true,
     drag_lock = false,
     tap_button_map = "lrm",

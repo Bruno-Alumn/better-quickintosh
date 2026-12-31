@@ -315,6 +315,16 @@ class Worker(unittest.TestCase):
             return  # macOS refuses such names; the laptop's file systems do not
         self.assertEqual(len(self.backend.listfiles(str(folder), "name")), 2)
 
+    def test_a_long_folder_says_how_much_there_is(self):
+        folder = self.home / "Many"
+        folder.mkdir()
+        for n in range(130):
+            (folder / f"{n:03}.txt").write_text("")
+        (folder / ".hidden").write_text("")
+        items, total = self.backend.listed(str(folder), "name")
+        self.assertEqual((len(items), items[0]["name"], total), (100, "000.txt", 130))
+        self.assertEqual(len(self.backend.listfiles(str(folder), "name", limit=3)), 3)
+
     def test_thumbnail_names_are_unchanged(self):
         import hashlib
         path = self.home / "é.png"
