@@ -58,6 +58,10 @@ wait(lambda: ipc("rice", "status") == "ready", 60)
 check("the shell starts", lambda: ipc("rice", "status") == "ready", lambda: ipc("rice", "status"))
 config_loads()
 check("and is still there after the reload", lambda: ipc("rice", "status") == "ready")
+# This computer draws without a graphics card, and the shell may learn late that a key was let go. A short press of Down
+# then counted as a held one: up to twenty rows, and "Hide" instead of "Quit". Nothing here holds a key to repeat it.
+lua("hl.config({ input = { repeat_rate = 0 } })")
+check("a short press stays one press", lambda: json.loads(ctl("-j", "getoption", "input:repeat_rate"))["int"] == 0, lambda: ctl("getoption", "input:repeat_rate"))
 time.sleep(2)
 screen = ask("monitors")[0]
 check("the glass plugin is loaded", lambda: "hyprglass" in ctl("plugins", "list"), lambda: ctl("plugins", "list"))

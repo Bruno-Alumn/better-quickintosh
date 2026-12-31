@@ -56,7 +56,7 @@ Item {
         const key = ({ [Qt.Key_Escape]: "escape", [Qt.Key_Up]: "up", [Qt.Key_Down]: "down", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
             [Qt.Key_Return]: "enter", [Qt.Key_Enter]: "enter", [Qt.Key_Space]: "enter" })[event.key]
         event.accepted = key !== undefined
-        if (!event.accepted) return
+        if (!event.accepted || key === "enter" && event.isAutoRepeat) return // one press, one command
         const list = rows()
         const next = AppleMenuKeys.press(key, { row: root.recentIndex >= 0 ? list.indexOf(recentRow) : list.findIndex(row => row._hovered),
             rows: list.length, submenu: list.indexOf(recentRow), item: root.recentIndex, items: recentSub.items.length })

@@ -17,6 +17,8 @@ A twenty-second pass: a Focus turns on with its apps, clearing the clipboard kee
 - **Wallpaper:** "Change wallpaper" also uses the pictures that come with the desktop: as favorites, and while there are
   none of your own. "1 day" counts from the last change, also while the computer is off; it began again at every start. In
   random order the same picture does not come twice in a row.
+- **Menus:** Return or Space gives a command once. On a busy computer a short press could count as a held key and give it
+  twice.
 - **Island:** a ringing alarm and the calendar of the classic island show the time with the 12-hour clock too.
 
 ### Not tested

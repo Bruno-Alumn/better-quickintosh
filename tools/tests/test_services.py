@@ -463,6 +463,18 @@ class AiProvider(unittest.TestCase):
         self.assertEqual(run_qml(code, "[answer(false), answer(true)]"), [[0, False], [1, False]])
 
 
+class MenuKeys(unittest.TestCase):
+    def test_a_held_return_gives_the_command_once(self):
+        code = "const Qt = {Key_Escape: 1, Key_Left: 2, Key_Down: 3, Key_Up: 4, Key_Return: 5, Key_Enter: 6, Key_Space: 7, Key_Right: 8}, log = [], subLoader = {};\n" \
+            + "const root = {subIndex: -1, menuDepth: 0, opened: true, keyboardIndex: -1, pointerIndex: -1, items: [{label: 'Hide'}, {separator: true}, {label: 'Quit'}],\n" \
+            + "  trigger(item) { log.push(item.label); if (this.closes) this.opened = false }, closeRequested() {}, stepRequested() {}};\n" + qml("ui/topbar/menubar/globalmenu/PopupMenu.qml", "nextEnabled", "keyPressed") \
+            + "\nconst press = (key, isAutoRepeat = false) => { const event = {key, isAutoRepeat}; root.keyPressed(event); return event.accepted };\n"
+        for key in (5, 6, 7):
+            self.assertEqual(run_qml(code, f"[press(3), press(3), press({key}), press({key}, true), press({key}, true), log.join()]"), [True] * 5 + ["Quit"])
+        self.assertEqual(run_qml(code, "[press(3), press(3, true), root.keyboardIndex]"), [True, True, 2])  # held arrows go on
+        self.assertEqual(run_qml(code, "(root.closes = true, [press(3), press(5), press(5), log.join()])"), [True, True, True, "Hide"])  # closed is closed
+
+
 class WallpaperShuffle(unittest.TestCase):
     def test_which_pictures_take_turns(self):
         item = lambda path, video=False: {"path": path, "video": video}
