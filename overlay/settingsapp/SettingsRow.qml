@@ -60,6 +60,7 @@ Item{
   anchors.fill:parent;radius:7;color:'transparent'
   border.width:!root.controllerSurface && root.activeFocus && !(root.controllerPage && Controllers.method==='controller') ? 2:0;border.color:Theme.accent
  }
+ property int fieldWidth:190
  opacity:available ? 1:description ? .75:.5 // what is missing is there to be read
  Accessible.name:root.label
  Accessible.description:root.description
@@ -89,7 +90,7 @@ Item{
   Loader{
    id:controllerValue;active:!root.controllerSurface
    Layout.maximumWidth:root.kind==='switch' ? 46:root.width*.48
-   Layout.preferredWidth:root.kind==='switch' ? 46:root.kind==='slider' ? 190:root.kind==='choice' ? (item ? Math.min(300,item.implicitWidth):76):['field','shortcut'].includes(root.kind) ? 190:item ? Math.min(300,item.implicitWidth):0
+   Layout.preferredWidth:root.kind==='switch' ? 46:root.kind==='slider' ? 190:root.kind==='choice' ? (item ? Math.min(300,item.implicitWidth):76):root.kind==='field' ? root.fieldWidth:root.kind==='shortcut' ? 190:item ? Math.min(300,item.implicitWidth):0
    Layout.preferredHeight:item ? item.implicitHeight:30
    enabled:root.available
    sourceComponent:root.kind==='switch' ? toggle:root.kind==='choice' ? choice:root.kind==='slider' ? slider:root.kind==='apps' ? apps:root.kind==='color' ? color:root.kind==='time' ? time:root.kind==='shortcut' ? shortcut:root.kind==='field' ? field:root.kind==='button' ? button:info

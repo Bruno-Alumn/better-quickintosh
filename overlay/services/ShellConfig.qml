@@ -481,6 +481,12 @@ Singleton {
 
     // For times beside other text: 12 or 24 hours, as in the menu bar.
     readonly property string timeFormat: /H/.test(String(options.topbar.clockFormat)) ? "HH:mm" : "h:mm AP"
+    // For a clock that stands alone: 9:41, without AM or PM.
+    function clockText(date) {
+        const minutes = String(date.getMinutes()).padStart(2, "0")
+        return timeFormat.startsWith("H") ? String(date.getHours()).padStart(2, "0") + ":" + minutes
+                                          : (date.getHours() % 12 || 12) + ":" + minutes
+    }
     readonly property var pinnedApps:  options.dock.pinnedApps
     readonly property var pinnedFiles: options.dock.pinnedFiles
 
