@@ -17,6 +17,7 @@ under **Not tested**.
   started again. "In 1 hour 30 minutes" and "in 2 weeks" are understood.
 - **Emoji and Spotlight:** what is typed right after the shortcut no longer gets lost now and then. The keys were sent as
   soon as the panel was there, and a window drops them until it is active, a moment later.
+  Keys are also not held back for many seconds any more when the panel closes at once or the computer is busy.
 - **Emoji:** Return right after the last letter takes the emoji that was typed, not the first of the list before it.
 - **Weather:** "Madrid, ES", "Lima, PE", "Boston, MA" and others whose letters are also a state of Brazil find their city.
 - **Clipboard on the island:** what Spotlight does not show (history switched off, cleared or too old) is not shown there
