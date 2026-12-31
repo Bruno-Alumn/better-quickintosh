@@ -18,8 +18,8 @@ Singleton {
     // The one that played last: a pause must not hand the controls to another player.
     property var lastPlayer:null
     function remember(){if(root.isPlaying)root.lastPlayer=root.activePlayer}
-    onActivePlayerChanged:remember()
-    onIsPlayingChanged:remember()
+    onActivePlayerChanged:Qt.callLater(remember)
+    onIsPlayingChanged:Qt.callLater(remember)
     readonly property MprisPlayer activePlayer: {
         if(root.preferredPlayer && root.players.includes(root.preferredPlayer))return root.preferredPlayer;
         for (var i = 0; i < root.players.length; i++) {

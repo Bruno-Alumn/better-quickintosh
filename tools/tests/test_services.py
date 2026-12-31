@@ -544,6 +544,30 @@ class SyncedCalendar(unittest.TestCase):
         self.assertEqual({row["list_id"] for row in found}, {next(iter(store.synced_calendar_lists({"p": _.parent}).values()))["id"]})
 
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_odd_rules_cost_only_themselves(self):
+        from datetime import date, timedelta
+        code = lambda n: (date.today() + timedelta(days=n)).strftime("%Y%m%d")
+        event = lambda uid, *lines: "\n".join(["BEGIN:VEVENT", f"UID:{uid}", *lines, "END:VEVENT"])
+        start = f"DTSTART:{code(0)}T100000"
+        _, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
+                                 event("hourly", start, "RRULE:FREQ=HOURLY"), event("unknown", start, "RRULE:RSCALE=HEBREW;FREQ=DAILY"),
+                                 event("floating", start, "DURATION:PT1H", "RRULE:FREQ=DAILY;COUNT=3"), event("floating", f"RECURRENCE-ID:{code(1)}T100000", "STATUS:CANCELLED"),
+                                 event("guest", f"RECURRENCE-ID:{code(5)}T100000", f"DTSTART:{code(5)}T100000", "DURATION:PT1H"),
+                                 event("spans", start, "DURATION:PT1H", f"RDATE;VALUE=PERIOD:{code(3)}T100000/PT3H"),
+                                 *(event(f"many{n}", start, "DESCRIPTION:" + "x" * 900, "RRULE:FREQ=DAILY") for n in range(20)), tz="America/New_York")
+        began = time.monotonic()
+        found = rows()
+        self.assertLess(time.monotonic() - began, 20)
+        shown = lambda uid: [(row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == uid]
+        day = lambda n: str(date.today() + timedelta(days=n))
+        self.assertEqual(shown("floating"), [(day(0), "10:00", "11:00"), (day(2), "10:00", "11:00")])
+        self.assertEqual(shown("guest"), [(day(5), "10:00", "11:00")])
+        self.assertEqual(shown("spans"), [(day(0), "10:00", "11:00"), (day(3), "10:00", "13:00")])
+        self.assertFalse({"stuck", "hourly"} & {row["uid"] for row in found}, "khal shows those")
+        self.assertEqual(len(found), 2000)
+        self.assertLess(len(json.dumps(found)), 1_000_000)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_ten_o_clock_stays_ten_o_clock(self):
         import icalendar
         store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
@@ -566,8 +590,10 @@ class SyncedCalendar(unittest.TestCase):
                          [("1", "2027-07-10", False), ("2", "", True), ("4", "", False)])
         self.assertEqual(change("1"), "DUE:20270711T010000Z")
         self.assertEqual(change("1", day="2027-07-20"), "DUE:20270721T010000Z")
-        self.assertEqual(change("2"), "")
+        self.assertEqual(change("2", day=""), "")
+        self.assertIn(store.date.today().strftime("%Y%m%d"), change("2", day=str(store.date.today())), "today is a date too")
         self.assertIn("20270801", change("2", day="2027-08-01"))
+        self.assertEqual([row["uid"] for row in rows() if row.get("repeats")], ["4"])
         with self.assertRaises(ValueError):
             change("4", operation="complete", completed=True)
 
@@ -2795,6 +2821,7 @@ class TrayFiles(unittest.TestCase):
     def test_an_album_stays_together(self):
         tags = {f"hit{n}.mp3": {"title": [f"hit {n}"], "artist": [f"singer {9 - n}"], "album": ["Hits"], "albumartist": ["Various"], "tracknumber": [f"{n}/3"]} for n in (1, 2, 3)}
         tags |= {f"d{disc}{n}.mp3": {"title": [f"{disc}-{n}"], "artist": ["Band"], "album": ["Double"], "discnumber": [f"{disc}/2"], "tracknumber": [str(n)]} for disc in (1, 2) for n in (1, 2)}
+        tags["own.mp3"] = {"title": ["own"], "artist": ["singer 6"], "album": ["Hits"]}  # and an album of the same name
         library, folder = self.music(tags)
         import sqlite3
         library.state().joinpath("library.sqlite").unlink(missing_ok=True)
@@ -2810,12 +2837,12 @@ class TrayFiles(unittest.TestCase):
         library.database().close()
         self.assertGreater(db.execute("SELECT count(*) FROM songs WHERE stamp!=0").fetchone()[0], 6, "but only once")
         albums = [(row["album"], row["artist"], row["size"]) for row in library.query(db, {"view": "albums"})["items"]]
-        self.assertEqual([album for album in albums if album[0] != "b"], [("Double", "Band", 4), ("Hits", "Various", 3)])
+        self.assertCountEqual([album for album in albums if album[0] != "b"], [("Double", "Band", 4), ("Hits", "Various", 3), ("Hits", "singer 6", 1)])
         titles = lambda label, artist: [row["title"] for row in library.query(db, {"view": "album", "label": label, "artist": artist})["items"]]
         for artist in ("Various", "singer 7"):
             self.assertEqual(titles("Hits", artist), ["hit 1", "hit 2", "hit 3"])
         self.assertEqual(titles("Double", "Band"), ["1-1", "1-2", "2-1", "2-2"])
-        self.assertEqual(titles("Hits", "Band"), [])
+        self.assertEqual((titles("Hits", "Band"), titles("Hits", "singer 6")), ([], ["own"]))
 
     def test_a_song_that_is_gone_does_not_stop_the_music(self):
         library, folder = self.music({f"{n}.mp3": {"title": [str(n)]} for n in range(4)})
@@ -3044,24 +3071,22 @@ class SettingsBackend(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / "bad.desktop").write_bytes(b"[Desktop Entry]\nName=caf\xe9\n")
         (folder / "good.desktop").write_text("[Desktop Entry]\nName=Good\n")
-        (folder / "part.desktop").write_text("[Desktop Entry]\nName=Bus\nNoDisplay=true\n")
+        parts = self.home / "xdg/autostart"
+        parts.mkdir(parents=True)
+        (parts / "part.desktop").write_text("[Desktop Entry]\nName=Bus\nNoDisplay=true\n")
         (folder / "off.desktop").write_text("[Desktop Entry]\nName=Off\nNoDisplay=true\nHidden=true\n")
         names = [item["name"] for item in self.backend.login_items()["items"]]
         self.assertTrue({"Good", "Off"} <= set(names) and "Bus" not in names, names)
 
-    def test_shortcuts_of_ours_are_not_none(self):
-        binds = [{"description": "Mac: Close tab or single-window utility", "modmask": 64, "key": "W"},
-                 {"description": "Mac: Center window", "modmask": 68, "key": "C"}, {"description": "Spotlight", "modmask": 64, "key": "space"}]
-        defaults = {"Close window": "Super+W", "Command T": "Super+T", "Command F": "Super+W", "Odd": "Hyper+W"}
+    def test_shortcuts_without_keys_come_last(self):
+        binds = [{"description": "Mac: Save", "modmask": 64, "key": "S"}, {"description": "Spotlight", "modmask": 64, "key": "space"}]
+        defaults = {"Close window": "Super+Q", "Toggle fullscreen": "Super+F", "Spotlight": "Super+space"}
         with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps(binds)), mock.patch.object(self.backend, "shortcut_defaults", lambda: defaults), \
-                mock.patch.object(self.backend, "shortcut_overrides", lambda: {"Command F": "Super+K"}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
+                mock.patch.object(self.backend, "shortcut_overrides", lambda: {}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
             items = self.backend.shortcuts_info()["items"]
-        keys = {item["name"]: (item["key"].lower(), item["editable"]) for item in items}
-        self.assertEqual({name: keys[name] for name in defaults}, {"Close window": ("super+w", False), "Command T": ("", True), "Command F": ("", True), "Odd": ("", True)})
-        self.assertNotIn("Mac: Close tab or single-window utility", keys)
-        groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => item.caption)])", folder=REPO / "overlay/settingsapp")
-        self.assertEqual(groups[0], ["Everyday shortcuts", ["Close tab or window", "New Tab", "Find", "Spotlight"]])
-        self.assertIn(["Mac shortcuts", ["Center window"]], groups)
+        groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => [item.caption, item.key, item.editable])])", folder=REPO / "overlay/settingsapp")
+        self.assertEqual(groups, [["Everyday shortcuts", [["Spotlight", "Super+space", True]]], ["Mac shortcuts", [["Save", "Super+S", False]]],
+                                  ["Quickintosh", [["Close window", "", True], ["Toggle fullscreen", "", True]]]])
 
 
 class DockState(unittest.TestCase):

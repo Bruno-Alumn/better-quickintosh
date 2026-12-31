@@ -10,28 +10,29 @@ A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer loo
 
 ### Fixed
 
-- **Clean up spares what is in use.** The folder with recordings that were cut off is never offered, and a cache that
-  is read often does not count as old. When an app writes to one of the chosen items, only that one stays.
+- **Clean up spares what is in use.** The folder with recordings that were cut off is never offered. The review leaves
+  what was used this week for you to choose, and the weekly clean-up skips a cache that is still read, where the disk
+  records that. When an app writes to one of the chosen items, only that one stays.
 - **Tasks from a synced calendar keep their day.** Changing the title of a task due late in the evening could move it by
   a day, and a task without a date got one. A repeating task is no longer ended by checking it off.
-- **Events that repeat are shown** in the island's calendar beyond the next three days, with skipped and moved days.
-  They can be looked at there, not changed.
+- **Events that repeat are shown** in the island's calendar from two months back to six months ahead, with skipped and
+  moved days, not only for the next three days. They can be looked at there, not changed.
 - Several files selected in the tray can be dragged together: pressing one of them no longer drops the others.
 - **Music goes on past a song that is gone or damaged**; one missing file stopped the whole queue. Songs with Japanese
   wide spaces in their name are found, and one odd file name no longer stops the import of a folder.
 - **Albums stay together**: a compilation was one album per singer, and a second disc was mixed into the first. For music
-  that is already there, refresh its folder once.
-- With two players, pausing one no longer hands the controls to the other.
+  that is already there, refresh its folder once, or add single songs again.
+- With two players, pausing one no longer hands the controls to the other when that is silent.
 - The large player in Control Center shows the cover of the album, and a Bluetooth sign only for a Bluetooth speaker.
 - Dropping several songs on Playing Next adds all of them, and deleting a playlist does not leave you on its options.
 - Developer tools on the island work again after a date that is out of range.
 - Icons that should look dimmed, such as the lock beside a Wi-Fi network, are dimmed in Dark too.
-- Settings lists the keys that really work for the shortcuts this version replaced, not "None", and Login Items leaves
-  out parts of the system that are not meant to be seen.
+- Login Items leaves out parts of the system that are not meant to be seen.
 
 ### Changed
 
-- Keyboard shortcuts start with the everyday ones, and those of the Mac have their own group.
+- Keyboard shortcuts start with the everyday ones, those of the Mac have their own group, and actions without a key come
+  last.
 - Battery, VPN, privacy indicators, game controllers and the display menu say less.
 - GitHub runs the calendar tests too; they were skipped there.
 
