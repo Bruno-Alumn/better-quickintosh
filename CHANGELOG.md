@@ -32,6 +32,8 @@ A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less
   out what it does not know. Explanations that repeated the control next to them are gone, headings look the same on
   every page, and a shortcut that is not set says "None".
 - The display and sound menus say "Keep Awake", "Cooler Boost" and "No Sound Outputs" in place of longer sentences.
+- The emoji picker has a title, and its category tabs are icons that come with it. They were empty boxes where a
+  certain symbol font was missing.
 - An app without an icon gets a plain one in the Dock, not pink squares.
 
 ### Not tested

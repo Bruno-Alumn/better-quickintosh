@@ -42,11 +42,11 @@ Singleton {
  property var recent:[]
  readonly property var groups:['Smileys & People','Animals & Nature','Food & Drink','Activities','Travel & Places','Objects','Symbols','Flags']
  readonly property var categories:[
-  {name:'Frequently used',icon:'󰥔',group:-1},
-  {name:'Smileys & Emotion',icon:'󰞅',group:0},{name:'People & Body',icon:'󰀄',group:1},
-  {name:'Animals & Nature',icon:'󰄛',group:2},{name:'Food & Drink',icon:'󰉛',group:3},
-  {name:'Travel & Places',icon:'󰄋',group:4},{name:'Activities',icon:'󰒸',group:5},
-  {name:'Objects',icon:'󰌵',group:6},{name:'Symbols',icon:'󰣐',group:7},{name:'Flags',icon:'󰈿',group:8}]
+  {name:'Frequently used',icon:'recent',group:-1},
+  {name:'Smileys & Emotion',icon:'faces',group:0},{name:'People & Body',icon:'people',group:1},
+  {name:'Animals & Nature',icon:'nature',group:2},{name:'Food & Drink',icon:'food',group:3},
+  {name:'Travel & Places',icon:'travel',group:4},{name:'Activities',icon:'activities',group:5},
+  {name:'Objects',icon:'objects',group:6},{name:'Symbols',icon:'symbols',group:7},{name:'Flags',icon:'flags',group:8}]
  function normalize(value){return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()}
  function label(item){return I18n.lang.startsWith('pt') ? item.pt:item.name}
  function glyph(item){return item.tones[String(root.tone)] || item.emoji}
