@@ -19,7 +19,9 @@ A fourteenth pass: Stage Manager, the tools on the island, music and cloud drive
   With shuffle on, the song you choose is the first to play.
 - Tools on the island say what is wrong instead of a general error, converted sales have cents, a copied license key is
   marked as a secret for clipboard managers, and AI usage does not count the results of tools as prompts.
-- The media widget shows its track and controls again, and a media library that cannot be read no longer loads forever.
+- The teleprompter keeps what you type while it saves, starts again from the top after the end, and stops when the island
+  closes; so does a voice recording.
+- The progress bar of the media widget moves, and a slideshow goes on after a video that cannot be played.
 - The Remote Server switch goes back when the server cannot start, and a hotspot that cannot start from Control Center
   says why. The hotspot page notices when the missing package is installed.
 - In Launchpad, the first Left or Right selects the first app.
