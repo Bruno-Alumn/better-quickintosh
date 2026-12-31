@@ -453,6 +453,7 @@ Item {
     }
 
     DropArea {
+        z: -1 // above the icons it took what was meant for a folder
         anchors.fill: parent
         keys: ["text/uri-list"]
 

@@ -209,7 +209,7 @@ class FileOperations(MediaOperations):
                     kwargs={'quality':quality,'optimize':True} if targetfmt!='png' else {'optimize':True}
                     if targetfmt=='jpeg':kwargs['progressive']=True
                     if op!='metadata' and not event.get('stripMetadata',True):
-                        if info.get('exif'):kwargs['exif']=info['exif']
+                        kwargs.update((key,info[key]) for key in ('exif','comment') if info.get(key))
                     # Not metadata: without it the colours are other ones. One for CMYK or grey does not fit RGB.
                     if profile[16:20]==(b'GRAY' if targetfmt=='png' and im.mode in ('1','L','LA','I','I;16') else b'RGB '):kwargs['icc_profile']=profile
                     target=int(event.get('targetBytes',0))

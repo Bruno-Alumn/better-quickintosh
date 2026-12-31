@@ -110,8 +110,10 @@ PanelWindow {
  FrameAnimation {running:win.exporting;onTriggered:{if(win.exportReady()){if(++win.renderFrames>=2)win.exportNow()}else win.renderFrames=0}}
  Item {
   id:exportSurface;z:-10;visible:win.exporting;width:win.selection.w;height:win.selection.h;clip:true
-  Image {id:exportBackground;x:-win.selection.x;y:-win.selection.y;width:win.width;height:win.height;source:CaptureState.frame.path ? 'file://'+CaptureState.frame.path : '';fillMode:Image.Stretch;cache:true}
-  Canvas {id:exportCanvas;anchors.fill:parent;onPaint:{const ctx=getContext('2d');ctx.reset();ctx.clearRect(0,0,width,height);ctx.save();ctx.translate(-win.selection.x,-win.selection.y);Draw.paint(ctx,win.items,exportCanvas);ctx.restore()}onImageLoaded:requestPaint()}
+  Image {id:exportBackground;x:-win.selection.x;y:-win.selection.y;width:win.width;height:win.height;source:CaptureState.frame.path ? 'file://'+CaptureState.frame.path : '';fillMode:Image.Stretch;cache:true;asynchronous:true}
+  // Drawn with the pixels of the picture, not enlarged to them.
+  Canvas {id:exportCanvas;readonly property real dense:win.exporting ? win.factor/(win.devicePixelRatio || 1) : 1;width:parent.width*dense;height:parent.height*dense;scale:1/dense;transformOrigin:Item.TopLeft
+   onPaint:{const ctx=getContext('2d');ctx.reset();ctx.clearRect(0,0,width,height);ctx.save();ctx.scale(dense,dense);ctx.translate(-win.selection.x,-win.selection.y);Draw.paint(ctx,win.items,exportCanvas);ctx.restore()}onImageLoaded:requestPaint()}
  }
  Image {id:background;anchors.fill:parent;source:CaptureState.frame.path ? 'file://'+CaptureState.frame.path : '';fillMode:Image.Stretch;cache:true;asynchronous:true}
  Canvas {id:annotations;anchors.fill:parent;onPaint:{const ctx=getContext('2d');ctx.reset();ctx.clearRect(0,0,width,height);Draw.paint(ctx,win.items.filter((a,i)=>!(win.textEditing && i===win.editingIndex)).concat(win.draft ? [win.draft] : []),annotations)}onImageLoaded:requestPaint()}

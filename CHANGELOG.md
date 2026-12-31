@@ -10,8 +10,8 @@ A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less
 
 ### Fixed
 
-- **Desktop files stay out of folders they were not meant for.** Dragging a selected folder a little moved the other
-  selected files into it. A drop on the folder's own icon, or on one of the files being dragged, now does nothing.
+- **Files dragged on the desktop go where they are dropped.** A file dropped on a folder goes into it; it only changed
+  places with the folder. Dragging a selected folder a little no longer moves the other selected files into it.
 - **A compressed picture looks the same.** Transparent PNGs with a palette lost their transparency, photos lost their
   colour profile and looked duller, and a transparent picture turned into JPEG or PDF got a black background; it is
   white now. Location and camera details are still removed.

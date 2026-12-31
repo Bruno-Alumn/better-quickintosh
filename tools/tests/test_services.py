@@ -1275,6 +1275,13 @@ class CalendarDay(unittest.TestCase):
                                  "log.concat(root.sel.getHours())"), ["stay", "0 1", "stay", "11 -1", 0])
 
 
+class SettingsWaiting(unittest.TestCase):
+    def test_only_what_is_quick_is_waited_for(self):
+        code = "let requests = {}; const root = {};\n" + qml("services/SettingsState.qml", "waiting")
+        self.assertEqual(run_qml(code, "[[], [['action', 'network-up']], [['query', 'system']], [['action', 'network-up'], ['action', 'shortcut']]].map(list => { requests = Object.assign({}, list.map(([kind, name]) => ({kind, name}))); return root.waiting() })"),
+                         [False, False, False, True])
+
+
 @unittest.skipUnless(sys.platform == "linux", "reads /proc")
 class ProtectedProcesses(unittest.TestCase):
     def test_the_session_cannot_be_ended(self):
@@ -2107,13 +2114,15 @@ class QuickLook(unittest.TestCase):
     def test_a_book_with_the_letters_of_html(self):
         page = "<html><head><title>x</title><style>p{}</style></head><body>\n<p>Caf&eacute;&nbsp;&amp;\n <b>c</b>o</p>\n<p>two%s</p></body></html>"
         self.assertEqual(self.document("a.epub", **{"1.xhtml": page % ""}), "Caf\u00e9\u00a0& co\ntwo")
+        self.assertEqual(self.document("c.epub", **{"1.xhtml": "<body><table> <tr><td>Name</td><td>Price</td></tr></table><dl><dt>Term</dt><dd>Meaning</dd></dl><section>one</section><section>two</section><pre>a\n  b</pre></body>"}),
+                         "Name\tPrice\nTerm\nMeaning\none\ntwo\na\n  b")
         self.assertEqual(self.document("b.epub", **{"1.html": page % "<br>"}).split("\n")[0].strip(), "Caf\u00e9\u00a0& co")
 
     def test_the_numbers_of_a_spreadsheet(self):
         strings = '<sst xmlns="s"><si><t>Name</t></si><si><r><t>To</t></r><r><t>tal</t></r><rPh><t>no</t></rPh></si></sst>'
         sheet = ('<worksheet xmlns="s"><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Price</t></is></c></row>'
-                 '<row><c t="s"><v>1</v></c><c><f>1+1</f><v>2.5</v></c><c t="b"><v>1</v></c></row></sheetData></worksheet>')
-        self.assertEqual(self.document("a.xlsx", **{"xl/sharedStrings.xml": strings, "xl/worksheets/sheet1.xml": sheet}), "Name\tPrice\nTotal\t2.5\tTRUE")
+                 '<row><c t="s"><v>1</v></c><c><f>1+1</f><v>2.5</v></c><c t="b"><v>1</v></c></row><row><c r="C3"><v>9</v></c></row></sheetData></worksheet>')
+        self.assertEqual(self.document("a.xlsx", **{"xl/sharedStrings.xml": strings, "xl/worksheets/sheet1.xml": sheet}), "Name\tPrice\nTotal\t2.5\tTRUE\n\t\t9")
         self.backend.cached_description.cache_clear()
         with mock.patch.object(self.backend, "MAX_TEXT", 210):
             text = self.document("b.xlsx", **{"xl/sharedStrings.xml": strings, "xl/worksheets/sheet1.xml": sheet})
@@ -2481,6 +2490,11 @@ class TrayFiles(unittest.TestCase):
         shelf.handle({"action": "scanTracked"})
         self.assertEqual([Path(item["path"]).name for item in shelf.items], ["watched", "new"])
         self.assertFalse(any("seen" in row for row in shelf.entries()))
+        shelf.items[0]["seen"] = shelf.items[0]["seen"][:2048]  # as 0.7.17 left it
+        del shelf.items[0]["whole"]
+        shelf.handle({"action": "scanTracked"})
+        self.assertEqual((len(shelf.items), len(shelf.items[0]["seen"])), (2, 2101))
+        self.assertEqual(len(json.loads((self.home / "state/tray.json").read_text())[0]["seen"]), 2101)
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_a_smaller_picture_looks_the_same(self):
@@ -3196,6 +3210,12 @@ class Capture(unittest.TestCase):
     def test_a_name_that_hides_nothing(self):
         for template, name in ((".png", "Screenshot.png"), (" .hidden", "hidden.png"), ("", "Screenshot.png"), ("a/{w}", "a_3.png"), ("x.PNG", "x.png"), ("\u00f1" * 300, "\u00f1" * 110 + ".png")):
             self.assertEqual(self.module.filename({"filenameTemplate": template}, (3, 4), "region"), name, template)
+        source = self.home / "source"
+        source.write_bytes(b"x")
+        for number in range(2):
+            saved = Path(self.module.save_png(source, {"filenameTemplate": "\u00f1" * 300, "directory": str(self.home)}, "region"))
+            self.assertEqual(saved.read_bytes(), b"x")
+        self.assertTrue(saved.name.endswith("_1.png"))
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_a_photo_keeps_its_size_in_markup(self):
@@ -3371,8 +3391,10 @@ class WallpaperVideos(unittest.TestCase):
                     self.assertEqual(len(left), 1)
                 else:
                     self.assertEqual(left, [])
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(converter, 0)
+                    with self.assertRaises(ProcessLookupError):  # a busy system takes a moment to clear it away
+                        for _ in range(100):
+                            os.kill(converter, 0)
+                            time.sleep(.05)
 
 
 class ThemeBackups(unittest.TestCase):
