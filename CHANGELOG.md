@@ -4,6 +4,37 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer look in Dark.
+
+### Fixed
+
+- **Clean up spares what is in use.** The folder with recordings that were cut off is never offered, and a cache that
+  is read often does not count as old. When an app writes to one of the chosen items, only that one stays.
+- **Tasks from a synced calendar keep their day.** Changing the title of a task due late in the evening could move it by
+  a day, and a task without a date got one. A repeating task is no longer ended by checking it off.
+- **Events that repeat are shown** in the island's calendar beyond the next three days, with skipped and moved days.
+  They can be looked at there, not changed.
+- Several files selected in the tray can be dragged together: pressing one of them no longer drops the others.
+- Developer tools on the island work again after a date that is out of range.
+- Icons that should look dimmed, such as the lock beside a Wi-Fi network, are dimmed in Dark too.
+- Settings lists the keys that really work for the shortcuts this version replaced, not "None", and Login Items leaves
+  out parts of the system that are not meant to be seen.
+
+### Changed
+
+- Keyboard shortcuts start with the everyday ones, and those of the Mac have their own group.
+- Battery, VPN, privacy indicators, game controllers and the display menu say less.
+- GitHub runs the calendar tests too; they were skipped there.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- The calendar was checked with small test files, not with a real account, and dragging several files from the tray only
+  in the code.
+
 ## 0.7.20 - 2026-12-31
 
 A fourteenth pass: Stage Manager, the tools on the island, music and cloud drives, and less in Settings.
