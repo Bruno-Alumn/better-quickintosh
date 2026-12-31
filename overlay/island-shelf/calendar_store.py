@@ -333,9 +333,10 @@ CREATE INDEX IF NOT EXISTS entries_day ON entries(day);''')
      title=(title[:mention.start()]+title[mention.end()+matched.end():]).strip()
      break
    else:raise ValueError('Choose an existing list after @')
-  match=re.search(r'(?i)\b(today|tomorrow|hoje|amanhã|amanha)\b',title)
+  # Not "por la mañana" and "esta mañana": there it is the morning.
+  match=re.search(r'(?i)\b(day after tomorrow|pasado mañana|depois de amanhã|depois de amanha|today|tomorrow|hoy|(?<!\bla )(?<!\besta )mañana|hoje|amanhã|amanha)\b',title)
   if match:
-   chosen=base+timedelta(days=1 if match[1].lower() in ('tomorrow','amanhã','amanha') else 0);title=(title[:match.start()]+title[match.end():]).strip()
+   word=match[1].lower();chosen=base+timedelta(days=0 if word in ('today','hoy','hoje') else 2 if ' ' in word else 1);title=(title[:match.start()]+title[match.end():]).strip()
   match=re.search(r'\b\d{4}-\d{2}-\d{2}\b',title)
   if match:chosen=date.fromisoformat(day(match[0]));title=(title[:match.start()]+title[match.end():]).strip()
   return dict(title=text(title,500,True),day=chosen.isoformat(),listId=list_id)

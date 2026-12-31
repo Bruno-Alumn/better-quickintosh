@@ -150,7 +150,7 @@ Singleton {
         showHidden: WidgetState.showHidden
         showDotAndDotDot: false
         sortField: root.sortFieldFor(WidgetState.desktopSort)
-        sortReversed: WidgetState.desktopSort === "date" || WidgetState.desktopSort === "size"
+        // Not reversed: by itself Qt puts the newest and the largest first.
     }
 
     function sortFieldFor(key) {

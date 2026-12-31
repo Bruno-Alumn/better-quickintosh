@@ -90,7 +90,7 @@ ColumnLayout {
                     // Click the time to type another one.
                     TextInput {
                         id: time
-                        readonly property string shown: [row.modelData.hour, row.modelData.minute].map(n => String(n).padStart(2, "0")).join(":")
+                        readonly property string shown: AlarmState.timeText(row.modelData)
                         text: shown
                         font.family: "SF Pro Display"
                         font.pixelSize: 16
@@ -98,7 +98,7 @@ ColumnLayout {
                         color: Theme.ink(row, !row.modelData.enabled)
                         selectionColor: AppearanceState.highlight
                         selectByMouse: true
-                        maximumLength: 5
+                        maximumLength: 12
                         inputMethodHints: Qt.ImhTime
                         Accessible.name: I18n.tr("Alarm")
                         Layout.fillWidth: true
@@ -111,8 +111,9 @@ ColumnLayout {
                         onActiveFocusChanged: {
                             if (activeFocus) { root.editing = true; selectAll() }
                             else {
-                                finish(/^\s*\d\d?\D\d\d\s*$/.test(text) ? text : "")
-                                root.editing = false
+                                const panel = root // a new time makes this row anew
+                                finish(/^\s*\d\d?\D\d\d\s*([ap]\.?\s*m\.?\s*)?$/i.test(text) ? text : "")
+                                panel.editing = false
                             }
                         }
                         Keys.onEscapePressed: { text = Qt.binding(() => shown); root.done() }

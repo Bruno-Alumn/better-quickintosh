@@ -39,7 +39,7 @@ WidgetBase {
         })
     }
     function whenText(event, now) {
-        const time = event.allDay ? I18n.tr("All day") : event.time
+        const time = event.allDay ? I18n.tr("All day") : ShellConfig.eventTime(event.time)
         if (event.day === Qt.formatDate(now, "yyyy-MM-dd")) return time
         const [year, month, day] = event.day.split("-").map(Number)
         const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)

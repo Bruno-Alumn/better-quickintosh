@@ -195,14 +195,19 @@ function emojis(needle) {
 function matchingActions(actions, needle) {
     return actions.filter(action => Rank.has(action.title, needle) || action.keywords.some(word => Rank.has(word, needle)))
 }
+// The folder for screenshots of the settings, for sh.
+function captureFolder() {
+    const path = String(Services.ShellConfig.options.capture.directory || "~/Desktop"), home = /^~(?=\/|$)/.test(path)
+    return (home ? '"$HOME"' : "") + "'" + (home ? path.slice(1) : path).replace(/'/g, "'\\''") + "'"
+}
 function systemActions() {
     return [
         {title: "QuickGaming", description: I18n.tr("Game library"), icon: "game", controllerPage: "library", keywords: ["gaming","game","jogos","juegos","games","quickgaming","quick gaming","modo de jogos","modo de juegos","gaming mode"]},
         {title: I18n.tr("Game Controllers"), description: I18n.tr("Set up controller"), icon: "game", controllerPage: "controllers", keywords: ["gamepad","joystick","controle","mando","controller"]},
         {title: I18n.tr("Gaming Overlay"), description: I18n.tr("Game options"), icon: "game", controllerPage: "overlay", keywords: ["overlay","gaming"]},
-        {id: "Screenshot région", title: I18n.tr("Screenshot région"), description: I18n.tr("Prefix: > | Capture zone"), group: "capture", cmd: "sleep 0.5 && grim -g \"$(slurp)\" ~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png", icon: "screenshot/region.svg", keywords: ["screenshot", "capture", "zone", "region"], instantClose: true},
-        {id: "Screenshot écran", title: I18n.tr("Screenshot écran"), description: I18n.tr("Prefix: > | Capture totale"), group: "capture", cmd: "sleep 0.5 && grim ~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png", icon: "screenshot/monitor.svg", keywords: ["screenshot", "capture", "ecran", "screen", "full"], instantClose: true},
-        {id: "Screenshot fenêtre", title: I18n.tr("Screenshot fenêtre"), description: I18n.tr("Prefix: > | Capture fenêtre active"), group: "capture", cmd: "sleep 0.5 && geom=$(hyprctl activewindow -j | jq -r '\"\\(.at[0]),\\(.at[1]) \\(.size[0])x\\(.size[1])\"'); grim -g \"$geom\" ~/Pictures/Screenshots/$(date +%Y%m%d_%H%M%S).png", icon: "screenshot/monitor.svg", keywords: ["screenshot", "capture", "fenetre", "window", "active"], instantClose: true},
+        {id: "Screenshot région", title: I18n.tr("Screenshot région"), description: I18n.tr("Prefix: > | Capture zone"), group: "capture", cmd: "sleep 0.5 && ${QUICKINTOSH_CLI:-quickintosh} ipc call capture saveArea", icon: "screenshot/region.svg", keywords: ["screenshot", "capture", "zone", "region"], instantClose: true},
+        {id: "Screenshot écran", title: I18n.tr("Screenshot écran"), description: I18n.tr("Prefix: > | Capture totale"), group: "capture", cmd: "sleep 0.5 && ${QUICKINTOSH_CLI:-quickintosh} ipc call capture save", icon: "screenshot/monitor.svg", keywords: ["screenshot", "capture", "ecran", "screen", "full"], instantClose: true},
+        {id: "Screenshot fenêtre", title: I18n.tr("Screenshot fenêtre"), description: I18n.tr("Prefix: > | Capture fenêtre active"), group: "capture", cmd: "sleep 0.5 && geom=$(hyprctl activewindow -j | jq -r '\"\\(.at[0]),\\(.at[1]) \\(.size[0])x\\(.size[1])\"'); dir=" + captureFolder() + "; mkdir -p \"$dir\" && grim -g \"$geom\" \"$dir/$(date +%Y%m%d_%H%M%S).png\"", icon: "screenshot/monitor.svg", keywords: ["screenshot", "capture", "fenetre", "window", "active"], instantClose: true},
         {id: "Sélecteur de couleur", title: I18n.tr("Sélecteur de couleur"), description: I18n.tr("Prefix: > | Copier une couleur (hex)"), group: "capture", cmd: "sleep 0.5 && hyprpicker -a", icon: "color-picker", keywords: ["color", "couleur", "picker", "hex", "pipette"], instantClose: true},
         {id: "Google Lens", title: I18n.tr("Google Lens"), description: I18n.tr("Prefix: > | Recherche visuelle"), group: "search", cmd: "sleep 0.5 && ${QUICKINTOSH_CLI:-quickintosh} ipc call capture lens", icon: "search.svg", keywords: ["lens", "image", "visuelle"], instantClose: true},
         {id: "Lock", title: I18n.tr("Lock"), description: I18n.tr("Prefix: > | Verrouiller"), group: "power", cmd: "~/.config/quickintosh/hypr/lock-screen.sh", icon: "lock.svg", keywords: ["lock", "verrouiller", "verrou"]},

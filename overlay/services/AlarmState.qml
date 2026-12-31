@@ -97,6 +97,7 @@ Singleton {
 
     // "7:30", "07.30" or "730" as [hour, minute], or null.
     function parseTime(text) { return Schedule.parseTime(text) }
+    function timeText(alarm) { return Schedule.timeText(alarm.hour, alarm.minute, !ShellConfig.timeFormat.startsWith("H")) }
     function setAlarmTime(id, hour, minute) {
         root._waiting = root._waiting.filter(w => w.id !== id)
         root.alarms = root.alarms.map(a => a.id === id ? Object.assign({}, a, { hour: hour, minute: minute, enabled: true, at: 0 }) : a)
