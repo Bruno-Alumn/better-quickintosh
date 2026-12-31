@@ -11,6 +11,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs as PadUI
+import qs.components as Components
 import qs.components.glass
 import qs.services
 import qs.ui.topbar.statusarea
@@ -259,6 +260,8 @@ Scope {
                 color:         "transparent"
                 exclusiveZone: -1
                 anchors { top: true; left: true; right: true; bottom: true }
+
+                Components.TypeAhead { namespace: "quickshell:spotlight" }
 
                 property bool   actionsShown:   false
                 property bool   closing:        false

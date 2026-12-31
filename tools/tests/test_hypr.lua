@@ -710,13 +710,35 @@ test("what is typed while Spotlight opens goes to Spotlight", function()
     mock.advance(50)
     eq(sent(), "", "held until it is there")
     panel("quickshell:spotlight")
-    mock.advance(20)
-    eq(sent(), "+code:56 -> keyboard; SHIFT+code:46 -> keyboard")
+    mock.advance(100)
+    mock.type("", 30, "u")
+    eq(sent(), "", "its layer is there, but Qt would still drop them")
+    KEYS_CAN_COME("quickintosh-emoji-picker"); mock.advance(20)
+    eq(sent(), "", "another panel's word does not count")
+    KEYS_CAN_COME("quickshell:spotlight"); mock.advance(10)
+    eq(sent(), "+code:56 -> keyboard; SHIFT+code:46 -> keyboard; +code:30 -> keyboard")
     eq(hl.get_current_submap(), "")
     -- Pressed again, the shortcut closes it.
     mock.state.shortcuts = {}
     mock.press("SUPER + ALT + SPACE")
     eq(hl.get_current_submap(), "", "nothing to wait for")
+end)
+
+test("a panel that never says it is ready gets the keys all the same", function()
+    mock.open({ class = "firefox" })
+    KEYS_CAN_COME("quickintosh-emoji-picker") -- a word from before does not count
+    mock.press("SUPER + CTRL + SPACE")
+    mock.type("", 33, "p")
+    mock.advance(1900); eq(sent(), "", "still looking for the text cursor")
+    panel("quickintosh-emoji-picker")
+    mock.advance(200); eq(sent(), "", "there, not yet ready")
+    mock.advance(150); eq(sent(), "+code:33 -> keyboard"); eq(hl.get_current_submap(), "")
+    mock.state.shortcuts = {}
+    mock.state.layers = {}
+    mock.press("SUPER + SPACE"); mock.type("", 56, "b")
+    panel("quickintosh-tinycast")
+    mock.advance(20); eq(sent(), "")
+    mock.advance(40); eq(sent(), "+code:56 -> keyboard", "Tinycast is not one of the shell's")
 end)
 
 test("keys are not held for longer than a moment, if Tinycast does not come", function()
