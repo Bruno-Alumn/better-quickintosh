@@ -89,7 +89,7 @@ ContentPage {
             TahoeButton {
                 settingsAction: true
                 Layout.preferredWidth: 78
-                enabled: !BluetoothState.isScanning
+                visible: !BluetoothState.isScanning
                 text: I18n.tr("Rechercher")
                 onClicked: BluetoothState.rescan()
             }

@@ -18,9 +18,10 @@ WidgetBase {
  readonly property var style:LockClockStyle.styleAt(widgetData?.clockStyle ?? (composition==='minimal' ? 3:stacked ? 1:0))
  readonly property bool automatic:widgetData?.clockAutoSize ?? (widgetData?.clockSize===undefined)
  readonly property real basePixelSize:automatic ? Math.max(24,Math.min((width-32)*(stacked ? .60:.34),(height-24)*(stacked ? .30:.56))):widgetData?.clockSize || 76
- readonly property string timeFormat:widgetData?.clockFormat || (widgetData?.clock12Hour ? (widgetData?.clockSeconds ? 'h:mm:ss AP':'h:mm AP'):(widgetData?.clockSeconds ? 'HH:mm:ss':'HH:mm'))
+ readonly property bool twelve:widgetData?.clock12Hour ?? !ShellConfig.timeFormat.startsWith('H') // as in the menu bar, until told otherwise
+ readonly property string timeFormat:widgetData?.clockFormat || (twelve ? (widgetData?.clockSeconds ? 'h:mm:ss AP':'h:mm AP'):(widgetData?.clockSeconds ? 'HH:mm:ss':'HH:mm'))
  // Qt's 'hh' counts to 23 where the format has no AM or PM.
- function hourText(date){return widgetData?.clock12Hour ? String(date.getHours()%12 || 12).padStart(2,'0'):I18n.date(date,'HH')}
+ function hourText(date){return twelve ? String(date.getHours()%12 || 12).padStart(2,'0'):I18n.date(date,'HH')}
  readonly property string timeText:stacked ? hourText(clock.date)+'\n'+I18n.date(clock.date,widgetData?.clockSeconds ? 'mm:ss':'mm'):I18n.date(clock.date,timeFormat)
  readonly property string family:widgetData?.clockFont || style.family
  readonly property color ink:widgetData?.clockColorMode==='accent' ? Theme.accent:widgetData?.clockColor || look?.primary || Theme.textPrimary

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of overlay/services, overlay/tools and the menu bar plugins: their parsing and decisions."""
 import contextlib
+import datetime
 import importlib.util
 import io
 import itertools
@@ -1444,8 +1445,25 @@ class SettingsWords(unittest.TestCase):
     def test_the_clock_of_a_widget(self):
         source = (REPO / "overlay/ui/widgets/types/PersonalClock.qml").read_text(encoding="utf-8")
         line = next(l for l in source.splitlines() if "function hourText" in l)
-        code = "let widgetData = {clock12Hour: true}; const I18n = {date: d => 'full ' + d.getHours()};\n" + line
+        code = "const twelve = true, I18n = {date: d => 'full ' + d.getHours()};\n" + line
         self.assertEqual(run_qml(code, "[0, 9, 12, 15].map(h => hourText(new Date(2026, 0, 1, h)))"), ["12", "09", "12", "03"])
+
+    def test_a_clock_that_stands_alone(self):
+        for form, wanted in (("h:mm AP", ["12:05", "9:41", "12:00", "3:07"]), ("HH:mm", ["00:05", "09:41", "12:00", "15:07"])):
+            code = f"const root = {{}}, timeFormat = {json.dumps(form)};\n" + qml("services/ShellConfig.qml", "clockText")
+            self.assertEqual(run_qml(code, "[[0, 5], [9, 41], [12, 0], [15, 7]].map(t => root.clockText(new Date(2026, 0, 1, ...t)))"), wanted)
+
+    def test_the_time_in_other_cities(self):
+        zones = load(REPO / "overlay/tools/widget-zones.py", "widget_zones")
+        now = datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Tokyo"))
+        tokyo = zones.clocks([{"tz": "Asia/Tokyo"}, {"tz": "Nowhere/Land"}], True)
+        self.assertEqual(tokyo["Asia/Tokyo"]["weekday"], now.isoweekday() % 7)  # 0 is Sunday, as in Qt
+        self.assertRegex(tokyo["Asia/Tokyo"]["time"], r"^[1-9]\d?:\d\d [AP]M$")
+        self.assertEqual(tokyo["Nowhere/Land"], {"time": "\u2014", "day": "Invalid time zone", "valid": False})
+
+    def test_how_long_a_recording_may_be(self):
+        code = "const root = {};\n" + qml("ui/settings/pages/CapturePage.qml", "length")
+        self.assertEqual(run_qml(code, "[3, 60, 120, 125, 3600].map(root.length)"), ["3 s", "1 min", "2 min", "2 min 5 s", "60 min"])
 
 
 class Assistant(unittest.TestCase):

@@ -162,7 +162,7 @@ RowLayout{Layout.fillWidth:true;Layout.minimumHeight:40
       }
 }
 EditorGroup{title:I18n.tr('Time & date');visible:root.entry.type==='personalclock' && win.editorPage==='date'
-ConfigSwitch{text:I18n.tr('12-hour clock');checked:!!root.entry.clock12Hour;onToggled:value=>WidgetState.configure(WidgetState.editingZone,WidgetState.editingId,{clock12Hour:value})}
+ConfigSwitch{text:I18n.tr('12-hour clock');checked:root.entry.clock12Hour ?? !ShellConfig.timeFormat.startsWith('H');onToggled:value=>WidgetState.configure(WidgetState.editingZone,WidgetState.editingId,{clock12Hour:value})}
 ConfigSwitch{text:I18n.tr('Show seconds');checked:!!root.entry.clockSeconds;onToggled:value=>WidgetState.configure(WidgetState.editingZone,WidgetState.editingId,{clockSeconds:value})}
 TahoeField{Layout.fillWidth:true;text:root.entry.clockFormat || '';placeholderText:I18n.tr('Custom time format');onEditingFinished:WidgetState.configure(WidgetState.editingZone,WidgetState.editingId,{clockFormat:text.trim()})}
 ConfigSwitch{text:I18n.tr('Show date');checked:root.entry.clockDate ?? (root.entry.variant!=='minimal');onToggled:value=>WidgetState.configure(WidgetState.editingZone,WidgetState.editingId,{clockDate:value})}
