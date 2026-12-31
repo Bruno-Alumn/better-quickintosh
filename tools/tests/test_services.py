@@ -434,6 +434,15 @@ class SoundOfOnesOwn(unittest.TestCase):
                          ["ping", "basso", "custom"])
 
 
+class AiProvider(unittest.TestCase):
+    def test_only_a_sign_in_chooses_chatgpt(self):
+        source = (REPO / "overlay/services/IntelligenceState.qml").read_text(encoding="utf-8")
+        body = re.search(r"if\(data\.status==='authenticated'\)\{(.*?root\.loginPending=false;)", source, re.S)[1]
+        code = "const log = [], AiConfig = {set: (key, value) => log.push(value)}, answer = pending => { const root = {loginPending: pending}; log.length = 0;" \
+            + body + " return [log.length, root.loginPending] };\n"
+        self.assertEqual(run_qml(code, "[answer(false), answer(true)]"), [[0, False], [1, False]])
+
+
 class TrackpadSettings(unittest.TestCase):
     def test_the_trackpad_has_nothing_of_its_own_that_settings_changes(self):
         """What hl.device sets wins over the global option that Settings writes."""
@@ -4064,6 +4073,17 @@ class Capture(unittest.TestCase):
         program.poll.return_value = None
         program.wait.side_effect = lambda timeout=None: time.sleep(.05)
         return program
+
+    def test_text_capture_asks_only_for_languages_that_are_installed(self):
+        def languages(wanted, *installed):
+            listing = "List of available tessdata (2):\n" + "".join(name + "\n" for name in installed)
+            with mock.patch.object(self.module, "output", lambda args: listing):
+                return self.module.ocr_languages(wanted)
+        self.assertEqual([languages("eng+por", "eng", "osd"), languages("por+eng", "eng", "osd", "por"), languages("deu", "eng", "osd"),
+                          languages("deu", "osd", "spa"), languages("eng, por", "eng", "por"), languages("", "eng"), languages("eng+por")],
+                         ["eng", "por+eng", "eng", "spa", "eng+por", "eng", "eng+por"])
+        with mock.patch.object(self.module, "output", side_effect=FileNotFoundError):
+            self.assertEqual(self.module.ocr_languages("eng+por"), "eng+por")
 
     def test_a_failed_conversion_leaves_the_video(self):
         source, mic = self.home / ".Recording.mp4", self.home / ".Recording-mic.wav"

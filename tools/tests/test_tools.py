@@ -595,6 +595,32 @@ class Cli(unittest.TestCase):
         self.assertEqual(lock({"showOwnerMessage": False, "ownerMessage": "x", "showMediaPlayer": False}), {"no-player": ""})
         self.assertEqual(lock({}), {})
 
+    def test_lock_clock_has_the_hours_of_the_menu_bar(self):
+        own = self.home / ".config/hypr/hyprlock.conf"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        stock = (REPO / "hypr/hyprlock.conf").read_text(encoding="utf-8")
+        seen = self.home / "seen"
+        def lock(clock, conf=stock, end="exit 0"):
+            own.write_text(conf, encoding="utf-8")
+            seen.write_text("")
+            (self.home / ".config/quickintosh/shell-config.json").write_text(json.dumps({"topbar": clock}))
+            runs = self.lock(f'echo "args $*" >> {seen}; [ -z "${{2:-}}" ] || cat "$2" >> {seen}; {end}')[1]
+            self.assertFalse((self.home / "quickintosh-hyprlock.conf").exists())
+            return seen.read_text(encoding="utf-8"), runs
+        self.assertEqual([lock(c)[0] for c in ({}, {"clockFormat": "ddd d MMM HH:mm"}, {"clockFormat": 5})], ["args \n"] * 3)
+        self.assertEqual(lock({"clockFormat": "h:mm AP"}, "general {\n}\n")[0], "args \n", "a clock of one's own stays")
+        text = lock({"clockFormat": "ddd d MMM h:mm AP"})[0]
+        self.assertTrue(text.startswith(f"args --config {self.home}/quickintosh-hyprlock.conf\n"), text[:200])
+        changed = [(a, b) for a, b in zip(stock.splitlines(), text.splitlines()[1:], strict=True) if a != b]
+        self.assertEqual(len(changed), 1)
+        self.assertIn("$TIME", changed[0][0])
+        command = re.fullmatch(r" *text = cmd\[update:2000\] (.*)", changed[0][1])[1]
+        shown = subprocess.run(["sh", "-c", command], capture_output=True, text=True, check=True).stdout
+        self.assertRegex(shown, r'^<span weight="bold" letter_spacing="-2560">([1-9]|1[0-2]):[0-5]\d</span>\n$')
+        # After a crash: the file as it is.
+        text, runs = lock({"clockFormat": "h:mm AP"}, end="exit 1")
+        self.assertEqual((runs, text.count("args --config"), text.count("args \n")), (3, 1, 2))
+
     def test_lock_wallpaper(self):
         config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
         def lock(name, wait=None):

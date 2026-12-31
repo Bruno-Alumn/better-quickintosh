@@ -18,7 +18,7 @@ Item {
         id: label
         anchors.verticalCenter: parent.verticalCenter
         text: {
-            const raw = I18n.date(clock.date, ShellConfig.options.topbar.clockTextVisible ? ShellConfig.options.topbar.clockFormat : "HH:mm")
+            const raw = I18n.date(clock.date, ShellConfig.options.topbar.clockTextVisible ? ShellConfig.options.topbar.clockFormat : ShellConfig.timeFormat)
             return ShellConfig.options.topbar.clockTextVisible
                 ? raw.replace(/ (\d{1,2}:\d{2}(?::\d{2})?(?: [AP]M)?)$/, "  $1")
                 : raw

@@ -325,6 +325,18 @@ class Worker(unittest.TestCase):
         self.assertEqual((len(items), items[0]["name"], total), (100, "000.txt", 130))
         self.assertEqual(len(self.backend.listfiles(str(folder), "name", limit=3)), 3)
 
+    def test_recent_files_say_how_many_there_are(self):
+        now = time.time()
+        files = [self.home / f"{n:03}.txt" for n in range(131)]
+        for path in files[:130]:
+            path.write_text("")
+        journal = {str(path): now - n for n, path in enumerate(files)}
+        with mock.patch.object(self.backend, "journal", lambda: journal), \
+             mock.patch.object(self.backend, "recent_policy", lambda: {"clearBefore": 0, "paths": {str(files[1]): now, str(files[129]): now}}):
+            items, total = self.backend.listed("recent", "added")
+        # One was deleted, and two were removed from the list: one shown, one beyond the first hundred.
+        self.assertEqual((len(items), [i["name"] for i in items[:2]], total), (100, ["000.txt", "002.txt"], 128))
+
     def test_thumbnail_names_are_unchanged(self):
         import hashlib
         path = self.home / "é.png"

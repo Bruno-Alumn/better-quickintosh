@@ -30,6 +30,9 @@ Item {
     }
     readonly property bool saving: ShellConfig.powerProfile === "power-saver"
     readonly property bool showText: ShellConfig.options.topbar.batteryTextVisible
+    // The percentage alone, with "Show icon" off in Settings.
+    readonly property bool textOnly: showText && !ShellConfig.options.topbar.batteryIconVisible
+    readonly property string levelColor: charging ? "" : batPercentage <= 0.10 ? "#FF453A" : batPercentage <= 0.20 ? "#FF9F0A" : ""
     readonly property color fgColor: TopBarStyle.colorFor(QsWindow.window ? QsWindow.window.screen : null, "right")
 
     // ---- physical-pixel geometry (ratios measured from the real macOS icon) ----
@@ -51,7 +54,7 @@ Item {
     }
     readonly property int totalW_px: bodyW_px + nubGap_px + Math.ceil(nubW_px)
 
-    implicitWidth: Math.ceil(totalW_px / dpr)
+    implicitWidth: textOnly ? _percent.implicitWidth : Math.ceil(totalW_px / dpr)
     implicitHeight: 16
 
     // Snap the drawing onto the physical pixel grid (anchors.centerIn and
@@ -80,8 +83,23 @@ Item {
     onSceneYChanged: Qt.callLater(realign)
     Timer { interval: 400; running: true; repeat: false; onTriggered: root.realign() }
 
+    Text {
+        id: _percent
+        visible: root.textOnly
+        anchors.centerIn: parent
+        text: root.pctInt + "%"
+        color: root.levelColor !== "" ? root.levelColor : root.fgColor
+        font.family: "SF Pro Text"
+        font.pixelSize: 13
+        font.weight: Font.Medium
+        font.letterSpacing: -0.15
+        font.hintingPreference: Font.PreferNoHinting
+        renderType: Text.NativeRendering
+    }
+
     Canvas {
         id: _canvas
+        visible: !root.textOnly
         x: root._snapX
         y: root._snapY
         width: root.totalW_px / root.dpr
@@ -146,9 +164,7 @@ Item {
             const fg = root.fgColor
             const rgba = a => "rgba(" + Math.round(fg.r * 255) + "," + Math.round(fg.g * 255) + ","
                                       + Math.round(fg.b * 255) + "," + a + ")"
-            const lowColor = (!root.charging && pct <= 0.10) ? "#FF453A"
-                           : (!root.charging && pct <= 0.20) ? "#FF9F0A"
-                           : (!root.charging && root.saving) ? "#FFCC00" : ""
+            const lowColor = root.levelColor || (!root.charging && root.saving ? "#FFCC00" : "")
 
             // 1. Translucent capsule (the "empty" part of the battery).
             capsulePath(ctx, W, H)
@@ -249,6 +265,7 @@ Item {
     onSavingChanged: _canvas.requestPaint()
     onFgColorChanged: _canvas.requestPaint()
     onShowTextChanged: _canvas.requestPaint()
+    onTextOnlyChanged: { _canvas.requestPaint(); Qt.callLater(realign) }
     onBodyW_pxChanged: _canvas.requestPaint()
     onBodyH_pxChanged: _canvas.requestPaint()
 
