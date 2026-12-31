@@ -15,6 +15,8 @@ under **Not tested**.
 - **Reminders:** those that came while the computer was off for more than twelve hours are named in a notification; before,
   they were ticked off in silence. A click on the island puts a reminder away; it used to stay there until the shell
   started again. "In 1 hour 30 minutes" and "in 2 weeks" are understood.
+- **Emoji and Spotlight:** what is typed right after the shortcut no longer gets lost now and then. The keys were sent as
+  soon as the panel was there, and a window drops them until it is active, a moment later.
 - **Emoji:** Return right after the last letter takes the emoji that was typed, not the first of the list before it.
 - **Weather:** "Madrid, ES", "Lima, PE", "Boston, MA" and others whose letters are also a state of Brazil find their city.
 - **Clipboard on the island:** what Spotlight does not show (history switched off, cleared or too old) is not shown there

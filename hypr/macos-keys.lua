@@ -152,8 +152,13 @@ _G.PANEL_TAKES = panelTakes -- macos-windows.lua
 -- is there Hyprland gives it to the window behind: "blue" searched for "ue", and wrote "bl" in the
 -- letter being written. So the keys are held in a submap of their own, which takes every key, and sent
 -- on when the panel has the keyboard. If it does not come, the window gets them after all.
+-- Hyprland's word is not enough for that: Qt drops keys until its window is active, one round trip after
+-- the layer is there. The shell's panels say when they are (TypeAhead.qml); if one does not, and for
+-- Tinycast, the keys come a little later.
 local TYPE_AHEAD, TYPE_AHEAD_MS = "quickintosh-type-ahead", 700
+local SETTLE_MS, SETTLE_TINYCAST_MS = 300, 40
 local held = nil -- the keys while they are held
+local heldFor, ready = nil, false -- the panel they are for; whether it has said that they can come
 hl.define_submap(TYPE_AHEAD, function()
     (hl._quickintoshNativeBind or hl.bind)("catchall", function() end, { ignore_mods = true })
 end)
@@ -187,18 +192,28 @@ local function holdKeysFor(namespace, atMost)
     if layer and layer.namespace == namespace then return end -- the shortcut closes it
     -- Escape is Exposé's as long as that is open, and the panel would never see it.
     if MACOS_EXPOSE and MACOS_EXPOSE.is_active() then MACOS_EXPOSE.exit(nil) end
-    held = {}
+    held, ready, heldFor = {}, false, namespace
     hl.dispatch(hl.dsp.submap(TYPE_AHEAD))
-    local waited, timer = 0, nil
+    local settle = namespace == TINYCAST_NS and SETTLE_TINYCAST_MS or SETTLE_MS
+    local waited, there, timer = 0, nil, nil
     timer = hl.timer(function()
         waited = waited + 10
         local now = keyboardLayer()
-        if not (now and now.namespace == namespace) and waited < (atMost or TYPE_AHEAD_MS) then return end
+        if now and now.namespace == namespace then
+            there = there or waited
+            if not ready and waited - there < settle then return end
+        elseif waited < (atMost or TYPE_AHEAD_MS) then
+            there = nil
+            return
+        end
         timer:set_enabled(false)
         letGo()
     end, { timeout = 10, type = "repeat" })
 end
 _G.HOLD_KEYS_FOR = holdKeysFor
+function _G.KEYS_CAN_COME(namespace)
+    if held and heldFor == namespace then ready = true end
+end
 
 -- With the app switcher open, Cmd and an arrow choose an app.
 local SWITCHER_STEP = { left = "quickshell:switcher-prev", right = "quickshell:switcher-next" }

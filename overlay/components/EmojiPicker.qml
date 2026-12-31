@@ -29,6 +29,7 @@ Scope {
   WlrLayershell.keyboardFocus:EmojiState.opened ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
   mask:EmojiState.opened ? null:emptyMask
   Region{id:emptyMask}
+  TypeAhead{namespace:'quickintosh-emoji-picker'}
   property real progress:EmojiState.opened ? 1:0
   Behavior on progress{NumberAnimation{id:appearance;duration:ShellMotion.duration(100);easing.type:Easing.OutCubic}}
   Connections{target:EmojiState
