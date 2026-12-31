@@ -4,7 +4,9 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.23 - 2026-12-31
+
+A seventeenth pass: the desktop gets the keyboard when it is clicked, hidden Wi-Fi networks can be joined, and widgets can be read on light cards.
 
 ### Fixed
 
@@ -26,6 +28,12 @@ under **Not tested**.
 - **Wallpaper settings:** the display menu shows the display that is being changed, also after one is plugged in or out.
 - **Widgets:** on a light card, the title of Notes and the clouds of Weather can be read. The calendar leaves out what is
   over today and names the day of what is not today.
+
+### Not tested
+
+- On the laptop: it was off. Clicks on the desktop ran in a real Hyprland on GitHub, the rest in a test session without a
+  graphics card. Joining a hidden network ran against a stand-in for `nmcli`, not a real network.
+- Dragging files on the desktop with a real trackpad, a second real display, Bluetooth devices and Touch ID.
 
 ## 0.7.22 - 2026-12-31
 
