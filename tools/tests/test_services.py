@@ -486,6 +486,96 @@ class SyncedCalendar(unittest.TestCase):
         minutes = lambda text: int(text[:2]) * 60 + int(text[3:])
         self.assertEqual((minutes(row["end_time"]) - minutes(row["time"])) % 1440, 90)
 
+    def synced(self, *parts, tz="UTC"):
+        """A synced calendar with these parts in one file."""
+        zone = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", zone) if zone else os.environ.pop("TZ", None), time.tzset()))
+        os.environ["TZ"] = tz
+        time.tzset()
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, folder, True)
+        lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:x", *(line for part in parts for line in part.strip().split("\n")), "END:VCALENDAR", ""]
+        (folder / "a.ics").write_text("\r\n".join(line.strip() for line in lines))
+        pairs = {"p": folder}
+        store.calendar_sync_pairs = lambda: pairs
+        return store, folder / "a.ics", lambda: store.synced_items(pairs)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_events_that_repeat_are_shown(self):
+        from datetime import date, timedelta
+        day = lambda n: date.today() + timedelta(days=n)
+        code = lambda n: day(n).strftime("%Y%m%d")
+        store, _, rows = self.synced(f"""BEGIN:VEVENT
+            UID:1
+            SUMMARY:stand-up
+            DTSTART;TZID=Europe/Madrid:{code(0)}T100000
+            DTEND;TZID=Europe/Madrid:{code(0)}T103000
+            RRULE:FREQ=DAILY;COUNT=5
+            EXDATE;TZID=Europe/Madrid:{code(1)}T100000
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:1
+            SUMMARY:moved
+            RECURRENCE-ID;TZID=Europe/Madrid:{code(2)}T100000
+            DTSTART;TZID=Europe/Madrid:{code(9)}T120000
+            DTEND;TZID=Europe/Madrid:{code(9)}T123000
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:2
+            SUMMARY:birthday
+            DTSTART;VALUE=DATE:19900228
+            RRULE:FREQ=YEARLY
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:3
+            SUMMARY:over
+            DTSTART:20200101T100000Z
+            RRULE:FREQ=DAILY;UNTIL=20200301T100000Z
+            END:VEVENT""", tz="Europe/Madrid")
+        found = rows()
+        self.assertEqual([(row["title"], row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == "1"],
+                         [("stand-up", str(day(n)), "10:00", "10:30") for n in (0, 3, 4)] + [("moved", str(day(9)), "12:00", "12:30")])
+        self.assertTrue(all(row["all_day"] and row["day"].endswith("02-28") and row["end_day"] == row["day"] for row in found if row["uid"] == "2"))
+        self.assertIn(sum(row["uid"] == "2" for row in found), (1, 2))
+        self.assertFalse([row for row in found if row["uid"] == "3"])
+        # Without an id the island opens no editor for them.
+        self.assertEqual({row["id"] for row in found}, {""})
+        self.assertEqual({row["list_id"] for row in found}, {next(iter(store.synced_calendar_lists({"p": _.parent}).values()))["id"]})
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_ten_o_clock_stays_ten_o_clock(self):
+        import icalendar
+        store = load(REPO / "overlay/island-shelf/calendar_store.py", "calendar_store")
+        event = icalendar.Calendar.from_ical("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=Europe/Madrid:20270320T100000\r\nDURATION:PT1H\r\nRRULE:FREQ=WEEKLY;UNTIL=20270403T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").walk("VEVENT")
+        days = store.occurrences(event, store.date(2027, 3, 1), store.date(2027, 5, 1))
+        self.assertEqual([start.astimezone(store.timezone.utc).strftime("%m-%d %H") for _, start, _ in days], ["03-20 09", "03-27 09", "04-03 08"])
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_a_task_keeps_its_day(self):
+        # 01:00 UTC on the 11th is the evening of the 10th in São Paulo.
+        store, path, rows = self.synced("BEGIN:VTODO\nUID:1\nSUMMARY:a\nDUE:20270711T010000Z\nEND:VTODO", "BEGIN:VTODO\nUID:2\nSUMMARY:b\nEND:VTODO",
+                                        "BEGIN:VTODO\nUID:3\nSUMMARY:done\nSTATUS:COMPLETED\nEND:VTODO",
+                                        "BEGIN:VTODO\nUID:4\nSUMMARY:weekly\nDUE:20270710\nRRULE:FREQ=WEEKLY\nEND:VTODO", tz="America/Sao_Paulo")
+
+        def change(uid, **values):
+            row = next(row for row in rows() if row["uid"] == uid)
+            store.update_synced_item(dict(dict(operation="save", id=row["id"], revision=row["revision"], title="new", day=row["day"]), **values))
+            return next((line for line in next(part for part in path.read_text().split("BEGIN:VTODO") if f"UID:{uid}" in part).splitlines() if line.startswith("DUE")), "")
+        self.assertEqual([(row["uid"], row["day"] if row["uid"] == "1" else "", row.get("undated", False)) for row in rows()],
+                         [("1", "2027-07-10", False), ("2", "", True), ("4", "", False)])
+        self.assertEqual(change("1"), "DUE:20270711T010000Z")
+        self.assertEqual(change("1", day="2027-07-20"), "DUE:20270721T010000Z")
+        self.assertEqual(change("2"), "")
+        self.assertIn("20270801", change("2", day="2027-08-01"))
+        with self.assertRaises(ValueError):
+            change("4", operation="complete", completed=True)
+
+    @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
+    def test_a_whole_day_that_ends_on_itself(self):
+        rows = self.synced("BEGIN:VEVENT\nUID:1\nDTSTART;VALUE=DATE:20270710\nDTEND;VALUE=DATE:20270710\nEND:VEVENT")[2]()
+        self.assertEqual((rows[0]["day"], rows[0]["end_day"]), ("2027-07-10", "2027-07-10"))
+
 
 class SmallFixes(unittest.TestCase):
     def test_the_quote_changes_at_midnight_in_summer(self):
@@ -2402,7 +2492,7 @@ class DamagedStores(unittest.TestCase):
         cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
         home = self.home.resolve()
         cleanup.root = home / "state"
-        for name in ("quickshell", "thumbnails"):
+        for name in ("quickshell", "quickintosh", "thumbnails"):
             (home / ".cache" / name).mkdir(parents=True)
             (home / ".cache" / name / "file").write_text("x")
         with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}):
@@ -2416,6 +2506,33 @@ class DamagedStores(unittest.TestCase):
             with mock.patch("subprocess.run") as run:
                 self.assertEqual(cleanup.cleanup_tick(time.time() + 30 * 86400)["last"]["skipped"], [str(shell)])
                 run.assert_not_called()
+
+    def test_what_changed_since_the_review_stays(self):
+        cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
+        home = self.home.resolve()
+        cleanup.root = home / "state"
+        for name in ("one", "two"):
+            (home / ".cache" / name).mkdir(parents=True)
+            (home / ".cache" / name / "file").write_text("x")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}):
+            review = cleanup.cleanup_review({"scopes": ["cache"]})
+            paths = {Path(row["path"]).name: row["path"] for row in review["items"]}
+            (home / ".cache/two/file").write_text("changed")
+            clean = lambda *names: cleanup.cleanup_apply({"token": review["token"], "paths": [paths[name] for name in names], "confirmed": True})
+            with mock.patch("subprocess.run") as run:
+                with self.assertRaises(ValueError):
+                    clean("two")
+                run.assert_not_called()
+                self.assertEqual(clean("one", "two")["failed"], [paths["two"]])
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list], [paths["one"]])
+
+    def test_a_cache_in_use_is_not_old(self):
+        cleanup = load(REPO / "overlay/island-shelf/cleanup_ops.py", "cleanup_ops").CleanupOperations()
+        file = self.home / "model"
+        file.write_text("x")
+        now = time.time()
+        os.utime(file, (now, now - 90 * 86400))
+        self.assertGreater(cleanup.cleanup_snapshot(self.home, time.monotonic() + 9)["newest"], now - 60)
 
 
 class TrayFiles(unittest.TestCase):

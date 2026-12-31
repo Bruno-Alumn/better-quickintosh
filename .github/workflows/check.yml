@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y lua5.4 shellcheck dash jq
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4 shellcheck dash jq python3-icalendar
       - run: VERIFY_STRICT=1 tools/verify-offline.sh
   arch-build:
     runs-on: ubuntu-latest

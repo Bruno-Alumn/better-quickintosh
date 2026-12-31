@@ -72,7 +72,7 @@ Item {
  }
  readonly property var scheduled: localEntries.filter(item => belongsToAgenda(item))
   .map(item => Object.assign({}, item, {
-   displayTime: item.all_day ? I18n.tr('All day') : item.kind === 'task' ? item.day : item.time+'–'+item.end_time
+   displayTime: item.all_day ? I18n.tr('All day') : item.kind === 'task' ? (item.undated ? '' : item.day) : item.time+'–'+item.end_time
   })).concat(CalendarState.available
    ? CalendarState.events.filter(item => item.day === agendaDay && !root.managedEventUids.includes(item.uid)).map(item => Object.assign({},item,{external:true,displayTime:item.allDay ? I18n.tr('All day') : item.time})) : [])
  readonly property string holiday:holidays[agendaDay] || ''
