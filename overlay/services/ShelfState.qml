@@ -474,7 +474,7 @@ Singleton {
   repeat: true
   onTriggered: root.tickActivities(Date.now())
  }
- Timer{interval:3000;repeat:true;running:root.desktop && root.ready && !Native.GameMode.quickGaming && root.items.some(item=>item.tracked);onTriggered:root.send({action:'scanTracked'})}
+ Timer{interval:3000;repeat:true;running:root.desktop && root.ready && !Native.GameMode.quickGaming && !IslandBus.locked && root.items.some(item=>item.tracked);onTriggered:root.send({action:'scanTracked'})}
  Timer{id:retry;interval:1500;onTriggered:if(root.needsWorker)worker.running=true}
  Timer {interval:5000;running:root.notice!=='';onTriggered:root.notice=''}
 }

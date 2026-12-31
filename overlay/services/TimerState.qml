@@ -16,6 +16,44 @@ Singleton {
     property double remainingAtPauseMs: 0
     property double endsAtMs: 0
 
+    // Still there after the shell starts again.
+    property bool _restored: false
+    onRunningChanged: _save()
+    onFiringChanged: _save()
+    onEndsAtMsChanged: _save()
+    onTotalMsChanged: _save()
+    function _save() { if (root._restored) _later.restart() }
+    Timer {
+        id: _later
+        interval: 50
+        onTriggered: _file.setText(JSON.stringify({ total: root.totalMs, left: root.remainingAtPauseMs, ends: root.endsAtMs, running: root.running, firing: root.firing }))
+    }
+    function _restore(text) {
+        if (root._restored) return
+        let was = null
+        try { was = JSON.parse(text) } catch (error) {}
+        // One started while the file was being read counts.
+        if (was && was.total > 0 && !root.running && !root.firing) {
+            const over = was.firing || was.running && was.ends <= Date.now()
+            if (!over || Date.now() - was.ends < 3600000) {
+                root.totalMs = was.total
+                root.endsAtMs = was.ends || 0
+                root.remainingAtPauseMs = was.left || 0
+                root.running = !!was.running && !over
+                root.firing = !!over
+                if (over) _timerSoundProc.running = true
+            }
+        }
+        root._restored = true
+    }
+    FileView {
+        id: _file
+        path: Quickshell.env("HOME") + "/.local/state/quickintosh/timer.json"
+        printErrors: false
+        onLoaded: root._restore(text())
+        onLoadFailed: root._restore("")
+    }
+
     property int _tick: 0
 
     readonly property double remainingMs: {
