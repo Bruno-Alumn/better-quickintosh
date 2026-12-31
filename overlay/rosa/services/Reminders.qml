@@ -23,15 +23,7 @@ Singleton {
             root.queue = root.queue.concat([r]);
     }
 
-    // `open`: it has rung, and nobody has answered yet. It rings again after a restart.
-    function answered(r) {
-        if (!r || !root.items.some(x => x.id === r.id && x.open)) return;
-        root.items = root.items.map(x => x.id === r.id ? Object.assign({}, x, { open: false }) : x);
-        root.persist();
-    }
-
     function nextRing() {
-        root.answered(root.ringing);
         const q = root.queue.slice();
         root.ringing = q.length > 0 ? q.shift() : null;
         root.queue = q;
@@ -145,7 +137,7 @@ Singleton {
         let fire = [], missed = [];
         let changed = false;
         const next = root.items.map(r => {
-            if (r.fired && !(boot && r.open) || r.done || r.at > now)
+            if (r.fired || r.done || r.at > now)
                 return r;
             changed = true;
             const late = now - r.at;
@@ -153,7 +145,7 @@ Singleton {
                 fire.push(r);
             else
                 missed.push(r);
-            return Object.assign({}, r, { fired: true, open: !missed.includes(r) });
+            return Object.assign({}, r, { fired: true });
         });
         if (!changed)
             return;
@@ -201,8 +193,10 @@ Singleton {
             return null;
         };
 
-        const cut = (re) => {
-            const m = s.match(re);
+        const cut = (re, fits) => {
+            let m = s.match(re);
+            if (m && fits && !fits(m))
+                m = null;
             if (m)
                 s = s.replace(re, " ");
             return m;
@@ -211,7 +205,7 @@ Singleton {
         // "in 1 hour 30 minutes" is 90 minutes
         s = s.replace(/(\s(?:через|in)\s+)(\d+)\s*(?:час(?:а|ов)?|ч|h|hours?|hrs?)\s+(?:and\s+|и\s+)?(\d+)\s*(?:минут[уы]?|мин\.?|м|m|mins?|minutes?)(?=\s)/i,
                       (all, start, hours, minutes) => start + (Number(hours) * 60 + Number(minutes)) + " min");
-        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d|недел[юиь]|weeks?|w)(?=\s)/i);
+        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d|недел[юиь]|weeks?|w)(?=\s)/i, m => m[1] || !/^(?:w|недел)/i.test(m[2])); // "in week 3" is a name
         if (m) {
             const n = m[1] ? parseFloat(m[1].replace(",", ".")) : 1;
             const u = m[2].toLowerCase();
@@ -398,6 +392,7 @@ Singleton {
         }
         function remove(id: int): void { root.remove(id); }
         function done(): void { root.finishRing(); }
+        function ringing(): string { return root.ringing ? root.ringing.title : ""; }
         function demo(): void {
             const r = { id: -1, title: "Позвонить маме", at: Date.now(), done: false, fired: true };
             root.ring(r);

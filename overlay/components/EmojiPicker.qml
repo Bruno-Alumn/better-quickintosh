@@ -95,7 +95,7 @@ Scope {
       // As in Spotlight (SpotlightQuery.js, heldLetter).
       Keys.onPressed:event=>{if(event.isAutoRepeat && event.text>=' ' && event.text!=='\x7f')event.accepted=true}
       Keys.onDownPressed:{grid.forceActiveFocus();grid.currentIndex=Math.max(0,grid.currentIndex)}
-      function chooseFirst(){if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])}
+      function chooseFirst(){EmojiState.settle();if(EmojiState.filtered.length)EmojiState.choose(EmojiState.filtered[Math.max(0,grid.currentIndex)])}
       Keys.onReturnPressed:chooseFirst()
       Keys.onEnterPressed:chooseFirst()
      }

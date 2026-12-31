@@ -13,14 +13,16 @@ under **Not tested**.
 - **Alarms:** an alarm whose time passed less than ten minutes before the shell started rings after all.
 - **Timers** started from the widget or Control Center go on after the shell starts again, and ring if they ended meanwhile.
 - **Reminders:** those that came while the computer was off for more than twelve hours are named in a notification; before,
-  they were ticked off in silence. One that was ringing when the shell stopped rings again. "In 1 hour 30 minutes" and
-  "in 2 weeks" are understood.
+  they were ticked off in silence. A click on the island puts a reminder away; it used to stay there until the shell
+  started again. "In 1 hour 30 minutes" and "in 2 weeks" are understood.
+- **Emoji:** Return right after the last letter takes the emoji that was typed, not the first of the list before it.
 - **Weather:** "Madrid, ES", "Lima, PE", "Boston, MA" and others whose letters are also a state of Brazil find their city.
 - **Clipboard on the island:** what Spotlight does not show (history switched off, cleared or too old) is not shown there
   either. Old entries are deleted also while recording is off.
 - **Compress and convert:** videos with odd sides work, and a failure says why. Photos and videos chosen together each stay
   what they are. Grey pictures with 16 bits do not turn white as JPEG or WebP.
-- **ZIP from the file tray:** links and empty folders are in it, and a folder that may not be read is named instead of left out.
+- **ZIP from the file tray:** links and empty folders are in it, and a folder that may not be read is named instead of left
+  out. Unzip makes links too, as long as they stay inside the folder.
 - **A watched folder** no longer makes the shell read the whole file tray every three seconds, and rests while the screen is locked.
 
 ### Changed
