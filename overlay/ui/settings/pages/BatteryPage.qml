@@ -149,7 +149,6 @@ ContentPage {
    SettingsRow {
     objectName:"battery-low-power"
     label:I18n.tr("Low Power Mode")
-    description:root.mainBattery ? I18n.tr("Reduce energy use to extend battery life."):I18n.tr("Reduce energy use when connected to power.")
     kind:"choice"
     available:ShellConfig.profileAvailable && !ShellConfig.profileBusy
     choices:[I18n.tr("Never"),I18n.tr("Always"),I18n.tr("Only on Battery"),I18n.tr("Only on Power Adapter")]

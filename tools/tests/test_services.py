@@ -2835,7 +2835,24 @@ class SettingsBackend(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder / "bad.desktop").write_bytes(b"[Desktop Entry]\nName=caf\xe9\n")
         (folder / "good.desktop").write_text("[Desktop Entry]\nName=Good\n")
-        self.assertIn("Good", [item["name"] for item in self.backend.login_items()["items"]])
+        (folder / "part.desktop").write_text("[Desktop Entry]\nName=Bus\nNoDisplay=true\n")
+        (folder / "off.desktop").write_text("[Desktop Entry]\nName=Off\nNoDisplay=true\nHidden=true\n")
+        names = [item["name"] for item in self.backend.login_items()["items"]]
+        self.assertTrue({"Good", "Off"} <= set(names) and "Bus" not in names, names)
+
+    def test_shortcuts_of_ours_are_not_none(self):
+        binds = [{"description": "Mac: Close tab or single-window utility", "modmask": 64, "key": "W"},
+                 {"description": "Mac: Center window", "modmask": 68, "key": "C"}, {"description": "Spotlight", "modmask": 64, "key": "space"}]
+        defaults = {"Close window": "Super+W", "Command T": "Super+T", "Command F": "Super+W", "Odd": "Hyper+W"}
+        with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps(binds)), mock.patch.object(self.backend, "shortcut_defaults", lambda: defaults), \
+                mock.patch.object(self.backend, "shortcut_overrides", lambda: {"Command F": "Super+K"}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
+            items = self.backend.shortcuts_info()["items"]
+        keys = {item["name"]: (item["key"].lower(), item["editable"]) for item in items}
+        self.assertEqual({name: keys[name] for name in defaults}, {"Close window": ("super+w", False), "Command T": ("", True), "Command F": ("", True), "Odd": ("", True)})
+        self.assertNotIn("Mac: Close tab or single-window utility", keys)
+        groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => item.caption)])", folder=REPO / "overlay/settingsapp")
+        self.assertEqual(groups[0], ["Everyday shortcuts", ["Close tab or window", "New Tab", "Find", "Spotlight"]])
+        self.assertIn(["Mac shortcuts", ["Center window"]], groups)
 
 
 class DockState(unittest.TestCase):

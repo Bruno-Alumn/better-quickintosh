@@ -232,7 +232,7 @@ ScrollView{
    else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state.replace(/ \(.*/,'')] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
    if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
-   if(pageId!=='sharing')result.push(card('Configuration',[button('Connections','Edit Connections…','network-editor',needs('nm-connection-editor',cap.networkEditor))]))
+   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN':'Configuration',[button('Connections','Edit Connections…','network-editor',needs('nm-connection-editor',cap.networkEditor))]))
   }else if(pageId==='hotspot'){
    const h=Hotspot.state,bands=h.bands || {},on=Hotspot.active || Hotspot.starting,idle=!Hotspot.busy
    result.push(card('',[toggle('Mobile Hotspot',on,'hotspot',{description:Hotspot.summary,available:idle && (Hotspot.available || Hotspot.active)})]))

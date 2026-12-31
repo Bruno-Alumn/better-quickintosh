@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import configparser
+import contextlib
 import base64
 import datetime
 import fcntl
@@ -430,8 +431,22 @@ def shortcuts_info():
         rows.append(dict(name=bind['description'], key='+'.join(mods + [str(key)]),
                          editable=counts[bind['description']]==1 and editable_shortcut(bind, defaults), customized=bind['description'] in overrides,
                          default=defaults.get(bind['description'],'')))
+    mine = {}  # our own shortcuts, which took the place of some of these: the chord works, and is not "None"
+    for row in rows:
+        if row['name'].startswith('Mac: '):
+            with contextlib.suppress(ValueError):
+                mine[shortcut_signature(row['key'])[:2]] = row
     for name in defaults.keys() - counts.keys():
-        rows.append(dict(name=name, key='', editable=True, customized=name in overrides, default=defaults[name]))
+        taken = None
+        if defaults[name] and name not in overrides:
+            with contextlib.suppress(ValueError):
+                taken = mine.get(shortcut_signature(defaults[name])[:2])
+        if taken:
+            rows.append(dict(name=name, key=taken['key'], editable=False, fixed=True, customized=False, default=defaults[name]))
+            if taken in rows:
+                rows.remove(taken)
+        else:
+            rows.append(dict(name=name, key='', editable=True, customized=name in overrides, default=defaults[name]))
     return dict(items=sorted(rows, key=lambda row: (not row['editable'], row['name'].casefold())),
                 customized=bool(shortcut_overrides()), profile=keyboard_profile())
 
@@ -553,8 +568,11 @@ def login_items():
         try:
             conf.read(path)
             entry = conf['Desktop Entry']
-            result.append(dict(id=name, name=entry.get('Name', name), icon=entry.get('Icon', ''),
-                               enabled=entry.get('Hidden', 'false').lower() != 'true' and entry.get('X-GNOME-Autostart-enabled', 'true').lower() != 'false',
+            enabled = entry.get('Hidden', 'false').lower() != 'true' and entry.get('X-GNOME-Autostart-enabled', 'true').lower() != 'false'
+            # A part of the system, not an application; one that is off can still be turned on.
+            if enabled and entry.get('NoDisplay', 'false').lower() == 'true':
+                continue
+            result.append(dict(id=name, name=entry.get('Name', name), icon=entry.get('Icon', ''), enabled=enabled,
                                description=entry.get('Comment', ''), system=path.parent == system))
         except (configparser.Error, KeyError, UnicodeError, OSError):
             continue

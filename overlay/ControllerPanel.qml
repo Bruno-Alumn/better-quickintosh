@@ -496,6 +496,7 @@ FocusScope {
                                 Controllers.status.permissions>0?"Controller access denied":"No controllers connected")
                         }
                         Text {
+                            visible:Controllers.connected && Controllers.status.ready!==false
                             Layout.fillWidth:true
                             Layout.leftMargin:12;Layout.rightMargin:12
                             horizontalAlignment:Text.AlignHCenter
