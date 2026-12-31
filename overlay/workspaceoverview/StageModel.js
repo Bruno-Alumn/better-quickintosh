@@ -6,17 +6,20 @@ function origin(client) {
     return match ? Number(match[1]) : 0
 }
 // The dialog to open or save a file is a program of its own: it would send away the app that asked.
+// It has no stage while it is open here; it goes to the rail with that app, by a link.
 const DIALOGS = /^(org\.quickintosh\.Finder\.FileChooser|xdg-desktop-portal-(gtk|hyprland|kde))$/
 function eligible(c) {
-    if (DIALOGS.test(c.class || "")) return false
     return c.mapped !== false && !c.pinned && !c.hidden && /^0x[0-9a-f]+$/i.test(c.address)
         && (origin(c) || c.workspace?.id > 0)
+}
+function loose(c, links) {
+    return DIALOGS.test(c.class || "") && !origin(c) && !links[c.address]
 }
 function groups(clients, space, links, together, recent) {
     const rows = new Map()
     for (const c of clients) {
         const parked = origin(c)
-        if (!eligible(c) || (parked || c.workspace.id) !== space) continue
+        if (!eligible(c) || (parked || c.workspace.id) !== space || loose(c, links)) continue
         const key = links[c.address] || (together && c.class ? "app:" + c.class : c.address)
         if (!rows.has(key)) rows.set(key, {key, windows:[], rank:Infinity, active:false})
         const row = rows.get(key)

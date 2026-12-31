@@ -2636,7 +2636,7 @@ class TrayFiles(unittest.TestCase):
 
     def test_secrets_of_cloud_drives_are_not_shown(self):
         cloud = load(REPO / "overlay/settingsapp/cloud.py", "cloud_drives")
-        hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("pass", False)]
+        hidden = [("secret_access_key", True), ("key", True), ("api_key", True), ("bearer_token", True), ("access_grant", True), ("sas_url", True), ("private_key", True), ("pass", False)]
         for name, sensitive in hidden:
             view = cloud.option_view({"Name": name, "Sensitive": sensitive, "IsPassword": name == "pass", "Default": "x"})
             self.assertEqual((view["secret"], view["default"]), (True, ""), name)
@@ -2656,7 +2656,8 @@ class TrayFiles(unittest.TestCase):
     def test_results_of_tools_are_not_prompts(self):
         usage = load(REPO / "overlay/island-shelf/ai_usage.py", "ai_usage")
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
-        lines = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": "fix the bug"}}]
+        lines = [{"type": "user", "timestamp": stamp, "message": {"role": "user", "content": "fix the bug"}},
+                 {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": None}}]
         for n in range(3):
             lines += [{"type": "assistant", "timestamp": stamp, "message": {"id": f"m{n}", "role": "assistant", "content": [{"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {}}]}},
                       {"type": "user", "timestamp": stamp, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}}]
@@ -2669,6 +2670,24 @@ class TrayFiles(unittest.TestCase):
                               {"address": "0xb", "class": "org.quickintosh.Finder.FileChooser", "workspace": {"id": 1, "name": "1"}}])
         rows = js("StageModel.js", f"groups({windows}, 1, {{}}, false, ['0xb', '0xa']).map(row => row.key)", folder=REPO / "overlay/workspaceoverview")
         self.assertEqual(rows, ["0xa"])
+        for space, name in (1, "1"), (-98, "special:qistage_1"):  # and with a link it goes and comes back with its app
+            parked = json.dumps([dict(window, workspace={"id": space, "name": name}) for window in json.loads(windows)])
+            rows = js("StageModel.js", f"groups({parked}, 1, {{'0xb': '0xa'}}, false, []).map(row => row.windows.length)", folder=REPO / "overlay/workspaceoverview")
+            self.assertEqual(rows, [2])
+
+    def test_stocks_and_sales_say_what_is_wrong(self):
+        with mock.patch.dict(sys.modules, file_ops=self.ops):
+            module = load(REPO / "overlay/island-shelf/dashboard_tools.py", "dashboard_tools")
+        tools = module.DashboardTools(self.home / "tools")
+        tools.save({"stocks": {"symbols": ["IBM"]}, "sales": {"providers": ["stripe"]}})
+        asked = [({"tool": "stocks", "action": "saveAlert", "symbol": "IBM", "mode": "above", "threshold": "x"}, "Choose a valid threshold."),
+                 ({"tool": "sales"}, "Configure this connection before refreshing.")]
+        for event, answer in asked:
+            out = io.StringIO()
+            with mock.patch.object(module, "DashboardTools", return_value=tools), mock.patch.object(tools, "secret", return_value=""), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event))), contextlib.redirect_stdout(out):
+                module.main()
+            self.assertEqual(json.loads(out.getvalue()), {"error": answer})
 
     def test_licenses_saved_at_the_same_time(self):
         with mock.patch.dict(sys.modules, file_ops=self.ops):

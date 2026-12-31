@@ -137,6 +137,18 @@ Singleton {
             ? 'hl.dsp.window.move({workspace=' + JSON.stringify(target) + ',window="' + address + '",follow=false})'
             : 'movetoworkspacesilent ' + target + ',' + address)
     }
+    // To the rail, the most recent first: an open dialog belongs to that one.
+    function park(space, rows) {
+        const dialogs = rows.length ? clients.filter(c => Model.eligible(c) && c.workspace.id === space && Model.loose(c, links)) : []
+        if (dialogs.length) {
+            const next = Object.assign({}, links)
+            for (const c of dialogs) next[c.address] = rows[0].key
+            links = next
+        }
+        for (const c of dialogs) move(c, "special:qistage_" + space)
+        for (const r of rows) for (const c of r.windows)
+            if (!Model.origin(c)) move(c, "special:qistage_" + space)
+    }
     function restore() {
         for (const c of clients) if (Model.origin(c)) move(c, Model.origin(c))
     }
@@ -161,8 +173,7 @@ Singleton {
         }
         const chosen = row.windows.find(c => c.address === focusAddress) || row.windows[0]
         for (const c of row.windows) if (Model.origin(c)) move(c, space)
-        if (!join) for (const other of all) if (other.key !== row.key)
-            for (const c of other.windows) if (!Model.origin(c)) move(c, "special:qistage_" + space)
+        if (!join) park(space, all.filter(r => r.active && r.key !== row.key))
         recent = [chosen.address, ...recent.filter(a => a !== chosen.address)]
         Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + chosen.address + '"})' : 'focuswindow address:' + chosen.address)
         settle.restart()
@@ -190,7 +201,7 @@ Singleton {
             return
         }
         recovering = false
-        if (clients.some(c => c.workspace?.name === "special:desktop_reveal")) return // Show Desktop: it is empty on purpose
+        const revealed = clients.filter(c => c.workspace?.name === "special:desktop_reveal").map(c => c.monitor)
         const ids = new Set(clients.map(c => c.address))
         if (Object.keys(links).some(a => !ids.has(a))) {
             const next = Object.assign({}, links)
@@ -199,7 +210,7 @@ Singleton {
         }
         for (const monitor of Hyprland.monitors.values) {
             const space = monitor.activeWorkspace?.id
-            if (!(space > 0)) continue
+            if (!(space > 0) || revealed.includes(monitor.id)) continue // Show Desktop: it is empty on purpose
             const rows = groups(space)
             const visible = rows.filter(r => r.active)
             const front = visible[0] || rows[0]
@@ -209,8 +220,7 @@ Singleton {
             // The last window here was closed: the next one gets the keyboard too.
             if (back.length && !ToplevelManager.activeToplevel && Hyprland.focusedMonitor?.name === monitor.name)
                 Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + back[0].address + '"})' : "focuswindow address:" + back[0].address)
-            for (const r of visible.slice(1)) for (const c of r.windows)
-                if (!Model.origin(c)) move(c, "special:qistage_" + space)
+            park(space, visible.slice(1))
         }
     }
 }

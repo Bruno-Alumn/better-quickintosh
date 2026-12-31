@@ -167,7 +167,7 @@ Singleton {
         interval: root.jobs.length > 0 ? 1500
                                        : (root.users > 0 ? 5000
                                        // No printer: one that is added shows up when its panel opens.
-                                       : root.printers.length > 0 ? 20000 : 600000)
+                                       : root.printers.length > 0 ? 20000 : 120000)
         repeat: true
         triggeredOnStart: true
         onTriggered: root.refresh()
