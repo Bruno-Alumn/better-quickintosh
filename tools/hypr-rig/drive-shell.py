@@ -658,6 +658,16 @@ check("the window behind stays", lambda: space("rig.First") == "1", lambda: spac
 check("and got none of the keys", lambda: len(keys_of("rig.First")) == quiet, lambda: keys_of("rig.First")[quiet:])
 hands.click(W / 2, H / 2)
 check("a click on it gives it the keyboard", lambda: typed("rig.First", "a"), focused)
+(DESK / "Later.txt").write_text("x")
+time.sleep(1.5)
+hands.click(1860, 218)
+time.sleep(0.6)
+press("cmd+a")
+hands.click(W / 2, H / 2)
+check("the window has the keyboard while files are selected", lambda: typed("rig.First", "b"), focused)
+(DESK / "Later.txt").unlink()
+time.sleep(1.5)
+check("and keeps it when one of them goes away", lambda: typed("rig.First", "c"), lambda: (focused(), keys_of("rig.First")[-5:]))
 # A panel that has closed must not count as open. Do not ask Lua here: that used to put it right.
 ipc("rice", "controlCenter")
 time.sleep(1)
@@ -971,6 +981,7 @@ for _ in range(4):
     hands.combo("down")
     time.sleep(0.1)
 time.sleep(0.5)
+shot("recent-items-row")
 hands.combo("right")
 time.sleep(0.3)
 shot("recent-items")
@@ -1009,6 +1020,103 @@ check("Quit quits it", lambda: not window("rig.Other"), frames_now)
 writer.kill()
 other.kill()
 check("the menus leave nothing behind", lambda: not ask("clients"), frames_now)
+time.sleep(0.5)
+
+# --- a reply in the island. The island has the keyboard only for as long as somebody writes in it.
+SAVED = OUT / "home/.config/quickintosh/core/settings-preferences.json"
+
+
+def banners_in(place):
+    saved = json.loads(SAVED.read_text())
+    saved.setdefault("notifications", {})["placement"] = place
+    SAVED.write_text(json.dumps(saved))
+    time.sleep(1.5)
+
+
+def reply_button(name):
+    """The middle of the Reply button, which is a little less black than the card it is on."""
+    from PIL import Image
+    shot(name)
+    card = Image.open(OUT / f"{name}.png").convert("RGB").crop((760, 40, 1160, 260))
+    rows = {}
+    for y in range(card.height):
+        run = best = end = 0
+        for x in range(card.width):
+            red, green, blue = card.getpixel((x, y))
+            run = run + 1 if 9 <= red <= 18 and red == green == blue else 0
+            if run > best:
+                best, end = run, x
+        if best >= 30:
+            rows[y] = end - best / 2
+    if not rows:
+        return None
+    y = sorted(rows)[len(rows) // 2]
+    return 760 + rows[y], 40 + y
+
+
+def message(name, body):
+    sent = Notification(name, "inline-reply", "Reply", body=body)
+    time.sleep(1.2)
+    return sent
+
+
+def replied(sent):
+    sent.answer()  # takes in what has arrived
+    return [what for signal_name, number, what in sent.got if signal_name == "NotificationReplied" and number == sent.id]
+
+
+def write_back(sent, name):
+    at = reply_button(name)
+    check(f"the island has a Reply button ({name})", lambda: at, lambda: (at, layers(), sent.got), 0)
+    if at:
+        hands.click(*at)
+        time.sleep(0.8)
+
+
+writer = start("rig.Writer", 600, 300, RIG_TEXT="1")
+banners_in("island")
+hands.move(600, 700)
+anna = message("Anna Lee", "Lunch today?")
+write_back(anna, "reply-card")
+type_("see")
+shot("reply-typed")
+check("what is typed goes to the reply", lambda: text_of("rig.Writer") == "", lambda: text_of("rig.Writer"), 0)
+hands.combo("volumeup")
+time.sleep(0.5)
+type_(" you")
+message("Ben", "Are you there?")
+type_(" at")
+shot("reply-goes-on")
+hands.combo("volumedown")
+time.sleep(0.5)
+type_(" one")
+hands.combo("enter")
+check("the volume and another message do not cut a reply short", lambda: replied(anna) == ["see you at one"], lambda: (anna.got, text_of("rig.Writer")))
+time.sleep(0.8)
+type_("a")
+check("once it is sent the window has the keyboard", lambda: text_of("rig.Writer") == "a", lambda: (text_of("rig.Writer"), focused()))
+hands.move(600, 700)
+time.sleep(6)
+carla = message("Carla", "Tea?")
+write_back(carla, "reply-escape")
+type_("no")
+hands.combo("esc")
+time.sleep(0.6)
+type_("b")
+check("Escape leaves a reply", lambda: text_of("rig.Writer") == "ab" and not replied(carla), lambda: (text_of("rig.Writer"), carla.got))
+hands.move(600, 700)
+time.sleep(6)
+dora = message("Dora", "Cake?")
+write_back(dora, "reply-elsewhere")
+type_("no")
+x, y, w, h = still("rig.Writer")
+hands.click(x + w / 2, y + h - 40)
+time.sleep(0.8)
+type_("c")
+check("so does a click on a window", lambda: text_of("rig.Writer") == "abc" and not replied(dora), lambda: (text_of("rig.Writer"), dora.got))
+banners_in("corner")
+writer.kill()
+check("the replies leave nothing behind", lambda: not ask("clients"), frames_now)
 time.sleep(0.5)
 
 # --- windows

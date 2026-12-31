@@ -196,14 +196,15 @@ class Files(unittest.TestCase):
         self.wait(lambda: self.json(CONFIG)["performance"]["maximumFps"] == 42 and self.json(CONFIG)["topbar"]["clockFormat"] == "HH:mm")
         self.assertEqual((self.home / (CONFIG + ".broken")).read_text(), '{"topbar": {"clo')
 
-    def test_a_change_just_before_the_end_is_saved(self):
+    def test_a_change_is_saved_at_once(self):
+        # Quickshell ends without a word to QML, by SIGTERM and by `qs kill`: what is not on the disk by then is lost.
         self.write(CONFIG, "{}")
         shell = self.shell()
         slid = shell.call("slide")
+        self.assertEqual(slid.returncode, 0, slid.stderr)
+        self.wait(lambda: self.json(CONFIG)["dockAppearance"]["height"] == 60, 1)
         shell.end()
-        # Failed once on GitHub (30 Dec 2026) with nothing written at all: say how the shell ended.
-        self.assertEqual(self.json(CONFIG).get("dockAppearance", {}).get("height"), 60,
-                         f"slide: {slid.returncode} {slid.stderr}, shell: {shell.process.returncode}\n" + shell.log.read_text(errors="replace")[-2500:])
+        self.assertEqual(self.json(CONFIG)["dockAppearance"]["height"], 60)
 
     def test_an_option_with_a_new_name(self):
         self.write(SETTINGS, '{"inputOverrides": {"misc:vfr": false, "input:sensitivity": 0.5}}')

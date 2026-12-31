@@ -41,7 +41,7 @@ ColumnLayout {
  Text{Layout.fillWidth:true;text:I18n.tr('Interaction');color:root.ink;font.family:ShelfStyle.textFamily;font.pixelSize:13}
  TahoeCombo{Layout.preferredWidth:200;model:[I18n.tr('Hover and click'),I18n.tr('Click'),I18n.tr('Custom')];currentIndex:['droppy','classic','custom'].indexOf(IslandConfig.s('interactionPreset'));onActivated:i=>IslandConfig.setStyle('interactionPreset',['droppy','classic','custom'][i])}
  }
- Text{text:I18n.tr('Shelf material');color:root.ink;font.family:ShelfStyle.textFamily;font.pixelSize:14;font.weight:Font.DemiBold}
+ Text{text:I18n.tr('Shelf material');color:root.ink;font.family:ShelfStyle.textFamily;font.pixelSize:13}
  RowLayout{Layout.fillWidth:true;spacing:8
   Repeater{model:[{key:'black',title:I18n.tr('Black'),icon:'notch/moon.svg'},{key:'glass',title:I18n.tr('Liquid Glass'),icon:'notch/droplet.svg'},{key:'dynamic',title:I18n.tr('Fade'),icon:'notch/layers.svg'}]
    delegate:ShelfButton{settingsPage:root.settingsPage;required property var modelData;Layout.fillWidth:true;text:modelData.title;icon:modelData.icon;selected:IslandConfig.s('shelfMaterial')===modelData.key;onClicked:IslandConfig.setStyle('shelfMaterial',modelData.key)}

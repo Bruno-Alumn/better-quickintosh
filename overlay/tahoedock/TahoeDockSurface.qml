@@ -482,7 +482,7 @@ Scope {
  // the window that was chosen next.
  function raiseStep(times,there,visible,now){
   if(times.first===undefined){times.first=times.last=now;return 'ask'}
-  if(now-times.first>=(there ? 300:1200))return 'stop'
+  if(now-times.first>=(there ? 300:700))return 'stop'
   if(there || !visible || now-times.last<300)return 'wait'
   times.last=now
   return 'ask'
@@ -607,12 +607,13 @@ Scope {
  Timer {id:hideDelay;interval:Math.max(380,root.options.hideDelay);onTriggered:{if(dockSlideX.running || dockSlideY.running){hideDelay.restart();return}if(!root.lensHovered && !edgeHover.hovered && root.hoveredIndex<0 && !root.stackOpen && !root.stackPending && !root.controller.menuVisible)root.revealed=false;else if(root.options.hoverToReveal)hideDelay.restart()}}
  // Where the keyboard is, or after a click on the Dock while it has the keyboard.
  function openAt(index,modifiers){keyPress.entry=entries[index];keyPress.index=index;keyPress.modifiers=modifiers;leaveKeys();keyPress.restart()}
- onDockDraggingChanged:if(dockDragging)leaveKeys()
+ // After the drag: Hyprland lets go of the button when the Dock gives the keyboard back, which dropped it at once.
+ onDockDraggingChanged:if(!dockDragging)leaveKeys()
  Connections{target:root.controller;function onMenuVisibleChanged(){if(root.controller.menuVisible)root.leaveKeys()}}
- // Hyprland ends every grab when a panel asks for the keyboard: take ours after that, or it would end our keys.
+ // Hyprland ends every grab when it gives a panel the keyboard: take ours after that, or it would end our keys.
+ readonly property bool keysHere:keyIndex>=0 && keyArea.keyed
  property bool keysGrabbed:false
- onKeyIndexChanged:if(keyIndex<0){keysGrabbed=false;grabLater.stop()}else if(!keysGrabbed && !grabLater.running)grabLater.start()
- Timer{id:grabLater;interval:160;onTriggered:root.keysGrabbed=root.keyIndex>=0}
+ onKeysHereChanged:keysGrabbed=keysHere
  onStackOpenChanged:if(stackOpen){leaveKeys();hideDelay.stop();revealed=true}else{root.hoveredIndex=-1;root.frozenZoomIndex=-1;if(options.hoverToReveal || controller.fullscreenActive)hideDelay.restart()}
  Connections {target:root.options;function onHoverToRevealChanged(){root.revealed=!root.options.hoverToReveal}function onPositionChanged(){root.controller.closeContextMenu();root.stackOpen=false;root.stackPending=false}function onStackSortChanged(){root.refreshPreviews()}function onStackDisplayChanged(){root.refreshPreviews()}}
  // The Dock stays on one display, as on macOS, and moves when the pointer rests at the Dock's edge
@@ -704,7 +705,7 @@ PadUI.ControllerScope {
 
   WlrLayershell.namespace:'quickshell:dock';WlrLayershell.layer:dock.inOverview || root.keyIndex>=0 ? WlrLayer.Overlay : WlrLayer.Top;WlrLayershell.keyboardFocus:root.keyIndex>=0 ? WlrKeyboardFocus.Exclusive:WlrKeyboardFocus.None
   HyprlandFocusGrab{active:root.keysGrabbed;windows:[dock];onCleared:root.leaveKeys()} // a click anywhere else
-  Item{focus:true;Keys.onPressed:event=>{if(root.keyIndex>=0)event.accepted=root.pressed(event.key,event.modifiers,event.text,event.isAutoRepeat)}}
+  Item{id:keyArea;readonly property bool keyed:Window.active;focus:true;Keys.onPressed:event=>{if(root.keyIndex>=0)event.accepted=root.pressed(event.key,event.modifiers,event.text,event.isAutoRepeat)}}
   readonly property bool shown:root.keyIndex>=0 || PadServices.Controllers.desktopArea==="dock" || (WindowManager.current && (WindowManager.targets[WindowManager.current.address]?.monitor===dock.screen?.name)) || dock.inOverview || resizeArea.resizing || root.dockDragging || root.activeCall || DockDrag.desktopDragging || DockDrag.stackDragging || root.stackOpen || root.stackPending || controller.menuVisible || root.revealed || (!options.hoverToReveal && !controller.fullscreenActive) || (options.hoverToReveal && !windowWatcher.item?.settledBlocked)
   mask:Region{Region{item:dock.shown ? inputRegion:edge;radius:dock.shown ? 24:0}Region{item:edge}Region{item:dock.shown && root.lensOverflow>0 ? overflowRegion:null}}
   Item{id:overflowRegion

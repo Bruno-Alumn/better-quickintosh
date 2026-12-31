@@ -213,7 +213,7 @@ ColumnLayout {
      if(root.chosen?.disabled)return root.selected+"  ·  "+I18n.tr("Disabled")
      const [size,rate]=(root.chosen?.mode || "preferred").split("@")
      const mode=size==="preferred" ? I18n.tr("Default for display"):size.replace("x"," × ")
-     return [root.selected,mode,rate ? root.formatRate(rate):""].filter(Boolean).join("  ·  ")
+     return [root.hardware?.model || root.hardware?.description ? root.selected:"",mode,rate ? root.formatRate(rate):""].filter(Boolean).join("  ·  ")
     }
    }
    Caption {Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;visible:map.screens.length>1;color:Theme.textSecondary;font.pixelSize:12;text:I18n.tr("Drag displays to arrange them.")}

@@ -385,7 +385,9 @@ class DockByKeyboard(unittest.TestCase):
         """Hyprland ends every grab when a panel asks for the keyboard."""
         source = (REPO / "overlay/tahoedock/TahoeDockSurface.qml").read_text(encoding="utf-8")
         self.assertIn("HyprlandFocusGrab{active:root.keysGrabbed;", source)
-        self.assertIn("onTriggered:root.keysGrabbed=root.keyIndex>=0", source)
+        # By the clock it came too early on a busy machine.
+        self.assertIn("readonly property bool keysHere:keyIndex>=0 && keyArea.keyed", source)
+        self.assertIn("readonly property bool replyKeyed: win.replying && keyArea.keyed", (REPO / "overlay/rosa/overlays/IslandWindow.qml").read_text())
 
     def test_letters(self):
         self.assertEqual(self.ask("takeKeys(); const a = pressed(Qt.Key_A, 0, '\u00e9', false), one = at(); pressed(Qt.Key_A, 0, 'x', false); const none = at(); return [a, one, none, pressed(Qt.Key_A, Qt.ControlModifier, 'm', false), at()]"),
@@ -609,13 +611,14 @@ class DesktopIcons(unittest.TestCase):
         run = lambda *steps: run_qml(code, json.dumps(steps) + ".map(([there, now]) => root.raiseStep(times, there, true, now))")
         self.assertEqual(run([False, 1000], [False, 1060], [False, 1300], [True, 1360]), ["ask", "wait", "ask", "stop"])
         self.assertEqual(run([True, 1000], [True, 1060], [True, 1900]), ["ask", "wait", "stop"])  # late ticks
-        self.assertEqual(run([False, 1000], [False, 2200]), ["ask", "stop"])
+        self.assertEqual(run([False, 1000], [False, 1700]), ["ask", "stop"])  # by then it may be another window that was chosen
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
-        code = "let runs = 0; const root = {}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
+        code = "let runs = 0; const root = {}, WidgetState = {galleryZone: ''}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
         self.assertEqual(run_qml(code, "(root.take(), [runs, win.wanted])"), [0, True])
         self.assertEqual(run_qml(code, "(win.held = false, root.take(), [runs, win.wanted])"), [1, False])
+        self.assertEqual(run_qml(code, "(win.held = false, WidgetState.galleryZone = 'desktop', root.take(), [runs, win.wanted])"), [0, False])
 
     def test_a_resumed_timer_shows_its_own_time(self):
         code = "let clock = 600000; const Date = {now: () => clock}, root = {now: 0, commit: () => {}, find: () => root.t, t: {running: false, left: 120}};\n" + qml("rosa/services/Timers.qml", "resume")
@@ -2270,6 +2273,23 @@ const live = id => ({tracked: true, expire() { expired.push(id) }});
 """ + qml("rosa/overlays/IslandNotices.qml", "pushNotif", "dropNotif")
         self.assertEqual(run_qml(code, "(() => { for (const n of [1, 1, 2, 3, 4, 5, 6]) root.pushNotif({app: 'a', summary: 's' + n, body: 'b', live: live(n)}); "
                                        "const shown = root.notifStack.length; root.dropNotif(); return [shown, root.notifStack.length, expired] })()"), [5, 0, []])
+
+    def test_a_reply_being_written_stays(self):
+        code = """const MessageSequence = {merge: (a, b) => a.concat([b])}; let shown = 0;
+const root = {notifStack: [], notifIndex: 0, replyOn: '', lastNotifKey: '', lastNotifAt: 0, lastNotifMsgs: [], hub: {flashKind: 'notif'}, showNotif() { shown++; root.replyOn = '' }, fillNotif() { root.filled = front() + root.notifStack[root.notifIndex].count }};
+const push = who => root.pushNotif({app: 'a', summary: who, body: 'b'}), front = () => root.notifStack[root.notifIndex].summary;
+""" + qml("rosa/overlays/IslandNotices.qml", "pushNotif")
+        self.assertEqual(run_qml(code, "(() => { push('Anna'); root.replyOn = 'eDP-1'; for (const n of [1, 2, 3, 4, 5, 6]) push('s' + n); "
+                                       "return [front(), root.replyOn, shown, root.notifStack.length] })()"), ["Anna", "eDP-1", 1, 5])
+        self.assertEqual(run_qml(code, "(() => { push('Anna'); push('Ben'); root.notifIndex = 1; root.replyOn = 'eDP-1'; push('Anna'); return [front(), root.replyOn, root.notifIndex, root.filled] })()"),
+                         ["Anna", "eDP-1", 0, "Anna2"])
+        self.assertEqual(run_qml(code, "(() => { push('Anna'); push('Ben'); return [front(), shown] })()"), ["Ben", 2])
+
+        code = """const notices = {replyOn: 'eDP-1'}, IslandConfig = {s: () => true, on: () => true, spec: {}}, flashLife = {restart() {}};
+const root = {flashKind: 'notif', stacked: 0, flashed() {}};
+""" + qml("rosa/overlays/Island.qml", "flash")
+        self.assertEqual(run_qml(code, "(root.flash('osd', '', '', .5), root.flashKind)"), "notif")
+        self.assertEqual(run_qml(code, "(notices.replyOn = '', root.flash('osd', '', '', .5), root.flashKind)"), "osd")
 
     def test_no_room_for_a_picture_that_is_gone(self):
         self.assertIn("Layout.preferredHeight:visible && status!==Image.Error ? 145:0", (self.OVERLAY / "island-shelf/NotificationShelf.qml").read_text(encoding="utf-8"))

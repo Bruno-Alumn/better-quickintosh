@@ -41,6 +41,8 @@ Scope {
         const key = e.app + "\n" + e.summary;
         const now = Date.now();
         const next = root.notifStack.slice();
+        // While a reply is written, its notification stays in front.
+        const answered = root.replyOn !== "" && root.hub.flashKind === "notif" ? next[root.notifIndex] : undefined;
         const at = next.findIndex(x => x.key === key);
         let count = 1;
         let msgs = [e.body];
@@ -60,11 +62,17 @@ Scope {
         next.unshift(e);
         // Only the island forgets it: in Notification Center it keeps its buttons.
         while (next.length > 5)
-            next.pop();
+            next.splice(next.length - (next[next.length - 1] === answered ? 2 : 1), 1);
         root.lastNotifKey = key;
         root.lastNotifAt = now;
         root.lastNotifCount = count;
         root.notifStack = next;
+        if (answered) {
+            const kept = next.indexOf(answered);
+            root.notifIndex = Math.max(0, kept);
+            if (kept < 0) root.fillNotif(); // from the same person: shown, and what the reply goes to
+            return;
+        }
         root.notifIndex = 0;
         root.showNotif();
     }
@@ -104,6 +112,11 @@ Scope {
     }
 
     function showNotif() {
+        root.fillNotif();
+        root.replyOn = "";
+    }
+
+    function fillNotif() {
         const e = root.notifStack[root.notifIndex];
         if (!e)
             return;
@@ -117,7 +130,6 @@ Scope {
         root.notifMsgs = e.msgs || [e.body];
         root.notifCritical = e.critical === true;
         root.notifLive = e.live || null;
-        root.replyOn = "";
     }
 
     function scrollNotif(step) {

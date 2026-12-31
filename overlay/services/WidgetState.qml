@@ -69,6 +69,7 @@ Singleton {
 
     property string galleryZone: ""
     property bool typing: false
+    property bool desktopMenuOpen: false
     property string galleryTheme: "auto"
     property int areaWidth: 1280
     property int areaHeight: 720
