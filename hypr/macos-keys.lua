@@ -185,9 +185,13 @@ end
 -- A reload of this file while keys are held forgets that they are.
 if hl.get_current_submap() == TYPE_AHEAD then hl.timer(letGo, { timeout = 1, type = "oneshot" }) end
 
+-- Not keyboardLayer(): the AI window can be open below, and it has an exclusive keyboard too.
 local function panelHasKeyboard(namespace)
-    local layer = keyboardLayer()
-    return layer ~= nil and layer.namespace == namespace
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        if l.mapped and l.keyboard_interactivity == 1 and l.namespace == namespace then return true end
+    end
+    return false
 end
 
 -- `namespace`: the layer that opens. To be called before what opens it.
@@ -211,7 +215,7 @@ local function holdKeysFor(namespace, atMost)
         hl.timer(done, { timeout = namespace == TINYCAST_NS and SETTLE_TINYCAST_MS or SETTLE_MS, type = "oneshot" })
     end, { timeout = 10, type = "repeat" })
     hl.timer(function()
-        if not there then done() end
+        if not (there or panelHasKeyboard(namespace)) then done() end
     end, { timeout = atMost or TYPE_AHEAD_MS, type = "oneshot" })
 end
 _G.HOLD_KEYS_FOR = holdKeysFor
