@@ -3093,6 +3093,8 @@ class SettingsBackend(unittest.TestCase):
         with mock.patch.object(self.backend, "run", lambda *a, **k: json.dumps(binds)), mock.patch.object(self.backend, "shortcut_defaults", lambda: defaults), \
                 mock.patch.object(self.backend, "shortcut_overrides", lambda: {}), mock.patch.object(self.backend, "keyboard_profile", lambda: "macos"):
             items = self.backend.shortcuts_info()["items"]
+        caps = js("ShortcutGroups.js", "['Super', 'bracketleft', 'F5', 'W'].map(keyCap)", folder=REPO / "overlay/settingsapp")
+        self.assertEqual(caps, ["⌘", "[", "F5", "W"])
         groups = js("ShortcutGroups.js", f"buildIndex({json.dumps(items)}, true, text => text).map(group => [group.title, group.items.map(item => [item.caption, item.key, item.editable])])", folder=REPO / "overlay/settingsapp")
         self.assertEqual(groups, [["Everyday shortcuts", [["Spotlight", "Super+space", True]]], ["Mac shortcuts", [["Save", "Super+S", False]]],
                                   ["Without a shortcut", [["Toggle fullscreen", "", True], ["Open Finder", "", True]]]])

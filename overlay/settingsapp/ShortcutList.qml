@@ -148,7 +148,7 @@ ColumnLayout {
                                 id: glyph
                                 anchors.centerIn: parent
                                 color: entry.modelData.customized ? Theme.accent : Theme.textPrimary
-                                text: ({super:'⌘',shift:'⇧',alt:'⌥',ctrl:'⌃',slash:'/'})[parent.modelData.trim().toLowerCase()] || parent.modelData
+                                text: Groups.keyCap(parent.modelData)
                             }
                         }
                     }
