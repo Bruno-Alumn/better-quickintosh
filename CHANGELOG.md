@@ -4,7 +4,7 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.21 - 2026-12-31
 
 A fifteenth pass: the island's calendar, file tray and cleanup, and a calmer look in Dark.
 
