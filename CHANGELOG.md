@@ -24,6 +24,8 @@ A fourteenth pass: Stage Manager, the tools on the island, music and cloud drive
 - The progress bar of the media widget moves, and a slideshow goes on after a video that cannot be played.
 - The Remote Server switch goes back when the server cannot start, and a hotspot that cannot start from Control Center
   says why. The hotspot page notices when the missing package is installed.
+- An app that Spotlight brings forward does not take the keyboard back from the window you go to next. 0.7.18 made that
+  rarer; now it is asked for once, the moment the panel is gone.
 - In Launchpad, the first Left or Right selects the first app.
 
 ### Changed
