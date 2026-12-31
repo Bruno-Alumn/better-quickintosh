@@ -156,7 +156,7 @@ _G.PANEL_TAKES = panelTakes -- macos-windows.lua
 -- the layer is there. The shell's panels say when they are (TypeAhead.qml); if one does not, and for
 -- Tinycast, the keys come a little later.
 local TYPE_AHEAD, TYPE_AHEAD_MS = "quickintosh-type-ahead", 700
-local SETTLE_MS, SETTLE_TINYCAST_MS = 300, 40
+local SETTLE_MS, SETTLE_TINYCAST_MS = 2000, 40 -- a panel has always said so, but on a busy computer after a second
 local held = nil -- the keys while they are held
 local heldFor, cameSince = nil, false -- the panel they are for, and whether it was opened since
 hl.define_submap(TYPE_AHEAD, function()
