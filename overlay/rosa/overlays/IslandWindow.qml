@@ -304,8 +304,9 @@ property bool padRequested:false
 
     // A click anywhere else ends a reply. Hyprland gives the keyboard back only for a click on another window.
     property bool replyGrabbed: false
-    onReplyingChanged: if (win.replying) replyGrab.restart(); else { replyGrab.stop(); win.replyGrabbed = false }
-    Timer { id: replyGrab; interval: 160; onTriggered: win.replyGrabbed = win.replying }
+    // Not before the keyboard is here: with it Hyprland ends every grab there is, and that would end the reply.
+    readonly property bool replyKeyed: win.replying && keyArea.keyed
+    onReplyKeyedChanged: win.replyGrabbed = win.replyKeyed
     HyprlandFocusGrab {
         active: win.replyGrabbed
         windows: [win]
@@ -316,6 +317,8 @@ property bool padRequested:false
     }
 
     Item {
+        id: keyArea
+        readonly property bool keyed: Window.active
         focus: win.big
         Keys.onEscapePressed: win.hub.mediaBig = false
         Keys.onSpacePressed: Media.toggle()

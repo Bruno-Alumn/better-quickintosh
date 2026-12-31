@@ -385,7 +385,9 @@ class DockByKeyboard(unittest.TestCase):
         """Hyprland ends every grab when a panel asks for the keyboard."""
         source = (REPO / "overlay/tahoedock/TahoeDockSurface.qml").read_text(encoding="utf-8")
         self.assertIn("HyprlandFocusGrab{active:root.keysGrabbed;", source)
-        self.assertIn("onTriggered:root.keysGrabbed=root.keyIndex>=0", source)
+        # By the clock it came too early on a busy machine.
+        self.assertIn("readonly property bool keysHere:keyIndex>=0 && keyArea.keyed", source)
+        self.assertIn("readonly property bool replyKeyed: win.replying && keyArea.keyed", (REPO / "overlay/rosa/overlays/IslandWindow.qml").read_text())
 
     def test_letters(self):
         self.assertEqual(self.ask("takeKeys(); const a = pressed(Qt.Key_A, 0, '\u00e9', false), one = at(); pressed(Qt.Key_A, 0, 'x', false); const none = at(); return [a, one, none, pressed(Qt.Key_A, Qt.ControlModifier, 'm', false), at()]"),

@@ -16,6 +16,7 @@ A thirteenth pass: the keyboard stays where you type, and Settings says less.
   middle of it, and often the text too. Escape or a click elsewhere leaves the reply and gives the window its keyboard
   back; nothing did.
 - After Paste, Undo or another action from the menu bar on the desktop, the desktop has the keyboard again.
+- On a busy laptop the Dock keeps the keyboard after Control-F3; it could lose it at once.
 - An icon in the Dock can be dragged after using the Dock by keyboard; it was dropped at once.
 - A click on the wallpaper leaves the widget gallery its keyboard, for its search and for Escape.
 - Two Bluetooth devices can be connected one right after the other. The first was forgotten while it was pairing.
