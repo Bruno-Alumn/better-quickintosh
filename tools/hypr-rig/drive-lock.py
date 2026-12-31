@@ -40,8 +40,9 @@ def drawn():
     try:
         head, _, pixels = subprocess.run(["grim", "-t", "ppm", "-"], capture_output=True, timeout=10).stdout.partition(b"\n255\n")
         width, height = map(int, head.split()[1:3])
-        # Not the top, where Hyprland has its own messages.
-        return max(pixels[width * 3 * (height * 8 // 100):width * 3 * (height * 40 // 100)]) > 150
+        # Only where the clock stands: the desktop has nothing bright there, but a menu bar above and icons beside it.
+        rows = range(height * 10 // 100, height * 30 // 100)
+        return max(max(pixels[(y * width + width * 38 // 100) * 3:(y * width + width * 62 // 100) * 3]) for y in rows) > 150
     except (ValueError, IndexError, subprocess.TimeoutExpired):
         return False
 
