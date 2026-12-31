@@ -21,6 +21,7 @@ A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less
 - **Quick Look** shows documents line by line, with words whole ("Quick intosh" is "Quickintosh"), slides in order, and
   the numbers of a spreadsheet, not just its words. Books with `&nbsp;` in them are no longer empty, an archive that was
   only half downloaded lists what is there, and a gigantic picture opens without its size instead of an error.
+- An app opened from Spotlight no longer takes the keyboard back from the window you go to right after it, on a busy laptop.
 - Two big copies, or a VPN that does not answer, no longer hold up everything else in Quick Look and Settings.
 - A watched folder in the tray notices new files however many there are, and hidden files do not count.
 - Look Up finds "don't" and "o'clock". A screenshot name cannot begin with a dot, which hid the file.

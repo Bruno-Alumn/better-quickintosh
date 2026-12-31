@@ -711,7 +711,7 @@ check("which has the keyboard", lambda: typed("rig.Painter", "a"), lambda: noted
 time.sleep(1)
 for turn in range(4):  # once is not enough: the panel gives the keyboard back at the same moment
     ctl("dispatch", "hl.dsp.focus({ window = 'class:rig.First' })")
-    check("the first window is in front again", lambda: focused() == "rig.First", focused)
+    check("the first window is in front again", lambda: focused() == "rig.First", lambda: (focused(), layers()))
     spotlight("blue")
     time.sleep(1)
     hands.combo("enter")

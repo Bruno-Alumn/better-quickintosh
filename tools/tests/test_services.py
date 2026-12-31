@@ -604,6 +604,13 @@ class DesktopIcons(unittest.TestCase):
         for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
             self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
 
+    def test_an_app_that_came_forward_is_left_alone(self):
+        code = "const root = {}, times = {};\n" + qml("tahoedock/TahoeDockSurface.qml", "raiseStep")
+        run = lambda *steps: run_qml(code, json.dumps(steps) + ".map(([there, now]) => root.raiseStep(times, there, true, now))")
+        self.assertEqual(run([False, 1000], [False, 1060], [False, 1300], [True, 1360]), ["ask", "wait", "ask", "stop"])
+        self.assertEqual(run([True, 1000], [True, 1060], [True, 1900]), ["ask", "wait", "stop"])  # late ticks
+        self.assertEqual(run([False, 1000], [False, 2200]), ["ask", "stop"])
+
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
         code = "let runs = 0; const root = {}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
