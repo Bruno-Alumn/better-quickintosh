@@ -4,6 +4,43 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less filler on screen.
+
+### Fixed
+
+- **Desktop files stay out of folders they were not meant for.** Dragging a selected folder a little moved the other
+  selected files into it. A drop on the folder's own icon, or on one of the files being dragged, now does nothing.
+- **A compressed picture looks the same.** Transparent PNGs with a palette lost their transparency, photos lost their
+  colour profile and looked duller, and a transparent picture turned into JPEG or PDF got a black background; it is
+  white now. Location and camera details are still removed.
+- **Markup keeps the size of a photo.** A 12-megapixel picture came out with about a third of its pixels. What is transparent
+  stays white instead of near-black, and Markup in Quick Look can be used before the first screenshot of a session.
+- **Quick Look** shows documents line by line, with words whole ("Quick intosh" is "Quickintosh"), slides in order, and
+  the numbers of a spreadsheet, not just its words. Books with `&nbsp;` in them are no longer empty, an archive that was
+  only half downloaded lists what is there, and a gigantic picture opens without its size instead of an error.
+- Two big copies, or a VPN that does not answer, no longer hold up everything else in Quick Look and Settings.
+- A watched folder in the tray notices new files however many there are, and hidden files do not count.
+- Look Up finds "don't" and "o'clock". A screenshot name cannot begin with a dot, which hid the file.
+- Weather is right again after midnight, and every clock and time on screen follows the 12 or 24 hours you chose.
+- App Activity does not offer to quit the parts that lock the laptop and keep it awake.
+
+### Changed
+
+- **Less filler.** App Activity says one line when it is empty instead of drawing an empty chart. About This PC leaves
+  out what it does not know. Explanations that repeated the control next to them are gone, headings look the same on
+  every page, and a shortcut that is not set says "None".
+- The display and sound menus say "Keep Awake", "Cooler Boost" and "No Sound Outputs" in place of longer sentences.
+- An app without an icon gets a plain one in the Dock, not pink squares.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- Markup and compression with real photos, and dragging desktop files between two real displays.
+- Real Bluetooth devices, Touch ID and closing the lid.
+
 ## 0.7.17 - 2026-12-31
 
 An eleventh pass: safer daemons, fewer wakeups, everyday bugs, and one look for Settings in Light and Dark.
