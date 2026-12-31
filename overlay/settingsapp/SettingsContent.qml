@@ -360,7 +360,7 @@ ScrollView{
   }else if(pageId==='accounts'){
    result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url}),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
    result.push(card('Add a Server',[
-    row('Name','field',{value:serverName,action:'server-name'}),row('Server Address','field',{value:serverAddress,action:'server-address',live:true,description:I18n.tr('sftp://host, smb://host/share or davs://host/folder')}),
+    row('Name','field',{value:serverName,action:'server-name'}),row('Server Address','field',{value:serverAddress,action:'server-address',description:I18n.tr('sftp://host, smb://host/share or davs://host/folder')}),
     button('Connect','Connect…','server-add',{available:!!serverAddress})
    ],'Apple Account, iCloud and Exchange sign-in depend on their respective account providers and are not emulated.'))
   }else if(pageId==='games'){
@@ -799,7 +799,6 @@ ScrollView{
        SettingsPreferences.profile.hideSystemAvatar=true
        SettingsPreferences.profile.avatar=''
       }
-      controllerLive:!!modelData.live
       buttonText:modelData.buttonText || 'Open…';available:modelData.available!==false;separator:index<section.modelData.rows.length-1
       resetVisible:!!modelData.resetVisible;resetEnabled:!!modelData.resetEnabled
       onResetRequested:root.apply({action:'shortcut-reset',target:modelData.target},null)

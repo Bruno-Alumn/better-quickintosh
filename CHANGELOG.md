@@ -23,7 +23,6 @@ An eighteenth pass: other apps follow Light and Dark, and several controls in Se
   put them all on the current one.
 - **Night Shift:** with hours of your own, starting the shell again no longer undoes what you switched by hand.
 - **Passwords:** the window of "Change Password…" stays open, so that its answer can be read.
-- **Internet Accounts:** "Connect…" can be clicked as soon as an address is typed, without Return first.
 - **Stopwatch:** while it runs with no hundredths on the screen it wakes the shell once a second, not thirty times.
 - **Wi-Fi settings:** the switch is at the right edge, like every other.
 
