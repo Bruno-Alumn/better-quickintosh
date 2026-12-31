@@ -15,13 +15,13 @@ Item{
  // change is shown as it was typed, and nothing is saved that was only looked at.
  property bool plainNote:false
  property bool loading:false
- property bool touched:false
+ property string shown:'' // the text as the editor writes it when nothing was changed: its menu (Paste, Cut) tells nobody
  function sameText(a,b){const tidy=text=>text.replace(/\r/g,'').split('\n').map(line=>line.replace(/\s+$/,'')).join('\n').trim();return tidy(a)===tidy(b)}
- function edited(){if(!editing || loading)return;touched=true;autoSave.restart()}
+ function edited(){if(editing && !loading)autoSave.restart()}
  function show(text){
   loading=true;plainNote=false;formatting.resetDocument();editor.text=text
   if(text && !sameText(editor.text,text)){formatting.resetDocument();plainNote=true;editor.text=text}
-  touched=false;loading=false
+  shown=editor.text;loading=false
  }
  MarkdownEditor{id:formatting;editor:root.plainNote && !root.loading ? null:editor;onEdited:root.edited()}
  property bool searching:false
@@ -42,11 +42,11 @@ Item{
  Component.onDestruction:{saveDraft();saveView();if(held)ShelfState.interaction(false)}
  function saveView(){if(selectedId && editing)NotesState.updateNoteView(selectedId,{cursor:editor.cursorPosition,scrollY:Math.max(0,editorScroll.contentItem.contentY)})}
  Timer{id:restoreView;interval:40;onTriggered:{if(!root.selected)return;const view=root.selected.view || {};editor.cursorPosition=Math.max(0,Math.min(editor.length,Number(view.cursor)||0));editorScroll.contentItem.contentY=Math.max(0,Math.min(Math.max(0,editorScroll.contentItem.contentHeight-editorScroll.contentItem.height),Number(view.scrollY)||0))}}
- function saveDraft(){if(!editing)return;if(!selectedId){if(!editor.text.trim())return;selectedId=NotesState.addNote(editor.text)}else if(touched && selected && selected.text!==editor.text)NotesState.updateNote(selectedId,editor.text)}
+ function saveDraft(){if(!editing)return;if(!selectedId){if(!editor.text.trim())return;selectedId=NotesState.addNote(editor.text)}else if(selected && editor.text!==shown){shown=editor.text;NotesState.updateNote(selectedId,shown)}}
  Timer{id:autoSave;interval:300;onTriggered:root.saveDraft()}
  onVisibleChanged:if(!visible){saveDraft();saveView()}
  function save(){saveDraft();saveView();autoSave.stop();composing=false;selectedId=''}
- function cancel(){saveView();autoSave.stop();if(composing && selectedId)NotesState.removeNote(selectedId);else if(touched && selected && selected.text!==originalText)NotesState.updateNote(selectedId,originalText);composing=false;selectedId=''}
+ function cancel(){saveView();autoSave.stop();if(composing && selectedId)NotesState.removeNote(selectedId);else if(selected && selected.text!==originalText)NotesState.updateNote(selectedId,originalText);composing=false;selectedId=''}
 
  ColumnLayout{anchors.fill:parent;spacing:9
   RowLayout {
@@ -139,7 +139,7 @@ Item{
   }
   ShelfMarkdownFormat{visible:root.editing && !root.plainNote;Layout.preferredWidth:170;formatter:formatting}
   ScrollView{id:editorScroll;visible:root.editing;contentWidth:availableWidth;rightPadding:16;clip:true;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff;ScrollBar.vertical:ShelfScrollBar{}Layout.fillWidth:true;Layout.fillHeight:true
-   TextArea{id:editor;textFormat:root.plainNote ? TextEdit.PlainText:TextEdit.MarkdownText;onTextEdited:root.edited();wrapMode:TextEdit.Wrap;color:ShelfStyle.primary;selectionColor:'#66888888';font.family:ShelfStyle.textFamily;font.pixelSize:14;placeholderText:I18n.tr('Write a note…');background:Rectangle{radius:16;color:ShelfStyle.surface}}
+   TextArea{id:editor;textFormat:root.plainNote ? TextEdit.PlainText:TextEdit.MarkdownText;onTextChanged:root.edited();wrapMode:TextEdit.Wrap;color:ShelfStyle.primary;selectionColor:'#66888888';font.family:ShelfStyle.textFamily;font.pixelSize:14;placeholderText:I18n.tr('Write a note…');background:Rectangle{radius:16;color:ShelfStyle.surface}}
   }
   RowLayout{visible:root.editing;Layout.fillWidth:true
    ShelfButton{flat:true;text:I18n.tr('Cancel');onClicked:root.cancel()}

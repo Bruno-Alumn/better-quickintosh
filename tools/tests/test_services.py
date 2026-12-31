@@ -244,30 +244,30 @@ class AfterARestart(unittest.TestCase):
 
     def test_reminders(self):
         hour = 3600000
-        items = [dict(id=1, title="late", at=-2 * hour), dict(id=2, title="yesterday", at=-13 * hour), dict(id=3, title="rang", at=-hour, fired=True, open=True),
-                 dict(id=4, title="answered", at=-hour, fired=True, open=False), dict(id=5, title="old file", at=-hour, fired=True), dict(id=6, title="later", at=hour)]
+        items = [dict(id=1, title="late", at=-2 * hour), dict(id=2, title="yesterday", at=-13 * hour), dict(id=3, title="rang", at=-hour, fired=True),
+                 dict(id=4, title="rang yesterday", at=-14 * hour, fired=True), dict(id=6, title="later", at=hour)]
         code = "const now = 1e12; Date.now = () => now; const said = [], due = [], Native = {I18n: {tr: t => t, date: () => 'D'}, ShellConfig: {timeFormat: 'HH:mm'}}, Quickshell = {execDetached: c => said.push(c[4])};\n" \
             + f"const root = {{ringing: null, queue: [], persist() {{}}, due: r => due.push(r.title), items: {json.dumps(items)}.map(r => Object.assign(r, {{at: now + r.at}}))}};\n" \
-            + qml("rosa/services/Reminders.qml", "check", "ring", "nextRing", "answered", "finish", "finishRing")
-        self.assertEqual(run_qml(code, "(root.check(true), root.finishRing(), root.nextRing(), [due, said, root.ringing, root.items.map(r => !!r.open)])"),
-                         [["late", "rang"], ["yesterday · D"], None, [False] * 6])
+            + qml("rosa/services/Reminders.qml", "check", "ring", "nextRing", "finish", "finishRing")
+        self.assertEqual(run_qml(code, "(root.check(true), root.finishRing(), root.check(true), [due, said, root.ringing])"),
+                         [["late"], ["yesterday · D"], None])
 
 
 class IslandNotes(unittest.TestCase):
     def test_a_note_that_is_only_looked_at(self):
         source = (REPO / "overlay/island-shelf/ShelfNotes.qml").read_text(encoding="utf-8")
         code = """const saved = [], formatting = {resetDocument() {}, clearTypingStyle() {}}, autoSave = {restart() {}};
-const root = {plainNote: false, loading: false, touched: false, editing: true, selectedId: 'n', selected: null};
+const root = {plainNote: false, loading: false, shown: '', editing: true, selectedId: 'n', selected: null};
 // Rich text: a single line break is a space.
 const editor = {get text() { return this.is }, set text(t) { this.is = root.plainNote ? t : t.replace(/([^\\n])\\n(?!\\n)/g, '$1 ') + '\\n\\n'; }};
 const NotesState = {addNote() {}, updateNote: (id, text) => saved.push(text)};
 """
         def body(name):
             text = qml("island-shelf/ShelfNotes.qml", name)
-            return re.sub(r"(?<![\w.'])(plainNote|loading|touched|editing|selectedId|selected)\b", r"root.\1", text)
+            return re.sub(r"(?<![\w.'])(plainNote|loading|shown|editing|selectedId|selected)\b", r"root.\1", text)
         code += "\n".join(body(name) for name in ("sameText", "edited", "show", "saveDraft")) + "\nconst {sameText} = root;\n"
-        self.assertIn("onTextEdited:root.edited()", source)
-        self.assertEqual(run_qml(code, "['milk\\neggs', 'one\\n\\ntwo'].map(text => { root.selected = {text}; root.show(text); root.saveDraft(); return [root.plainNote, editor.text.trim()] }).concat([saved.length, (editor.is += '!', root.edited(), root.saveDraft(), saved)])"),
+        self.assertIn("onTextChanged:root.edited()", source)
+        self.assertEqual(run_qml(code, "['milk\\neggs', 'one\\n\\ntwo'].map(text => { root.selected = {text}; root.show(text); root.saveDraft(); return [root.plainNote, editor.text.trim()] }).concat([saved.length, (editor.is += '!', root.saveDraft(), saved)])"),
                          [[True, "milk\neggs"], [False, "one\n\ntwo"], 0, ["one\n\ntwo\n\n!"]])
 
 
@@ -1467,7 +1467,8 @@ class ReminderText(unittest.TestCase):
 
     def test_hours_with_minutes_and_weeks(self):
         self.check({"Call in 1 hour 30 minutes": "Call | 2026-12-30 15:50", "Call in 2h and 5 min": "Call | 2026-12-30 16:25", "Pay in 2 weeks": "Pay | 2027-01-13 14:20",
-                    "Pay in 1 week at 9:00": "Pay | 2027-01-06 09:00", "Позвонить через 1 час 15 минут": "Позвонить | 2026-12-30 15:35", "Call in 1 hour": "Call | 2026-12-30 15:20"})
+                    "Pay in 1 week at 9:00": "Pay | 2027-01-06 09:00", "Позвонить через 1 час 15 минут": "Позвонить | 2026-12-30 15:35", "Call in 1 hour": "Call | 2026-12-30 15:20", "Hand in week 3 report tomorrow at 9:00": "Hand in week 3 report | 2026-12-31 09:00",
+                    "Call in an hour": "Call in an hour | 2026-12-30 15:20"})
 
     def test_a_day_later_is_the_same_time(self):
         self.check({"Water in 1 day": "Water | 2027-03-28 14:20"}, now="2027-03-27T14:20:00")
@@ -1480,6 +1481,14 @@ class CalendarDay(unittest.TestCase):
         # Also while it is turning: December is on the screen, January is coming.
         self.assertEqual(run_qml(code + "\nroot.select(new Date(2026, 11, 5, 18)); root.select(new Date(2027, 0, 5)); swap.running = true; root.select(new Date(2027, 0, 6)); root.select(new Date(2026, 11, 6));",
                                  "log.concat(root.sel.getHours())"), ["stay", "0 1", "stay", "11 -1", 0])
+
+
+class EmojiSearch(unittest.TestCase):
+    def test_return_right_after_the_last_letter(self):
+        code = "const chosen = [], filterDelay = {running: true, stop() { this.running = false; }}, grid = {currentIndex: 0};\n" \
+            + "const root = {}, EmojiState = {filtered: ['check'], refresh() { this.filtered = ['pizza']; }, choose: e => chosen.push(e)}, refresh = () => EmojiState.refresh();\n" \
+            + qml("services/EmojiState.qml", "settle") + "\nEmojiState.settle = root.settle;\n" + qml("components/EmojiPicker.qml", "chooseFirst")
+        self.assertEqual(run_qml(code, "(root.chooseFirst(), chosen)"), ["pizza"])
 
 
 class SettingsWaiting(unittest.TestCase):
@@ -2746,6 +2755,25 @@ class TrayFiles(unittest.TestCase):
         with zipfile.ZipFile(shelf.archive([str(self.home / "box")])) as archive:
             self.assertEqual(sorted(archive.namelist()), ["box/deep/note", "box/empty/", "box/link"])
             self.assertEqual((archive.read("box/link"), stat.S_ISLNK(archive.getinfo("box/link").external_attr >> 16)), (b"deep/note", True))
+            made = Path(archive.filename)
+        shelf.managed = lambda values: [Path(v) for v in values]
+        shelf.unpack([str(made)])
+        link, = (p for p in made.parent.rglob("link"))
+        self.assertEqual((link.is_symlink(), link.read_text()), (True, "x"))
+
+    def test_an_archive_with_a_link_that_leads_out(self):
+        for links in ({"box/link": "../../secret"}, {"link": "/etc/passwd"}, {"s/up": "..", "out": "s/up/../secret"}, {"s": ".", "s/s/s": "../../.."}):
+            path = self.home / "bad.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name, leads in links.items():
+                    link = zipfile.ZipInfo(name)
+                    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    archive.writestr(link, leads)
+            shelf = self.shelf(path)
+            shelf.managed = lambda values: [Path(v) for v in values]
+            with self.assertRaisesRegex((ValueError, OSError), "unsafe|exists"):
+                shelf.unpack([str(path)])
+            self.assertEqual([p.name for p in self.home.iterdir()], ["bad.zip"])
 
     @unittest.skipIf(os.geteuid() == 0, "root may read everything")
     def test_an_archive_that_would_not_be_whole_is_not_made(self):
@@ -2788,7 +2816,7 @@ class TrayFiles(unittest.TestCase):
         with mock.patch("PIL.Image.open", side_effect=lambda path: seen.append(path.name) or (_ for _ in ()).throw(ValueError("photo"))):
             with self.assertRaisesRegex(ValueError, "photo"):
                 shelf.transform({"paths": [str(photo), str(video)], "operation": "compress", "format": "webp"})
-        self.assertEqual(seen, [(["b.mp4"], "automatic"), "a.png"])
+        self.assertEqual(seen, ["a.png"])  # before minutes of video
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_grey_with_16_bits(self):

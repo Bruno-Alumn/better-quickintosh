@@ -85,11 +85,22 @@ class FileOperations(MediaOperations):
             with zipfile.ZipFile(src) as archive:
                 entries=archive.infolist()
                 if len(entries)>10000 or sum(x.file_size for x in entries)>2*1024**3:raise ValueError('Archive is too large')
+                links=[x for x in entries if stat.S_ISLNK(x.external_attr>>16)]
                 for item in entries:
                     p=Path(item.filename)
-                    if p.is_absolute() or '..' in p.parts or '\\' in item.filename or stat.S_ISLNK(item.external_attr>>16):raise ValueError('Archive contains an unsafe path')
+                    if p.is_absolute() or '..' in p.parts or '\\' in item.filename:raise ValueError('Archive contains an unsafe path')
                 folder=Path(tempfile.mkdtemp(prefix=src.stem+'-',dir=src.parent))
-                try:archive.extractall(folder)
+                try:
+                    archive.extractall(folder,[x for x in entries if x not in links])
+                    # Links last, so that nothing is written through one, and only to what is in the folder.
+                    for item in links:
+                        link=folder/item.filename;leads=os.fsdecode(archive.read(item))
+                        if os.path.isabs(leads) or not Path(os.path.normpath(link.parent/leads)).is_relative_to(folder) or not link.parent.resolve().is_relative_to(folder.resolve()):
+                            raise ValueError('Archive contains an unsafe path')
+                        link.parent.mkdir(parents=True,exist_ok=True)
+                        os.symlink(leads,link)
+                    # And through one another: "a/../x" is somewhere else when a is a link.
+                    if any(not (folder/x.filename).resolve().is_relative_to(folder.resolve()) for x in links):raise ValueError('Archive contains an unsafe path')
                 except Exception:shutil.rmtree(folder);raise
                 outputs.append(str(folder))
         self.add(outputs)
@@ -192,7 +203,8 @@ class FileOperations(MediaOperations):
         if videos and others and op in ('compress','convert','resize','rotate','metadata'):
             # Each kind by its own tool, in a format that it has.
             def some(chosen,formats):return dict(event,paths=[str(p) for p in chosen],format=fmt if fmt in formats else 'automatic')
-            return self.transform(some(videos,('mp4','webm','mkv','gif')))+self.transform(some(others,('png','jpeg','webp')))
+            # The quick ones first: one that cannot be read is not found out after minutes of video.
+            return self.transform(some(others,('png','jpeg','webp')))+self.transform(some(videos,('mp4','webm','mkv','gif')))
         if videos:return self.video_transform(paths,event)
         if all(p.suffix.lower()=='.pdf' for p in paths) or (op=='pdf' and any(p.suffix.lower()=='.pdf' for p in paths)):return self.pdf_transform(paths,event)
         if op=='background':return self.remove_background(paths,event)

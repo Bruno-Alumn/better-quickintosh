@@ -202,6 +202,7 @@ property bool padRequested:false
         pointerLeave.stop()
         if(dashboardCover)dashboardCover=false
         if(hub.kind==="tray"){NativeSettings.ShelfState.reveal(6);return}
+        if(hub.kind==="remind"){Reminders.nextRing();return} // seen; it stays in the calendar
         if(wideKind===""){toggleDashboardFromPointer();return}
         force.stop()
         hushed=false
@@ -1841,6 +1842,7 @@ PadUI.ControllerScope {
                 }
                 onTapped: {
                     if(handledPress)return
+                    if(win.hub.kind==="remind"){Reminders.nextRing();return}
                     if(win.hub.kind==="tray"){win.dashboardRequested=true;NativeSettings.ShelfState.reveal(6);return}
                     if (win.wide) {
                         if (VoiceCalls.incoming) VoiceCalls.dismissIncoming();

@@ -14,7 +14,7 @@ Singleton {
  property int requestSerial:0
  property double requestedAt:0
  property real placementMs:0
- IpcHandler{target:"emoji";function openFromIsland():void{root.toggle(true)} function status():string{return JSON.stringify({opened:root.opened,pending:root.pending,items:root.items.length,caret:root.caretAnchor,placementMs:root.placementMs})}}
+ IpcHandler{target:"emoji";function openFromIsland():void{root.toggle(true)} function status():string{return JSON.stringify({opened:root.opened,letters:root.query.length,found:root.filtered.length,pending:root.pending,items:root.items.length,caret:root.caretAnchor,placementMs:root.placementMs})}}
  property bool caretAnchor:false
  property string screenName:''
  property point pointer:Qt.point(0,0)
@@ -72,6 +72,8 @@ Singleton {
  onQueryChanged:filterDelay.restart()
  onCategoryChanged:refresh()
  Timer{id:filterDelay;interval:25;onTriggered:root.refresh()}
+ // Return right after the last letter means what was typed, not the list from before it.
+ function settle(){if(filterDelay.running){filterDelay.stop();refresh()}}
  function toggle(fromIsland){if(opened || pending){close();return}centered=fromIsland===true;pending=true;requestedAt=Date.now();requestSerial++;if(workerReady)placement.write(JSON.stringify({serial:requestSerial})+'\n');else workerWanted=true}
  function present(data){if(!pending || data.serial!==requestSerial)return;placementMs=Date.now()-requestedAt;target=data.target;screenName=data.screen;pointer=Qt.point(data.x,data.y);caretAnchor=data.caret;query='';category=-1;refresh();pending=false;opened=true}
  function close(){pending=false;opened=false}
