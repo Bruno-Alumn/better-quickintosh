@@ -242,24 +242,6 @@ Scope {
         onFinished: text => dockRoot._parseActiveWindow(text)
     }
 
-    Process {
-        id: _activeWsQuery
-        property var pendingAddresses: []
-        command: ["sh", "-c", "hyprctl activeworkspace -j 2>/dev/null"]
-        stdout: StdioCollector { id: _activeWsOut }
-        onExited: {
-            try {
-                var d    = JSON.parse(_activeWsOut.text)
-                var wsId = d.id
-                for (var i = 0; i < _activeWsQuery.pendingAddresses.length; i++) {
-                    dockRoot.dispatchLua('hl.dsp.window.move({ workspace = ' + wsId + ', window = "address:' +
-                                          _activeWsQuery.pendingAddresses[i] + '", follow = true })')
-                    dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = "address:' +
-                                          _activeWsQuery.pendingAddresses[i] + '" })')
-                }
-            } catch (e) {}
-        }
-    }
 
     Process {
         id: _stateSave
@@ -436,15 +418,19 @@ Scope {
     function cycleWindow(groupKey, instances) {
         if (!instances || instances.length === 0) return
         var inst = instances.slice().sort(function(a, b) { return a.focusOrder - b.focusOrder })[0]
-        // Focus the owning workspace; never relocate scratchpad windows.
         // The windows of an application that was hidden come back together.
-        for (const w of inst.hidden ? instances.filter(function(i) { return i.hidden && i.cls === inst.cls }) : [inst]) {
+        dockRoot.bringBack(inst.hidden ? instances.filter(function(i) { return i.hidden && i.cls === inst.cls }) : [inst])
+        tahoeSurface.focusWindow(inst.address)
+    }
+
+    // Each to the Space it was hidden on; never relocate scratchpad windows.
+    function bringBack(windows) {
+        for (const w of windows) {
             const parked = String(w.wsName || "").indexOf("special:hidden_") === 0 && dockRoot.hiddenDestinations[w.address]
             const home = parked || (w.hidden && w.ws < 0 && Hyprland.focusedWorkspace ? Hyprland.focusedWorkspace.id : 0)
             if (home) dockRoot.dispatchLua('hl.dsp.window.move({workspace='+home+',window="address:'+w.address+'",follow=false})')
             if (w.hidden) dockRoot.dispatchLua('hl.dsp.window.tag({tag="-quickintosh-hidden",window="address:'+w.address+'"})')
         }
-        tahoeSurface.focusWindow(inst.address)
     }
 
     // exec_cmd runs its argument through `sh -c`, and some callers fall back to
@@ -622,15 +608,17 @@ Scope {
     }
 
     function unhideWindows() {
-        var addrs = []
+        const windows = []
         for (const inst of dockRoot.menuInstances) {
             if(inst.address.indexOf('shell-minimized:')===0)
                 Quickshell.execDetached(["/nix/store/vq4nai7cxppipd3qgirdnma27hxm0m8y-python3-3.14.7-env/bin/python3",Quickshell.shellDir+'/tahoedock/window_state.py','restore-hidden',inst.address])
             else if(inst.address.indexOf('finder-minimized:')===0)
                 Quickshell.execDetached(["/nix/store/vq4nai7cxppipd3qgirdnma27hxm0m8y-python3-3.14.7-env/bin/python3",Quickshell.shellDir+'/tahoedock/finder_windows.py','restore-hidden',inst.address])
-            else addrs.push(inst.address)
+            else windows.push(inst)
         }
-        if(addrs.length){_activeWsQuery.pendingAddresses=addrs;_activeWsQuery.running=true}
+        if (!windows.length) return
+        dockRoot.bringBack(windows)
+        tahoeSurface.focusWindow(windows.sort((a, b) => a.focusOrder - b.focusOrder)[0].address)
     }
 
     function quitWindows() {

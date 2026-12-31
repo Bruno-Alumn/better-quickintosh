@@ -13,6 +13,8 @@ Singleton {
     reloadableId: "theme"
 
     property bool applyToCompositor: false
+    // Only the shell tells the other apps; Settings and the installer have a copy of this too.
+    property bool appliesToApps: false
     property bool settled: false
     property string lastError: ""
 
@@ -501,10 +503,13 @@ Singleton {
 
     readonly property string iconTheme: root.isLight ? "MacTahoe-light" : "MacTahoe-dark"
 
+    readonly property string appScheme: root.isLight ? "prefer-light" : "prefer-dark"
+
     function applySystem() {
-        if (!root.applyToCompositor)
+        if (!root.appliesToApps)
             return
-        var scheme = root.isLight ? "prefer-light" : "prefer-dark"
+        var scheme = root.appScheme
+        ShellConfig.options.appearance.appScheme = scheme
         var gtkTheme = root.isLight ? "MacTahoe-Light" : "MacTahoe-Dark"
         var preferDark = root.isLight ? "false" : "true"
         var script = "setkey() { if command -v dconf >/dev/null 2>&1; then dconf write \"/org/gnome/desktop/interface/$1\" \"'$2'\"; "
@@ -515,6 +520,10 @@ Singleton {
             + "for g in \"$HOME/.config/gtk-3.0/settings.ini\" \"$HOME/.config/gtk-4.0/settings.ini\"; do "
             + "setini \"$g\" gtk-theme-name \"$5\"; "
             + "setini \"$g\" gtk-application-prefer-dark-theme \"$6\"; done; "
+            // This one names the theme's folder, and wins over the name above.
+            + "css=\"$HOME/.config/gtk-3.0/gtk.css\"; if [ -w \"$css\" ]; then new=$(sed -E \"s#/MacTahoe-(Light|Dark)/#/$5/#\" \"$css\"); "
+            + "theme=$(printf '%s\\n' \"$new\" | sed -n 's/^@import url(\"\\(.*\\)\");.*/\\1/p' | head -n 1); "
+            + "if [ -f \"$theme\" ]; then printf '%s\\n' \"$new\" > \"$css\"; fi; fi; "
             + "for d in \"$HOME/.local/share/icons\" \"$HOME/.icons\" /usr/share/icons; do "
             + "if [ -d \"$d/$2\" ]; then setkey icon-theme \"$2\"; "
             + "for g in \"$HOME/.config/gtk-3.0/settings.ini\" \"$HOME/.config/gtk-4.0/settings.ini\"; do "
@@ -592,7 +601,11 @@ Singleton {
     Timer {
         id: settleTimer
         interval: 800
-        onTriggered: root.settled = true
+        onTriggered: {
+            root.settled = true
+            // Once, for a look that was chosen before the other apps were told.
+            if (ShellConfig.options.appearance.appScheme !== root.appScheme) systemTimer.restart()
+        }
     }
 
     onModeChanged: if (root.settled) systemTimer.restart()

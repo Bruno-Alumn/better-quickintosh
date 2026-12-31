@@ -803,7 +803,7 @@ ShellRoot {
         }
     }
 
-    Component.onCompleted: { ShelfState.desktop=true; appRoot.decideStartup() }
+    Component.onCompleted: { Theme.appliesToApps=true; ShelfState.desktop=true; appRoot.decideStartup() }
 
     LazyLoader {
         active:appRoot.desktopVisible

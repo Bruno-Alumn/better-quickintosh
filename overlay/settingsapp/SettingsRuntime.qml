@@ -29,7 +29,6 @@ Scope{
  function minutes(value){const parts=String(value).split(':');return Number(parts[0])*60+Number(parts[1])}
  Binding{target:NightShift;property:'runtimeOwner';value:root.enabled}
  property string appliedRule:''
- property string lastSchedule:''
  function updateEnergy(){
   if(!enabled || !ShellConfig.ready || ShellConfig.profileBusy || !ShellConfig.profileAvailable)return
   const rule=ShellConfig.options.battery.lowPowerRule
@@ -44,13 +43,15 @@ Scope{
   if(!enabled || !ShellConfig.ready)return
   const session=ShellConfig.options.session
   // Sunset to sunrise is NightShift's own schedule.
-  if(!session.nightSchedule || session.nightShiftSchedule==='sun'){lastSchedule='';return}
+  if(!session.nightSchedule || session.nightShiftSchedule==='sun'){session.nightHoursApplied='';return}
   const start=minutes(session.nightFrom),end=minutes(session.nightTo)
   const active=NightShift.scheduledAt(time,start,end)
   const key=[start,end,active].join(':')
-  if(lastSchedule===key)return
-  lastSchedule=key
-  if(NightShift.available)NightShift.enabled=active
+  // Kept over a restart, or that would undo what was switched by hand since.
+  // Before the daemon has told its state, that would undo the switch.
+  if(session.nightHoursApplied===key || !NightShift.available || !AmbientDisplay.ready)return
+  session.nightHoursApplied=key
+  NightShift.enabled=active
  }
  Connections{target:BatteryHealthState;function onOnBatteryChanged(){Qt.callLater(root.updateEnergy)}}
  Connections{target:ShellConfig.options.session

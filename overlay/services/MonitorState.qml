@@ -25,6 +25,7 @@ Singleton{
    const original=baseline[i]
    return !original || Object.keys(draft).some(key=>{
     if(draft[key]===original[key])return false
+    if(key==="scale")return Math.abs(draft.scale-original.scale)>=.006 // Hyprland tells two decimals
     if(key!=="mode")return true
     const a=draft.mode.split("@"),b=original.mode.split("@")
     return a[0]!==b[0] || !(Math.abs(Number(a[1])-Number(b[1]))<.01)
@@ -81,7 +82,11 @@ Singleton{
   }
   error=''
   setDrafts(baseline.map(s=>Object.assign({},s,saved.find(p=>p.output===s.output))))}
- function dimensions(s){const m=String(s.mode || "preferred").match(/^(\d+)x(\d+)/),raw=monitors.find(m=>m.name===s.output);let w=m ? Number(m[1]):(raw?.width || 1920),h=m ? Number(m[2]):(raw?.height || 1080);const scale=DisplayLayout.effectiveScale(w,h,s.scale);if(s.transform%2){const swap=w;w=h;h=swap}return {w:Math.round(w/scale),h:Math.round(h/scale)}}
+ function pixels(s){const m=String(s.mode || "preferred").match(/^(\d+)x(\d+)/),raw=monitors.find(m=>m.name===s.output);return {w:m ? Number(m[1]):(raw?.width || 1920),h:m ? Number(m[2]):(raw?.height || 1080)}}
+ function effectiveScale(s,scale){const p=pixels(s);return DisplayLayout.effectiveScale(p.w,p.h,scale)}
+ function nextScale(s,direction){const p=pixels(s);return DisplayLayout.nextScale(p.w,p.h,s.scale,direction)}
+ function chosenScale(s,offered){const p=pixels(s);return DisplayLayout.chosenScale(p.w,p.h,s.scale,offered)}
+ function dimensions(s){let {w,h}=pixels(s);const scale=DisplayLayout.effectiveScale(w,h,s.scale);if(s.transform%2){const swap=w;w=h;h=swap}return {w:Math.round(w/scale),h:Math.round(h/scale)}}
  function position(s){const m=String(s.position || "0x0").match(/^(-?\d+)x(-?\d+)$/);return {x:m ? Number(m[1]):0,y:m ? Number(m[2]):0}}
  function beside(output,other,direction){const a=drafts.find(s=>s.output===output),b=drafts.find(s=>s.output===other);if(!a || !b)return;const p=position(b),ad=dimensions(a),bd=dimensions(b);update(output,{position:Math.round(p.x+(direction==='right' ? bd.w:direction==='left' ? -ad.w:0))+'x'+Math.round(p.y+(direction==='below' ? bd.h:direction==='above' ? -ad.h:0))})}
  Process{

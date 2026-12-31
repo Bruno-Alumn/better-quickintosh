@@ -80,7 +80,7 @@ ContentPage {
             spacing: 12
             ColumnLayout {
                 Layout.fillWidth: true
-                CFText { text: "Wi-Fi" }
+                CFText { Layout.fillWidth: true; text: "Wi-Fi" } // else the column is as wide as it, and the switch beside it
                 CFText {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap

@@ -297,6 +297,8 @@ Singleton {
                 property real   glassDarkenStrength: 0.50
                 property string accentOverride: ""
                 property bool   blurApplied:  false
+                // What the other apps were told last: prefer-light | prefer-dark.
+                property string appScheme:    ""
                 property string blurStatus:   ""
             }
 
@@ -470,6 +472,8 @@ Singleton {
                 property bool nightSchedule: false
                 property string nightFrom: "21:00"
                 property string nightTo: "07:00"
+                // What the hours applied last, see SettingsRuntime.
+                property string nightHoursApplied: ""
             }
 
             property JsonObject controlCenter: JsonObject {

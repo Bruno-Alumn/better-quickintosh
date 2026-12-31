@@ -589,7 +589,7 @@ ScrollView{
   if(name==='hotspot-band'){const band=['any','2.4','5'][value];if(band)Hotspot.configure({band:band});return}
   if(name==='hotspot-auto-off'){Hotspot.configure({autoOff:!!value});return}
   if(name==='hotspot-install'){const command=Hotspot.state.installCommand || [];if(command.length)SettingsState.open(['kitty','--hold','--title',I18n.tr('Install dnsmasq'),'-e'].concat(command));return}
-  const commands={password:['kitty','--title','Change Password','-e','passwd'],passwords:['seahorse'],backups:['pika-backup'],scanner:['simple-scan'],'network-editor':['nm-connection-editor'],steam:['steam']}
+  const commands={password:['kitty','--hold','--title','Change Password','-e','passwd'],passwords:['seahorse'],backups:['pika-backup'],scanner:['simple-scan'],'network-editor':['nm-connection-editor'],steam:['steam']}
   if(commands[name]){SettingsState.open(commands[name]);return}
   if(name==='printing')Qt.openUrlExternally('http://localhost:631/printers/')
  }

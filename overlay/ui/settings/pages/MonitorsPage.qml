@@ -24,6 +24,8 @@ ColumnLayout {
  readonly property var peers: MonitorState.drafts.filter(s=>s.output!==selected && !s.disabled && !s.mirror).map(s=>s.output)
  readonly property bool mirroredByOthers: MonitorState.drafts.some(s=>s.mirror===selected && !s.disabled)
  readonly property bool multiple: MonitorState.drafts.length>1
+ readonly property var offeredScales: [1.5,1.25,1,.85,.75]
+ readonly property real chosenScale: chosen ? MonitorState.chosenScale(chosen,offeredScales):-1
  readonly property bool canMove: !!chosen && !chosen.disabled && !chosen.mirror
  property bool advanced: false
  property bool profilesOpen: false
@@ -257,21 +259,21 @@ ColumnLayout {
     Layout.fillWidth:true;spacing:8
     Line {
      label:I18n.tr("Scale")
-     TahoeButton { settingsAction:true;objectName:"scale-down";text:I18n.tr("−");Accessible.name:I18n.tr("Decrease scale");implicitWidth:32;enabled:root.chosen?.scale>.5;onClicked:root.update({scale:Math.max(.5,(Math.round(root.chosen.scale*20)-1)/20)})}
+     TahoeButton { settingsAction:true;objectName:"scale-down";text:I18n.tr("−");Accessible.name:I18n.tr("Decrease scale");implicitWidth:32;enabled:!!root.chosen && MonitorState.nextScale(root.chosen,-1)<root.chosen.scale-.006;onClicked:root.update({scale:MonitorState.nextScale(root.chosen,-1)})}
      Caption {Layout.preferredWidth:54;horizontalAlignment:Text.AlignHCenter;text:Math.round((root.chosen?.scale || 1)*100)+"%";font.weight:Font.Medium}
-     TahoeButton { settingsAction:true;objectName:"scale-up";text:I18n.tr("+");Accessible.name:I18n.tr("Increase scale");implicitWidth:32;enabled:root.chosen?.scale<4;onClicked:root.update({scale:Math.min(4,(Math.round(root.chosen.scale*20)+1)/20)})}
+     TahoeButton { settingsAction:true;objectName:"scale-up";text:I18n.tr("+");Accessible.name:I18n.tr("Increase scale");implicitWidth:32;enabled:!!root.chosen && MonitorState.nextScale(root.chosen,1)>root.chosen.scale+.006;onClicked:root.update({scale:MonitorState.nextScale(root.chosen,1)})}
     }
     RowLayout {
      Layout.fillWidth:true;Layout.leftMargin:4;Layout.rightMargin:4;spacing:12
      Repeater {
-      model:[1.5,1.25,1,.85,.75]
+      model:root.offeredScales
       delegate:AbstractButton {
        id:preset
        required property real modelData
        objectName:"scale-"+modelData
        Layout.fillWidth:true;Layout.preferredWidth:80;Layout.minimumWidth:0;implicitHeight:86
        hoverEnabled:true
-       checked:root.chosen?.scale===modelData
+       checked:root.chosenScale===modelData
        Accessible.name:I18n.tr("Scale")+" "+Math.round(modelData*100)+"%"
        required property int index
        padding:0
@@ -302,7 +304,7 @@ ColumnLayout {
              : [I18n.tr("Larger text"),"",I18n.tr("Default"),"",I18n.tr("More space")][preset.index]
         }
        }
-       onClicked:root.update({scale:modelData})
+       onClicked:if(root.chosen)root.update({scale:MonitorState.effectiveScale(root.chosen,modelData)})
       }
      }
     }

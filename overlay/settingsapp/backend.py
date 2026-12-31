@@ -649,6 +649,27 @@ def permissions(app):
                 downloads=granted('filesystems','xdg-download',('home','host'))))
 
 
+def allow_home_again(override):
+    """Take back what turning the Home Folder off wrote: what the app itself asks for, maybe all files, holds again."""
+    conf = configparser.ConfigParser(interpolation=None, strict=False, delimiters=('=',))
+    conf.optionxform = str
+    try:
+        conf.read(override)
+        tokens = [token for token in conf['Context']['filesystems'].split(';') if token]
+    except (configparser.Error, KeyError, UnicodeDecodeError):
+        return False
+    if '!home' not in tokens:
+        return False
+    kept = [token for token in tokens if token not in ('!home', '!host')]
+    if kept:
+        conf['Context']['filesystems'] = ';'.join(kept)+';'
+    else:
+        del conf['Context']['filesystems']
+    with open(override, 'w') as file:
+        conf.write(file, space_around_delimiters=False)
+    return True
+
+
 def validate_input(key, value):
     if key not in INPUTS:
         raise ValueError('Unsupported input setting.')
@@ -988,7 +1009,10 @@ def action(name, args):
                    'downloads': ('--filesystem=xdg-download', '--nofilesystem=xdg-download')}
         if args['permission'] not in choices or not isinstance(args['enabled'], bool):
             raise ValueError('Unsupported permission.')
-        remember_file(HOME/'.local/share/flatpak/overrides'/args['app'])
+        override=HOME/'.local/share/flatpak/overrides'/args['app']
+        remember_file(override)
+        if args['permission']=='home' and args['enabled'] and allow_home_again(override) and permissions(args['app'])['grants']['home']:
+            return {}
         flags=[choices[args['permission']][0 if args['enabled'] else 1]]
         if args['permission']=='home' and not args['enabled']:
             flags.append('--nofilesystem=host')

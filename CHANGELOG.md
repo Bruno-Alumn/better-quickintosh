@@ -4,6 +4,33 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.24 - 2026-12-31
+
+An eighteenth pass: other apps follow Light and Dark, and several controls in Settings do what they say.
+
+### Fixed
+
+- **Light and Dark:** GTK, Qt and KDE apps change with the desktop. The shell had the code for it but never ran it, so
+  they stayed dark. An update keeps the light look too. The first start after this update tells the apps once.
+- **Displays:** each press of − and + changes the scale. Some asked for a scale the display cannot have, and the one next
+  to it was used. The scale in use is marked, also when it is not a round number, and an arrangement with such a scale is
+  no longer applied again and again.
+- **Sound:** Output lists only what can be heard, like the menu bar: no HDMI ports with nothing plugged in and no inner
+  parts of the speakers' equalizer. The one in use is always listed.
+- **Sandboxed apps:** turning the Home Folder off and on again gives an app back all it had. One that may read all files
+  was left with the home folder alone.
+- **Dock:** "Show" in the menu of a hidden app brings each window back to its own Space, as a click on the icon does. It
+  put them all on the current one.
+- **Night Shift:** with hours of your own, starting the shell again no longer undoes what you switched by hand.
+- **Passwords:** the window of "Change Password…" stays open, so that its answer can be read.
+- **Stopwatch:** while it runs with no hundredths on the screen it wakes the shell once a second, not thirty times.
+- **Wi-Fi settings:** the switch is at the right edge, like every other.
+
+### Not tested
+
+- On the laptop: it was off. All of it ran in tests, and Light and Dark and the stopwatch in a test session as well.
+- Real GTK and Qt apps changing their look, a Flatpak app on a real system, and a real display with a fractional scale.
+
 ## 0.7.23 - 2026-12-31
 
 A seventeenth pass: the desktop gets the keyboard when it is clicked, hidden Wi-Fi networks can be joined, and widgets can be read on light cards.
