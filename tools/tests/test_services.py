@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -186,8 +187,8 @@ class AlarmSchedule(unittest.TestCase):
 
 
 class SeveralAlarms(unittest.TestCase):
-    CODE = """const I18n = {tr: t => t}; let due = []; const Schedule = {due: () => due}, _alarmSoundProc = {running: false};
-const root = {alarms: ["a", "b", "c"].map(id => ({id, enabled: true})), firingAlarmId: "", _waiting: [], _rings: 0,
+    CODE = """const I18n = {tr: t => t}; let due = []; const Schedule = {due: () => due}, _alarmSoundProc = {running: false}, alarmAdapter = {};
+const root = {_begun: true, alarms: ["a", "b", "c"].map(id => ({id, enabled: true})), firingAlarmId: "", _waiting: [], _rings: 0,
     addAlarm() {}};
 %s
 for (const f of ["_ring", "_ringNext"]) if (!root[f]) throw f;
@@ -211,6 +212,63 @@ const seen = [], stop = f => { seen.push(root.firingAlarmId); root[f](root.firin
 
     def test_a_deleted_one_does_not_ring(self):
         self.assertEqual(self.run_it('ring(["a", "b", "c"]); root.removeAlarm("b"); stop("dismissFiringAlarm"); stop("dismissFiringAlarm")'), [["a", "c"], ""])
+
+
+class AfterARestart(unittest.TestCase):
+    """What was due, or ringing, while the shell was not there."""
+    def alarm(self, now, checked, hour=7, minute=0, **alarm):
+        code = "const Schedule = (() => {" + (SERVICES / "AlarmSchedule.js").read_text(encoding="utf-8").replace(".pragma library", "") + "\nreturn {due}})();\n" \
+            + f"const at = new Date('{now}').getTime(); Date.now = () => at;\nconst rung = [], alarmAdapter = {{checked: new Date('{checked}').getTime() / 60000}};\n" \
+            + f"const root = {{alarms: [{json.dumps(dict({'id': 'a', 'enabled': True, 'hour': hour, 'minute': minute}, **alarm))}], _begun: false, _waiting: [], _lastCheckedMinute: -1, setAlarmEnabled() {{}}, _ring(id) {{ rung.push(id) }}}};\n" \
+            + qml("services/AlarmState.qml", "_begin", "_checkAlarms")
+        return run_qml(code, "(root._checkAlarms(), root._begin(), root._begin(), rung.length)")
+
+    def test_an_alarm_of_a_moment_ago(self):
+        yesterday = "2026-12-22T19:00:00"
+        self.assertEqual([self.alarm(*args) for args in (("2026-12-23T07:00:20", yesterday), ("2026-12-23T07:04:00", yesterday), ("2026-12-23T07:30:00", yesterday),
+                                                         ("2026-12-23T07:04:00", "2026-12-23T07:00:00"), ("2026-12-23T07:04:00", "2026-12-23T07:02:00"), ("2026-12-23T07:00:20", "1970-01-01T00:00:00Z"))],
+                         [1, 1, 0, 0, 0, 1])
+
+    def timer(self, **was):
+        code = "const now = 1e12; Date.now = () => now; const _timerSoundProc = {running: false};\nconst root = {_restored: false, running: false, firing: false, totalMs: 0, endsAtMs: 0, remainingAtPauseMs: 0};\n" \
+            + qml("services/TimerState.qml", "_restore")
+        return run_qml(code, f"(root._restore({json.dumps(json.dumps(was) if was else '')}), [root._restored, root.running, root.firing, root.totalMs, root.remainingAtPauseMs, _timerSoundProc.running])")
+
+    def test_the_timer(self):
+        end = 10**12
+        self.assertEqual(self.timer(), [True, False, False, 0, 0, False])
+        self.assertEqual(self.timer(total=9, left=9, ends=end + 5, running=True, firing=False), [True, True, False, 9, 9, False])
+        self.assertEqual(self.timer(total=9, left=4, ends=end - 5, running=False, firing=False), [True, False, False, 9, 4, False])
+        self.assertEqual(self.timer(total=9, left=9, ends=end - 5, running=True, firing=False), [True, False, True, 9, 9, True])
+        self.assertEqual(self.timer(total=9, left=9, ends=end - 4000000, running=True, firing=False), [True, False, False, 0, 0, False])
+
+    def test_reminders(self):
+        hour = 3600000
+        items = [dict(id=1, title="late", at=-2 * hour), dict(id=2, title="yesterday", at=-13 * hour), dict(id=3, title="rang", at=-hour, fired=True, open=True),
+                 dict(id=4, title="answered", at=-hour, fired=True, open=False), dict(id=5, title="old file", at=-hour, fired=True), dict(id=6, title="later", at=hour)]
+        code = "const now = 1e12; Date.now = () => now; const said = [], due = [], Native = {I18n: {tr: t => t, date: () => 'D'}, ShellConfig: {timeFormat: 'HH:mm'}}, Quickshell = {execDetached: c => said.push(c[4])};\n" \
+            + f"const root = {{ringing: null, queue: [], persist() {{}}, due: r => due.push(r.title), items: {json.dumps(items)}.map(r => Object.assign(r, {{at: now + r.at}}))}};\n" \
+            + qml("rosa/services/Reminders.qml", "check", "ring", "nextRing", "answered", "finish", "finishRing")
+        self.assertEqual(run_qml(code, "(root.check(true), root.finishRing(), root.nextRing(), [due, said, root.ringing, root.items.map(r => !!r.open)])"),
+                         [["late", "rang"], ["yesterday · D"], None, [False] * 6])
+
+
+class IslandNotes(unittest.TestCase):
+    def test_a_note_that_is_only_looked_at(self):
+        source = (REPO / "overlay/island-shelf/ShelfNotes.qml").read_text(encoding="utf-8")
+        code = """const saved = [], formatting = {resetDocument() {}, clearTypingStyle() {}}, autoSave = {restart() {}};
+const root = {plainNote: false, loading: false, touched: false, editing: true, selectedId: 'n', selected: null};
+// Rich text: a single line break is a space.
+const editor = {get text() { return this.is }, set text(t) { this.is = root.plainNote ? t : t.replace(/([^\\n])\\n(?!\\n)/g, '$1 ') + '\\n\\n'; }};
+const NotesState = {addNote() {}, updateNote: (id, text) => saved.push(text)};
+"""
+        def body(name):
+            text = qml("island-shelf/ShelfNotes.qml", name)
+            return re.sub(r"(?<![\w.'])(plainNote|loading|touched|editing|selectedId|selected)\b", r"root.\1", text)
+        code += "\n".join(body(name) for name in ("sameText", "edited", "show", "saveDraft")) + "\nconst {sameText} = root;\n"
+        self.assertIn("onTextEdited:root.edited()", source)
+        self.assertEqual(run_qml(code, "['milk\\neggs', 'one\\n\\ntwo'].map(text => { root.selected = {text}; root.show(text); root.saveDraft(); return [root.plainNote, editor.text.trim()] }).concat([saved.length, (editor.is += '!', root.edited(), root.saveDraft(), saved)])"),
+                         [[True, "milk\neggs"], [False, "one\n\ntwo"], 0, ["one\n\ntwo\n\n!"]])
 
 
 class TimersAfterARestart(unittest.TestCase):
@@ -661,6 +719,11 @@ class WeatherPlaces(unittest.TestCase):
     def test_states_and_countries(self):
         self.assertEqual(self.found("Los Angeles, CA", "Toronto, CA", "Springfield, IL", "London, UK", "London, United Kingdom", "Georgetown, Guyana", "Los Angeles, Chile", "Springfield, Peru", "Dover, DE"),
                          ["US California", "CA Ontario", "US Illinois", "GB England", "GB England", "GY Demerara", "CL Bío Bío", None, "US Delaware"])
+        self.PLACES = [("Madrid", "ES", "Madrid", 3200000), ("Vitória", "BR", "Espírito Santo", 300000), ("Vitoria", "ES", "Basque Country", 250000), ("Salem", "US", "South Carolina", 4000),
+                       ("Stockholm", "SE", "Stockholm", 1500000), ("Casablanca", "MA", "Casablanca-Settat", 3100000), ("Boston", "US", "Massachusetts", 650000), ("Recife", "BR", "Pernambuco", 1600000),
+                       ("Lima", "PE", "Lima", 7700000), ("Santos", "BR", "São Paulo", 430000), ("Cologne", "DE", "North Rhine-Westphalia", 1080000)]
+        self.assertEqual(self.found("Madrid, ES", "Vitória, ES", "Salem, SC", "Stockholm, SE", "Casablanca, MA", "Boston, MA", "Recife, PE", "Lima, PE", "Santos, SP", "Madrid, MG"),
+                         ["ES Madrid", "BR Espírito Santo", "US South Carolina", "SE Stockholm", "MA Casablanca-Settat", "US Massachusetts", "BR Pernambuco", "PE Lima", "BR São Paulo", None])
         self.PLACES = [row for row in self.PLACES if row[0] == "Cologne"]
         self.assertEqual(self.found("Köln, DE", "Köln, Alemania"), ["DE North Rhine-Westphalia"] * 2)
 
@@ -1401,6 +1464,10 @@ class ReminderText(unittest.TestCase):
 
     def test_a_weekday_beside_a_date(self):
         self.check({"Dentist Monday March 8 at 9:00": "Dentist | 2027-03-08 09:00", "Dentist on Monday at 9:00": "Dentist | 2027-01-04 09:00", "Gym Wednesday": "Gym | 2027-01-06 09:00"})
+
+    def test_hours_with_minutes_and_weeks(self):
+        self.check({"Call in 1 hour 30 minutes": "Call | 2026-12-30 15:50", "Call in 2h and 5 min": "Call | 2026-12-30 16:25", "Pay in 2 weeks": "Pay | 2027-01-13 14:20",
+                    "Pay in 1 week at 9:00": "Pay | 2027-01-06 09:00", "Позвонить через 1 час 15 минут": "Позвонить | 2026-12-30 15:35", "Call in 1 hour": "Call | 2026-12-30 15:20"})
 
     def test_a_day_later_is_the_same_time(self):
         self.check({"Water in 1 day": "Water | 2027-03-28 14:20"}, now="2027-03-27T14:20:00")
@@ -2589,8 +2656,8 @@ class TrayFiles(unittest.TestCase):
         home = mock.patch.dict(os.environ, {"HOME": str(self.home)})
         home.start()
         self.addCleanup(home.stop)
-        # The one other module of this folder that file_ops needs is not in the overlay.
-        other = mock.patch.dict(sys.modules, {"media_ops": mock.Mock(MediaOperations=object)})
+        media = load(REPO / "overlay/island-shelf/media_ops.py", "media_ops")
+        other = mock.patch.dict(sys.modules, {"media_ops": media})
         other.start()
         self.addCleanup(other.stop)
         self.ops = load(REPO / "overlay/island-shelf/file_ops.py", "file_ops")
@@ -2669,6 +2736,80 @@ class TrayFiles(unittest.TestCase):
 
     def test_a_name_that_is_not_utf8(self):
         self.assertEqual(os.fsencode(self.whole_shelf().path("file:///tmp/a%F1o%C3%B1")), b"/tmp/a\xf1o\xc3\xb1")
+
+    def test_an_archive_has_links_and_empty_folders(self):
+        shelf = self.whole_shelf()
+        self.file("box/deep/note")
+        (self.home / "box/empty").mkdir()
+        (self.home / "box/link").symlink_to("deep/note")
+        shelf.add([str(self.home / "box")])
+        with zipfile.ZipFile(shelf.archive([str(self.home / "box")])) as archive:
+            self.assertEqual(sorted(archive.namelist()), ["box/deep/note", "box/empty/", "box/link"])
+            self.assertEqual((archive.read("box/link"), stat.S_ISLNK(archive.getinfo("box/link").external_attr >> 16)), (b"deep/note", True))
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read everything")
+    def test_an_archive_that_would_not_be_whole_is_not_made(self):
+        shelf = self.whole_shelf()
+        closed = self.file("box/closed/note").parent
+        shelf.add([str(self.home / "box")])
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        with self.assertRaisesRegex(ValueError, "Cannot read closed"):
+            shelf.archive([str(self.home / "box")])
+        self.assertEqual(list(self.home.rglob("*.zip")), [])
+
+    def test_a_watched_folder_is_quiet_while_nothing_changes(self):
+        shelf, folder = self.whole_shelf(), self.file("watched/one").parent
+        shelf.add([str(folder)])
+        shelf.handle({"action": "track", "paths": [str(folder)]})
+        self.assertEqual(shelf.handle({"action": "scanTracked"}), {"type": "unchanged"})
+        self.file("watched/two")
+        self.assertEqual({row["name"] for row in shelf.handle({"action": "scanTracked"})["items"]}, {"watched", "two"})
+        self.assertEqual(shelf.handle({"action": "scanTracked"}), {"type": "unchanged"})
+
+    def test_clipboard_entries_that_spotlight_does_not_show(self):
+        shelf, clips = self.whole_shelf(), ".cache/quickshell/spotlight_clip/"
+        new, old, pinned, cleared = (self.file(clips + name + ".txt", name) for name in ("new", "old", "pinned", "cleared"))
+        for path in (old, pinned):
+            os.utime(path, (time.time() - 3600,) * 2)
+        (shelf.root / "clipboard-meta.json").write_text(json.dumps({str(pinned): {"pinned": True}, str(cleared): {"pinned": True, "hidden": True}}))
+        def shown(**options):
+            self.file(".config/quickintosh/shell-config.json", json.dumps({"spotlight": {"clipboard": dict({"retentionMinutes": 30}, **options)}}))
+            return [row["text"] for row in shelf.clipboard()]
+        self.assertEqual((shown(), shown(retentionMinutes=480), shown(enableText=False), shown(enabled=False)),
+                         (["pinned", "new"], ["pinned", "new", "old"], [], []))
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_photos_and_videos_together(self):
+        photo, video = self.file("a.png"), self.file("b.mp4")
+        shelf, seen = self.shelf(photo, video), []
+        shelf.managed = lambda values: [Path(v) for v in values]
+        shelf.video_transform = lambda paths, event: seen.append(([p.name for p in paths], event["format"])) or ["video"]
+        with mock.patch("PIL.Image.open", side_effect=lambda path: seen.append(path.name) or (_ for _ in ()).throw(ValueError("photo"))):
+            with self.assertRaisesRegex(ValueError, "photo"):
+                shelf.transform({"paths": [str(photo), str(video)], "operation": "compress", "format": "webp"})
+        self.assertEqual(seen, [(["b.mp4"], "automatic"), "a.png"])
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_grey_with_16_bits(self):
+        from PIL import Image
+        grey = Image.new("I;16", (2, 1))
+        grey.putpixel((0, 0), 32896)
+        grey.putpixel((1, 0), 65535)
+        made = self.ops.opaque(grey)
+        self.assertEqual([made.getpixel((x, 0)) for x in (0, 1)], [(128,) * 3, (255,) * 3])
+
+    def test_a_video_with_odd_sides(self):
+        film, run = self.file("film.webm"), []
+        shelf = self.shelf(film)
+        def ffmpeg(command, **_):
+            run.append(command)
+            raise subprocess.CalledProcessError(187, command, stderr=b"one\nwidth not divisible by 2\n")
+        with mock.patch("subprocess.check_output", return_value=b'{"streams": [{"codec_type": "video"}], "format": {"duration": "3"}}'), \
+                mock.patch("subprocess.run", ffmpeg), self.assertRaisesRegex(ValueError, "^Cannot convert film.webm: width not divisible by 2$"):
+            shelf.video_transform([film], {"operation": "compress"})
+        self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", run[0])
+        self.assertEqual([p.name for p in self.home.rglob("film*")], ["film.webm"])
 
     def test_an_archive_of_a_file_from_before_1980(self):
         shelf, old = self.whole_shelf(), self.file("old")

@@ -12,6 +12,8 @@ var countryNames={brazil:'BR',brasil:'BR',portugal:'PT',france:'FR',franca:'FR',
     denmark:'DK',dinamarca:'DK',finland:'FI',finlandia:'FI',ireland:'IE',irlanda:'IE',greece:'GR',grecia:'GR',poland:'PL',polonia:'PL',turkey:'TR',turquia:'TR',
     morocco:'MA',marruecos:'MA',australia:'AU',chile:'CL',colombia:'CO',peru:'PE',andorra:'AD'};
 var unitedStates={al:'Alabama',ak:'Alaska',az:'Arizona',ar:'Arkansas',ca:'California',co:'Colorado',ct:'Connecticut',de:'Delaware',dc:'District of Columbia',fl:'Florida',ga:'Georgia',hi:'Hawaii',id:'Idaho',il:'Illinois',in:'Indiana',ia:'Iowa',ks:'Kansas',ky:'Kentucky',la:'Louisiana',me:'Maine',md:'Maryland',ma:'Massachusetts',mi:'Michigan',mn:'Minnesota',ms:'Mississippi',mo:'Missouri',mt:'Montana',ne:'Nebraska',nv:'Nevada',nh:'New Hampshire',nj:'New Jersey',nm:'New Mexico',ny:'New York',nc:'North Carolina',nd:'North Dakota',oh:'Ohio',ok:'Oklahoma',or:'Oregon',pa:'Pennsylvania',ri:'Rhode Island',sc:'South Carolina',sd:'South Dakota',tn:'Tennessee',tx:'Texas',ut:'Utah',vt:'Vermont',va:'Virginia',wa:'Washington',wv:'West Virginia',wi:'Wisconsin',wy:'Wyoming'};
+// States of Brazil whose letters are a country's or a state's of the United States as well.
+var isoToo=['al','am','ba','es','ma','mg','ms','mt','pa','pe','pr','ro','rs','sc','se','to'];
 function parse(value) {
     var original=String(value || '').trim(),raw=original.split(',').map(function(x){return x.trim()});
     if(raw.length===2 && raw[0]!=='' && raw[1]!=='' && isFinite(Number(raw[0])) && isFinite(Number(raw[1]))) {
@@ -27,6 +29,9 @@ function parse(value) {
     if(!country && parts.length>1 && /^[A-Za-z]{2}$/.test(parts[0])) {country=parts.shift().toUpperCase();}
     if(!country && parts.length>1 && /^[A-Za-z]{2}$/.test(parts[parts.length-1])) {
         var suffix=normalized(parts[parts.length-1]),state=unitedStates[suffix] || ''; // "Los Angeles, CA", but "Toronto, CA"
+        if(brazilStates[suffix] && isoToo.indexOf(suffix)>=0){ // "Vitória, ES", but "Madrid, ES"; "Salem, SC" too
+            return {name:parts[0],country:parts.pop().toUpperCase(),region:'',state:state,brazil:brazilStates[suffix]};
+        }
         if(brazilStates[suffix]){country='BR';region=brazilStates[suffix];parts.pop();}
         else country=parts.pop().toUpperCase();
     }
@@ -40,6 +45,12 @@ function parse(value) {
     return Object.assign({name:parts[0] || '',country:country,region:region},state ? {state:state}:{});
 }
 function pick(results,query) {
+    if(query.brazil) {
+        var same=(results || []).filter(function(item){return normalized(item.name)===normalized(query.name)});
+        var home={name:query.name,country:'BR',region:query.brazil};
+        var abroad={name:query.name,country:query.country,region:'',state:query.state};
+        return pick(same,home) || pick(same,abroad) || pick(results,home) || pick(results,abroad);
+    }
     if(query.state) {
         // "Köln, DE" is found as Cologne: a name that differs counts last.
         var exactly=(results || []).filter(function(item){return normalized(item.name)===normalized(query.name)});

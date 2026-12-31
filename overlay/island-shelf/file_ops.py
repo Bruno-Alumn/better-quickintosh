@@ -1,7 +1,7 @@
 """Bounded local operations. Generated outputs never overwrite input files."""
 from pathlib import Path
 import fcntl
-import os,shutil,stat,tempfile,zipfile,json,hashlib,time,subprocess,itertools
+import mimetypes,os,shutil,stat,tempfile,zipfile,json,hashlib,time,subprocess,itertools
 
 from media_ops import MediaOperations
 
@@ -22,8 +22,13 @@ def rename_new(src,dst):
     if os.path.lexists(dst):raise ValueError('That name already exists')
     os.rename(src,dst)
 
+def eight(image):
+    # 16 bits of grey to 8: Pillow's own way cuts off all above 255, which is nearly everything.
+    return image.convert('I').point(lambda value:value*(1/257)).convert('L')
+
 def opaque(image):
     # Behind what is transparent comes white, not the colour that happens to be stored there.
+    if image.mode.startswith('I'):image=eight(image)
     if image.mode not in ('LA','RGBA'):return image.convert('RGB')
     from PIL import Image
     image=image.convert('RGBA');page=Image.new('RGBA',image.size,'white');page.alpha_composite(image)
@@ -182,7 +187,13 @@ class FileOperations(MediaOperations):
         if op=='unzip':return self.unpack(event['paths'])
         if op not in ['compress','convert','resize','rotate','metadata','pdf','background','split']:raise ValueError('Unsupported transformation')
         if not paths:raise ValueError('Select files to transform')
-        if any((__import__('mimetypes').guess_type(str(p))[0] or '').startswith('video/') for p in paths):return self.video_transform(paths,event)
+        videos=[p for p in paths if (mimetypes.guess_type(str(p))[0] or '').startswith('video/')]
+        others=[p for p in paths if p not in videos]
+        if videos and others and op in ('compress','convert','resize','rotate','metadata'):
+            # Each kind by its own tool, in a format that it has.
+            def some(chosen,formats):return dict(event,paths=[str(p) for p in chosen],format=fmt if fmt in formats else 'automatic')
+            return self.transform(some(videos,('mp4','webm','mkv','gif')))+self.transform(some(others,('png','jpeg','webp')))
+        if videos:return self.video_transform(paths,event)
         if all(p.suffix.lower()=='.pdf' for p in paths) or (op=='pdf' and any(p.suffix.lower()=='.pdf' for p in paths)):return self.pdf_transform(paths,event)
         if op=='background':return self.remove_background(paths,event)
         from PIL import Image,ImageOps
@@ -204,6 +215,7 @@ class FileOperations(MediaOperations):
                 dst=self.output(src,'.'+targetfmt,event.get('destination','downloads'))
                 try:
                     if targetfmt=='jpeg':im=opaque(im)
+                    elif targetfmt=='webp' and im.mode.startswith('I'):im=eight(im)
                     elif im.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):im=im.convert('RGB')
                     im.info.clear()
                     kwargs={'quality':quality,'optimize':True} if targetfmt!='png' else {'optimize':True}

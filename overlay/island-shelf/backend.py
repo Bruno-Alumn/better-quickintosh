@@ -1,16 +1,24 @@
 """Private reference tray. File drops never move or delete the originals."""
 import itertools
-import json,math,mimetypes,os,re,subprocess,sys,tempfile,time,zipfile
+import json,math,mimetypes,os,re,stat,subprocess,sys,tempfile,time,zipfile
 from pathlib import Path
 from urllib.parse import unquote_to_bytes,urlparse
 
-from file_ops import FileOperations,keep_broken
+from file_ops import FileOperations,keep_broken,opaque
 from app_ops import AppOperations
 from cleanup_ops import CleanupOperations
 from vault_ops import VaultOperations
 from media_queue import MediaQueue
 from transcribe_backend import LANGUAGES as TRANSCRIBE_LANGUAGES
 
+def inside(folder):
+    # Links and empty folders too. One that may not be read is said, not left out.
+    def closed(error):raise ValueError(f'Cannot read {Path(error.filename).name}')
+    for at,folders,names in os.walk(folder,onerror=closed):
+        for name in names:yield Path(at)/name
+        for name in folders:
+            if (Path(at)/name).is_symlink():yield Path(at)/name
+        if not folders and not names:yield Path(at)
 def visible(folder):return [str(p) for p in Path(folder).iterdir() if not p.name.startswith('.')]
 
 class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,MediaQueue):
@@ -85,9 +93,11 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         files=[];total=0
         for base in paths:
             if base.is_symlink():raise ValueError('Archive symlinks from Finder instead')
-            candidates=[base] if base.is_file() else base.rglob('*')
-            for p in candidates:
-                if p.is_symlink() or not p.is_file():continue
+            for p in [base] if base.is_file() else inside(base):
+                if not p.is_symlink() and not p.is_file() and not p.is_dir():continue # a socket or a pipe
+                if p.is_symlink() or p.is_dir():
+                    if len(files)>=10000:raise ValueError('Selection is too large; archive it in Finder')
+                    files.append((p,str(Path(base.name)/p.relative_to(base))));continue
                 total+=p.stat().st_size
                 if len(files)>=10000 or total>2*1024**3:raise ValueError('Selection is too large; archive it in Finder')
                 files.append((p,str(Path(base.name)/p.relative_to(base)) if base.is_dir() else base.name))
@@ -99,7 +109,12 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
                     used=set()
                     for p,name in files:
                         if name in used:raise ValueError('Duplicate archive names; archive folders separately')
-                        z.write(p,name);used.add(name)
+                        used.add(name)
+                        if p.is_symlink():
+                            # The link itself, not what it leads to.
+                            link=zipfile.ZipInfo(name);link.create_system=3;link.external_attr=(stat.S_IFLNK|0o777)<<16
+                            z.writestr(link,os.fsencode(os.readlink(p)))
+                        else:z.write(p,name)
             self.add([tmp]);return tmp
         except Exception:Path(tmp).unlink(missing_ok=True);raise
     def clipboard(self):
@@ -108,10 +123,20 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         try:meta=json.loads((self.root/'clipboard-meta.json').read_text())
         except (OSError,ValueError):meta={}
         if not isinstance(meta,dict):meta={}
+        # As in Spotlight (tools/clipboard-history.py): what is off, cleared or too old is not shown here either.
+        try:options=json.loads((Path.home()/'.config/quickintosh/shell-config.json').read_text())['spotlight']['clipboard']
+        except (OSError,ValueError,KeyError,TypeError):options={}
+        if not isinstance(options,dict):options={}
+        if not options.get('enabled',True):return rows
+        minutes=options.get('retentionMinutes',480);oldest=time.time()-(minutes if minutes in (30,480,10080) else 480)*60
         candidates=[]
         for p in folder.iterdir():
             if p.suffix not in ('.txt','.png') or p.is_symlink() or not p.is_file():continue
             entry=meta.get(str(p),{});entry=entry if isinstance(entry,dict) else {}
+            if entry.get('hidden') or not options.get('enableImage' if p.suffix=='.png' else 'enableText',True):continue
+            try:
+                if not (entry.get('pinned') or entry.get('favorite')) and p.stat().st_mtime<oldest:continue
+            except OSError:continue
             try:candidates.append((not entry.get('pinned',False),not entry.get('favorite',False),-p.stat().st_mtime,p))
             except OSError:continue
         for _,_,_,p in sorted(candidates)[:80]:
@@ -246,6 +271,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
                 changed=changed or seen!=set(current);x['seen']=current;x['whole']=True
             if arrivals:self.add(arrivals)
             elif changed:self.save()
+            else:return dict(type='unchanged') # every 3 seconds: no list of the whole tray for nothing
         elif action=='archive':self.archive(values)
         elif action=='copy':
             paths=self.managed(values)
@@ -290,7 +316,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
                     if getattr(image,'is_animated',False):raise ValueError('Use Finder to convert animated media')
                     fd,tmp=tempfile.mkstemp(prefix=original.stem+'-',suffix='.'+fmt,dir=folder);os.close(fd)
                     try:
-                        converted=image.convert('RGB') if fmt=='jpeg' else image
+                        converted=opaque(image) if fmt=='jpeg' or image.mode.startswith('I') and fmt=='webp' else image
                         converted.save(tmp,format=fmt.upper(),quality=92)
                         self.add([tmp])
                     except Exception:Path(tmp).unlink(missing_ok=True);raise

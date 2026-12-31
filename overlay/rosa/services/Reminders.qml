@@ -23,7 +23,15 @@ Singleton {
             root.queue = root.queue.concat([r]);
     }
 
+    // `open`: it has rung, and nobody has answered yet. It rings again after a restart.
+    function answered(r) {
+        if (!r || !root.items.some(x => x.id === r.id && x.open)) return;
+        root.items = root.items.map(x => x.id === r.id ? Object.assign({}, x, { open: false }) : x);
+        root.persist();
+    }
+
     function nextRing() {
+        root.answered(root.ringing);
         const q = root.queue.slice();
         root.ringing = q.length > 0 ? q.shift() : null;
         root.queue = q;
@@ -134,21 +142,26 @@ Singleton {
 
     function check(boot) {
         const now = Date.now();
-        let fire = [];
+        let fire = [], missed = [];
         let changed = false;
         const next = root.items.map(r => {
-            if (r.fired || r.done || r.at > now)
+            if (r.fired && !(boot && r.open) || r.done || r.at > now)
                 return r;
             changed = true;
             const late = now - r.at;
             if (!boot || late < 12 * 3600000)
                 fire.push(r);
-            return Object.assign({}, r, { fired: true });
+            else
+                missed.push(r);
+            return Object.assign({}, r, { fired: true, open: !missed.includes(r) });
         });
         if (!changed)
             return;
         root.items = next;
         root.persist();
+        if (missed.length > 0)
+            Quickshell.execDetached(["notify-send", "-a", "Reminders", Native.I18n.tr("Missed while the computer was off"),
+                missed.map(r => r.title + " · " + Native.I18n.date(new Date(r.at), "d MMM " + Native.ShellConfig.timeFormat)).join("\n")]);
         for (const r of fire) {
             root.ring(r);
             root.due(r);
@@ -195,15 +208,19 @@ Singleton {
             return m;
         };
 
-        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d)(?=\s)/i);
+        // "in 1 hour 30 minutes" is 90 minutes
+        s = s.replace(/(\s(?:через|in)\s+)(\d+)\s*(?:час(?:а|ов)?|ч|h|hours?|hrs?)\s+(?:and\s+|и\s+)?(\d+)\s*(?:минут[уы]?|мин\.?|м|m|mins?|minutes?)(?=\s)/i,
+                      (all, start, hours, minutes) => start + (Number(hours) * 60 + Number(minutes)) + " min");
+        let m = cut(/\s(?:через|in)\s+(\d+(?:[.,]\d+)?)?\s*(минут[уы]?|мин\.?|м|m|mins?|minutes?|час(?:а|ов)?|ч|h|hours?|hrs?|д(?:ня|ней|ень)|days?|d|недел[юиь]|weeks?|w)(?=\s)/i);
         if (m) {
             const n = m[1] ? parseFloat(m[1].replace(",", ".")) : 1;
             const u = m[2].toLowerCase();
-            const unit = /^(м|m|мин)/.test(u) ? 60000 : /^(ч|h|час)/.test(u) ? 3600000 : 86400000;
+            const weeks = /^(нед|w)/.test(u) ? 7 : 1;
+            const unit = /^(м|m|мин)/.test(u) ? 60000 : /^(ч|h|час)/.test(u) ? 3600000 : 86400000 * weeks;
             // A day is not always 24 hours.
-            relDays = unit === 86400000 && n % 1 === 0 ? n : 0;
+            relDays = unit >= 86400000 && n % 1 === 0 ? n * weeks : 0;
             rel = relDays > 0
-                ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, now.getHours(), now.getMinutes(), now.getSeconds()).getTime() - now.getTime()
+                ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + relDays, now.getHours(), now.getMinutes(), now.getSeconds()).getTime() - now.getTime()
                 : n * unit;
         } else if (cut(/\s(?:через\s+полчаса|in\s+half\s+an\s+hour)(?=\s)/i)) {
             rel = 1800000;
