@@ -892,16 +892,16 @@ class DisplayMenu(unittest.TestCase):
                                    {"quickintosh-power-mode": "eco\n", "quickintosh-fan-state.json": '{"temp_c": 51.4, "mode": "auto"}'})
         self.assertEqual(started, ["hyprctl"])
         self.assertTrue(items["Low Power Mode"]["checked"])
-        self.assertFalse(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertFalse(items["Cooler Boost"]["checked"])
         self.assertTrue(items["Night Shift: Sunset to Sunrise"]["checked"])
-        self.assertTrue(items["Keep Awake (Prevent Sleep)"]["checked"])
+        self.assertTrue(items["Keep Awake"]["checked"])
         self.assertEqual(items["Energy & Cooling"]["detail"], "51°C")
 
     def test_without_state_files(self):
         items, started = self.menu([self.PANEL], fan="max")
         self.assertEqual(sorted(started), ["hyprctl", "power-profile.sh"])
         self.assertTrue(items["High Power Mode"]["checked"])
-        self.assertTrue(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertTrue(items["Cooler Boost"]["checked"])
         self.assertFalse(items["Night Shift: Sunset to Sunrise"]["checked"])
 
     def test_an_external_monitor_is_listed_and_the_panel_described(self):

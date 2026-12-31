@@ -173,8 +173,10 @@ background:Rectangle{anchors.fill:parent;anchors.margins:2;radius:7;color:parent
         }
         SettingsCard {
             Layout.leftMargin:24;Layout.rightMargin:24
+            Text{visible:!(root.stats.total>0);Layout.fillWidth:true;Layout.topMargin:34;Layout.bottomMargin:34;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;text:SettingsState.loading['activity-details'] ? I18n.tr('Loading…'):root.prefs.enabled ? I18n.tr('No activity in this period'):I18n.tr('Turn on App Activity to start recording');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary}
             Item {
-                Layout.fillWidth:true;implicitHeight:285
+                visible:root.stats.total>0
+                Layout.fillWidth:true;Layout.topMargin:6;implicitHeight:285
                 ColumnLayout {
                     anchors.fill:parent;spacing:14
                     RowLayout {
@@ -204,7 +206,6 @@ spacing:4
                                 }
                             }
                         }
-                        Text{anchors.centerIn:parent;visible:!(root.stats.total>0);text:SettingsState.loading['activity-details'] ? I18n.tr('Loading…'):root.prefs.enabled ? I18n.tr('No activity in this period'):I18n.tr('Turn on App Activity to start recording');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary}
                     }
                     Flow {
                         Layout.fillWidth:true

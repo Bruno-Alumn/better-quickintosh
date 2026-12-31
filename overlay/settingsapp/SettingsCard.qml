@@ -18,7 +18,7 @@ ColumnLayout{
  function separators(){return column.children.filter(i=>i.visible && i.height>=40 && i.toString().indexOf('QQuickRepeater')<0)}
 
  Layout.fillWidth:true;spacing:8
- Text{Layout.fillWidth:true;Layout.leftMargin:4;text:I18n.tr(root.title);visible:!!text;font.family:'SF Pro Text';font.pixelSize:Math.round((root.controllerPresentation || root.illustrated ? 13:12)*root.controllerFont);font.weight:Font.DemiBold;color:root.controllerConsole ? 'white':root.controllerPresentation || root.illustrated ? Theme.textPrimary:Theme.textSecondary}
+ Text{Layout.fillWidth:true;Layout.leftMargin:4;text:I18n.tr(root.title);visible:!!text;font.family:'SF Pro Text';font.pixelSize:Math.round((root.controllerPresentation ? 13:12)*root.controllerFont);font.weight:Font.DemiBold;color:root.controllerConsole ? 'white':root.controllerPresentation ? Theme.textPrimary:Theme.textSecondary}
  Rectangle{
   Layout.fillWidth:true;implicitHeight:column.implicitHeight+(root.controllerConsole || root.compactPreview ? 0:root.controllerPresentation ? 24:12);radius:10
   
