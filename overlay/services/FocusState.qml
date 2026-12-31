@@ -26,6 +26,8 @@ Singleton {
  property bool suppressed:false
  property string lastWanted:''
  readonly property string activeApp:Hyprland.activeToplevel?.wayland?.appId || ''
+ // Its entry among the applications, where that has another name than the window.
+ readonly property string activeEntry:activeApp ? DesktopEntries.heuristicLookup(activeApp)?.id || '':''
  function edit(key,value){const next=profiles.map(p=>{if(p.id!==edited.id)return p;const item=Object.assign({},p);item[key]=value;return item});prefs.profiles=next}
  function select(id){editedId=id;if(!chosen)prefs.activeId=id}
  function add(){const id='custom-'+Date.now();prefs.profiles=profiles.concat([{id:id,name:'Custom Focus',appMode:'allow',apps:'',peopleMode:'allow',people:'',allowCritical:true,timeSensitive:false,schedule:false,start:'09:00',end:'17:00',days:[1,2,3,4,5],triggerApps:''}]);select(id)}
@@ -49,7 +51,7 @@ Singleton {
    prefs.profiles=profiles.map((p,i)=>i===0 ? Object.assign({},p,{allowCritical:prefs.allowCritical,schedule:prefs.schedule,start:prefs.start,end:prefs.end,days:prefs.days}):p)
   }
   const now=new Date()
-  const scheduled=profiles.find(p=>Policy.scheduled(p,now) || Policy.matches(p.triggerApps,activeApp))
+  const scheduled=profiles.find(p=>Policy.scheduled(p,now) || Policy.runs(p.triggerApps,[activeApp,activeEntry]))
   const wanted=prefs.autoDndSharing && sharing ? 'sharing':scheduled ? scheduled.id:''
   if(!primary){
    // Settings only looks: it does not know that a schedule was turned off by hand, for one.
@@ -71,6 +73,7 @@ Singleton {
  Connections{target:root.prefs;function onAutoDndSharingChanged(){root.tick()}function onProfilesChanged(){root.tick()}}
  onSharingChanged:tick()
  onActiveAppChanged:tick()
+ onActiveEntryChanged:tick()
  // Everything but the clock arrives as a signal, so tick only while a schedule exists.
  readonly property bool scheduling:SettingsPreferences.ready && (profiles.some(p=>p.schedule) || (primary && !restored))
  Connections{target:SettingsPreferences;function onReadyChanged(){root.tick()}function onLockedChanged(){root.tick()}}

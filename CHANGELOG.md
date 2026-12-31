@@ -4,6 +4,27 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.28 - 2026-12-31
+
+A twenty-second pass: a Focus turns on with its apps, clearing the clipboard keeps what is pinned, and wallpapers take turns every day.
+
+### Fixed
+
+- **Focus:** "When Using Apps" turns the Focus on. The list held "firefox.desktop" and the window says "firefox", so it
+  never did.
+- **Clipboard:** after "Clear Clipboard History" pinned items and favorites stay in the island, as the question says. They
+  were hidden there too. Spotlight goes on without them.
+- **Wallpaper:** "Change wallpaper" also uses the pictures that come with the desktop: as favorites, and while there are
+  none of your own. "1 day" counts from the last change, also while the computer is off; it began again at every start. In
+  random order the same picture does not come twice in a row.
+- **Menus:** Return or Space gives a command once. On a busy computer a short press could count as a held key and give it
+  twice.
+- **Island:** a ringing alarm and the calendar of the classic island show the time with the 12-hour clock too.
+
+### Not tested
+
+- On the laptop: it was off.
+
 ## 0.7.27 - 2026-12-31
 
 A twenty-first pass: alarms take "7:30 PM", calendars follow the menu bar's clock, and the desktop sorts the right way round.

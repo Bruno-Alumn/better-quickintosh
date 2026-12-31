@@ -136,6 +136,8 @@ Scope {
     function keyPressed(event){
         // An open submenu gets the keys: its own window never has the keyboard.
         if(root.subIndex!==-1 && subLoader.item && subLoader.item.opened){subLoader.item.keyPressed(event);return}
+        // One press, one command: a held key repeats, on a busy computer even after a short press.
+        if(!root.opened || event.isAutoRepeat && [Qt.Key_Return,Qt.Key_Enter,Qt.Key_Space].includes(event.key)){event.accepted=true;return}
         if(event.key===Qt.Key_Escape)root.closeRequested()
         else if(event.key===Qt.Key_Left){if(root.menuDepth>0)root.backRequested();else root.stepRequested(-1)}
         else if(event.key===Qt.Key_Down)root.nextEnabled(1)

@@ -58,6 +58,10 @@ wait(lambda: ipc("rice", "status") == "ready", 60)
 check("the shell starts", lambda: ipc("rice", "status") == "ready", lambda: ipc("rice", "status"))
 config_loads()
 check("and is still there after the reload", lambda: ipc("rice", "status") == "ready")
+# This computer draws without a graphics card, and the shell may learn late that a key was let go. A short press of Down
+# then counted as a held one: up to twenty rows, and "Hide" instead of "Quit". Nothing here holds a key to repeat it.
+lua("hl.config({ input = { repeat_rate = 0 } })")
+check("a short press stays one press", lambda: json.loads(ctl("-j", "getoption", "input:repeat_rate"))["int"] == 0, lambda: ctl("getoption", "input:repeat_rate"))
 time.sleep(2)
 screen = ask("monitors")[0]
 check("the glass plugin is loaded", lambda: "hyprglass" in ctl("plugins", "list"), lambda: ctl("plugins", "list"))
@@ -1117,7 +1121,23 @@ def write_back(sent, name):
         time.sleep(0.8)
 
 
+def focus_mode():
+    return json.loads((OUT / "home/.config/quickintosh/shell-config.json").read_text()).get("session", {}).get("focus", False)
+
+
+def use_with(apps):
+    """Settings > Focus > When Using Apps, as its picker writes it."""
+    first, *others = json.loads(SAVED.read_text())["focus"]["profiles"]
+    prefer("focus", profiles=[{**first, "triggerApps": apps}, *others])
+
+
 writer = start("rig.Writer", 600, 300, RIG_TEXT="1")
+use_with("rig.Other.desktop")
+check("a Focus for another app stays off", lambda: focus_mode() is False, focus_mode, 0)
+use_with("rig.Other.desktop\nrig.Writer.desktop")
+check("and one for the app in use goes on", lambda: focus_mode() is True, focus_mode)
+use_with("")
+check("and off again without it", lambda: focus_mode() is False, focus_mode)
 banners_in("island")
 hands.move(600, 700)
 ipc("remind", "demo")

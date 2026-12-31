@@ -348,10 +348,17 @@ class FirstStart(unittest.TestCase):
 
 
 class FocusProfiles(unittest.TestCase):
+    def test_an_app_that_turns_it_on(self):
+        chosen = "firefox.desktop\norg.gnome.Nautilus.desktop, Code"
+        ask = lambda *names: js("FocusPolicy.js", f"runs({json.dumps(chosen)}, {json.dumps(names)})")
+        self.assertEqual([ask("firefox", ""), ask("Org.Gnome.Nautilus"), ask("code-oss", "code.desktop"), ask("kitty", "kitty"), ask("", ""), ask("fire")],
+                         [True, True, True, False, False, False])
+        self.assertIn("Policy.runs(p.triggerApps,[activeApp,activeEntry])", (SERVICES / "FocusState.qml").read_text(encoding="utf-8"))
+
     """services/FocusState.qml: a profile open in Settings while a schedule has chosen another."""
     CODE = """const root = {}, ShellConfig = {ready: true, options: {session: {focus: false}}}, SettingsPreferences = {ready: true, locked: false};
-let on = 'work', activeApp = '';
-const Policy = {scheduled: p => p.id === on, matches: () => false};
+let on = 'work', activeApp = '', activeEntry = '';
+const Policy = {scheduled: p => p.id === on, runs: () => false};
 const scope = {primary: true, restored: true, editedId: '', automation: '', suppressed: false, lastWanted: '', owned: false, changing: false, sharing: false,
   prefs: {activeId: 'dnd', profileVersion: 1, autoDndSharing: true, profiles: ['dnd', 'work', 'sleep'].map(id => ({id, end: '07:00'}))},
   get profiles() { return this.prefs.profiles },
@@ -454,6 +461,40 @@ class AiProvider(unittest.TestCase):
         code = "const log = [], AiConfig = {set: (key, value) => log.push(value)}, answer = pending => { const root = {loginPending: pending}; log.length = 0;" \
             + body + " return [log.length, root.loginPending] };\n"
         self.assertEqual(run_qml(code, "[answer(false), answer(true)]"), [[0, False], [1, False]])
+
+
+class MenuKeys(unittest.TestCase):
+    def test_a_held_return_gives_the_command_once(self):
+        code = "const Qt = {Key_Escape: 1, Key_Left: 2, Key_Down: 3, Key_Up: 4, Key_Return: 5, Key_Enter: 6, Key_Space: 7, Key_Right: 8}, log = [], subLoader = {};\n" \
+            + "const root = {subIndex: -1, menuDepth: 0, opened: true, keyboardIndex: -1, pointerIndex: -1, items: [{label: 'Hide'}, {separator: true}, {label: 'Quit'}],\n" \
+            + "  trigger(item) { log.push(item.label); if (this.closes) this.opened = false }, closeRequested() {}, stepRequested() {}};\n" + qml("ui/topbar/menubar/globalmenu/PopupMenu.qml", "nextEnabled", "keyPressed") \
+            + "\nconst press = (key, isAutoRepeat = false) => { const event = {key, isAutoRepeat}; root.keyPressed(event); return event.accepted };\n"
+        for key in (5, 6, 7):
+            self.assertEqual(run_qml(code, f"[press(3), press(3), press({key}), press({key}, true), press({key}, true), log.join()]"), [True] * 5 + ["Quit"])
+        self.assertEqual(run_qml(code, "[press(3), press(3, true), root.keyboardIndex]"), [True, True, 2])  # held arrows go on
+        self.assertEqual(run_qml(code, "(root.closes = true, [press(3), press(5), press(5), log.join()])"), [True, True, True, "Hide"])  # closed is closed
+
+
+class WallpaperShuffle(unittest.TestCase):
+    def test_which_pictures_take_turns(self):
+        item = lambda path, video=False: {"path": path, "video": video}
+        mine, film, sand, sea = item("/me/a"), item("/me/f", True), item("/s/sand"), item("/s/sea")
+        for personal, favorites, only, wanted in (([mine, film], [], False, [mine]), ([film], [], False, [sand, sea]), ([], [], False, [sand, sea]),
+                                                  ([], ["/s/sea"], True, [sea]), ([mine, film], ["/s/sea", "/me/a", "/me/f", "#123456"], True, [mine, sea]), ([mine], [], True, [])):
+            self.assertEqual(js("WallpaperShuffle.js", f"candidates({json.dumps(personal)}, {json.dumps([sand, sea])}, {json.dumps(favorites)}, {json.dumps(only)})"), wanted)
+
+    def test_the_next_one_is_another(self):
+        three = json.dumps([{"path": p} for p in "abc"])
+        self.assertEqual(js("WallpaperShuffle.js", f"['a','c','x'].map(p => pick({three}, p, -1).path)"), ["b", "a", "a"])
+        self.assertEqual(js("WallpaperShuffle.js", f"[0, .49, .5, .999].map(n => pick({three}, 'b', n).path)"), ["a", "a", "c", "c"])
+        self.assertEqual(js("WallpaperShuffle.js", "[pick([], 'a', 0), pick([{path: 'a'}], 'a', 0), pick([{path: 'a'}], 'b', -1).path]"), [None, None, "a"])
+
+    def test_a_day_goes_on_while_the_computer_is_off(self):
+        code = "const log = [], root = {}, FocusState = {}, WallpaperLibrary = {loaded: true, personal: [{path: 'a'}, {path: 'b'}], shipped: []}, favorites = [], apply = (n, t, i) => { options.path = i.path; log.push(i.path) };\n" \
+            + "const Shuffle = (() => {" + (SERVICES / "WallpaperShuffle.js").read_text(encoding="utf-8").replace(".pragma library", "") + "\nreturn {candidates, pick, due}})();\n" \
+            + "let now = 1e12; Date.now = () => now; const options = {path: 'a', shuffleSeconds: 86400, shuffleLast: 0}, hour = 36e5;\n" + qml("services/WallpaperSettings.qml", "next") \
+            + "\nconst at = h => { now = 1e12 + h * hour; root.next(); return log.join('') };\n"
+        self.assertEqual(run_qml(code, "[at(0), at(2), at(25), at(26), at(50), at(-5), at(18), at(19)]"), ["", "", "b", "b", "ba", "ba", "ba", "bab"])
 
 
 class TrackpadSettings(unittest.TestCase):
@@ -3084,15 +3125,29 @@ class TrayFiles(unittest.TestCase):
 
     def test_clipboard_entries_that_spotlight_does_not_show(self):
         shelf, clips = self.whole_shelf(), ".cache/quickshell/spotlight_clip/"
-        new, old, pinned, cleared = (self.file(clips + name + ".txt", name) for name in ("new", "old", "pinned", "cleared"))
-        for path in (old, pinned):
-            os.utime(path, (time.time() - 3600,) * 2)
-        (shelf.root / "clipboard-meta.json").write_text(json.dumps({str(pinned): {"pinned": True}, str(cleared): {"pinned": True, "hidden": True}}))
+        new, old, pinned, cleared, kept = (self.file(clips + name + ".txt", name) for name in ("new", "old", "pinned", "cleared", "kept"))
+        for path, age in ((old, 3600), (pinned, 3600), (kept, 7200)):
+            os.utime(path, (time.time() - age,) * 2)
+        (shelf.root / "clipboard-meta.json").write_text(json.dumps({str(pinned): {"pinned": True}, str(cleared): {"hidden": True}, str(kept): {"pinned": True, "hidden": True}}))
         def shown(**options):
             self.file(".config/quickintosh/shell-config.json", json.dumps({"spotlight": {"clipboard": dict({"retentionMinutes": 30}, **options)}}))
             return [row["text"] for row in shelf.clipboard()]
         self.assertEqual((shown(), shown(retentionMinutes=480), shown(enableText=False), shown(enabled=False)),
-                         (["pinned", "new"], ["pinned", "new", "old"], [], []))
+                         (["pinned", "kept", "new"], ["pinned", "kept", "new", "old"], [], []))
+
+    def test_clearing_the_clipboard_keeps_what_was_promised(self):
+        """components/ClipboardClear.qml: "Pinned items and favorites stay in the Island.\""""
+        self.assertIn("Pinned items and favorites stay in the Island.", (REPO / "overlay/assets/i18n/en.json").read_text(encoding="utf-8"))
+        shelf, clips = self.whole_shelf(), ".cache/quickshell/spotlight_clip/"
+        for name in ("plain", "pinned", "favorite"):
+            self.file(clips + name + ".txt", name)
+        folder = Path.home() / clips
+        (shelf.root / "clipboard-meta.json").write_text(json.dumps({str(folder / "pinned.txt"): {"pinned": True}, str(folder / "favorite.txt"): {"favorite": True}}))
+        store = load(REPO / "overlay/tools/clipboard-history.py", "clipboard_history").Store(Path.home())
+        store.meta = shelf.root / "clipboard-meta.json"  # one folder for both, as when installed
+        store.execute("clear")
+        self.assertFalse((folder / "plain.txt").exists())
+        self.assertEqual([row["text"] for row in shelf.clipboard()], ["pinned", "favorite"])
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_photos_and_videos_together(self):
@@ -3221,7 +3276,10 @@ class TrayFiles(unittest.TestCase):
             return {"data": [charge], "has_more": False} if "stripe" in url else [{"base": "USD", "quote": "EUR", "rate": 0.92, "date": "2026-12-30"}]
         tools.save({"sales": {"providers": ["stripe"], "convertCurrency": True, "currency": "USD"}})
         with mock.patch.object(tools, "secret", return_value="K"), mock.patch.object(tools, "get", get):
-            shown = json.dumps(tools.sales())
+            sales = tools.sales()
+        for chart in sales["charts"]:
+            del chart["elapsedHours"]  # the time of day: between 21 and 22 o'clock it looked like an amount
+        shown = json.dumps(sales)
         self.assertIn("21.73", shown)
         self.assertNotRegex(shown, r"21\.\d{3}")
 
