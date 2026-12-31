@@ -20,7 +20,7 @@ A nineteenth pass: the Trackpad page works on the laptop, Dock stacks tell how m
 - **Network and VPN settings:** the page is up to date when it comes to the front, also after a change in the connection
   editor or while Settings was closed. The loopback interface is no longer offered as a connection to switch off.
 - **Light and Dark:** switching twice in quick succession cannot leave GTK's style file empty, and a style file that is a
-  link stays one. An update no longer rewrites the settings of GTK 4 each time while the look is dark.
+  link stays one. An update no longer rewrites the settings of GTK 4 each time.
 - **Sandboxed apps:** turning the Home Folder on again keeps comments and everything else in the app's permission file.
 - **Stopwatch widget:** the copy behind glass panels no longer counts as one that shows hundredths.
 
