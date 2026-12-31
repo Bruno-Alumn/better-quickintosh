@@ -108,7 +108,7 @@ items += [
     {
         "type": "item",
         "label": "Low Power Mode",
-        "subtitle": "Quiet fan & reduced CPU power cap",
+        "subtitle": "Quieter and slower",
         "checked": (profile == "power-saver"),
         "command": [power_sh, "power-saver"]
     },
@@ -126,13 +126,13 @@ items += [
     },
     {
         "type": "item",
-        "label": "Cooler Boost (Max Fan)",
+        "label": "Cooler Boost",
         "checked": fan_max,
         "command": [boost_sh, "off" if fan_max else "max"]
     },
     {
         "type": "item",
-        "label": "Keep Awake (Prevent Sleep)",
+        "label": "Keep Awake",
         "checked": caffeine_on,
         "command": [
             "sh", "-c",

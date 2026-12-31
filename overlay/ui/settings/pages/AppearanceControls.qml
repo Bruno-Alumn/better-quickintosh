@@ -37,7 +37,7 @@ ColumnLayout {
   color:Theme.isLight ? '#f2f2f4':'#28282a'
   border.width:SettingsPreferences.accessibility.increaseContrast ? 1:0
   border.color:Theme.textSecondary
-  ColumnLayout{id:body;anchors{left:parent.left;right:parent.right;top:parent.top;margins:10}spacing:6}
+  ColumnLayout{id:body;anchors{left:parent.left;right:parent.right;top:parent.top;margins:10;leftMargin:16;rightMargin:16}spacing:6}
  }
  component Rule:Rectangle{Layout.fillWidth:true;implicitHeight:1;color:Theme.isLight ? '#14000000':'#12ffffff'}
  component Label:Text{color:Theme.textPrimary;font.family:'SF Pro Text';font.pixelSize:13;Layout.fillWidth:true;wrapMode:Text.WordWrap}
@@ -119,7 +119,6 @@ ColumnLayout {
     Item { Layout.fillHeight:true }
     TahoeButton { settingsAction:true;
      objectName:"open-window-effects"
-     highlighted:true
      text:I18n.tr("Advanced settings…")
      onClicked:root.navigate("compositor")
     }
@@ -280,7 +279,7 @@ ColumnLayout {
    }
   }
  }
- Text{text:I18n.tr('Theme');Layout.fillWidth:true;Layout.bottomMargin:-9;Layout.topMargin:0;Layout.leftMargin:4;font.family:'SF Pro Text';font.pixelSize:13;font.weight:Font.DemiBold;color:Theme.textPrimary}
+ Text{text:I18n.tr('Theme');Layout.fillWidth:true;Layout.bottomMargin:-9;Layout.topMargin:0;Layout.leftMargin:4;font.family:'SF Pro Text';font.pixelSize:12;font.weight:Font.DemiBold;color:Theme.textSecondary}
  Card{
   GridLayout{
    id:colors
@@ -383,7 +382,7 @@ ColumnLayout {
   ColorSetting{visible:AppearanceState.tinted && root.options.iconTintMode==='manual';label:I18n.tr('Dark tint');value:root.options.iconDarkColor;onPicked:value=>root.options.iconDarkColor=String(value)}
   SettingsRow{visible:!AppearanceState.tinted;label:I18n.tr('Folder color');kind:'choice';choices:['Automatic','Desktop wallpaper'];selection:root.options.wallpaperFileIcons ? 1:0;separator:false;onPicked:index=>root.options.wallpaperFileIcons=index===1}
  }
- Text{font.family:'SF Pro Text';text:I18n.tr('Windows','appearance');Layout.fillWidth:true;Layout.bottomMargin:-8;Layout.leftMargin:4;font.pixelSize:13;font.weight:Font.DemiBold;color:Theme.textPrimary}
+ Text{font.family:'SF Pro Text';text:I18n.tr('Windows','appearance');Layout.fillWidth:true;Layout.bottomMargin:-8;Layout.leftMargin:4;font.pixelSize:12;font.weight:Font.DemiBold;color:Theme.textSecondary}
  Card{
    SettingsRow{label:I18n.tr('Sidebar icon size');kind:'choice';choices:['Small','Medium','Large'];selection:['small','medium','large'].indexOf(root.options.sidebarSize);onPicked:index=>root.options.sidebarSize=['small','medium','large'][index]}
   }
