@@ -158,8 +158,7 @@ ContentPage {
             CFVI {
                 icon: "lock.svg"
                 size: 13
-                color: Theme.textPrimary
-                opacity: 0.55 // the tint knows no transparency
+                color: Theme.textSecondary
                 visible: NetworkManager.active && NetworkManager.active.isSecure
             }
 
@@ -436,8 +435,7 @@ ContentPage {
             CFVI {
                 icon: "lock.svg"
                 size: 13
-                color: Theme.textPrimary
-                opacity: 0.55 // the tint knows no transparency
+                color: Theme.textSecondary
                 visible: _nr.net && _nr.net.isSecure
             }
         }
