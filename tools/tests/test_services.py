@@ -835,10 +835,18 @@ class SyncedCalendar(unittest.TestCase):
         store.calendar_sync_pairs = lambda: pairs
         return store, folder / "a.ics", lambda: store.synced_items(pairs)
 
+    @staticmethod
+    def today(tz):
+        """Not date.today(): this computer may have another day than the place of the test."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(tz)).date()
+
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_events_that_repeat_are_shown(self):
-        from datetime import date, timedelta
-        day = lambda n: date.today() + timedelta(days=n)
+        from datetime import timedelta
+        today = self.today("Europe/Madrid")
+        day = lambda n: today + timedelta(days=n)
         code = lambda n: day(n).strftime("%Y%m%d")
         store, _, rows = self.synced(f"""BEGIN:VEVENT
             UID:1
@@ -880,7 +888,8 @@ class SyncedCalendar(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_odd_rules_cost_only_themselves(self):
         from datetime import date, timedelta
-        code = lambda n: (date.today() + timedelta(days=n)).strftime("%Y%m%d")
+        today = self.today("America/New_York")
+        code = lambda n: (today + timedelta(days=n)).strftime("%Y%m%d")
         event = lambda uid, *lines: "\n".join(["BEGIN:VEVENT", f"UID:{uid}", *lines, "END:VEVENT"])
         start = f"DTSTART:{code(0)}T100000"
         store, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
@@ -893,14 +902,14 @@ class SyncedCalendar(unittest.TestCase):
         found = rows()
         self.assertLess(time.monotonic() - began, 20)
         shown = lambda uid: [(row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == uid]
-        day = lambda n: str(date.today() + timedelta(days=n))
+        day = lambda n: str(today + timedelta(days=n))
         self.assertEqual(shown("floating"), [(day(0), "10:00", "11:00"), (day(2), "10:00", "11:00")])
         self.assertEqual(shown("guest"), [(day(5), "10:00", "11:00")])
         self.assertEqual(shown("spans"), [(day(0), "10:00", "11:00"), (day(3), "10:00", "13:00")])
         self.assertFalse({"stuck", "hourly"} & {row["uid"] for row in found}, "khal shows those")
         near = store.nearest(found)
         self.assertEqual(sum(not row["id"] for row in near), 2000)
-        self.assertLess(max(abs((date.fromisoformat(row["day"]) - date.today()).days) for row in near), 101)
+        self.assertLess(max(abs((date.fromisoformat(row["day"]) - today).days) for row in near), 101)
         self.assertLess(len(json.dumps(near)), 1_000_000)
 
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
