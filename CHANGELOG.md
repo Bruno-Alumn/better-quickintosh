@@ -4,7 +4,7 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
-## Unreleased
+## 0.7.18 - 2026-12-31
 
 A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less filler on screen.
 
