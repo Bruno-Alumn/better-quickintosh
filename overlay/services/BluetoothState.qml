@@ -98,27 +98,45 @@ Singleton {
     }
 
     property var failedDevice: null
-    Timer {
-        id: connectionCheck
-        property var device: null
-        interval: 10000
-        onTriggered: {
-            if (!device || !root.enabled || device.connected) return
-            if (root.isBusy(device) || device.pairing) {
-                restart()
-                return
+    // One for each device: a second one must not make us forget the first, which may still be pairing.
+    property var attempts: [] // {id, device}
+    property int attemptId: 0
+    function forget(dev) { attempts = attempts.filter(attempt => attempt.device !== dev) }
+    Instantiator {
+        model: ScriptModel { values: root.attempts; objectProp: "id" }
+        delegate: Scope {
+            id: attempt
+            required property var modelData
+            readonly property var device: modelData.device
+            Timer {
+                interval: 10000
+                running: true
+                repeat: true
+                onTriggered: {
+                    const dev = attempt.device
+                    if (dev && root.enabled && !dev.connected) {
+                        if (root.isBusy(dev) || dev.pairing) return
+                        root.failedDevice = dev
+                        clearError.restart()
+                    }
+                    root.forget(dev)
+                }
             }
-            root.failedDevice = device
-            clearError.restart()
+            Connections {
+                target: attempt.device
+                ignoreUnknownSignals: true
+                function onPairedChanged() {
+                    if (attempt.device.paired && !attempt.device.connected) attempt.device.connected = true
+                }
+            }
         }
     }
     Timer { id: clearError; interval: 5000; onTriggered: root.failedDevice = null }
 
     function connectDevice(dev) {
         failedDevice = null
-        connectionCheck.device = dev
-        connectionCheck.restart()
         if (!dev) return
+        attempts = attempts.filter(attempt => attempt.device !== dev).concat([{ id: ++attemptId, device: dev }])
         if (!dev.paired && typeof dev.pair === "function") {
             // Trust it as well, so it can reconnect on its own later.
             dev.trusted = true
@@ -127,17 +145,9 @@ Singleton {
         }
         dev.connected = true
     }
-    Connections {
-        target: connectionCheck.device
-        ignoreUnknownSignals: true
-        function onPairedChanged() {
-            const dev = connectionCheck.device
-            if (connectionCheck.running && dev.paired && !dev.connected) dev.connected = true
-        }
-    }
 
     function disconnectDevice(dev) {
-        if (connectionCheck.device === dev) connectionCheck.stop()
+        forget(dev)
         if (!dev) return
         dev.connected = false
     }

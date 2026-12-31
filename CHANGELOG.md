@@ -4,6 +4,38 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+A thirteenth pass: the keyboard stays where you type, and Settings says less.
+
+### Fixed
+
+- **Typing no longer jumps to the desktop.** When a copy on the desktop ended, or a selected file went away, the desktop
+  took the keyboard from the window you were typing in, where Return renames and Delete moves files to the Trash.
+- **A reply on the island is not cut off.** Another notification, Caps Lock or a volume key took the keyboard away in the
+  middle of it, and often the text too. Escape or a click elsewhere leaves the reply and gives the window its keyboard
+  back; nothing did.
+- After Paste, Undo or another action from the menu bar on the desktop, the desktop has the keyboard again.
+- On a busy laptop the Dock keeps the keyboard after Control-F3; it could lose it at once.
+- An icon in the Dock can be dragged after using the Dock by keyboard; it was dropped at once.
+- A click on the wallpaper leaves the widget gallery its keyboard, for its search and for Escape.
+- Two Bluetooth devices can be connected one right after the other. The first was forgotten while it was pairing.
+- The lock screen does not show the video or reload the lyrics of the track before.
+
+### Changed
+
+- **Settings says less.** Pages do not repeat their name as a heading, Wi-Fi no longer tells you to set up what is
+  connected, Software Update hides buttons that cannot work, and "Restore" for the keyboard, mouse and trackpad shows
+  only when there is something to restore. Weather is one short list.
+- The weather widget no longer shows "––" when there is no weather.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- Dragging in the Dock after using it by keyboard, and the lock screen's lyrics and video were only checked in the code
+  and with small tests. Real Bluetooth devices, Touch ID and closing the lid were not tried.
+
 ## 0.7.18 - 2026-12-31
 
 A twelfth pass: files on the desktop, Quick Look, compressing pictures, and less filler on screen.

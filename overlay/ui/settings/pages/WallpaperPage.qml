@@ -407,7 +407,7 @@ Item {
                         AbstractButton {
                             id:all
                             visible:section.modelData.id!=="photos" || section.modelData.items.length>1
-                            contentItem:LabelText {color:all.hovered || all.activeFocus ? Theme.accent:Theme.textSecondary;font.pixelSize:12;text:root.loading && !section.modelData.items.length ? I18n.tr("Loading wallpapers…"):I18n.tr("Show All")+" ("+(section.modelData.items.length-(section.modelData.id==="photos" ? 1:0))+")"}
+                            contentItem:LabelText {color:all.hovered || all.activeFocus ? Theme.accent:Theme.textSecondary;font.pixelSize:12;text:root.loading && !section.modelData.items.length ? I18n.tr("Loading wallpapers…"):I18n.tr("Show All")+(section.modelData.items.length ? " ("+(section.modelData.items.length-(section.modelData.id==="photos" ? 1:0))+")":"")}
                             activeFocusOnTab:true;Accessible.name:contentItem.text;onClicked:root.browse(section.modelData.id)
                         }
                     }

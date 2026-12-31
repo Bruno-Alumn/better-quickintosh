@@ -41,6 +41,7 @@ Singleton {
 
     function deferGlassWrite() { glassWrite.restart() }
     Timer { id: glassWrite; interval: 90; onTriggered: configurationSave.start() }
+    // When the configuration is loaded again. At the end of the process nothing of QML runs.
     Component.onDestruction: if (glassWrite.running || configurationSave.running) root._store()
     // Not put off by the next step of a slider: the shell shows what Settings writes.
     Timer{id:configurationSave;interval:50;onTriggered:root._store()}

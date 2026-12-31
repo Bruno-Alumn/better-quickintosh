@@ -74,7 +74,7 @@ property bool padRequested:false
     readonly property bool presentationWanted:win.mine && win.wanted && IslandConfig.s("enabled") && !win.blocked && !IslandBus.locked
     property real presentationProgress:presentationWanted ? 1:0
     onPresentationWantedChanged:{
-        if(!presentationWanted){NativeSettings.ShelfState.editing=false;win.dashboardRequested=false;win.forced=false;win.hub.voicePeek=false}
+        if(!presentationWanted){win.endReply();NativeSettings.ShelfState.editing=false;win.dashboardRequested=false;win.forced=false;win.hub.voicePeek=false}
         else {fold.land();birth.land()}
     }
     Behavior on presentationProgress {NumberAnimation {duration:NativeSettings.SettingsPreferences.accessibility.reduceMotion ? 0:hiddenEventReveal.active ? 240:560;easing.type:Easing.InOutCubic}}
@@ -302,7 +302,23 @@ property bool padRequested:false
         onCleared: win.hub.mediaBig = false
     }
 
+    // A click anywhere else ends a reply. Hyprland gives the keyboard back only for a click on another window.
+    property bool replyGrabbed: false
+    // Not before the keyboard is here: with it Hyprland ends every grab there is, and that would end the reply.
+    readonly property bool replyKeyed: win.replying && keyArea.keyed
+    onReplyKeyedChanged: win.replyGrabbed = win.replyKeyed
+    HyprlandFocusGrab {
+        active: win.replyGrabbed
+        windows: [win]
+        onCleared: win.endReply()
+    }
+    function endReply() {
+        if (win.hub.notices.replyOn === win.modelData.name) win.hub.notices.replyOn = ""
+    }
+
     Item {
+        id: keyArea
+        readonly property bool keyed: Window.active
         focus: win.big
         Keys.onEscapePressed: win.hub.mediaBig = false
         Keys.onSpacePressed: Media.toggle()

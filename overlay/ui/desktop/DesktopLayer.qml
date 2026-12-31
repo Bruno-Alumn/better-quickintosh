@@ -65,9 +65,12 @@ Scope {
         // Never while a button is down: Hyprland lets go of the buttons for a layer that takes the keyboard,
         // so that no file could be dragged and no band drawn.
         Timer { id: taking; interval: 120 }
+        // The gallery gives way to the menu, and takes the keyboard again when it closes.
+        Binding { target: WidgetState; property: "desktopMenuOpen"; value: menu.visible }
         readonly property bool held: stage.held || FileDragState.busy
         property bool wanted: false
         function take() {
+            if (WidgetState.galleryZone !== "") return // it has the keyboard, for its search and for Escape
             if (win.held) win.wanted = true
             else taking.restart()
         }

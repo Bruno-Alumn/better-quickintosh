@@ -9,8 +9,8 @@
     file; inside an expression the fraction is dropped. Use a whole number or Math.round().
   * `property var status` beside `function status(d)` in the same object: the property hides
     the function, and every caller gets "Property 'status' ... is not a function" at run time.
-  * the same handler, or `id`, twice in one object (`Component.onCompleted: ...` far apart in a long
-    file): "Property value set multiple times", and the file does not load.
+  * the same property, handler or `id` twice in one object (`Component.onCompleted: ...` far apart in a
+    long file): "Property value set multiple times", and the file does not load.
   * JavaScript that Qt's engine does not have (Qt 6.11 and 6.12): `list.flatMap(...)` and other
     newer methods fail when they are called, `a ||= b` keeps the file from loading.
   * a symbolic link: deploy.sh copies regular files only and would skip it without a word.
@@ -27,7 +27,9 @@ FRACTION = re.compile(r"(?<![\w.])\d*\.\d*[1-9]")
 ROUNDED = re.compile(r"\bMath\.(?:round|floor|ceil|trunc)\b")
 PROPERTY_DECL = re.compile(r"\bproperty\s+[\w.<>]+\s+(\w+)")
 FUNCTION_DECL = re.compile(r"\bfunction\s+(\w+)\s*\(")
-ONCE = re.compile(r"(?:^|[;{}])[ \t]*((?:[A-Z]\w*\.)?on[A-Z]\w*|id)[ \t]*:", re.M)
+ONCE = re.compile(r"(?:^|[;{}])[ \t]*((?:[A-Z]\w*\.)?[a-z]\w*(?:\.\w+)*)[ \t]*:", re.M)
+OBJECT = re.compile(r"(?<![\w.])(?:\w+\.)?[A-Z]\w*(?:\s+on\s+[\w.]+)?\s*$"
+                    r"|(?:^|[;{}\n])[ \t]*(?!(?:else|try|do|finally)\b)[a-z]\w*[ \t]*$") # what stands before the brace of one
 MISSING_JS = re.compile(r"\.(flat|flatMap|toSorted|toReversed|findLast|findLastIndex|replaceAll|matchAll|trimStart|trimEnd|"
                         r"fromEntries|hasOwn|groupBy|allSettled)\s*\(|(\?\?|\|\||&&)=")
 TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
@@ -38,13 +40,15 @@ def blank(match):
     return re.sub(r"[^\n]", " ", match.group(0))
 
 
-def scopes(code):
-    """For every offset, a number for the pair of braces it is directly inside."""
+def scopes(code, objects=None):
+    """For every offset, a number for the pair of braces it is directly inside. `objects` gets those of QML objects."""
     out, stack, last = [], [0], 0
-    for ch in code:
+    for at, ch in enumerate(code):
         if ch == "{":
             last += 1
             stack.append(last)
+            if objects is not None and OBJECT.search(code[max(0, at - 120):at]):
+                objects.add(last)
         elif ch == "}" and len(stack) > 1:
             stack.pop()
         out.append(stack[-1])
@@ -55,7 +59,8 @@ def lint(text):
     """[(line, message)] for one QML or JavaScript file."""
     code = TOKEN.sub(blank, text)
     found = [(m.start(), f"Qt's JavaScript has no '{m.group(1) or m.group(2) + '='}'") for m in MISSING_JS.finditer(code)]
-    scope = scopes(code)
+    objects = set()
+    scope = scopes(code, objects)
     properties = {(scope[m.start()], m.group(1)) for m in PROPERTY_DECL.finditer(code)}
     for m in FUNCTION_DECL.finditer(code):
         if (scope[m.start()], m.group(1)) in properties:
@@ -63,6 +68,10 @@ def lint(text):
     once = set()
     for m in ONCE.finditer(code):
         key = (scope[m.start(1)], m.group(1))
+        if key[0] not in objects:
+            continue # the names in a JavaScript object, a label
+        if code[:m.start(1)].rstrip()[-1:] == "?":
+            continue # a ? b : c over two lines
         if key in once:
             found.append((m.start(1), f"'{m.group(1)}' is set twice in one object"))
         once.add(key)
