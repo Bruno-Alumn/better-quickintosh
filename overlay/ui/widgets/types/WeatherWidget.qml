@@ -22,7 +22,8 @@ WidgetBase {
     readonly property bool isMedium: w.size === "m"
     readonly property bool isLarge: w.size === "l"
 
-    readonly property bool dark: w.hasData || (w.look ? !w.look.light : true)
+    readonly property bool whiteCard: !!w.look && w.look.light && w.widgetData?.material === "solid" && w.widgetData?.weatherBackground !== "atmosphere"
+    readonly property bool dark: !w.whiteCard && (w.hasData || (w.look ? !w.look.light : true))
     readonly property string fam: "SF Pro Text"
     readonly property real s: w.isLarge ? Math.min(w.width, w.height) / 358 : Math.min(w.height / 158,w.width / (w.isMedium ? 338:158))
     readonly property real pad: 15 * w.s
@@ -110,6 +111,7 @@ WidgetBase {
             WeatherIconGlyph {
                 anchors.centerIn: parent
                 kind: hc.info.k
+                onLight: !w.dark
                 size: 18 * w.s
             }
         }
@@ -198,6 +200,7 @@ WidgetBase {
             WeatherIconGlyph {
                 x: w.isLarge ? parent.width - width : 0
                 kind: w.kind
+                onLight: !w.dark
                 size: 20 * w.s
             }
         }
@@ -334,6 +337,7 @@ WidgetBase {
                     x: 72 * w.s
                     anchors.verticalCenter: parent.verticalCenter
                     kind: dr.modelData.k
+                    onLight: !w.dark
                     size: 18 * w.s
                 }
 

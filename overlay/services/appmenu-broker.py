@@ -138,7 +138,8 @@ class Registrar:
  def action_result(self,data,success,error=''):
   if data.get('token') is not None:print(json.dumps({'actionResult':data['token'],'ok':success,'error':error if not success else ''}),flush=True)
  def command(self,data):
-  if 'focus' in data:self.pid=int(data['focus'] or 0);self.refresh();return
+  # The shell forgot its menus with the focus: also the same ones are news to it.
+  if 'focus' in data:self.pid=int(data['focus'] or 0);self.last=None;self.refresh();return
   target=int(data.get('targetPid',self.pid) or 0)
   electron=self.selected_electron(target)
   if electron and data.get('owner')=='electron:'+str(electron[0]):

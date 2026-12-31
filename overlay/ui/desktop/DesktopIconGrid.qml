@@ -395,8 +395,9 @@ Item {
         delegate: DesktopIcon {
             id: icon
 
+            required property int index
             required property var fileSize
-            previewVersion:String(fileSize)+":"+String(fileModified)
+            previewVersion:{DesktopFiles.contents;return DesktopFiles.versionAt(index)}
             required property var fileModified
 
             readonly property var shownCell: (!icon.selected && stage.preview[icon.fileName]) ? stage.preview[icon.fileName] : (stage.iconCells[icon.fileName] || ({ col: 0, row: 0 }))

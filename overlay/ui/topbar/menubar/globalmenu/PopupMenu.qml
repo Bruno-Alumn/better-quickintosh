@@ -151,7 +151,11 @@ Scope {
         event.accepted=true
     }
     property var actionTarget:({})
-    Connections{target:root;function onOpenedChanged(){if(root.opened && root.menuDepth===0)root.actionTarget=Object.assign({},GlobalMenuService.windowSnapshot)}}
+    property double openedAt:0
+    function takeTarget(){root.actionTarget=Object.assign({},GlobalMenuService.windowSnapshot)}
+    Connections{target:root;function onOpenedChanged(){if(root.opened && root.menuDepth===0){root.openedAt=Date.now();root.takeTarget()}}}
+    // The window clicked just before may be known only now: Close went to the one from before.
+    Connections{target:GlobalMenuService;function onWindowSnapshotChanged(){if(root.opened && root.menuDepth===0 && GlobalMenuService.windowSnapshot.address && Date.now()-root.openedAt<1500)root.takeTarget()}}
     function trigger(modelData) {
         if(modelData.disabled || modelData.separator)return
         const target=Object.assign({},root.actionTarget)

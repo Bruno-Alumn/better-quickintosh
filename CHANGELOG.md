@@ -4,6 +4,29 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+### Fixed
+
+- **Desktop:** a click on a file right after a window opened gives the desktop the keyboard. While the shell was busy it
+  heard of that window only after the click, and left the keyboard with the window: Delete and Cmd+C went there.
+  A picture that was changed shows its new contents, and one that cannot be read shows the icon of its type instead of
+  nothing. Duplicating several files is one step for Undo.
+- **Wi-Fi:** "Other Network…" finds networks that do not broadcast their name. It stays open until the network is joined
+  and says there what went wrong. Falling back to the network from before no longer closes the field for a password.
+- **Mission Control:** a shortcut to another Space right after it closes is not taken back.
+- **App menus:** going from one app to another and back no longer loses the app's own menus. A menu opened right after a
+  click on another window acts on that window, not on the one from before.
+- **App switcher:** holding Cmd for more than six seconds no longer switches by itself.
+- **Recent items:** files that were deleted or moved are left out.
+- **Lock screen:** after a pause it keeps showing the player that was playing, and asks for the position only while something plays.
+- **Assistant:** a long recording is not given up after 25 seconds. Scrolling up while an answer comes in stays where it is.
+  Approve and Decline can be reached with Tab and pressed with Return.
+- **Quick Look:** a locked or damaged PDF gets a sentence instead of the command line of the program that failed.
+- **Wallpaper settings:** the display menu shows the display that is being changed, also after one is plugged in or out.
+- **Widgets:** on a light card, the title of Notes and the clouds of Weather can be read. The calendar leaves out what is
+  over today and names the day of what is not today.
+
 ## 0.7.22 - 2026-12-31
 
 A sixteenth pass: letters typed at once reach the emoji search, and the island's notes, reminders and timers keep what they hold.

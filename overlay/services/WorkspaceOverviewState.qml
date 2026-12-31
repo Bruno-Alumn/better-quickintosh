@@ -75,6 +75,7 @@ Singleton {
                 const fields = event.data.split(",")
                 root.applyAssignment(fields[2], fields[0], fields[1])
             }
+            if (event.name === "closewindow" && (root.opened || leave.running)) root.closedHere = true
             if (root.opened && event.name === "monitorremoved" && event.data === root.output) root.leaveThen(null) // nothing left to show, nor to go back to
             // A cached inventory can briefly predate the compositor event.
             if (/^(openwindow|closewindow|movewindow|moveworkspace|renameworkspace|minimized|pin)/.test(event.name))
@@ -145,10 +146,12 @@ Singleton {
     readonly property int windowCount: desktops.find(desktop => desktop.active)?.windows.length || 0
 
     property int requestedSnapshot: 0
+    property bool closedHere: false
     function open() {
         if (opened || SettingsPreferences.locked || !Hyprland.focusedMonitor) return
         filterClass = ""
         filterAddresses = []
+        closedHere = false
         leave.stop()
         pending = null
         output = Hyprland.focusedMonitor.name
@@ -163,8 +166,9 @@ Singleton {
         if (!opened) return
         // After the last window of a workspace is closed here, Hyprland focuses one
         // elsewhere as the overview leaves. Dismissing must not change workspace.
+        // Without that it was the user, who is on the way to another one already.
         const name = output, stay = targetOn(name)
-        leaveThen(() => { if (stay !== undefined && targetOn(name) !== stay) focusWorkspace(stay) })
+        leaveThen(() => { if (closedHere && stay !== undefined && targetOn(name) !== stay) focusWorkspace(stay) })
     }
     function toggle() { if (opened) close(); else open() }
     Connections {

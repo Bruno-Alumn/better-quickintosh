@@ -48,8 +48,15 @@ ContentPage {
                     delete root._failedSSIDs[NetworkManager.active.ssid]
                     root._failedSSIDsChanged()
                 }
-                root._passwordForSSID = ""
+                // Falling back to the network from before must not close the field for the password.
+                if (NetworkManager.active.ssid === root._passwordForSSID) root._passwordForSSID = ""
             }
+        }
+        function onAttemptEnded(ssid, message) {
+            if (!root._manualJoinOpen || !root._manualWaiting) return
+            root._manualWaiting = false
+            root._manualFailure = message
+            if (message === "") root.closeManualJoin()
         }
         function onConnectionFailed(ssid, reason, message) {
             root._passwordForSSID = ""
@@ -325,12 +332,18 @@ ContentPage {
     property string _manualPassword: ""
     property bool   _manualSecure:   true
     property bool   _manualError:    false
+    property bool   _manualWaiting:  false
+    property string _manualFailure:  ""
+    on_ManualSSIDChanged: _manualFailure = ""
+    on_ManualPasswordChanged: _manualFailure = ""
 
     function openManualJoin() {
         root._manualSSID     = ""
         root._manualPassword = ""
         root._manualSecure   = true
         root._manualError    = false
+        root._manualWaiting  = false
+        root._manualFailure  = ""
         root._manualJoinOpen = true
     }
 
@@ -339,13 +352,16 @@ ContentPage {
     }
 
     function submitManualJoin() {
+        if (NetworkManager.busy) return
         if (root._manualSSID.trim().length === 0) {
             root._manualError = true
             return
         }
         root._connectingSSID = root._manualSSID
+        root._manualFailure = ""
+        root._manualWaiting = true // the sheet has the answer: a hidden network has no row to show it in
         NetworkManager.connectToNetwork(root._manualSSID, root._manualSecure ? root._manualPassword : "")
-        root.closeManualJoin()
+        if (NetworkManager.simulating) root.closeManualJoin()
     }
 
     component NetRow: Item {
@@ -1095,6 +1111,16 @@ ContentPage {
                         }
                     }
 
+                    CFText {font.family:'SF Pro Text';
+                        Layout.fillWidth: true
+                        visible: text !== ""
+                        wrapMode: Text.WordWrap
+                        text: root._manualWaiting ? I18n.tr("Connexion…") : root._manualFailure
+                        font.pixelSize: 12
+                        gray: root._manualWaiting
+                        color: root._manualWaiting ? Theme.textSecondary : "#FF6B6B"
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 4
@@ -1131,6 +1157,7 @@ ContentPage {
                             Layout.preferredWidth: 70
                             Layout.preferredHeight: 28
                             radius: 7
+                            opacity: NetworkManager.busy ? 0.5 : 1
                             color: _manualJoinMouse.containsMouse ? Qt.lighter(Theme.accent, 1.15) : Theme.accent
                             Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(100) } }
 

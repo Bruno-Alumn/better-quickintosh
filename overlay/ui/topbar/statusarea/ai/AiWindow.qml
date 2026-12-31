@@ -67,7 +67,7 @@ Scope {
                 AiConversation {
                     id: conversation
                     session: savedSession
-                    onReplyGrew: Qt.callLater(function() { chatView.positionViewAtEnd() })
+                    onReplyGrew: Qt.callLater(chatView.follow)
                     onKeyNeeded: provider => Qt.callLater(function() { win.promptKeyFor(provider) })
                 }
 
@@ -137,7 +137,16 @@ Scope {
                         model:   conversation.entries
                         spacing: 6
                         clip:    true
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: ScrollBar {
+                            policy: ScrollBar.AsNeeded
+                            onPressedChanged: chatView.following = !pressed && chatView.atEnd()
+                        }
+                        // Who scrolled up to read is not pulled down by every new word.
+                        property bool following: true
+                        function atEnd() { return originY + contentHeight - contentY - height < 8 }
+                        function follow() { if (chatView.following) chatView.positionViewAtEnd() }
+                        onMovementStarted: following = false
+                        onMovementEnded: following = atEnd()
 
                         footer: Item {
                             width:  chatView.width
@@ -190,7 +199,10 @@ Scope {
                             }
                         }
 
-                        onCountChanged: Qt.callLater(function() { chatView.positionViewAtEnd() })
+                        onCountChanged: {
+                            if (count > 0 && conversation.entries.get(count - 1).role === "user") chatView.following = true
+                            Qt.callLater(chatView.follow)
+                        }
 
                         delegate: Item {
                             required property string role
@@ -428,36 +440,33 @@ Scope {
                                 spacing: 8
                                 anchors.right: parent.right
 
-                                Rectangle {
-                                    width: 72
-                                    height: 28
-                                    radius: 14
-                                    color: Qt.rgba(1, 1, 1, rejectMa.containsMouse ? 0.18 : 0.10)
-                                    Behavior on color { ColorAnimation { duration: 100 } }
-                                    Text { anchors.centerIn: parent; text: conversation.tools.busy ? I18n.tr("Stop") : I18n.tr("Rejeter"); color: "#CCCCCC"; font.pixelSize: 12; renderType: Text.NativeRendering }
-                                    MouseArea { id: rejectMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: conversation.tools.rejectCurrent() }
+                                // The keyboard goes back to the field: the same key must not answer the next request too.
+                                TahoeButton {
+                                    id: rejectButton
+                                    objectName: "ai-reject"
+                                    settingsAction: true
+                                    text: conversation.tools.busy ? I18n.tr("Stop") : I18n.tr("Rejeter")
+                                    KeyNavigation.tab: approveButton.enabled ? approveButton : inputArea
+                                    KeyNavigation.backtab: inputArea
+                                    Keys.onReturnPressed: click()
+                                    Keys.onEnterPressed: click()
+                                    Keys.onEscapePressed: inputArea.forceActiveFocus()
+                                    onClicked: { inputArea.forceActiveFocus(); conversation.tools.rejectCurrent() }
                                 }
 
-                                Rectangle {
-                                    width: 80
-                                    height: 28
-                                    radius: 14
-                                    opacity: conversation.tools.busy ? 0.5 : 1.0
-                                    color: Qt.rgba(0.9, 0.5, 0.1, approveMa.containsMouse ? 0.75 : 0.55)
-                                    Behavior on color { ColorAnimation { duration: 100 } }
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: conversation.tools.busy ? "…" : I18n.tr("Approuver")
-                                        color: "#FFFFFF"; font.pixelSize: 12; font.weight: Font.Medium; renderType: Text.NativeRendering
-                                    }
-                                    MouseArea {
-                                        id: approveMa
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        enabled: !conversation.tools.busy
-                                        onClicked: conversation.tools.approveCurrent()
-                                    }
+                                TahoeButton {
+                                    id: approveButton
+                                    objectName: "ai-approve"
+                                    settingsAction: true
+                                    highlighted: true
+                                    enabled: !conversation.tools.busy
+                                    text: I18n.tr("Approuver")
+                                    KeyNavigation.tab: inputArea
+                                    KeyNavigation.backtab: rejectButton
+                                    Keys.onReturnPressed: click()
+                                    Keys.onEnterPressed: click()
+                                    Keys.onEscapePressed: inputArea.forceActiveFocus()
+                                    onClicked: { inputArea.forceActiveFocus(); conversation.tools.approveCurrent() }
                                 }
                             }
 
@@ -548,10 +557,8 @@ Scope {
                                         }
                                     }
                                     Keys.onTabPressed: function(event) {
-                                        if (win.slashMenuOpen && win.slashFiltered.length > 0) {
-                                            win.applySlashChoice(win.slashFiltered[win.slashSelected])
-                                            event.accepted = true
-                                        }
+                                        if (win.slashMenuOpen && win.slashFiltered.length > 0) win.applySlashChoice(win.slashFiltered[win.slashSelected])
+                                        else if (win.pendingItem) rejectButton.forceActiveFocus(Qt.TabFocusReason)
                                     }
                                     Keys.onReturnPressed: function(event) {
                                         var txt0 = inputArea.text.trim()

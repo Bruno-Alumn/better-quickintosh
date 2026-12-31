@@ -160,14 +160,8 @@ Item {
     readonly property Item coverNew: coverIdx === 0 ? coverA : coverB
     readonly property Item coverOld: coverIdx === 0 ? coverB : coverA
 
-    readonly property var player: {
-        var ps = Mpris.players.values, best = null;
-        for (var i = 0; i < ps.length; i++) {
-            if (ps[i].isPlaying) return ps[i];
-            if (!best && ps[i].trackTitle) best = ps[i];
-        }
-        return best;
-    }
+    // The one that played last stays after a pause.
+    readonly property var player: MprisState.activePlayer
     readonly property bool hasMedia: player !== null && player !== undefined && (player.trackTitle || "") !== ""
     readonly property bool artMode: (ls.st.npMode === "art" || ls.st.npMode === "artlyrics") && hasMedia && isPrimary && !leaving
     readonly property bool lyricsMode: (ls.st.npMode === "lyrics" || ls.st.npMode === "artlyrics") && hasMedia && isPrimary && !leaving
@@ -362,13 +356,17 @@ Item {
             function fmt(s) { s = Math.max(0, Math.floor(s)); var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r; }
             Timer {
                 interval: 500; repeat: true; triggeredOnStart: true
-                running: media.visible && media.pl !== null
-                onTriggered: {
-                    if (!media.pl) return;
-                    if (media.pl.positionSupported) {
-                        media.pl.positionChanged(); scrub.pos = media.pl.position;
-                        ls.posBase = scrub.pos; ls.posAt = Date.now(); ls.posPlaying = media.pl.isPlaying;
-                    }
+                running: media.visible && media.pl !== null && media.pl.isPlaying
+                onTriggered: scrub.look()
+            }
+            Component.onCompleted: look()
+            Connections { target: media; function onPlChanged() { scrub.look() } function onVisibleChanged() { scrub.look() } }
+            Connections { target: media.pl; function onIsPlayingChanged() { scrub.look() } function onTrackTitleChanged() { scrub.look() } }
+            function look() {
+                if (!media.pl || !media.visible) return;
+                if (media.pl.positionSupported) {
+                    media.pl.positionChanged(); scrub.pos = media.pl.position;
+                    ls.posBase = scrub.pos; ls.posAt = Date.now(); ls.posPlaying = media.pl.isPlaying;
                 }
             }
             Text {

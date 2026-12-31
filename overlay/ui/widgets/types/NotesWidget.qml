@@ -6,6 +6,7 @@ import qs.services
 WidgetBase {
     id: root
     property bool adding: false
+    readonly property color accent: root.look && root.look.light ? "#8f6a00" : "#ffd60a" // yellow cannot be read on white
 
     readonly property real k: Math.min(root.width / (root.size === "s" ? 140 : 330), root.height / (root.size === "l" ? 326 : 140))
 
@@ -67,7 +68,7 @@ WidgetBase {
                 Layout.fillWidth: true
                 text: I18n.tr("Notes")
                 elide: Text.ElideRight
-                color: "#ffd60a"
+                color: root.accent
                 font.pixelSize: 14 * root.k
                 font.weight: Font.Bold
                 font.family:root.widgetData?.widgetFont || "SF Pro Display"
@@ -88,8 +89,8 @@ WidgetBase {
                 Behavior on rotation { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(320); easing.type: Easing.OutBack; easing.overshoot: 2 } }
                 Behavior on scale { NumberAnimation { duration:RenderPolicy.ShellMotion.duration(200); easing.type: Easing.OutQuint } }
 
-                Rectangle { anchors.centerIn: parent; width: 11 * root.k; height: 1.7 * root.k; radius: 1; color: "#ffd60a" }
-                Rectangle { anchors.centerIn: parent; width: 1.7 * root.k; height: 11 * root.k; radius: 1; color: "#ffd60a" }
+                Rectangle { anchors.centerIn: parent; width: 11 * root.k; height: 1.7 * root.k; radius: 1; color: root.accent }
+                Rectangle { anchors.centerIn: parent; width: 1.7 * root.k; height: 11 * root.k; radius: 1; color: root.accent }
 
                 MouseArea {
                     id: addArea
@@ -112,7 +113,7 @@ function padActivate() { root.adding ? root.closeEditor() : root.openEditor() }
             radius: 10 * root.k
             color: root.look.surface
             border.width: editor.activeFocus ? 1 : 0
-            border.color: "#ffd60a"
+            border.color: root.accent
             clip: true
 
             Flickable {
