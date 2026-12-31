@@ -4,6 +4,39 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## Unreleased
+
+A fourteenth pass: Stage Manager, the tools on the island, music and cloud drives, and less in Settings.
+
+### Fixed
+
+- **Passwords stay out of sight.** The hotspot's new password was on a command line that every user of the computer can
+  read, and the secret key of an S3 or Backblaze drive was shown as plain text in Settings.
+- **Stage Manager.** Closing the last window of a stage gives the keyboard to the next one, Show Desktop does not
+  rearrange the stages, an app that comes forward by itself or from its notification brings its stage, and an open or
+  save dialog no longer sends its app to the rail.
+- **Music plays the whole list.** A song from a long list brought only the 40 songs of its page; now up to 200 follow.
+  With shuffle on, the song you choose is the first to play.
+- Tools on the island say what is wrong instead of a general error, converted sales have cents, a copied license key is
+  marked as a secret for clipboard managers, and AI usage does not count the results of tools as prompts.
+- The media widget shows its track and controls again, and a media library that cannot be read no longer loads forever.
+- The Remote Server switch goes back when the server cannot start, and a hotspot that cannot start from Control Center
+  says why. The hotspot page notices when the missing package is installed.
+- In Launchpad, the first Left or Right selects the first app.
+
+### Changed
+
+- **Settings says less.** Cards do not repeat the name of their page, empty lists and a picker with nothing to pick are
+  hidden, and the sound devices are called "Output device" and "Input device".
+- Without a printer, the shell looks for one every ten minutes instead of every 20 seconds.
+
+### Not tested
+
+- **Nothing from 0.7.15 on ran on the laptop: it is offline.** This version was checked offline and on GitHub, in a real
+  Hyprland with a mouse, and stand-ins for the network, Bluetooth, sound and battery.
+- The hotspot, music, cloud drives, the island's tools and the media widgets were only checked in the code and with small
+  tests, not with a real network, player or account.
+
 ## 0.7.19 - 2026-12-31
 
 A thirteenth pass: the keyboard stays where you type, and Settings says less.

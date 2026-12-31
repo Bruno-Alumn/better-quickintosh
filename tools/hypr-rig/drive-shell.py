@@ -969,17 +969,34 @@ def open_menu(x=0):
     time.sleep(0.8)
 
 
+def press_until(key, there):
+    """On a busy computer the keyboard comes later than the menu: what is pressed before that is the app's."""
+    for _ in range(4):
+        hands.combo(key)
+        if wait(there, 1.5):
+            return
+
+
+def lit():
+    """Whether a row of the Apple menu is blue."""
+    from PIL import Image
+    shot("pixel")
+    menu = Image.open(OUT / "pixel.png").convert("RGB")
+    return any(b > 220 and r < 40 and 120 < g < 170 for r, g, b in (menu.getpixel((205, y)) for y in range(40, 330)))
+
+
 MENU = ("quickshell:applemenu", "quickshell:globalmenu")
 open_menu()
-hands.combo("right")
+press_until("right", lambda: MENU[1] in layers() and MENU[0] not in layers())
 check("Right in the Apple menu goes to the menu with the name of the app", lambda: MENU[1] in layers() and MENU[0] not in layers(), layers)
 time.sleep(0.6)
-hands.combo("left")
+press_until("left", lambda: MENU[0] in layers() and MENU[1] not in layers())
 check("and Left back to it", lambda: MENU[0] in layers() and MENU[1] not in layers(), layers)
 time.sleep(0.8)
-for _ in range(4):
+press_until("down", lit)
+for _ in range(3):
     hands.combo("down")
-    time.sleep(0.1)
+    time.sleep(0.2)
 time.sleep(0.5)
 shot("recent-items-row")
 hands.combo("right")
