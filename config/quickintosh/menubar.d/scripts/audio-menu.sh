@@ -34,7 +34,7 @@ descs = {name: (s.get("description") or name).strip() for name, s in sinks.items
 descs["effect_input.hp_envy_bo_speakers"] = "HP ENVY B&O Speakers"
 
 items = []
-detail = "Muted" if is_muted else (vol_pct or "")
+detail = "" if not sink_names else "Muted" if is_muted else vol_pct
 items.append({"type": "header", "label": "Output Device", "detail": detail})
 
 if sink_names:
@@ -49,7 +49,7 @@ if sink_names:
             "command": [setsink, s]
         })
 else:
-    items.append({"type": "info", "label": "No active audio outputs"})
+    items.append({"type": "info", "label": "No Sound Outputs"})
 
 items.append({"type": "separator"})
 if len(sink_names) > 1:
@@ -59,14 +59,14 @@ if len(sink_names) > 1:
         "command": [switcher]
     })
 
-items.append({
-    "type": "item",
-    "label": "Mute",
-    "checked": is_muted,
-    "command": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]
-})
-
-items.append({"type": "separator"})
+if sink_names:
+    items.append({
+        "type": "item",
+        "label": "Mute",
+        "checked": is_muted,
+        "command": ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"]
+    })
+    items.append({"type": "separator"})
 items.append({
     "type": "item",
     "label": "Sound Settings…",

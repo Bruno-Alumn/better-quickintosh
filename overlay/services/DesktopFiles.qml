@@ -50,7 +50,7 @@ Singleton {
             }
             for(const change of data.changes || []){if(change.old.slice(0,change.old.lastIndexOf('/'))===root.dir && change.new.slice(0,change.new.lastIndexOf('/'))===root.dir)WidgetState.renameIcon(root.nameOfPath(change.old),root.nameOfPath(change.new))}
             if(data.paths && data.paths.length)root.selectMany(data.paths)
-            if(WidgetState.showDesktopIcons && (data.operation==='new-folder' || data.operation==='new-file'))root.renaming=data.paths[0]
+            if(WidgetState.iconsShown && (data.operation==='new-folder' || data.operation==='new-file'))root.renaming=data.paths[0]
             if(data.operation==='trash')root.clearSelection()
             if(data.token)QuickLookState.transferred(data.paths,data.token)
         }catch(error){console.warn('Desktop files:',error)}}}
@@ -70,8 +70,9 @@ Singleton {
         if(allowed('copy'))return 'copy'
         return allowed('link') ? 'link':''
     }
-    Connections{target:WidgetState;function onShowDesktopIconsChanged(){if(!WidgetState.showDesktopIcons){root.selection=[];root.renaming=''}}}
+    Connections{target:WidgetState;function onIconsShownChanged(){if(!WidgetState.iconsShown){root.selection=[];root.renaming=''}}}
     property var selection: []
+    property string grabbed: "" // the icon under the pointer when a drag began
     property var layout: []
 
     function isSelected(path) {
@@ -79,17 +80,17 @@ Singleton {
     }
 
     function selectOnly(path) {
-        if(!WidgetState.showDesktopIcons){root.selection=[];return}
+        if(!WidgetState.iconsShown){root.selection=[];return}
         root.selection = [path]
     }
 
     function selectMany(paths) {
-        if(!WidgetState.showDesktopIcons){root.selection=[];return}
+        if(!WidgetState.iconsShown){root.selection=[];return}
         root.selection = paths
     }
 
     function toggleSelected(path) {
-        if(!WidgetState.showDesktopIcons){root.selection=[];return}
+        if(!WidgetState.iconsShown){root.selection=[];return}
         var index = root.selection.indexOf(path)
         var next = root.selection.slice()
         if (index >= 0) next.splice(index, 1)
@@ -378,6 +379,8 @@ Singleton {
     property string choicesPath: ""
     Process {
         id: applications
+        // Another file was asked about meanwhile.
+        onExited: if(command[2]!==root.choicesPath)Qt.callLater(root.findApplications)
         stdout: StdioCollector {
             onStreamFinished: {
                 if(!text.trim() || applications.command[2]!==root.choicesPath)return
@@ -385,6 +388,11 @@ Singleton {
                 root.openChoices.splice(0,0,...apps)
             }
         }
+    }
+    function findApplications() {
+        if(applications.running)return
+        applications.command=["/nix/store/llizr8bc9xhq78wqmgy48g46gwi3qb72-quickintosh-file-actions","apps",root.choicesPath]
+        applications.running=true
     }
     function fileMenu(target) {
         const count=root.targetsOf(target).length
@@ -396,10 +404,7 @@ Singleton {
         if(single && !target.isDir){
             root.choicesPath=target.path
             root.openChoices=[{label:I18n.tr("Other Application…"),action:"chooser"}]
-            if(!applications.running){
-                applications.command=["/nix/store/llizr8bc9xhq78wqmgy48g46gwi3qb72-quickintosh-file-actions","apps",target.path]
-                applications.running=true
-            }
+            root.findApplications()
             rows.push({label:I18n.tr("Open With"),children:root.openChoices})
         }
         divider()

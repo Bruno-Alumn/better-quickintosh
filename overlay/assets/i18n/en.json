@@ -6970,6 +6970,7 @@
  "Choose a PDF document.": "Choose a PDF document.",
  "Printing failed. Check the printer address, connection and permissions.": "Printing failed. Check the printer address, connection and permissions.",
  "The device did not respond. Check the connection and try again.": "The device did not respond. Check the connection and try again.",
+ "The network did not respond. Check the connection and try again.": "The network did not respond. Check the connection and try again.",
  "Choose Logo": "Choose Logo",
  "Choose Image…": "Choose Image…",
  "Change…": "Change…",
@@ -8401,6 +8402,7 @@
  "Choose a writable folder.": "Choose a writable folder.",
  "Couldn’t read this source.": "Couldn’t read this source.",
  "Check the library file.": "Check the library file.",
+ "This picture is too large to rotate.": "This picture is too large to rotate.",
  "This catalogue is too large.": "This catalogue is too large.",
  "This source changed. Review it again.": "This source changed. Review it again.",
  "No compatible downloads found.": "No compatible downloads found.",
@@ -9423,5 +9425,7 @@
  "Every Minute": "Every Minute",
  "Every Few Minutes": "Every Few Minutes",
  "Every 10 Minutes": "Every 10 Minutes",
- "Only After Unlocking": "Only After Unlocking"
+ "Only After Unlocking": "Only After Unlocking",
+ "Hover and click": "Hover and click",
+ "Web browser": "Web browser"
 }

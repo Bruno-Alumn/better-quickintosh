@@ -86,6 +86,7 @@ Singleton {
     }
 
     function start(seconds, label) {
+        root.now = Date.now();
         const total = Math.max(1, Math.round(seconds));
         const t = {
             id: root.seq++,
@@ -119,6 +120,7 @@ Singleton {
     }
 
     function resume(id) {
+        root.now = Date.now();
         if (id === "stopwatch") { Native.StopwatchState.start(); return }
         if (id === "quickintosh") { Native.TimerState.resume(); return }
         const t = root.find(id);
@@ -176,6 +178,7 @@ Singleton {
     }
 
     function restart(id) {
+        root.now = Date.now();
         if (id === "stopwatch") { Native.StopwatchState.reset(); Native.StopwatchState.start(); return }
         if (id === "quickintosh") { Native.TimerState.start(Native.TimerState.totalMs); return }
         const t = root.find(id);
@@ -229,6 +232,7 @@ Singleton {
     }
 
     function snooze(id, seconds) {
+        root.now = Date.now();
         if(id === "native-alarm") { Native.AlarmState.snoozeFiringAlarm(Math.max(1,Math.round((seconds||300)/60))); return }
         if (id === "quickintosh") { Native.TimerState.start(Math.max(1,seconds || Prefs.timerSnoozeSec)*1000); return }
         const t = root.find(id);

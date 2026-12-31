@@ -9,6 +9,7 @@ Item {
 
     required property var contextMenu
     signal pressed() // the empty desktop or a file on it
+    property bool held: false // the button that did it is still down
 
     visible:!GameMode.enabled
     Connections{target:DesktopFiles;function onDesktopFocusedChanged(){if(DesktopFiles.desktopFocused)stage.forceActiveFocus()}}
@@ -88,7 +89,7 @@ Item {
     Keys.onPressed: function(event) {
         // The field passes its Return on to here, where it would start renaming the old name again.
         if(stage.renameJustEnded){event.accepted=true;return}
-        if(!WidgetState.showDesktopIcons){event.accepted=false;return}
+        if(!WidgetState.iconsShown){event.accepted=false;return}
         if(DesktopFiles.renaming!=="" || WidgetState.typing){event.accepted=false;return}
         if(event.matches(StandardKey.Copy)){DesktopFiles.copySelection(false);event.accepted=true;return}
         if(event.matches(StandardKey.Cut)){DesktopFiles.copySelection(true);event.accepted=true;return}
@@ -118,7 +119,7 @@ Item {
     }
     Keys.onSpacePressed: function(event) {
         if(stage.typed!=="" && DesktopFiles.renaming==="" && !WidgetState.typing){stage.typeName(" ");event.accepted=true;return}
-        if(!WidgetState.showDesktopIcons || DesktopFiles.renaming!=="" || WidgetState.typing || !DesktopFiles.selection.length){event.accepted=false;return}
+        if(!WidgetState.iconsShown || DesktopFiles.renaming!=="" || WidgetState.typing || !DesktopFiles.selection.length){event.accepted=false;return}
         let paths=DesktopFiles.selection.slice();let index=0
         if(paths.length===1){const chosen=paths[0];paths=[];for(let i=0;i<DesktopFiles.model.count;i++)paths.push(DesktopFiles.model.get(i,"filePath"));index=Math.max(0,paths.indexOf(chosen))}
         QuickLookState.show(paths,index,"desktop");event.accepted=true
@@ -126,7 +127,7 @@ Item {
     Keys.onDeletePressed: function(event) {
         // Key-specific handlers run before onPressed, so its guard does not cover
         // this one: never trash files whose icons are hidden.
-        if (!WidgetState.showDesktopIcons || DesktopFiles.renaming !== "" || WidgetState.typing || DesktopFiles.selection.length === 0) {
+        if (!WidgetState.iconsShown || DesktopFiles.renaming !== "" || WidgetState.typing || DesktopFiles.selection.length === 0) {
             event.accepted = false
             return
         }
@@ -361,6 +362,7 @@ Item {
             if(delta){WidgetState.resizeDesktopIcons(WidgetState.iconSize+(delta>0 ? 4:-4));event.accepted=true}
         }
         onPressed: function(mouse) {
+            stage.held = true
             {WidgetState.resizingId="";DesktopFiles.desktopFocused=true;stage.forceActiveFocus()}
             stage.pressed()
             DesktopFiles.renaming = ""
@@ -376,16 +378,17 @@ Item {
             if (!more) DesktopFiles.clearSelection()
         }
         onPositionChanged: function(mouse) {
-            if (!WidgetState.showDesktopIcons || !pressed || pressedButtons !== Qt.LeftButton) return
+            if (!WidgetState.iconsShown || !pressed || pressedButtons !== Qt.LeftButton) return
             if (!backdrop.banding && Math.abs(mouse.x - backdrop.startX) + Math.abs(mouse.y - backdrop.startY) < 6) return
             backdrop.banding = true
             backdrop.updateBand(mouse)
         }
-        onReleased: backdrop.banding = false
+        onReleased: { backdrop.banding = false; stage.held = false }
+        onCanceled: { backdrop.banding = false; stage.held = false }
     }
 
     Repeater {
-        model: WidgetState.showDesktopIcons && (!SettingsPreferences.stageManager.enabled || SettingsPreferences.stageManager.desktopItems) ? DesktopFiles.model:null
+        model: WidgetState.iconsShown ? DesktopFiles.model:null
 
         delegate: DesktopIcon {
             id: icon
@@ -411,7 +414,10 @@ Item {
                 anchors.fill: parent
                 PointHandler {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    // The file may go away under the pointer.
+                    Component.onDestruction: if (active) stage.held = false
                     onActiveChanged: {
+                        stage.held = active
                         if (!active || DesktopFiles.renaming !== "" || WidgetState.typing) return
                         DesktopFiles.desktopFocused = true
                         stage.forceActiveFocus()
@@ -453,6 +459,7 @@ Item {
     }
 
     DropArea {
+        z: -1 // above the icons it took what was meant for a folder
         anchors.fill: parent
         keys: ["text/uri-list"]
 
@@ -464,7 +471,7 @@ Item {
             const operation=DesktopFiles.dropOperation(drop)
             if(!operation){drop.accepted=false;return}
             if(drop.formats.indexOf("application/x-quickintosh-desktop")!==-1 && operation==='move' && DesktopFiles.selection.length){
-                stage.dropIcon(DesktopFiles.nameOfPath(DesktopFiles.selection[0]),drop.x,drop.y)
+                stage.dropIcon(DesktopFiles.nameOfPath(DesktopFiles.isSelected(DesktopFiles.grabbed) ? DesktopFiles.grabbed:DesktopFiles.selection[0]),drop.x,drop.y)
                 drop.accept(Qt.MoveAction);return
             }
             const token=DesktopFiles.importUrls(drop.urls,operation)

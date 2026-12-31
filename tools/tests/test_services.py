@@ -590,6 +590,31 @@ class ShortcutKeys(unittest.TestCase):
         self.assertEqual(self.chord("Key_Asterisk", 63, "Meta", "Keypad"), "Super+KP_Multiply")
 
 
+class DesktopIcons(unittest.TestCase):
+    def test_a_renamed_file_keeps_its_place(self):
+        code = "const root = {};\n" + qml("services/WidgetState.qml", "renameIcon")
+        places = [{"name": "report", "col": 7, "row": 5}, {"name": "draft", "col": 0, "row": 0}]
+        ask = lambda old, new: f"(root.iconPositions = {json.dumps(places)}, root.renameIcon('{old}', '{new}'), root.iconPositions)"
+        self.assertEqual(run_qml(code, ask("draft", "report")), [{"name": "report", "col": 0, "row": 0}])
+        self.assertEqual(run_qml(code, ask("draft", "draft")), places)
+        self.assertEqual(run_qml(code, ask("new", "report")), places)
+
+    def test_hidden_icons_are_out_of_reach(self):
+        # Stage Manager hides them too: only WidgetState itself may look at the setting alone.
+        for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
+            self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
+
+    def test_the_keyboard_waits_for_the_button(self):
+        # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
+        code = "let runs = 0; const root = {}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
+        self.assertEqual(run_qml(code, "(root.take(), [runs, win.wanted])"), [0, True])
+        self.assertEqual(run_qml(code, "(win.held = false, root.take(), [runs, win.wanted])"), [1, False])
+
+    def test_a_resumed_timer_shows_its_own_time(self):
+        code = "let clock = 600000; const Date = {now: () => clock}, root = {now: 0, commit: () => {}, find: () => root.t, t: {running: false, left: 120}};\n" + qml("rosa/services/Timers.qml", "resume")
+        self.assertEqual(run_qml(code, "(root.resume(1), (root.t.endsAt - root.now) / 1000)"), 120)
+
+
 class KeepRunning(unittest.TestCase):
     """hypr/keep-running.sh, which starts the daemon that locks before sleep again."""
 
@@ -716,6 +741,14 @@ class WeatherCache(unittest.TestCase):
         self.assertEqual((old["temp"], old["code"], old["isDay"]), (106, 3, False))
         self.assertEqual(old["hourly"][0]["time"], "2026-12-24T06:00")
         self.assertEqual((old["forecast"][0]["date"], old["sunrise"]), ("2026-12-24", "08:34"))
+
+    def test_after_midnight_today_is_the_new_day(self):
+        code = '''(()=>{const day=d=>'2026-12-'+d,time=[];for(const d of [30,31])for(let h=0;h<24;h++)time.push(day(d)+'T'+String(h).padStart(2,'0')+':00');
+            const at=Date.UTC(2026,11,30,22,30),two=[30,31].map(day);
+            const json={utc_offset_seconds:3600,current:{time:day(30)+'T23:30',temperature_2m:5},hourly:{time:time,temperature_2m:time.map(()=>1),weather_code:time.map(()=>1),is_day:time.map(()=>0)},
+              daily:{time:two,weather_code:[1,1],temperature_2m_max:[1,2],temperature_2m_min:[0,0]}};
+            const w=view(json,at,at+55*60000);return [w.temp,w.hourly[0].time,w.forecast[0].date]})()'''
+        self.assertEqual(js("WeatherCache.js", code), [5, "2026-12-31T00:00", "2026-12-31"])
 
     def test_too_old_or_from_the_future(self):
         self.assertIsNone(self.view(49))
@@ -892,16 +925,16 @@ class DisplayMenu(unittest.TestCase):
                                    {"quickintosh-power-mode": "eco\n", "quickintosh-fan-state.json": '{"temp_c": 51.4, "mode": "auto"}'})
         self.assertEqual(started, ["hyprctl"])
         self.assertTrue(items["Low Power Mode"]["checked"])
-        self.assertFalse(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertFalse(items["Cooler Boost"]["checked"])
         self.assertTrue(items["Night Shift: Sunset to Sunrise"]["checked"])
-        self.assertTrue(items["Keep Awake (Prevent Sleep)"]["checked"])
+        self.assertTrue(items["Keep Awake"]["checked"])
         self.assertEqual(items["Energy & Cooling"]["detail"], "51°C")
 
     def test_without_state_files(self):
         items, started = self.menu([self.PANEL], fan="max")
         self.assertEqual(sorted(started), ["hyprctl", "power-profile.sh"])
         self.assertTrue(items["High Power Mode"]["checked"])
-        self.assertTrue(items["Cooler Boost (Max Fan)"]["checked"])
+        self.assertTrue(items["Cooler Boost"]["checked"])
         self.assertFalse(items["Night Shift: Sunset to Sunrise"]["checked"])
 
     def test_an_external_monitor_is_listed_and_the_panel_described(self):
@@ -1248,11 +1281,18 @@ class CalendarDay(unittest.TestCase):
                                  "log.concat(root.sel.getHours())"), ["stay", "0 1", "stay", "11 -1", 0])
 
 
+class SettingsWaiting(unittest.TestCase):
+    def test_only_what_is_quick_is_waited_for(self):
+        code = "let requests = {}; const root = {};\n" + qml("services/SettingsState.qml", "waiting")
+        self.assertEqual(run_qml(code, "[[], [['action', 'network-up']], [['query', 'system']], [['action', 'network-up'], ['action', 'shortcut']]].map(list => { requests = Object.assign({}, list.map(([kind, name]) => ({kind, name}))); return root.waiting() })"),
+                         [False, False, False, True])
+
+
 @unittest.skipUnless(sys.platform == "linux", "reads /proc")
 class ProtectedProcesses(unittest.TestCase):
     def test_the_session_cannot_be_ended(self):
         procs = load(REPO / "overlay/rosa/helpers/system/procs.py", "procs")
-        for name in ("systemd", "(sd-pam)", "start-hyprland", "Hyprland", "quickshell"):
+        for name in ("systemd", "(sd-pam)", "start-hyprland", "Hyprland", "quickshell", "quickintosh-helperd", "quickintosh-idled", "quickintosh-ambientd"):
             self.assertTrue(procs.is_protected(name), name)
         self.assertFalse(procs.is_protected("firefox"))
 
@@ -2056,10 +2096,65 @@ class QuickLook(unittest.TestCase):
 
     def test_a_long_document(self):
         with zipfile.ZipFile(self.folder / "a.docx", "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("word/document.xml", "<d><t>Ñandú &amp; co</t>" + "<t>word</t>" * 300000 + "</d>")
+            archive.writestr("word/document.xml", "<d><p>Ñandú &amp; co</p>" + "<p>word</p>" * 300000 + "</d>")
         text = self.backend.describe(str(self.folder / "a.docx"))["text"]
-        self.assertTrue(text.startswith("Ñandú & co word word"), text[:60])
+        self.assertTrue(text.startswith("Ñandú & co\nword\nword\n"), text[:60])
         self.assertTrue(text.endswith("word\n… Preview truncated at 2 MiB."), text[-60:])
+
+    def document(self, name, **files):
+        with zipfile.ZipFile(self.folder / name, "w") as archive:
+            for path, text in files.items():
+                archive.writestr(path, text)
+        return self.backend.describe(str(self.folder / name))["text"]
+
+    def test_the_lines_of_a_document(self):
+        word = ('<w:document xmlns:w="w"><w:p><w:pPr><w:tabs><w:tab/></w:tabs></w:pPr><w:r><w:t>Quick</w:t></w:r><w:r><w:t>intosh</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>a</w:t><w:tab/><w:t>b</w:t><w:delText>gone</w:delText></w:r></w:p></w:document>')
+        self.assertEqual(self.document("a.docx", **{"word/document.xml": word}), "Quickintosh\na\tb")
+        slide = '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>%s</a:t></a:r></a:p></p:sld>'
+        self.assertEqual(self.document("a.pptx", **{f"ppt/slides/slide{n}.xml": slide % n for n in (1, 10, 2)}), "1\n\n2\n\n10")
+        o = 'xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:b="b"'
+        self.assertEqual(self.document("a.odt", **{"content.xml": f'<o {o}><t:h>Title</t:h><t:p>a<t:s t:c="2"/>b <t:span>c</t:span>d</t:p></o>'}), "Title\na  b cd")
+        self.assertEqual(self.document("a.ods", **{"content.xml": f"<o {o}><b:table-row><b:table-cell><t:p>1</t:p><t:p>2</t:p></b:table-cell><b:table-cell/><b:table-cell><t:p>3</t:p></b:table-cell></b:table-row></o>"}), "1 2\t\t3")
+
+    def test_a_book_with_the_letters_of_html(self):
+        page = "<html><head><title>x</title><style>p{}</style></head><body>\n<p>Caf&eacute;&nbsp;&amp;\n <b>c</b>o</p>\n<p>two%s</p></body></html>"
+        self.assertEqual(self.document("a.epub", **{"1.xhtml": page % ""}), "Caf\u00e9\u00a0& co\ntwo")
+        self.assertEqual(self.document("c.epub", **{"1.xhtml": "<body><table> <tr><td>Name</td><td>Price</td></tr></table><dl><dt>Term</dt><dd>Meaning</dd></dl><section>one</section><section>two</section><pre>a\n  b</pre></body>"}),
+                         "Name\tPrice\nTerm\nMeaning\none\ntwo\na\n  b")
+        self.assertEqual(self.document("b.epub", **{"1.html": page % "<br>"}).split("\n")[0].strip(), "Caf\u00e9\u00a0& co")
+
+    def test_the_numbers_of_a_spreadsheet(self):
+        strings = '<sst xmlns="s"><si><t>Name</t></si><si><r><t>To</t></r><r><t>tal</t></r><rPh><t>no</t></rPh></si></sst>'
+        sheet = ('<worksheet xmlns="s"><sheetData><row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>Price</t></is></c></row>'
+                 '<row><c t="s"><v>1</v></c><c><f>1+1</f><v>2.5</v></c><c t="b"><v>1</v></c></row><row><c r="C3"><v>9</v></c></row></sheetData></worksheet>')
+        self.assertEqual(self.document("a.xlsx", **{"xl/sharedStrings.xml": strings, "xl/worksheets/sheet1.xml": sheet}), "Name\tPrice\nTotal\t2.5\tTRUE\n\t\t9")
+        self.backend.cached_description.cache_clear()
+        with mock.patch.object(self.backend, "MAX_TEXT", 210):
+            text = self.document("b.xlsx", **{"xl/sharedStrings.xml": strings, "xl/worksheets/sheet1.xml": sheet})
+        self.assertTrue(text.startswith("Name\tPrice"), text)
+        self.assertIn("truncated", text)
+
+    def test_an_archive_that_was_not_downloaded_to_its_end(self):
+        import tarfile
+        for number in range(3):
+            (self.folder / f"part{number}").write_bytes(os.urandom(50000))
+        with tarfile.open(self.folder / "whole.tar.gz", "w:gz") as archive:
+            for number in range(3):
+                archive.add(self.folder / f"part{number}", f"part{number}")
+        data = (self.folder / "whole.tar.gz").read_bytes()
+        cut = self.show("cut.tar.gz", data[:70000])
+        self.assertEqual((cut["kind"], [e["name"] for e in cut["entries"]]), ("archive", ["part0", "part1", "\u2026"]))
+        self.assertEqual(self.show("bit.tar.gz", data[:30])["kind"], "binary")
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_a_huge_picture_has_no_size_but_a_preview(self):
+        from PIL import Image
+        Image.new("1", (40, 40)).save(self.folder / "a.png")
+        with mock.patch.object(Image, "MAX_IMAGE_PIXELS", 100):
+            told = self.backend.describe(str(self.folder / "a.png"))
+            self.assertEqual((told["kind"], "pixelWidth" in told), ("image", False))
+            self.assertRaisesRegex(ValueError, "too large", self.backend.rotate_copy, str(self.folder / "a.png"), 90)
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
     def test_a_picture_for_print_can_be_turned(self):
@@ -2389,6 +2484,48 @@ class TrayFiles(unittest.TestCase):
         with zipfile.ZipFile(made) as archive:
             self.assertEqual(archive.namelist(), ["old"])
 
+    def test_a_watched_folder_of_any_size(self):
+        shelf, folder = self.whole_shelf(), self.file("watched/.hidden").parent
+        for number in range(2100):
+            (folder / str(number)).touch()
+        shelf.add([str(folder)])
+        shelf.handle({"action": "track", "paths": [str(folder)]})
+        shelf.handle({"action": "scanTracked"})
+        self.assertEqual(len(shelf.items), 1)
+        (folder / "new").touch()
+        shelf.handle({"action": "scanTracked"})
+        self.assertEqual([Path(item["path"]).name for item in shelf.items], ["watched", "new"])
+        self.assertFalse(any("seen" in row for row in shelf.entries()))
+        shelf.items[0]["seen"] = shelf.items[0]["seen"][:2048]  # as 0.7.17 left it
+        del shelf.items[0]["whole"]
+        shelf.handle({"action": "scanTracked"})
+        self.assertEqual((len(shelf.items), len(shelf.items[0]["seen"])), (2, 2101))
+        self.assertEqual(len(json.loads((self.home / "state/tray.json").read_text())[0]["seen"]), 2101)
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_a_smaller_picture_looks_the_same(self):
+        from PIL import Image
+        def made(name, **event):
+            shelf = self.shelf()
+            shelf.managed = lambda paths: paths
+            out, = shelf.transform(dict({"paths": [self.home / name]}, **event))
+            with Image.open(out) as image:
+                image.load()
+                return image
+        clear = Image.new("P", (4, 4), 0)
+        clear.putpalette([255, 0, 0, 0, 0, 255])
+        clear.putpixel((0, 0), 1)
+        clear.save(self.home / "p.png", transparency=0)
+        self.assertEqual([made("p.png").convert("RGBA").getpixel(at) for at in ((0, 0), (1, 1))], [(0, 0, 255, 255), (255, 0, 0, 0)])
+        self.assertGreater(min(made("p.png", format="jpeg").getpixel((3, 3))), 200)
+        rgb, grey, ink = (bytes(16) + kind + bytes(200) for kind in (b"RGB ", b"GRAY", b"CMYK"))
+        for name, mode, profile, kept in (("a.jpg", "RGB", rgb, True), ("g.jpg", "L", grey, False), ("c.jpg", "CMYK", ink, False)):
+            Image.new(mode, (4, 4)).save(self.home / name, icc_profile=profile, comment=b"secret")
+            image = made(name)
+            self.assertEqual((image.info.get("icc_profile") == profile, "comment" in image.info), (kept, False), name)
+        self.assertEqual(made("g.jpg", format="png").info.get("icc_profile"), grey)
+        self.assertEqual(made("c.jpg", format="png").mode, "RGB")
+
     def test_a_renamed_watched_folder_has_no_new_files(self):
         shelf, inside = self.whole_shelf(), self.file("watched/one")
         shelf.add([str(inside.parent)])
@@ -2468,6 +2605,31 @@ class SettingsBackend(unittest.TestCase):
         self.backend = load(REPO / "overlay/settingsapp/backend.py", "settings_backend")
         sys.modules["settings_backend"] = self.backend
         self.backend.STATE = self.home / "state"
+
+    def test_a_network_that_does_not_answer_holds_up_nothing_else(self):
+        import threading
+        told, go = [], threading.Event()
+        self.addCleanup(go.set)
+        def run(args, timeout=8, check=True):
+            if args[0] == "nmcli":
+                go.wait(5)
+                raise subprocess.TimeoutExpired(args, timeout)
+        def emit(value):
+            told.append((value["type"], value.get("name"), value.get("message", "")))
+            if value.get("name") == "printer-x":
+                go.set()
+        lines = [json.dumps({"kind": "action", "name": name, "args": {"uuid": "vpn"}}) + "\n" for name in ("network-up", "printer-x")]
+        class Lines(list):
+            def __iter__(self):
+                yield from list.__iter__(self)
+                end = time.monotonic() + 8
+                while len(told) < 3 and time.monotonic() < end:
+                    time.sleep(.01)
+        with mock.patch.multiple(self.backend, run=run, emit=emit, read=lambda _: "quickintosh", network_info=lambda: {"profiles": [{"uuid": "vpn"}]}), \
+                mock.patch.dict(sys.modules, cloud=mock.Mock(_MANAGER=None)), mock.patch.object(sys, "stdin", Lines(lines)):
+            self.backend.worker()
+        self.assertEqual([t[1] for t in told], [None, "printer-x", "network-up"])
+        self.assertEqual(told[2][2], "The network did not respond. Check the connection and try again.")
 
     def test_one_bad_option_does_not_stop_the_others(self):
         now = {"general:border_size": 1, "decoration:shadow:render_power": 3, "decoration:rounding": 10}
@@ -3051,6 +3213,35 @@ class Capture(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Recording microphone.wav", "Recording.mp4"])
         self.assertEqual(self.events, [("saving", {}), ("recorded", {"path": str(self.home / "Recording.mp4")})])
 
+    def test_a_name_that_hides_nothing(self):
+        for template, name in ((".png", "Screenshot.png"), (" .hidden", "hidden.png"), ("", "Screenshot.png"), ("a/{w}", "a_3.png"), ("x.PNG", "x.png"), ("\u00f1" * 300, "\u00f1" * 110 + ".png")):
+            self.assertEqual(self.module.filename({"filenameTemplate": template}, (3, 4), "region"), name, template)
+        source = self.home / "source"
+        source.write_bytes(b"x")
+        for number in range(2):
+            saved = Path(self.module.save_png(source, {"filenameTemplate": "\u00f1" * 300, "directory": str(self.home)}, "region"))
+            self.assertEqual(saved.read_bytes(), b"x")
+        self.assertTrue(saved.name.endswith("_1.png"))
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "no Pillow")
+    def test_a_photo_keeps_its_size_in_markup(self):
+        for name in [n for n in sys.modules if n.split(".")[0] == "PIL"]:
+            del sys.modules[name]
+        from PIL import Image, ImageFilter
+        self.module.Image, self.module.ImageFilter = Image, ImageFilter
+        self.worker.root.mkdir(parents=True, exist_ok=True)
+        photo = Image.new("RGBA", (4000, 3000), "red")
+        photo.paste((0, 0, 0, 0), (0, 0, 2000, 3000))
+        photo.save(self.home / "photo.png", compress_level=1)
+        with mock.patch.object(self.module, "output", lambda _: '[{"name":"eDP-1","width":1920,"height":1080,"focused":true}]'), mock.patch.object(self.module, "interface_scale", lambda: 1):
+            self.worker.edit_image({"path": str(self.home / "photo.png")})
+        meta = self.events[-1][1]
+        box, factor = meta["editSelection"], meta["factor"]
+        x, y, w, h = (round(box[k] * factor) for k in "xywh")
+        self.assertEqual((w, h), (4000, 3000))
+        with Image.open(meta["path"]) as frame:
+            self.assertEqual([frame.getpixel(at) for at in ((x + 5, y + 5), (x + w - 5, y + h - 5), (2, 2))], [(255, 255, 255), (255, 0, 0), (22, 22, 25)])
+
     def test_the_video_is_saved_when_the_shell_is_gone(self):
         source = self.home / ".Recording.mp4"
         source.write_bytes(b"v" * 1000)
@@ -3206,8 +3397,10 @@ class WallpaperVideos(unittest.TestCase):
                     self.assertEqual(len(left), 1)
                 else:
                     self.assertEqual(left, [])
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(converter, 0)
+                    with self.assertRaises(ProcessLookupError):  # a busy system takes a moment to clear it away
+                        for _ in range(100):
+                            os.kill(converter, 0)
+                            time.sleep(.05)
 
 
 class ThemeBackups(unittest.TestCase):

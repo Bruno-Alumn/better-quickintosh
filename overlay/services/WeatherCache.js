@@ -15,7 +15,7 @@ function view(json, at, now) {
         hourly: [], forecast: [], sunrise: "", sunset: ""
     };
     // Times in the answer are local to the place, without an offset.
-    var local = stale ? new Date(now + (Number(json.utc_offset_seconds) || 0) * 1000).toISOString() : String(c.time || "");
+    var local = new Date(now + (Number(json.utc_offset_seconds) || 0) * 1000).toISOString();
     var h = json.hourly;
     if (h && h.time) {
         var start = -1;
@@ -34,7 +34,7 @@ function view(json, at, now) {
     if (d && d.time) {
         var today = local.substring(0, 10);
         for (var k = 0; k < d.time.length; k++) {
-            if (stale && d.time[k] < today) continue;
+            if (d.time[k] < today) continue;
             if (!result.forecast.length) {
                 if (d.sunrise && d.sunrise[k]) result.sunrise = d.sunrise[k].split("T")[1];
                 if (d.sunset && d.sunset[k]) result.sunset = d.sunset[k].split("T")[1];

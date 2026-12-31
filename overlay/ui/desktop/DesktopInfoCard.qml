@@ -50,7 +50,7 @@ Item {
                 model: DesktopFiles.infoTarget ? [
                     { key: "Kind", value: DesktopFiles.kindFor(DesktopFiles.infoTarget.name, DesktopFiles.infoTarget.isDir) },
                     { key: "Size", value: DesktopFiles.infoTarget.isDir ? "—" : DesktopFiles.formatSize(DesktopFiles.infoTarget.size) },
-                    { key: "Modified", value: I18n.date(DesktopFiles.infoTarget.modified, "d MMM yyyy, HH:mm") },
+                    { key: "Modified", value: I18n.date(DesktopFiles.infoTarget.modified, "d MMM yyyy, " + ShellConfig.timeFormat) },
                     { key: "Where", value: DesktopFiles.infoTarget.path.slice(0, DesktopFiles.infoTarget.path.lastIndexOf("/")) }
                 ] : []
 

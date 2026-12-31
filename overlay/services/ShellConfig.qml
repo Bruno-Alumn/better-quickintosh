@@ -478,6 +478,8 @@ Singleton {
         }
     }
 
+    // For times beside other text: 12 or 24 hours, as in the menu bar.
+    readonly property string timeFormat: /H/.test(String(options.topbar.clockFormat)) ? "HH:mm" : "h:mm AP"
     readonly property var pinnedApps:  options.dock.pinnedApps
     readonly property var pinnedFiles: options.dock.pinnedFiles
 

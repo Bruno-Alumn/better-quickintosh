@@ -48,6 +48,8 @@ Singleton {
     property alias desktopSort: widgetsAdapter.desktopSort
     property alias showHidden: widgetsAdapter.showHidden
     property alias showDesktopIcons: widgetsAdapter.showDesktopIcons
+    // Stage Manager can hide them too. What is not seen must not be deleted or renamed either.
+    readonly property bool iconsShown: root.showDesktopIcons && (!SettingsPreferences.stageManager.enabled || SettingsPreferences.stageManager.desktopItems)
     property bool desktopResizing:false
     Timer{id:desktopResizeIdle;interval:180;onTriggered:root.desktopResizing=false}
     function resizeDesktopIcons(size){
@@ -419,7 +421,9 @@ Singleton {
     }
 
     function renameIcon(oldName, newName) {
-        var list = root.iconPositions.map(function(p) {
+        // A file of the new name that is gone may have left its place.
+        var known = root.iconPositions.some(function(p) { return p.name === oldName })
+        var list = root.iconPositions.filter(function(p) { return !known || p.name !== newName || p.name === oldName }).map(function(p) {
             return p.name === oldName ? { name: newName, col: p.col, row: p.row } : p
         })
         root.iconPositions = list

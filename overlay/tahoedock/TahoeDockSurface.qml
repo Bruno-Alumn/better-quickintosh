@@ -746,7 +746,7 @@ PadUI.ControllerScope {
    PrismSurface{anchors.fill:parent;visible:!root.nativeDockGlass;backdrop:Theme.plainSurfaces || root.nativeDockGlass ? null : dockGlass;cornerRadius:24}
    Rectangle{anchors.fill:parent;radius:24;color:Theme.plainSurfaces ? Theme.surfaceFor('dock') : root.nativeDockGlass ? '#08000000':'transparent';border.width:Theme.plainSurfaces ? 1 : 0;border.color:'#38ffffff'}
 
-   DropArea{id:lensDrop;anchors.fill:parent;onEntered:drag=>root.trackDrag(lensDrop,drag);onPositionChanged:drag=>root.trackDrag(lensDrop,drag);onExited:root.finishDragLens();onDropped:drop=>{root.finishDragLens();if(drop.hasUrls){for(const url of drop.urls)controller.pinDroppedPath(decodeURIComponent(url.toString().replace(/^file:\/\//,'')));drop.acceptProposedAction()}}}
+   DropArea{id:lensDrop;anchors.fill:parent;onEntered:drag=>root.trackDrag(lensDrop,drag);onPositionChanged:drag=>root.trackDrag(lensDrop,drag);onExited:root.finishDragLens();onDropped:drop=>{root.finishDragLens();const files=drop.urls.map(String).filter(url=>url.startsWith('file:///'));if(files.length){for(const url of files)controller.pinDroppedPath(decodeURIComponent(url.slice(7)));drop.acceptProposedAction()}}}
    ListModel{id:entryModel;dynamicRoles:true}
    Connections{target:root;function onEntriesChanged(){plate.syncEntries();root.keepKeys()}}
    Component.onCompleted:syncEntries()

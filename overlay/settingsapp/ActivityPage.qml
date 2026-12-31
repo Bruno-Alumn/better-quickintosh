@@ -173,8 +173,10 @@ background:Rectangle{anchors.fill:parent;anchors.margins:2;radius:7;color:parent
         }
         SettingsCard {
             Layout.leftMargin:24;Layout.rightMargin:24
+            Text{visible:!(root.stats.total>0);Layout.fillWidth:true;Layout.topMargin:34;Layout.bottomMargin:34;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;text:SettingsState.loading['activity-details'] ? I18n.tr('Loading…'):root.prefs.enabled ? I18n.tr('No activity in this period'):I18n.tr('Turn on App Activity to start recording');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary}
             Item {
-                Layout.fillWidth:true;implicitHeight:285
+                visible:root.stats.total>0
+                Layout.fillWidth:true;Layout.topMargin:6;implicitHeight:285
                 ColumnLayout {
                     anchors.fill:parent;spacing:14
                     RowLayout {
@@ -204,7 +206,6 @@ spacing:4
                                 }
                             }
                         }
-                        Text{anchors.centerIn:parent;visible:!(root.stats.total>0);text:SettingsState.loading['activity-details'] ? I18n.tr('Loading…'):root.prefs.enabled ? I18n.tr('No activity in this period'):I18n.tr('Turn on App Activity to start recording');font.family:'SF Pro Text';font.pixelSize:13;color:Theme.textSecondary}
                     }
                     Flow {
                         Layout.fillWidth:true
@@ -269,7 +270,7 @@ separator:false}
                     Repeater{model:(root.stats.timeline || []).slice(0,root.sessionLimit);delegate:Item{
                         required property var modelData;Layout.fillWidth:true;implicitHeight:modelData.title ? 64:45
                         RowLayout{anchors.fill:parent;spacing:12
-                            Text{Layout.preferredWidth:105;text:I18n.date(new Date(modelData.start*1000),root.period===0 ? 'hh:mm':'d MMM hh:mm');font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
+                            Text{Layout.preferredWidth:105;text:I18n.date(new Date(modelData.start*1000),(root.period===0 ? '':'d MMM ')+ShellConfig.timeFormat);font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
                             ColumnLayout{Layout.fillWidth:true;spacing:3;Text{Layout.fillWidth:true;textFormat:Text.PlainText;text:modelData.name || root.appName(modelData.app);font.family:'SF Pro Text';font.pixelSize:12;color:Theme.textPrimary;elide:Text.ElideRight}Text{visible:!!modelData.title;Layout.fillWidth:true;textFormat:Text.PlainText;text:modelData.title;font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary;elide:Text.ElideRight}}
                             Text{text:root.duration(modelData.seconds);font.family:'SF Pro Text';font.pixelSize:11;color:Theme.textSecondary}
                         }

@@ -20,6 +20,7 @@ PROTECTED = {
     "xdg-document-portal", "xdg-permission-store", "at-spi-bus-launcher",
     "at-spi2-registryd", "polkit-agent", "procs.py", "sysmon.py", "openrc",
     "systemd", "(sd-pam)", "start-hyprland",
+    "quickintosh-helperd", "quickintosh-idled", "quickintosh-ambientd", "macos-polkit-agent",
     "supervise-daemon", "elogind", "seatd", "login", "agetty", "sddm",
     "sddm-helper", "startplasma", "hyprland-session", "uwsm",
 }

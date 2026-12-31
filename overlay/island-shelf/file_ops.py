@@ -22,6 +22,13 @@ def rename_new(src,dst):
     if os.path.lexists(dst):raise ValueError('That name already exists')
     os.rename(src,dst)
 
+def opaque(image):
+    # Behind what is transparent comes white, not the colour that happens to be stored there.
+    if image.mode not in ('LA','RGBA'):return image.convert('RGB')
+    from PIL import Image
+    image=image.convert('RGBA');page=Image.new('RGBA',image.size,'white');page.alpha_composite(image)
+    return page.convert('RGB')
+
 class FileOperations(MediaOperations):
     def output(self,source,suffix,where='downloads'):
         folder=source.parent if where=='beside' else Path.home()/'Downloads'
@@ -187,19 +194,24 @@ class FileOperations(MediaOperations):
                 with Image.open(src) as original:
                     if getattr(original,'is_animated',False):raise ValueError('Animated images must be converted separately')
                     im=ImageOps.exif_transpose(original).copy()
+                # A palette or a single colour can be transparent too.
+                if 'transparency' in im.info and im.mode in ('1','L','P','RGB'):im=im.convert('RGBA')
+                info=dict(im.info);profile=info.get('icc_profile') or b''
                 if side:im.thumbnail((side,side),Image.Resampling.LANCZOS)
                 if op=='rotate':im=im.rotate(-90,expand=True)
-                if op=='pdf':pages.append(im.convert('RGB'));continue
+                if op=='pdf':pages.append(opaque(im));continue
                 targetfmt=fmt if fmt!='automatic' else ('png' if im.mode in ('RGBA','LA') else 'jpeg')
                 dst=self.output(src,'.'+targetfmt,event.get('destination','downloads'))
                 try:
-                    if targetfmt=='jpeg':im=im.convert('RGB')
-                    if op=='metadata' or event.get('stripMetadata',True):im.info.clear()
+                    if targetfmt=='jpeg':im=opaque(im)
+                    elif im.mode not in ('1','L','LA','I','I;16','P','RGB','RGBA'):im=im.convert('RGB')
+                    im.info.clear()
                     kwargs={'quality':quality,'optimize':True} if targetfmt!='png' else {'optimize':True}
                     if targetfmt=='jpeg':kwargs['progressive']=True
                     if op!='metadata' and not event.get('stripMetadata',True):
-                        for key in ('exif','icc_profile'):
-                            if im.info.get(key):kwargs[key]=im.info[key]
+                        kwargs.update((key,info[key]) for key in ('exif','comment') if info.get(key))
+                    # Not metadata: without it the colours are other ones. One for CMYK or grey does not fit RGB.
+                    if profile[16:20]==(b'GRAY' if targetfmt=='png' and im.mode in ('1','L','LA','I','I;16') else b'RGB '):kwargs['icc_profile']=profile
                     target=int(event.get('targetBytes',0))
                     if target<0 or target>2*1024**3:raise ValueError('Choose a valid target file size')
                     im.save(dst,format=targetfmt.upper(),**kwargs)

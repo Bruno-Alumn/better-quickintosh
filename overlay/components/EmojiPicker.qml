@@ -65,16 +65,16 @@ Scope {
     anchors.fill:parent;anchors.margins:12;spacing:8
     RowLayout {
      Layout.fillWidth:true;Layout.preferredHeight:24
+     Text{Layout.fillWidth:true;Layout.leftMargin:4;text:I18n.tr('Emoji');elide:Text.ElideRight;font.family:'SF Pro Text';font.pixelSize:13;font.weight:Font.DemiBold;color:win.inkMain}
      Button {
       id:density
-      implicitWidth:96;implicitHeight:24
-      text:I18n.tr("%1 columns").arg(EmojiState.columns)
+      implicitWidth:24;implicitHeight:24;padding:6
       Accessible.name:I18n.tr("Change emoji columns")
+      Accessible.description:I18n.tr("%1 columns").arg(EmojiState.columns)
       onClicked:EmojiState.columns=EmojiState.columns===10 ? 6:EmojiState.columns+1
-      contentItem:Text{text:density.text;font.pixelSize:12;color:win.inkMain;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+      contentItem:Image{source:Quickshell.shellDir+'/assets/icons/notch/grid.svg';sourceSize:Qt.size(24,24);fillMode:Image.PreserveAspectFit;mipmap:true;layer.enabled:true;layer.effect:MultiEffect{colorization:1;colorizationColor:win.inkMain}}
       background:Rectangle{radius:12;color:win.wash(density.hovered ? .2:.125)}
      }
-     Item{Layout.fillWidth:true}
      Button{implicitWidth:24;implicitHeight:24;Accessible.name:I18n.tr('Close');onClicked:EmojiState.close()
       padding:4
       contentItem:Image{source:Quickshell.shellDir+'/island-shelf/icons/review/close.png';fillMode:Image.PreserveAspectFit;mipmap:true;layer.enabled:Theme.isLight;layer.effect:MultiEffect{colorization:1;colorizationColor:win.inkMain}}
@@ -152,11 +152,13 @@ Scope {
      Layout.fillWidth:true;spacing:0
      Repeater{model:EmojiState.categories
       delegate:Button {
+       id:tab
        required property var modelData
        Layout.fillWidth:true;Layout.preferredHeight:30
        Accessible.name:I18n.tr(modelData.name);checkable:true;checked:EmojiState.category===modelData.group && !EmojiState.query
        onClicked:{EmojiState.query='';EmojiState.category=modelData.group;search.forceActiveFocus()}
-       contentItem:Text{text:parent.modelData.icon;font.family:'Symbols Nerd Font Mono';font.pixelSize:18;color:parent.checked ? Theme.accent:win.inkQuiet;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter}
+       contentItem:Image{source:Quickshell.shellDir+'/assets/icons/emoji/'+parent.modelData.icon+'.svg';sourceSize:Qt.size(36,36);fillMode:Image.PreserveAspectFit;mipmap:true;layer.enabled:true;layer.effect:MultiEffect{colorization:1;colorizationColor:tab.checked ? Theme.accent:win.inkQuiet}}
+       padding:6
        background:Rectangle{radius:8;color:parent.checked ? Qt.rgba(Theme.accent.r,Theme.accent.g,Theme.accent.b,.12):'transparent'}
        ToolTip.visible:hovered;ToolTip.delay:700;ToolTip.text:I18n.tr(modelData.name)
       }

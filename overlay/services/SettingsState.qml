@@ -48,7 +48,9 @@ Singleton{
   const token=++serial;requests[token]={kind:kind,name:name,epoch:pageEpoch};worker.write(JSON.stringify({kind:kind,name:name,args:args || {},token:token})+'\n');return token
  }
  function query(name,force,args){if(args){queryArguments[name]=args;force=true}else args=queryArguments[name];if(!ready || loading[name] || (!force && updated[name] && Date.now()-updated[name]<15000))return;const next=Object.assign({},loading);next[name]=true;loading=next;send('query',name,args)}
- function change(name,args){if(!ready){error=I18n.tr('The settings service is not ready. Try again shortly.');failed(name,error);return}error='';changing=true;send('action',name,args)}
+ function change(name,args){if(!ready){error=I18n.tr('The settings service is not ready. Try again shortly.');failed(name,error);return}error='';send('action',name,args);changing=waiting()}
+ // A network can take 45 s to answer; nothing else waits for it.
+ function waiting(){return Object.values(requests).some(request=>request.kind==='action' && !request.name.startsWith('network-'))}
  function refresh(){for(const name of Object.keys(data))if(name!=='update-check')root.query(name,true)}
  function bytes(value){if(value===null || value===undefined)return 'Not available';const units=['B','KB','MB','GB','TB'];let number=Number(value),index=0;while(number>=1024 && index<4){number/=1024;index++}return number.toFixed(index>1 ? 1:0)+' '+units[index]}
  function open(command){Quickshell.execDetached(command)}
@@ -65,7 +67,7 @@ Singleton{
    if(event.type==='ready'){root.ownerPid=event.ownerPid || 0;root.ready=true;if(root.stops){if(root.error===root.stopped)root.error='';root.refresh()}settled.restart();root.query('system',true);return}
    const request=root.requests[event.token];delete root.requests[event.token]
    if(request?.kind==='query'){const flags=Object.assign({},root.loading);delete flags[request.name];root.loading=flags}
-   if(request?.kind==='action')root.changing=false
+   if(request?.kind==='action')root.changing=root.waiting()
    if(event.type==='error'){if(!request || request.kind==='action' || request.epoch===root.pageEpoch){root.failed(request?.name || event.name || '',event.message);if(!String(request?.name || event.name || '').startsWith('cloud'))root.reportFailure(request,event.message);}return}
    if(event.kind==='query'){const next=Object.assign({},root.data);if(event.name==='update-check')next.updates=event.data;next[event.name]=event.data;root.data=next;root.updated[event.name]=Date.now()}
    else root.completed(event.name,event.data)

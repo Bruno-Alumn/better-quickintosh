@@ -162,6 +162,7 @@ readonly property bool padAvailable:!isDisabled && !isSeparator
                         anchors.verticalCenter: parent.verticalCenter
                         visible: !row.isSeparator
                         text: row.modelData.label !== undefined ? row.modelData.label : ""
+                        textFormat: Text.PlainText
                         elide: Text.ElideRight
                         color: row.isDisabled ? Theme.textSecondary : row.lit ? "white" : (row.modelData.danger === true ? "#ff6961" : Theme.textPrimary)
                         font.pixelSize: 13
