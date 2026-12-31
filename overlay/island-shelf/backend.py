@@ -124,6 +124,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         except (OSError,ValueError):meta={}
         if not isinstance(meta,dict):meta={}
         # As in Spotlight (tools/clipboard-history.py): what is off, cleared or too old is not shown here either.
+        # Pinned items and favorites stay: the question before the history is cleared promises it.
         try:options=json.loads((Path.home()/'.config/quickintosh/shell-config.json').read_text())['spotlight']['clipboard']
         except (OSError,ValueError,KeyError,TypeError):options={}
         if not isinstance(options,dict):options={}
@@ -133,9 +134,10 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         for p in folder.iterdir():
             if p.suffix not in ('.txt','.png') or p.is_symlink() or not p.is_file():continue
             entry=meta.get(str(p),{});entry=entry if isinstance(entry,dict) else {}
-            if entry.get('hidden') or not options.get('enableImage' if p.suffix=='.png' else 'enableText',True):continue
+            saved=entry.get('pinned') or entry.get('favorite')
+            if entry.get('hidden') and not saved or not options.get('enableImage' if p.suffix=='.png' else 'enableText',True):continue
             try:
-                if not (entry.get('pinned') or entry.get('favorite')) and p.stat().st_mtime<oldest:continue
+                if not saved and p.stat().st_mtime<oldest:continue
             except OSError:continue
             try:candidates.append((not entry.get('pinned',False),not entry.get('favorite',False),-p.stat().st_mtime,p))
             except OSError:continue

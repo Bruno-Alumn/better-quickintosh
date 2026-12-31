@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import qs.services
+import "WallpaperShuffle.js" as Shuffle
 Singleton{
  id:root
  readonly property var options:ShellConfig.options.wallpaper
@@ -86,7 +87,19 @@ Singleton{
  function favorite(path){options.favorites=favorites.includes(path) ? favorites.filter(p=>p!==path):favorites.concat([path])}
  function addFolder(path){if(!folders.includes(path))options.folders=folders.concat([path])}
  function removeFolder(path){options.folders=folders.filter(p=>p!==path)}
- function next(){const list=WallpaperLibrary.personal.filter(i=>!i.video && (!options.shuffleFavorites || favorites.includes(i.path)));if(!list.length)return;let index=list.findIndex(i=>i.path===options.path);index=options.shuffleRandom ? Math.floor(Math.random()*list.length):(index+1)%list.length;apply('','desktop',list[index])}
- // The Settings app has this service too; only the shell changes the picture.
- Timer{interval:Math.max(15,root.options.shuffleSeconds)*1000;repeat:true;running:ShellConfig.ready && root.options.shuffleEnabled && FocusState.primary;onTriggered:root.next()}
+ function next(){
+  if(!WallpaperLibrary.loaded)return
+  const now=Date.now()
+  // Switched on for the first time, or the clock was set back: from now on.
+  if(!options.shuffleLast || options.shuffleLast>now){options.shuffleLast=now;return}
+  if(!Shuffle.due(options.shuffleLast,now,options.shuffleSeconds))return
+  const list=Shuffle.candidates(WallpaperLibrary.personal,WallpaperLibrary.shipped,favorites,options.shuffleFavorites)
+  const item=Shuffle.pick(list,options.path,options.shuffleRandom ? Math.random():-1)
+  if(!item)return
+  options.shuffleLast=now
+  apply('','desktop',item)
+ }
+ // The Settings app has this service too; only the shell changes the picture. A day is longer than most
+ // computers are on: look at least once a minute whether the time is up.
+ Timer{interval:Math.max(15,Math.min(60,root.options.shuffleSeconds))*1000;repeat:true;triggeredOnStart:true;running:ShellConfig.ready && WallpaperLibrary.loaded && root.options.shuffleEnabled && FocusState.primary;onTriggered:root.next()}
 }

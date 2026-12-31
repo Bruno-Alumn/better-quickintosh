@@ -387,6 +387,7 @@ Singleton {
                 property int shuffleSeconds:900
                 property bool shuffleRandom:true
                 property bool shuffleFavorites:false
+                property double shuffleLast:0 // when the picture changed by itself, in ms
                 property bool showNames:false
                 property int thumbnailSize:166
                 property int transitionMs:350

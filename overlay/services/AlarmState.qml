@@ -95,7 +95,7 @@ Singleton {
         if (ringing) root._ringNext()
     }
 
-    // "7:30", "07.30" or "730" as [hour, minute], or null.
+    // "7:30", "07.30", "730" or "7:30 PM" as [hour, minute], or null.
     function parseTime(text) { return Schedule.parseTime(text) }
     function timeText(alarm) { return Schedule.timeText(alarm.hour, alarm.minute, !ShellConfig.timeFormat.startsWith("H")) }
     function setAlarmTime(id, hour, minute) {

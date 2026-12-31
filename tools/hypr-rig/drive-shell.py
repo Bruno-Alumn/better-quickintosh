@@ -1117,7 +1117,23 @@ def write_back(sent, name):
         time.sleep(0.8)
 
 
+def focus_mode():
+    return json.loads((OUT / "home/.config/quickintosh/shell-config.json").read_text()).get("session", {}).get("focus", False)
+
+
+def use_with(apps):
+    """Settings > Focus > When Using Apps, as its picker writes it."""
+    first, *others = json.loads(SAVED.read_text())["focus"]["profiles"]
+    prefer("focus", profiles=[{**first, "triggerApps": apps}, *others])
+
+
 writer = start("rig.Writer", 600, 300, RIG_TEXT="1")
+use_with("rig.Other.desktop")
+check("a Focus for another app stays off", lambda: focus_mode() is False, focus_mode, 0)
+use_with("rig.Other.desktop\nrig.Writer.desktop")
+check("and one for the app in use goes on", lambda: focus_mode() is True, focus_mode)
+use_with("")
+check("and off again without it", lambda: focus_mode() is False, focus_mode)
 banners_in("island")
 hands.move(600, 700)
 ipc("remind", "demo")
