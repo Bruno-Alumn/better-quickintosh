@@ -64,7 +64,8 @@ ContentPage {
         function onPasswordRequired(ssid) {
             root._failedSSIDs[ssid] = true
             root._failedSSIDsChanged()
-            root._passwordForSSID = ssid
+            // The sheet says it: a field in the row behind it would take the keyboard.
+            if (!root._manualJoinOpen || !root._manualWaiting) root._passwordForSSID = ssid
         }
         function onBusyChanged() {
             if (!NetworkManager.busy) root._connectingSSID = ""
@@ -208,7 +209,7 @@ ContentPage {
 
     ContentSection {
         title: I18n.tr("Autres réseaux")
-        visible: NetworkManager.wifiEnabled && _otherNets.count > 0
+        visible: NetworkManager.wifiEnabled // also with none in reach: a hidden one can be typed
 
         Repeater {
             id: _otherNets

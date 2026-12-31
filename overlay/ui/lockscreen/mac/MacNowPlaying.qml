@@ -160,8 +160,11 @@ Item {
     readonly property Item coverNew: coverIdx === 0 ? coverA : coverB
     readonly property Item coverOld: coverIdx === 0 ? coverB : coverA
 
-    // The one that played last stays after a pause.
-    readonly property var player: MprisState.activePlayer
+    // What plays; after a pause the one that played last. Never one without a title.
+    readonly property var player: {
+        const titled = Mpris.players.values.filter(p => p.trackTitle)
+        return titled.find(p => p.isPlaying) || titled.find(p => p === MprisState.lastPlayer) || titled[0] || null
+    }
     readonly property bool hasMedia: player !== null && player !== undefined && (player.trackTitle || "") !== ""
     readonly property bool artMode: (ls.st.npMode === "art" || ls.st.npMode === "artlyrics") && hasMedia && isPrimary && !leaving
     readonly property bool lyricsMode: (ls.st.npMode === "lyrics" || ls.st.npMode === "artlyrics") && hasMedia && isPrimary && !leaving

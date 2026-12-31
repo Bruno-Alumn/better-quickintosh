@@ -35,8 +35,7 @@ WidgetBase {
         return events.filter(event => {
             const [start, end] = (event.time || "").split("–")
             if (event.day !== day) return event.day > day
-            // One that ends after midnight has an end before its start.
-            return !clock.test(start) || !clock.test(end || start) || (end || start) > time || !!end && end <= start
+            return event.spans || !clock.test(start) || !clock.test(end || start) || (end || start) > time
         })
     }
     function whenText(event, now) {

@@ -1517,9 +1517,9 @@ class CalendarWidget(unittest.TestCase):
 
     def test_what_is_over_goes(self):
         event = lambda day, time: {"day": day, "time": time, "allDay": not time}
-        events = [event("2026-12-31", t) for t in ("09:00–10:00", "14:00–14:30", "14:00–15:00", "23:00–01:00", "08:00", "", "9:00 AM–10:00 AM")] + [event("2027-01-01", "08:00–09:00")]
+        events = [event("2026-12-31", t) for t in ("09:00–10:00", "14:00–14:30", "14:00–15:00", "08:00", "", "9:00 AM–10:00 AM")] + [dict(event("2026-12-31", "23:00–01:00"), spans=True), event("2027-01-01", "08:00–09:00")]
         left = run_qml(self.CODE, f"root.upcoming({json.dumps(events)}, now).map(e => e.time)")
-        self.assertEqual(left, ["14:00–15:00", "23:00–01:00", "", "9:00 AM–10:00 AM", "08:00–09:00"])
+        self.assertEqual(left, ["14:00–15:00", "", "9:00 AM–10:00 AM", "23:00–01:00", "08:00–09:00"])
 
     def test_another_day_is_named(self):
         said = lambda day, time="08:00–09:00": run_qml(self.CODE, "root.whenText(%s, now)" % json.dumps({"day": day, "time": time, "allDay": not time}))

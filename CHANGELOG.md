@@ -10,7 +10,7 @@ under **Not tested**.
 
 - **Desktop:** a click on a file right after a window opened gives the desktop the keyboard. While the shell was busy it
   heard of that window only after the click, and left the keyboard with the window: Delete and Cmd+C went there.
-  A picture that was changed shows its new contents, and one that cannot be read shows the icon of its type instead of
+  A picture that was replaced shows its new contents, and one that cannot be read shows the icon of its type instead of
   nothing. Duplicating several files is one step for Undo.
 - **Wi-Fi:** "Other Network…" finds networks that do not broadcast their name. It stays open until the network is joined
   and says there what went wrong. Falling back to the network from before no longer closes the field for a password.
@@ -19,7 +19,7 @@ under **Not tested**.
   click on another window acts on that window, not on the one from before.
 - **App switcher:** holding Cmd for more than six seconds no longer switches by itself.
 - **Recent items:** files that were deleted or moved are left out.
-- **Lock screen:** after a pause it keeps showing the player that was playing, and asks for the position only while something plays.
+- **Lock screen:** after a pause it keeps showing the player that was playing. It asks for the position only while something plays.
 - **Assistant:** a long recording is not given up after 25 seconds. Scrolling up while an answer comes in stays where it is.
   Approve and Decline can be reached with Tab and pressed with Return.
 - **Quick Look:** a locked or damaged PDF gets a sentence instead of the command line of the program that failed.

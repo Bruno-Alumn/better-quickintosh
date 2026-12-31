@@ -32,9 +32,12 @@ Item {
 
     readonly property bool selected: DesktopFiles.selection.indexOf(root.filePath) >= 0
     readonly property bool editing: DesktopFiles.renaming === root.filePath
-    // Half written, or no picture at all: the icon of its type, until the file changes.
+    // Half written, or no picture at all: the icon of its type. Nobody says when a file is written on,
+    // only when it is replaced or another one comes: look again a few times.
     property bool broken: false
-    onPreviewVersionChanged: broken = false
+    property int tries: 0
+    onPreviewVersionChanged: { tries = 0; broken = false }
+    Timer { interval: 1500 << root.tries; running: root.broken && root.tries < 4; onTriggered: { root.tries++; root.broken = false } }
     readonly property bool thumbnail: root.previewVersion !== '' && !root.broken && !root.fileIsDir && (DesktopFiles.isImage(root.fileName) || root.videoPreview!=='')
 
     x: root.cellX + root.followX
@@ -104,7 +107,7 @@ Item {
         anchors.topMargin: 8
         width: WidgetState.iconSize
         height: width
-        source: root.thumbnail ? (root.videoFile ? root.videoPreview:QuickLookState.urlFor(root.filePath)+'?v='+root.previewVersion) : DesktopFiles.iconPathFor(root.fileName, root.fileIsDir)
+        source: root.thumbnail ? (root.videoFile ? root.videoPreview:QuickLookState.urlFor(root.filePath)+'?v='+root.previewVersion+'.'+root.tries) : DesktopFiles.iconPathFor(root.fileName, root.fileIsDir)
         sourceSize: Qt.size(width*2,height*2)
         fillMode: Image.PreserveAspectFit
         asynchronous: true

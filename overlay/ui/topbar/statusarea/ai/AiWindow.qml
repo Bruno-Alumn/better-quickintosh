@@ -50,6 +50,8 @@ Scope {
                 exclusiveZone: -1
 
                 readonly property var pendingItem: conversation.tools.current
+                // Its buttons go, the keyboard would stay with them.
+                onPendingItemChanged: if (!pendingItem && (rejectButton.activeFocus || approveButton.activeFocus)) inputArea.forceActiveFocus()
 
                 property real showProgress: 0
                 Behavior on showProgress {
@@ -200,7 +202,7 @@ Scope {
                         }
 
                         onCountChanged: {
-                            if (count > 0 && conversation.entries.get(count - 1).role === "user") chatView.following = true
+                            if (count === 0 || conversation.entries.get(count - 1).role === "user") chatView.following = true
                             Qt.callLater(chatView.follow)
                         }
 
@@ -561,6 +563,8 @@ Scope {
                                         else if (win.pendingItem) rejectButton.forceActiveFocus(Qt.TabFocusReason)
                                     }
                                     Keys.onReturnPressed: function(event) {
+                                        // Held on Approve, whose focus came here: it must not send what stands here.
+                                        if (event.isAutoRepeat && !(event.modifiers & Qt.ShiftModifier)) return
                                         var txt0 = inputArea.text.trim()
                                         if (win.slashMenuOpen && win.slashFiltered.length > 0) {
                                             var sel = win.slashFiltered[win.slashSelected]
