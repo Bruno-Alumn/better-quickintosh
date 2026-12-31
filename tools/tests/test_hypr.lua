@@ -741,6 +741,17 @@ test("a panel that never says it is ready gets the keys all the same", function(
     mock.advance(40); eq(sent(), "+code:56 -> keyboard", "Tinycast is not one of the shell's")
 end)
 
+test("Spotlight over the AI window gets what is typed, and closes at once", function()
+    mock.open_layer({ namespace = "quickshell:ai", mapped = true, keyboard_interactivity = 1 })
+    mock.press("SUPER + ALT + SPACE")
+    mock.type("", 56, "b")
+    mock.open_layer({ namespace = "quickshell:spotlight", mapped = true, keyboard_interactivity = 1 })
+    KEYS_CAN_COME("quickshell:spotlight")
+    eq(sent(), "+code:56 -> keyboard"); eq(hl.get_current_submap(), "")
+    mock.press("SUPER + ALT + SPACE")
+    eq(hl.get_current_submap(), "", "nothing to wait for")
+end)
+
 test("keys are not held for a panel that is gone again", function()
     mock.open({ class = "firefox" })
     local before = mock.open_layer({ namespace = "quickintosh-emoji-picker", mapped = true, keyboard_interactivity = 0 })
