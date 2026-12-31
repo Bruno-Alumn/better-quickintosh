@@ -95,25 +95,32 @@ def is_tar(p):
 TRUNCATED='\n… Preview truncated at 2 MiB.'
 class Words:
  """The text of a document's XML: a paragraph is a line, and the pieces it is stored in belong together."""
- LINES={'p','h','h1','h2','h3','h4','h5','h6','li','div','blockquote','tr','table-row'}
+ LINES={'p','h','h1','h2','h3','h4','h5','h6','li','div','blockquote','tr','table-row','dt','dd','section','article','figcaption','caption','pre'}
  BREAKS={'br':'\n','cr':'\n','line-break':'\n','tab':'\t'}
  # Settings, deleted text, field codes and second copies for older programs.
- SKIPPED={'pPr','delText','instrText','Fallback','tracked-changes','automatic-styles','font-face-decls','head','script','style'}
- def __init__(self,ext):self.ext=ext;self.out=[];self.skipping=0
+ SKIPPED={'pPr','delText','instrText','Fallback','tracked-changes','automatic-styles','font-face-decls','head','script','style','posOffset','pctWidth','pctHeight','tableStyleId'}
+ def __init__(self,ext):self.ext=ext;self.out=[];self.skipping=0;self.exact=0
  def start(self,tag,attributes):
   space,_,name=tag.rpartition('}')
   if self.skipping or name in self.SKIPPED:self.skipping+=1;return
+  if name=='pre':self.exact+=1
   if name in self.BREAKS:self.out.append(self.BREAKS[name])
   elif name=='s' and 'opendocument' in space:self.out.append(' '*min(1000,int(next((v for k,v in attributes.items() if k.endswith('}c')),1))))
  def data(self,text):
-  if not self.skipping:self.out.append(re.sub(r'[ \t\r\n]+',' ',text) if self.ext=='.epub' else text)
+  if self.skipping:return
+  if self.ext=='.epub' and not self.exact:
+   text=re.sub(r'[ \t\r\n]+',' ',text)
+   if not self.out or self.out[-1][-1:] in (' ','\n','\t'):text=text.lstrip(' ')
+  if text:self.out.append(text)
  def end(self,tag):
   if self.skipping:self.skipping-=1;return
   name=tag.rpartition('}')[2]
   if self.ext=='.ods' and name in ('p','table-cell'):
    if name=='table-cell' and self.out and self.out[-1]==' ':self.out.pop()
    self.out.append('\t' if name=='table-cell' else ' ')
+  elif self.ext=='.epub' and name in ('td','th'):self.out.append('\t')
   elif name in self.LINES:self.out.append('\n')
+  if name=='pre':self.exact-=1
  def close(self):return ''.join(self.out)
 def tidy(text):return re.sub(r'\n{3,}','\n\n','\n'.join(line.rstrip() for line in text.split('\n'))).strip('\n')
 def document_text(data,ext):
@@ -123,9 +130,8 @@ def document_text(data,ext):
  try:ElementTree.XMLParser(target=words).feed(data) # not closed: it may be the beginning only
  except (ElementTree.ParseError,ValueError):
   text=re.sub(r'(?is)<(head|script|style)\b.*?</\1\s*>|[ \t\r\n]+',' ',data.decode('utf-8','ignore'))
-  return tidy(html.unescape(re.sub(r'<[^>]*(?:>|$)','',re.sub(r'(?i)</(?:p|h[1-6]|li|div|tr)>|<br\b[^>]*>','\n',text))))
- text=words.close()
- return tidy(re.sub(r' *\n *','\n',re.sub(' {2,}',' ',text)).strip(' ') if ext=='.epub' else text)
+  return tidy(html.unescape(re.sub(r'<[^>]*(?:>|$)','',re.sub(r'(?i)</(?:p|h[1-6]|li|div|tr|d[td]|section|article|figcaption|caption|pre)>|<br\b[^>]*>','\n',re.sub(r'(?i)</t[dh]>','\t',text)))))
+ return tidy(words.close())
 class Head:
  """The first bytes of a file."""
  def __init__(self,file,left):self.file=file;self.left=left;self.cut=False
@@ -141,6 +147,10 @@ def parts(archive,name,tag,left):
     if node.tag.rpartition('}')[2]==tag:yield node;node.clear()
   except ElementTree.ParseError:pass
   if head.cut:yield None
+def column(cell):
+ number=0
+ for letter in re.match('[A-Z]{0,3}',cell.get('r',''))[0]:number=number*26+ord(letter)-64
+ return number-1
 def number_in(name):return int((re.findall(r'\d+',name) or [0])[-1])
 def sheet_text(archive,names):
  def said(node):return ''.join(t.text or '' for run in node if not run.tag.endswith('}rPh') for t in run.iter() if t.tag.endswith('}t'))
@@ -155,6 +165,7 @@ def sheet_text(archive,names):
    if row is None:cut=True;break
    cells=[]
    for cell in row:
+    cells.extend(['']*(column(cell)-len(cells))) # empty cells are not in the file
     kind=cell.get('t');value=next((v.text or '' for v in cell if v.tag.endswith('}v')),'')
     if kind=='s':value=strings[int(value)] if value.isdigit() and int(value)<len(strings) else '…' if value else ''
     elif kind=='inlineStr':value=''.join(map(said,cell))

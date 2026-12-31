@@ -81,7 +81,7 @@ def save_png(source,config,mode,target=None):
         stem=target.stem;counter=1
         while target.exists():target=directory/(stem+'_'+str(counter)+'.png');counter+=1
     target.parent.mkdir(parents=True,exist_ok=True)
-    temp=target.with_name('.'+target.name+'.'+uuid.uuid4().hex+'.tmp')
+    temp=target.with_name('.'+uuid.uuid4().hex+'.tmp') # the name itself may be as long as a name can be
     try:
         with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as dest,Path(source).open('rb') as src:
             shutil.copyfileobj(src,dest,length=1024*1024)

@@ -232,16 +232,20 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
         elif action=='track':
             self.managed(values)
             for x in self.items:
-                if x['path'] in values and Path(x['path']).is_dir():x['tracked']=not x.get('tracked',False);x['pinned']=True;x['seen']=visible(x['path'])
+                if x['path'] in values and Path(x['path']).is_dir():x['tracked']=not x.get('tracked',False);x['pinned']=True;x['seen']=visible(x['path']);x['whole']=True
             self.save()
         elif action=='scanTracked':
-            arrivals=[]
+            arrivals=[];changed=False
             for x in list(self.items):
                 if not x.get('tracked'):continue
                 try:current=visible(x['path'])
                 except OSError:continue
-                seen=set(x.get('seen',[]));arrivals.extend(p for p in current if p not in seen);x['seen']=current
+                seen=set(x.get('seen',[]))
+                # Up to 0.7.17 the list ended after 2048 names: what is past them is not new.
+                if x.get('whole') or len(seen)!=2048:arrivals.extend(p for p in current if p not in seen)
+                changed=changed or seen!=set(current);x['seen']=current;x['whole']=True
             if arrivals:self.add(arrivals)
+            elif changed:self.save()
         elif action=='archive':self.archive(values)
         elif action=='copy':
             paths=self.managed(values)
