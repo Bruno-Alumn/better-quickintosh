@@ -712,6 +712,18 @@ class Cli(unittest.TestCase):
                              'mkdir -p "$(dirname "$2")" && rm -f "$2" && cp "$1" "$2" && chmod "$mode" "$2"\n')
         return self.run_it("bash", repo / "tools/deploy.sh", target)
 
+    def test_an_update_keeps_the_light_look_of_gtk(self):
+        dark = {"gtk-3.0/gtk.css": '@import url("/theme/MacTahoe-Dark/gtk-3.0/gtk.css");\n',
+                "gtk-3.0/settings.ini": "gtk-theme-name=MacTahoe-Dark\ngtk-icon-theme-name=MacTahoe-dark\ngtk-application-prefer-dark-theme=true\ngtk-font-name=New 10\n"}
+        config = self.home / ".config"
+        self.assertEqual(self.deploy("config", {f"config/{name}": text for name, text in dark.items()}).returncode, 0)
+        self.assertEqual({name: (config / name).read_text() for name in dark}, dark)
+        for name, text in dark.items():
+            (config / name).write_text(text.replace("Tahoe-Dark", "Tahoe-Light").replace("New", "Old"))
+        self.assertEqual(self.deploy("config", {f"config/{name}": text for name, text in dark.items()}).returncode, 0)
+        self.assertEqual((config / "gtk-3.0/gtk.css").read_text(), dark["gtk-3.0/gtk.css"].replace("Dark", "Light"))
+        self.assertEqual((config / "gtk-3.0/settings.ini").read_text(), "gtk-theme-name=MacTahoe-Light\ngtk-icon-theme-name=MacTahoe-light\ngtk-application-prefer-dark-theme=false\ngtk-font-name=New 10\n")
+
     def test_deploy_stays_off_the_mac(self):
         self.stub("uname", "echo Darwin\n")
         for target in ("all", "sounds"):

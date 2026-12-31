@@ -588,9 +588,16 @@ deploy_config() {
     install_cfg "$REPO/config/ghostty.config" "$HOME/.config/ghostty/config" "ghostty/config"
     install_cfg "$REPO/config/ghostty-headerbar.css" "$HOME/.config/ghostty/headerbar.css" "ghostty/headerbar.css"
     install_cfg "$REPO/config/inputrc" "$HOME/.inputrc" "inputrc"
-    install_cfg "$REPO/config/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css" "gtk-3.0/gtk.css"
-    install_cfg "$REPO/config/gtk-3.0/settings.ini" "$HOME/.config/gtk-3.0/settings.ini" "gtk-3.0/settings.ini"
-    install_cfg "$REPO/config/gtk-4.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini" "gtk-4.0/settings.ini"
+    # The shell switches these three between Light and Dark (Theme.applySystem). An update keeps the look.
+    for f in gtk-3.0/gtk.css gtk-3.0/settings.ini gtk-4.0/settings.ini; do
+        src="$REPO/config/$f"
+        if grep -q 'MacTahoe-Light' "$HOME/.config/$f" 2>/dev/null; then
+            src="$STAGE/light-${f//\//-}"
+            sed -e 's/MacTahoe-Dark/MacTahoe-Light/' -e 's/MacTahoe-dark/MacTahoe-light/' \
+                -e 's/^\(gtk-application-prefer-dark-theme\)=.*/\1=false/' "$REPO/config/$f" > "$src"
+        fi
+        install_cfg "$src" "$HOME/.config/$f" "$f"
+    done
     for f in "$REPO"/config/pipewire/*.conf; do
         [ -f "$f" ] || continue
         install_cfg "$f" "$HOME/.config/pipewire/pipewire.conf.d/$(basename "$f")" "pipewire/$(basename "$f")"

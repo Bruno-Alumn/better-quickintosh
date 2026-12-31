@@ -392,6 +392,97 @@ class SettingsByKeyboard(unittest.TestCase):
         self.assertEqual(text.count("_pwField.join()"), 2, "the button still tries with what is saved")
 
 
+class NightShiftHours(unittest.TestCase):
+    def test_a_restart_does_not_undo_what_was_switched_by_hand(self):
+        code = "let session = {nightSchedule: true, nightShiftSchedule: 'off', nightFrom: '21:00', nightTo: '07:00', nightHoursApplied: ''};\n" \
+            + "const ShellConfig = {ready: true, options: {session}}, NightShift = {available: true, enabled: false}, AmbientDisplay = {ready: true}, enabled = true, root = {};\n" \
+            + qml("services/NightShift.qml", "scheduledAt").replace("root.", "NightShift.", 1) + qml("settingsapp/SettingsRuntime.qml", "minutes", "updateNight") \
+            + "const minutes = root.minutes, at = hour => { root.updateNight(hour * 60); return NightShift.enabled };\n"
+        # Everything a restart keeps is in the session: that updateNight has no memory of its own is the point.
+        self.assertEqual(run_qml(code, "[at(20), at(21), (NightShift.enabled = false, at(22)), at(23), at(7), (session.nightFrom = '06:00', at(7)), "
+                                       "(session.nightTo = '09:00', at(8)), (session.nightSchedule = false, at(12), session.nightHoursApplied)]"),
+                         [False, True, False, False, False, False, True, ""])
+        self.assertEqual(run_qml(code, "[(AmbientDisplay.ready = false, at(22)), session.nightHoursApplied, (AmbientDisplay.ready = true, at(22))]"), [False, "", True])
+
+
+class SoundOutputs(unittest.TestCase):
+    def test_settings_offers_what_can_be_heard_and_what_is_in_use(self):
+        code = "const node = (id, name, more) => Object.assign({id, name, audio: {}, isSink: true}, more), sink = node(3, 'echo_cancel_sink');\n" \
+            + "const nodes = [node(1, 'alsa_output.speaker'), node(2, 'alsa_output.hdmi'), sink, node(4, 'mic', {isSink: false}), node(5, 'app', {isStream: true})], root = {}; let audible = null;\n" \
+            + qml("settingsapp/LiveSettingsAudio.qml", "devices")
+        self.assertEqual(run_qml(code, "[root.devices(true), (audible = ['alsa_output.speaker'], root.devices(true)), root.devices(false)].map(l => l.map(d => d.id))"),
+                         [[1, 2, 3], [1, 3], [4]])
+
+
+class Stopwatch(unittest.TestCase):
+    def test_whole_seconds_where_nobody_counts_hundredths(self):
+        code = "const root = {};\n" + qml("services/StopwatchState.qml", "formatSeconds")
+        self.assertEqual(run_qml(code, "[0, 999, 61000, 3599999, 3600000, 36061000].map(root.formatSeconds)"), ["00:00", "00:00", "01:01", "59:59", "01:00:00", "10:01:01"])
+        for path in (REPO / "overlay").rglob("*.qml"):
+            source = path.read_text(encoding="utf-8")
+            if "StopwatchState.formatElapsed(" in source:
+                self.assertIn("StopwatchState.watchers += watched ? 1 : -1", source, f"{path} shows hundredths that stand still")
+
+
+class LookOfOtherApps(unittest.TestCase):
+    """What services/Theme.qml runs when the look changes, on the files of a home folder."""
+    def test_light_and_dark_reach_the_files_of_gtk(self):
+        source = (REPO / "overlay/services/Theme.qml").read_text(encoding="utf-8")
+        body = re.search(r"var script = (.*?)\n        systemProc\.running", source, re.S)[1]
+        script = js("x.js", body, folder=self.folder({"x.js": ""}))
+        home = self.folder({f".config/{name}": (REPO / "config" / name).read_text() for name in ("gtk-3.0/settings.ini", "gtk-4.0/settings.ini")})
+        for look in ("Dark", "Light"):
+            css = home / f"theme/MacTahoe-{look}/gtk-3.0/gtk.css"
+            css.parent.mkdir(parents=True)
+            css.write_text("")
+        ours = home / ".config/gtk-3.0/gtk.css"
+        ours.write_text(f'@import url("{home}/theme/MacTahoe-Dark/gtk-3.0/gtk.css");\n/* mine */\n')
+        stubs = self.folder({"dconf": f'#!/bin/sh\necho "$2 $3" >> {home}/told\n',
+                             # BSD sed (macOS) takes the word after -i for a suffix.
+                             "sed": '#!/bin/sh\nif [ "$1" = -i ]; then /usr/bin/sed "$2" "$3" > "$3.new" && mv "$3.new" "$3"; else exec /usr/bin/sed "$@"; fi\n'})
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        def switch(light):
+            done = subprocess.run(["sh", "-c", script, "sh", *(("prefer-light", "MacTahoe-light", "/none", "light", "MacTahoe-Light", "false") if light else
+                                                              ("prefer-dark", "MacTahoe-dark", "/none", "dark", "MacTahoe-Dark", "true"))],
+                                  env=dict(os.environ, HOME=str(home), PATH=f"{stubs}:{os.environ['PATH']}"), capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.stderr, "")
+            return ours.read_text(), (home / ".config/gtk-3.0/settings.ini").read_text()
+        dark = switch(False)
+        css, ini = switch(True)
+        self.assertEqual(css, f'@import url("{home}/theme/MacTahoe-Light/gtk-3.0/gtk.css");\n/* mine */\n')
+        self.assertIn("gtk-theme-name=MacTahoe-Light\n", ini)
+        self.assertIn("gtk-application-prefer-dark-theme=false\n", ini)
+        self.assertIn("/org/gnome/desktop/interface/color-scheme 'prefer-light'\n", (home / "told").read_text())
+        self.assertEqual(switch(False), dark)
+        shutil.rmtree(home / "theme/MacTahoe-Light")
+        self.assertEqual(switch(True)[0], dark[0], "a theme that is not there would leave no theme at all")
+
+    def folder(self, files):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        for name, text in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+        return folder
+
+    def test_the_shell_alone_tells_them(self):
+        told = [path.name for path in (REPO / "overlay").rglob("*.qml") if re.search(r"Theme\.appliesToApps\s*=\s*true", path.read_text(encoding="utf-8"))]
+        self.assertEqual(told, ["shell.qml"])
+
+
+class DockMenuShow(unittest.TestCase):
+    def test_every_window_comes_back_to_its_own_space(self):
+        code = "const log = [], tahoeSurface = {focusWindow: a => log.push('focus ' + a)}, Hyprland = {focusedWorkspace: {id: 9}}, Quickshell = {execDetached: c => log.push('restore ' + c[c.length - 1]), shellDir: ''};\n" \
+            + "const root = {hiddenDestinations: {'0xa': 2, '0xb': 3}, dispatchLua: s => log.push(s.replace(/\\s/g, ''))}, dockRoot = root;\n" + qml("ui/dock/Dock.qml", "bringBack", "unhideWindows", "cycleWindow") \
+            + "const w = (address, focusOrder, wsName, more) => Object.assign({address, focusOrder, wsName, ws: -98, hidden: true, cls: 'mail'}, more);\n"
+        code += "root.menuInstances = [w('0xa', 2, 'special:hidden_mail'), w('0xb', 1, 'special:hidden_mail', {cls: 'mail-2'}), w('0xc', 3, 'special:hidden_mail'), w('finder-minimized:1', 4, '')];\n"
+        moves = [step for a, ws in (("0xa", 2), ("0xb", 3), ("0xc", 9)) for step in
+                 (f'hl.dsp.window.move({{workspace={ws},window="address:{a}",follow=false}})', f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window="address:{a}"}})')]
+        self.assertEqual(run_qml(code, "(root.unhideWindows(), log)"), ["restore finder-minimized:1", *moves, "focus 0xb"])
+        self.assertEqual(run_qml(code, "(root.cycleWindow('mail', [w('0xa', 1, '2', {ws: 2, hidden: false})]), log)"), ["focus 0xa"])
+
+
 class DockByKeyboard(unittest.TestCase):
     """tahoedock/TahoeDockSurface.qml: Control-F3, then the arrow keys."""
     def ask(self, steps, position="bottom"):
@@ -1269,6 +1360,35 @@ class DisplayArrangement(unittest.TestCase):
         self.save(DP1={"disabled": True})
         self.live["DP-1"]["disabled"], self.lid = False, True
         self.assertEqual((self.restore(), self.live["DP-1"]["disabled"]), (0, False))
+
+    def test_the_scale_that_was_asked_for_is_the_one_in_use(self):
+        """1.15 becomes 1.2 on a panel of 1920x1080, and hyprctl tells 0.83 for 0.8333: neither is a reason to switch again."""
+        for asked, used in ((1.15, 1.2), (.85, .83), (.8333333333333334, .83), (1.25, 1.25)):
+            self.save(eDP1={"scale": asked})
+            self.live["eDP-1"]["scale"] = used
+            self.assertEqual(self.restore(), 0, asked)
+        self.live["eDP-1"]["scale"] = 1
+        self.assertEqual(self.restore(), 1)
+
+    def test_both_files_round_a_scale_alike(self):
+        asked = [n / 20 for n in range(10, 81)] + [.83, 1.67]
+        for width, height in ((1920, 1080), (2880, 1800), (3840, 2160), (1366, 768), (2560, 1440)):
+            self.assertEqual(js("DisplayLayout.js", f"{asked}.map(s => effectiveScale({width}, {height}, s))"), [self.dm.effective_scale(width, height, s) for s in asked])
+
+    def test_every_press_of_plus_or_minus_changes_the_scale(self):
+        for width, height in ((1920, 1080), (2880, 1800), (3840, 2160), (1366, 768)):
+            for direction, start in ((1, .5), (-1, 4)):
+                steps = js("DisplayLayout.js", f"(() => {{ const seen = [{start}]; for (let i = 0; i < 90; i++) {{ const next = nextScale({width}, {height}, seen[seen.length - 1], {direction}); "
+                                               "if (next === effectiveScale(%d, %d, seen[seen.length - 1])) break; seen.push(next) } return seen })()" % (width, height))
+                self.assertGreater(len(steps), 3, (width, direction))
+                self.assertEqual(steps, sorted(set(steps), reverse=direction < 0))
+                for scale in steps[1:]:
+                    self.assertTrue(.5 <= scale <= 4 and abs(width / scale - round(width / scale)) < 1e-6 and abs(height / scale - round(height / scale)) < 1e-6, (width, scale))
+        self.assertEqual(js("DisplayLayout.js", "[nextScale(1920, 1080, 1.2, -1), nextScale(1920, 1080, 1, 1)]"), [1, 1.2])
+
+    def test_the_offered_scale_in_use_is_marked(self):
+        offered = "[1.5, 1.25, 1, .85, .75]"
+        self.assertEqual(js("DisplayLayout.js", f"[.83, .8333, 1, 1.5, 1.2, 2].map(s => chosenScale(1920, 1080, s, {offered}))"), [.85, .85, 1, 1.5, -1, -1])
 
     def test_a_display_that_arrives_gets_its_arrangement(self):
         text = (REPO / "overlay/services/MonitorState.qml").read_text(encoding="utf-8")
@@ -3300,6 +3420,33 @@ class SettingsBackend(unittest.TestCase):
             for term in ("cami\u00f3n", "CAMI\u00d3N", "2026-06-01"):
                 self.assertEqual([row["date"] for row in storage.files(db, {"search": term})], ["2026-06-01"], term)
         time.tzset()
+
+    def test_the_home_folder_of_a_flatpak_off_and_on_again(self):
+        """Off writes !home and !host. On again an app that asks for all files has them again, not the home folder alone."""
+        override = self.home / ".local/share/flatpak/overrides/org.app"
+        override.parent.mkdir(parents=True)
+        asked, told = {}, []
+        def run(args, timeout=8, check=True):
+            if args[1] == "info":
+                return asked["manifest"]
+            if "--show" in args:
+                return override.read_text() if override.exists() else ""
+            told.append(args[3:-1])
+            tokens = [("!" if flag.startswith("--no") else "") + flag.split("=")[1] for flag in args[3:-1]]
+            old = re.findall(r"filesystems=(.*)", override.read_text())[0].split(";")[:-1] if override.exists() and "filesystems=" in override.read_text() else []
+            names = {token.lstrip("!") for token in tokens}
+            override.write_text("[Context]\nfilesystems=" + "".join(t + ";" for t in [o for o in old if o.lstrip("!") not in names] + tokens) + "\n")
+            return ""
+        def turn(on):
+            self.backend.action("flatpak-permission", {"app": "org.app", "permission": "home", "enabled": on})
+            return self.backend.permissions("org.app")["grants"]["home"]
+        with mock.patch.multiple(self.backend, run=run, HOME=self.home, read=lambda _: "quickintosh", privacy_info=lambda: {"flatpaks": [{"id": "org.app"}]}):
+            for manifest, extra, left in (("host;", "", []), ("home;xdg-music;", "", []), ("host;", "!xdg-music;", ["!xdg-music"]), ("xdg-music;", "", ["home"])):
+                asked["manifest"] = f"[Context]\nfilesystems={manifest}\n"
+                override.write_text(f"[Context]\nsockets=!x11;\nfilesystems={extra}\n" if extra else "[Context]\nsockets=!x11;\n")
+                self.assertFalse(turn(False))
+                self.assertTrue(turn(True), manifest)
+                self.assertEqual([t for line in re.findall("filesystems=(.*)", override.read_text()) for t in line.split(";") if t], left, manifest)
 
     def test_audio_ports_of_every_kind(self):
         found = {"sinks": [{"name": "s", "ports": [{"name": "speaker", "description": "Speakers"}]}], "sources": [{"name": "m", "ports": []}],

@@ -360,7 +360,7 @@ ScrollView{
   }else if(pageId==='accounts'){
    result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url}),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
    result.push(card('Add a Server',[
-    row('Name','field',{value:serverName,action:'server-name'}),row('Server Address','field',{value:serverAddress,action:'server-address',description:I18n.tr('sftp://host, smb://host/share or davs://host/folder')}),
+    row('Name','field',{value:serverName,action:'server-name'}),row('Server Address','field',{value:serverAddress,action:'server-address',live:true,description:I18n.tr('sftp://host, smb://host/share or davs://host/folder')}),
     button('Connect','Connect…','server-add',{available:!!serverAddress})
    ],'Apple Account, iCloud and Exchange sign-in depend on their respective account providers and are not emulated.'))
   }else if(pageId==='games'){
@@ -589,7 +589,7 @@ ScrollView{
   if(name==='hotspot-band'){const band=['any','2.4','5'][value];if(band)Hotspot.configure({band:band});return}
   if(name==='hotspot-auto-off'){Hotspot.configure({autoOff:!!value});return}
   if(name==='hotspot-install'){const command=Hotspot.state.installCommand || [];if(command.length)SettingsState.open(['kitty','--hold','--title',I18n.tr('Install dnsmasq'),'-e'].concat(command));return}
-  const commands={password:['kitty','--title','Change Password','-e','passwd'],passwords:['seahorse'],backups:['pika-backup'],scanner:['simple-scan'],'network-editor':['nm-connection-editor'],steam:['steam']}
+  const commands={password:['kitty','--hold','--title','Change Password','-e','passwd'],passwords:['seahorse'],backups:['pika-backup'],scanner:['simple-scan'],'network-editor':['nm-connection-editor'],steam:['steam']}
   if(commands[name]){SettingsState.open(commands[name]);return}
   if(name==='printing')Qt.openUrlExternally('http://localhost:631/printers/')
  }
@@ -799,6 +799,7 @@ ScrollView{
        SettingsPreferences.profile.hideSystemAvatar=true
        SettingsPreferences.profile.avatar=''
       }
+      controllerLive:!!modelData.live
       buttonText:modelData.buttonText || 'Open…';available:modelData.available!==false;separator:index<section.modelData.rows.length-1
       resetVisible:!!modelData.resetVisible;resetEnabled:!!modelData.resetEnabled
       onResetRequested:root.apply({action:'shortcut-reset',target:modelData.target},null)

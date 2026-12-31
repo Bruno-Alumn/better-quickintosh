@@ -123,6 +123,13 @@ def wanted(saved,current):
  rest=[dict(s,mirror='') if built_in(s.get('mirror') or '') else s for s in saved if not built_in(s['output'])]
  return rest if any(not s.get('disabled') and not s.get('mirror') for s in rest) else []
 
+def effective_scale(width,height,scale):
+ """The scale Hyprland uses for this one: the nearest that gives whole pixels. As in services/DisplayLayout.js."""
+ valid=lambda value:value>0 and all(abs(side/value-round(side/value))<1e-6 for side in (width,height))
+ if valid(scale):return scale
+ base=round(scale*120)
+ return next((n/120 for i in range(90) for n in (base+i,base-i) if valid(n/120)),scale)
+
 def already_active(saved,current):
  # Compare numeric rates so 240.00 and 240.000 do not trigger another modeset.
  actual={m['name']:spec(m) for m in current}
@@ -136,7 +143,9 @@ def already_active(saved,current):
   live,_,hz=active['mode'].partition('@')
   if resolution!=live or not rate or not hz or abs(float(rate)-float(hz))>=0.01:return False
   if desired.get('position')=='auto' and covered(desired['output'],actual):return False
-  if any(active.get(k)!=v for k,v in desired.items() if k!='mode' and v!='auto'):return False
+  # Hyprland tells the scale it uses, with two decimals.
+  if 'scale' in desired and abs(effective_scale(*map(int,live.split('x')),desired['scale'])-active['scale'])>=0.006:return False
+  if any(active.get(k)!=v for k,v in desired.items() if k not in ('mode','scale') and v!='auto'):return False
  return True
 
 def apply(specs):
