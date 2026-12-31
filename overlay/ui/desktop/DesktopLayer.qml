@@ -9,6 +9,7 @@ import Quickshell.Hyprland
 import qs.services
 import qs.ui.widgets
 import qs.components.glass
+import qs.file_drag
 import "DesktopGrid.js" as Grid
 
 Scope {
@@ -61,16 +62,29 @@ Scope {
         // in, and Delete then put the selected files in the Trash. From None it has to be taken.
         // When its menu goes away, which has the keyboard, Hyprland focuses the window behind. Not while
         // another layer has the keyboard for itself: this one, as long as the menu is open.
+        // Never while a button is down: Hyprland lets go of the buttons for a layer that takes the keyboard,
+        // so that no file could be dragged and no band drawn.
         Timer { id: taking; interval: 120 }
+        readonly property bool held: stage.held || FileDragState.busy
+        property bool wanted: false
+        function take() {
+            if (win.held) win.wanted = true
+            else taking.restart()
+        }
+        onHeldChanged: {
+            if (win.held || !win.wanted) return
+            win.wanted = false
+            if (DesktopFiles.desktopFocused) taking.restart()
+        }
         Connections {
             target: menu
-            function onVisibleChanged() { if (!menu.visible && DesktopFiles.desktopFocused) taking.restart() }
+            function onVisibleChanged() { if (!menu.visible && DesktopFiles.desktopFocused) win.take() }
         }
         Connections {
             target: DesktopFiles
             function onDesktopFocusedChanged() {
                 if (!DesktopFiles.desktopFocused) { taking.stop(); DesktopFiles.infoTarget = null }
-                else if (Hyprland.activeToplevel) taking.restart()
+                else if (Hyprland.activeToplevel) win.take()
             }
         }
         exclusionMode: ExclusionMode.Ignore
@@ -136,7 +150,7 @@ Scope {
             id: stage
             contextMenu: menu
             // Also without a window: the keyboard was nobody's after a click on the desktop.
-            onPressed: { taking.restart(); DesktopFiles.infoTarget = null }
+            onPressed: { win.take(); DesktopFiles.infoTarget = null }
             anchors.fill: parent
             anchors.topMargin: WidgetState.desktopOffsetY
             anchors.leftMargin: WidgetState.desktopOffsetX

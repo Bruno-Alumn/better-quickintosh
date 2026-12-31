@@ -604,6 +604,12 @@ class DesktopIcons(unittest.TestCase):
         for path in ("ui/desktop/DesktopIconGrid.qml", "ui/desktop/DesktopLayer.qml", "components/glass/DesktopSnapshot.qml"):
             self.assertNotIn("showDesktopIcons", (REPO / "overlay" / path).read_text(encoding="utf-8"), path)
 
+    def test_the_keyboard_waits_for_the_button(self):
+        # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
+        code = "let runs = 0; const root = {}, win = {held: true, wanted: false}, taking = {restart: () => runs++};\n" + qml("ui/desktop/DesktopLayer.qml", "take")
+        self.assertEqual(run_qml(code, "(root.take(), [runs, win.wanted])"), [0, True])
+        self.assertEqual(run_qml(code, "(win.held = false, root.take(), [runs, win.wanted])"), [1, False])
+
     def test_a_resumed_timer_shows_its_own_time(self):
         code = "let clock = 600000; const Date = {now: () => clock}, root = {now: 0, commit: () => {}, find: () => root.t, t: {running: false, left: 120}};\n" + qml("rosa/services/Timers.qml", "resume")
         self.assertEqual(run_qml(code, "(root.resume(1), (root.t.endsAt - root.now) / 1000)"), 120)

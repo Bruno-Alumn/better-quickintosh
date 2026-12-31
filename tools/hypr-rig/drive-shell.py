@@ -638,6 +638,11 @@ hands.carry(1860, 218, 1874, 230)
 time.sleep(1.5)
 check("a selected folder dragged a little does not swallow the others", lambda: desk() == all_there and inside() == empty, lambda: (desk(), inside()))
 shot("desktop-nudged")
+press("cmd+backspace") # a press that never became a drag leaves only the folder selected
+check("and they are all still selected", lambda: desk() == [], desk)
+press("cmd+z")
+check("they come back together", lambda: desk() == all_there and inside() == empty, lambda: (desk(), inside()))
+time.sleep(1.5)
 hands.click(1860, 350) # the wallpaper would show the desktop
 time.sleep(0.8)
 hands.carry(1860, 350, 1860, 218)
@@ -665,6 +670,16 @@ hands.click(200, H / 2)
 check("and another brings the window back", lambda: space("rig.First") == "1", lambda: space("rig.First"))
 first.kill()
 check("the desktop is empty again", lambda: not ask("clients"), frames_now)
+time.sleep(1)
+before = desk()
+hands.carry(1740, 700, 1900, 60) # from the wallpaper, over all of them
+time.sleep(0.8)
+shot("desktop-band")
+press("cmd+backspace")
+check("a band drawn on the wallpaper selects the files", lambda: desk() == [], desk)
+press("cmd+z")
+check("and Cmd+Z brings them back", lambda: desk() == before, desk)
+time.sleep(1)
 
 # --- Spotlight, typing without a pause after the shortcut, as people do
 def spotlight(text=""):

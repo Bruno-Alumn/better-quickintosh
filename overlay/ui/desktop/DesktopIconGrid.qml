@@ -9,6 +9,7 @@ Item {
 
     required property var contextMenu
     signal pressed() // the empty desktop or a file on it
+    property bool held: false // the button that did it is still down
 
     visible:!GameMode.enabled
     Connections{target:DesktopFiles;function onDesktopFocusedChanged(){if(DesktopFiles.desktopFocused)stage.forceActiveFocus()}}
@@ -361,6 +362,7 @@ Item {
             if(delta){WidgetState.resizeDesktopIcons(WidgetState.iconSize+(delta>0 ? 4:-4));event.accepted=true}
         }
         onPressed: function(mouse) {
+            stage.held = true
             {WidgetState.resizingId="";DesktopFiles.desktopFocused=true;stage.forceActiveFocus()}
             stage.pressed()
             DesktopFiles.renaming = ""
@@ -381,7 +383,8 @@ Item {
             backdrop.banding = true
             backdrop.updateBand(mouse)
         }
-        onReleased: backdrop.banding = false
+        onReleased: { backdrop.banding = false; stage.held = false }
+        onCanceled: { backdrop.banding = false; stage.held = false }
     }
 
     Repeater {
@@ -411,7 +414,10 @@ Item {
                 anchors.fill: parent
                 PointHandler {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    // The file may go away under the pointer.
+                    Component.onDestruction: if (active) stage.held = false
                     onActiveChanged: {
+                        stage.held = active
                         if (!active || DesktopFiles.renaming !== "" || WidgetState.typing) return
                         DesktopFiles.desktopFocused = true
                         stage.forceActiveFocus()
