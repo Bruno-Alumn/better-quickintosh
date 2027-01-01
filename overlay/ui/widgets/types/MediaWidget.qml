@@ -160,11 +160,6 @@ WidgetBase {
         }
     }
 
-    function fmt(sec) {
-        var s = Math.max(0, Math.floor(sec)), m = Math.floor(s / 60)
-        return m + ":" + ("0" + (s % 60)).slice(-2)
-    }
-
     readonly property real length: MprisState.length
     readonly property real position: MprisState.position
     readonly property real progress: w.length > 0 ? Math.max(0, Math.min(1, w.position / w.length)) : 0
@@ -396,7 +391,7 @@ function padActivate() { MprisState.seek(ln.modelData.t) }
         y: w.timeCY * w.k - height / 2
         height: 18 * w.k
         verticalAlignment: Text.AlignVCenter
-        text: w.hasPlayer ? w.fmt(w.shownPos) : ""
+        text: w.hasPlayer ? MprisState.timeText(w.shownPos) : ""
         color: w.fg2
         font.family:w.widgetData?.widgetFont || w.fam
         font.pixelSize: 13 * w.k
@@ -411,7 +406,7 @@ function padActivate() { MprisState.seek(ln.modelData.t) }
         y: w.timeCY * w.k - height / 2
         height: 18 * w.k
         verticalAlignment: Text.AlignVCenter
-        text: I18n.tr("−") + w.fmt(Math.max(0, w.length - w.shownPos))
+        text: I18n.tr("−") + MprisState.timeText(w.length - w.shownPos)
         color: w.fg2
         font.family:w.widgetData?.widgetFont || w.fam
         font.pixelSize: 13 * w.k

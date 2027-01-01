@@ -616,6 +616,11 @@ class MediaKeys(unittest.TestCase):
         self.assertEqual(run_qml("const root = {};\n" + qml("services/MprisState.qml", "timeText"), "[0, 65.9, 3599, 3600, 4512, 36000, -3, undefined].map(root.timeText)"),
                          ["0:00", "1:05", "59:59", "1:00:00", "1:15:12", "10:00:00", "0:00", "0:00"])
 
+    def test_a_live_stream_has_no_length(self):
+        # What Firefox, Chromium (2^63 - 1 microseconds), a tape and a player that does not know say about it.
+        players = "[null, {lengthSupported: false, length: 12.5}, {lengthSupported: true, length: 9223372036854.775}, {lengthSupported: true, length: 4512.3}, {lengthSupported: true, length: -1}]"
+        self.assertEqual(run_qml("const root = {};\n" + qml("services/MprisState.qml", "lengthOf"), players + ".map(root.lengthOf)"), [0, 0, 0, 4512.3, 0])
+
 
 class Translations(unittest.TestCase):
     def test_ours_win_and_a_broken_file_does_not_hurt(self):
@@ -670,6 +675,11 @@ const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseM
             self.assertEqual(run_qml(code, f"(root._restore({json.dumps(saved)}), shown())"), wanted, saved)
         self.assertEqual(run_qml(code, """(root.remainingAtPauseMs = 60000, root._restore('{"work": 50, "rest": 10}'), shown())"""), [50, 10, 1])  # one that has begun goes on
         self.assertEqual(run_qml(code, """(root.workMinutes = 40, root._early = true, root._restore('{"work": 50, "rest": 10}'), [root.workMinutes, root.breakMinutes, root.saved])"""), [40, 10, True])
+
+    def test_an_hour_and_more(self):
+        for file, name in (("island-shelf/ShelfFocus.qml", "time"), ("ui/topbar/notch/dashboard/FocusModule.qml", "format")):
+            code = "const root = {}, TimerState = root;\n" + qml("services/TimerState.qml", "formatRemaining") + "\n" + qml(file, name)
+            self.assertEqual(run_qml(code, f"[0, 59000, 300000, 1500000, 3599001, 5400000, 28800000].map(root.{name})"), ["00:00", "00:59", "05:00", "25:00", "1:00:00", "1:30:00", "8:00:00"], file)
 
 
 class CalculatorNumbers(unittest.TestCase):

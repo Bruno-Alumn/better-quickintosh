@@ -13,10 +13,8 @@ Item {
                                          : I18n.tr("Break")
 
     function format(ms) {
-        var total = Math.ceil(ms / 1000)
-        var m = Math.floor(total / 60)
-        var s = total % 60
-        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+        const text = TimerState.formatRemaining(ms)
+        return text.length < 5 ? "0" + text : text
     }
 
     ColumnLayout {

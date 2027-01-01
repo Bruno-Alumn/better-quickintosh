@@ -353,7 +353,7 @@ Item {
             x: 18 * ls.u; width: parent.width - 36 * ls.u
             y: (88 * ls.u) + ((txtCol.y + txtCol.height + 10 * ls.u) - (88 * ls.u)) * ls.artT
             height: 16 * ls.u
-            readonly property real len: media.pl && media.pl.lengthSupported ? media.pl.length : 0
+            readonly property real len: MprisState.lengthOf(media.pl)
             property real pos: 0
             readonly property real frac: len > 0 ? Math.max(0, Math.min(1, pos / len)) : 0
             Timer {
@@ -562,7 +562,7 @@ Item {
     function fetchLyrics() {
         if (!ls.isPrimary || !media.pl || !(media.pl.trackTitle || "")) { lyrLines = []; lyrStatus = "idle"; return; }
         lyrLines = []; lyrStatus = "loading";
-        var len = media.pl.lengthSupported ? Math.round(media.pl.length) : 0;
+        var len = Math.round(MprisState.lengthOf(media.pl));
         lyrProc.running = false;
         lyrProc.command = ["sh", "-c", ls.lyrScript, "sh", media.pl.trackArtist || "", media.pl.trackTitle || "", media.pl.trackAlbum || "", len > 0 ? String(len) : ""];
         lyrProc.running = true;

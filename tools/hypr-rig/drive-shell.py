@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 
 from gi.repository import Gio, GLib
@@ -456,6 +457,46 @@ time.sleep(0.5)
 check("and not the shell", lambda: ipc("rice", "status") == "ready", lambda: ipc("rice", "status"))
 over.kill()
 check("the desktop is empty", lambda: not ask("clients"), frames_now)
+
+# --- music: two apps have some, and the shell follows the one that plays. Its track is longer than an hour.
+def player(name, *track):
+    return subprocess.Popen([sys.executable, str(HERE / "player.py"), name, *map(str, track)],
+                            stdout=(OUT / f"{name}.told").open("w"), stderr=(OUT / f"{name}.err").open("w"))
+
+
+def told():
+    return [(OUT / f"{name}.told").read_text().split() for name in ("radio", "tape")]
+
+
+WIDGETS = OUT / "home/.config/quickintosh/core/widgets.json"
+widgets = json.loads(WIDGETS.read_text())
+radio, tape = player("radio", "News at Nine", 1800, 60, "Paused"), player("tape", "The Long Evening", 7500, 4512, "Playing")
+WIDGETS.write_text(json.dumps(widgets | {"desktop": [{"id": f"w_{size}", "type": "media", "variant": "", "size": size, "theme": "auto", "x": x, "y": 120}
+                                                     for size, x in (("l", 260), ("m", 700), ("s", 1140))]}))
+time.sleep(3)
+shot("music-widgets")
+ipc("rice", "controlCenter")
+time.sleep(1.2)
+hands.click(1792, 80)
+time.sleep(1.5)
+shot("music-player")
+ipc("rice", "closePanels")
+time.sleep(0.5)
+ipc("shelf", "open", "3")
+time.sleep(1.5)
+shot("music-island")
+ipc("shelf", "close")
+hands.combo("nextsong")
+check("the key for the next song goes to the app that plays", lambda: told() == [[], ["Next"]], told)
+hands.combo("playpause")
+check("the one for a pause too", lambda: told() == [[], ["Next", "Pause"]], told)
+time.sleep(1)
+hands.combo("playpause")
+check("and after it that app goes on, not the other", lambda: told() == [[], ["Next", "Pause", "Play"]], told)
+radio.kill()
+tape.kill()
+WIDGETS.write_text(json.dumps(widgets))
+time.sleep(1)
 
 # --- the keyboard, the pointer and the desktop. A layer that takes keys takes them when the pointer comes by.
 def typed(name, key):
