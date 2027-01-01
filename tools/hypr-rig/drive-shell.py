@@ -2,6 +2,7 @@
 """drive-shell.py OUT: our shell in our Hyprland. What each asks of the other has to arrive."""
 import json
 import os
+import pathlib
 import re
 import signal
 import subprocess
@@ -468,12 +469,24 @@ def told():
     return [(OUT / f"{name}.told").read_text().split() for name in ("radio", "tape")]
 
 
-WIDGETS = OUT / "home/.config/quickintosh/core/widgets.json"
-widgets = json.loads(WIDGETS.read_text())
+def on_the_desktop():
+    """What the shell tells our config about its widgets and desktop icons, for the clicks on them."""
+    return (pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "quickintosh-desktop-hitboxes.tsv").read_text().splitlines()
+
+
+# This is a first start: the shell made these files, and their folders, itself. Settings is another program and writes them too.
+ISLAND, WIDGETS = (OUT / "home/.config/quickintosh" / name for name in ("rosa/island.json", "core/widgets.json"))
+island, widgets = (json.loads(f.read_text()) for f in (ISLAND, WIDGETS))
+ISLAND.write_text(json.dumps({"style": {**island["style"], "enabled": False}}))
+check("on a first start too, Settings turns the island off", lambda: "qs-island" not in layers(), layers)
+ISLAND.write_text(json.dumps(island))
+check("and on", lambda: "qs-island" in layers(), layers)
 radio, tape = player("radio", "News at Nine", 1800, 60, "Paused"), player("tape", "The Long Evening", 7500, 4512, "Playing")
 WIDGETS.write_text(json.dumps(widgets | {"desktop": [{"id": f"w_{size}", "type": "media", "variant": "", "size": size, "theme": "auto", "x": x, "y": 120}
                                                      for size, x in (("l", 260), ("m", 700), ("s", 1140))]}))
-time.sleep(3)
+check("and the desktop has the widgets that it writes", lambda: {"256\t156\t336\t336", "696\t156\t336\t169", "1136\t156\t169\t169"} <= set(on_the_desktop()),
+      on_the_desktop)
+time.sleep(2)
 shot("music-widgets")
 ipc("rice", "controlCenter")
 time.sleep(1.2)
