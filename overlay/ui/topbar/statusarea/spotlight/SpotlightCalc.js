@@ -57,7 +57,8 @@ function tokenize(input, decimal) {
             var dotCount = 0
             var raw = ""
             // "1,000" and "1,234,567.89" group thousands; "3,14" and "0,125" are decimal commas.
-            var grouped = callDepth === 0 ? groups.exec(cleaned.slice(i)) : null
+            // In "max(1,500)" the comma stands between two numbers, in "max(1.500, 2)" the point never does.
+            var grouped = callDepth === 0 || decimal === "," ? groups.exec(cleaned.slice(i)) : null
             if (grouped) { raw = grouped[0].replace(/[.,]/g, ""); i += grouped[0].length }
             while (i < n) {
                 var ch = cleaned[i]

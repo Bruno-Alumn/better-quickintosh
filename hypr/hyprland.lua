@@ -197,7 +197,7 @@ local playerctl = HOME .. "/.local/share/quickintosh/bin/playerctl"
 local quickintosh = HOME .. "/.local/share/quickintosh/bin/quickintosh"
 -- The shell knows which player is on display; playerctl takes the first one, and is for when there is no shell.
 local function mediaKey(name)
-    return hl.dsp.exec_cmd('case "$(timeout 2 "' .. quickintosh .. '" ipc call mediaKeys press ' .. name .. ' 2>/dev/null)" in ok|cannot) ;; *) ' .. playerctl .. " " .. name .. " ;; esac")
+    return hl.dsp.exec_cmd('case "$(timeout 2 "' .. quickintosh .. '" ipc call mediaKeys press ' .. name .. ' 2>/dev/null)" in ok|cannot) ;; *) "' .. playerctl .. '" ' .. name .. " ;; esac")
 end
 local function riceAction(name)
     return hl.dsp.exec_cmd(rice .. " action " .. name)

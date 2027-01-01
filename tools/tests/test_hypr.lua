@@ -1390,6 +1390,7 @@ test("Settings, Calculator and Activity Monitor are in Exposé, password dialogs
     for i, class in ipairs({ "org.quickintosh.Settings", "org.quickintosh.Calculator", "org.quickintosh.ActivityMonitor" }) do
         own[i] = openAt({ class = class }, 100 * i, 90)
     end
+    own[4] = openAt({ class = "org.quickshell", title = "Quickintosh Calculator" }, 400, 90) -- its window belongs to the shell
     local ask = openAt({ class = "org.quickintosh.PolkitAgent" }, 500, 300)
     MACOS_EXPOSE.enter()
     for _, w in ipairs(own) do assert(MACOS_EXPOSE.frame_of(w.address), w.class) end
@@ -1415,6 +1416,10 @@ test("a window larger than its cell in Exposé stays on the screen", function()
     place(late, late.at.x, 2, 640, 420); mock.advance(250) -- said its smallest size only now
     assert(late.at.y >= 30, frame(late))
     MACOS_EXPOSE.exit(nil); eq(frame(big), "300,200 800x600")
+    MACOS_EXPOSE.enter()
+    hl.dispatch(hl.dsp.window.move({ workspace = 5, follow = false, window = "address:" .. late.address }))
+    place(late, 40, 2, 640, 420); mock.advance(250); assert(MACOS_EXPOSE.is_active())
+    eq(frame(late), "40,2 640x420", "sent to another Space at once, it is left alone")
 end)
 
 test("the click that chooses a window in Exposé is not one for the app", function()

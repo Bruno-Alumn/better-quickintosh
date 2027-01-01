@@ -43,7 +43,7 @@ Scope {
             root.flashText="";root.flashGlyph="";root.flashFraction=-1;
             root.stacked = 0;
             // The volume or a Space came in between: back to the notification.
-            if (root.flashKind !== "notif" && notices.notifStack.length > 0) {
+            if (root.flashKind !== "notif" && notices.notifStack.length > 0 && IslandConfig.on("notif")) {
                 root.flashGlyph = "󰂚"; root.flashText = notices.notifSummary;
                 root.flashKind = "notif";
                 flashLife.restart();

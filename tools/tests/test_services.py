@@ -573,7 +573,7 @@ class TakenPictures(unittest.TestCase):
 class SpotlightNumbers(unittest.TestCase):
     def test_as_the_language_writes_them(self):
         folder = REPO / "overlay/ui/topbar/statusarea/spotlight"
-        sums = {",": {"1.500+500": 2000, "10.000/2": 5000, "1,125*2": 2.25, "1.234,5": 1234.5, "1.5*2": 3, "0.125*8": 1, "1.000.000": 1000000, "max(1.5,2)": 2, "3,14": 3.14},
+        sums = {",": {"1.500+500": 2000, "10.000/2": 5000, "1,125*2": 2.25, "1.234,5": 1234.5, "1.5*2": 3, "0.125*8": 1, "1.000.000": 1000000, "max(1.5,2)": 2, "max(1.500, 2)": 1500, "3,14": 3.14},
                 ".": {"1,500+500": 2000, "1.125*2": 2.25, "1,234.5": 1234.5, "1.500+500": 501.5, "3,14": 3.14, "max(1,500)": 500}}
         for mark, wanted in sums.items():
             self.assertEqual(js("SpotlightCalc.js", f"{json.dumps(list(wanted))}.map(t => evaluate(t, '{mark}').value)", folder=folder), list(wanted.values()))
@@ -730,7 +730,7 @@ class StopwatchAfterARestart(unittest.TestCase):
 
     def test_it_goes_on(self):
         for was, wanted in (('{"running":true,"started":50000,"elapsed":1000}', [True, 50000, 1000]), ('{"running":false,"started":5,"elapsed":7}', [False, 5, 7]),
-                            ("", [False, 0, 0]), ("null", [False, 0, 0]), ('{"running":true,"started":90001,"elapsed":0}', [False, 0, 0]), ('{"running":true,"elapsed":1}', [False, 0, 0])):
+                            ("", [False, 0, 0]), ("null", [False, 0, 0]), ('{"running":true,"started":"5","elapsed":"7"}', [False, 0, 0]), ('{"running":true,"started":90001,"elapsed":0}', [False, 0, 0]), ('{"running":true,"elapsed":1}', [False, 0, 0])):
             self.assertEqual(run_qml(self.CODE, f"(root._restore({json.dumps(was)}), [root.running, root.startedAtMs, root.accumulatedMs])"), wanted, was)
 
     def test_each_press_is_written(self):
