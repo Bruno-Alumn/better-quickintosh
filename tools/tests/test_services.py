@@ -611,9 +611,10 @@ class IslandNotifications(unittest.TestCase):
         source = (REPO / "overlay/rosa/overlays/Island.qml").read_text(encoding="utf-8")
         body = re.search(r"id: flashLife\n.*?onTriggered: \{(.*?)\n        \}\n    \}", source, re.S)[1]
         for state, wanted in (({"flashKind": "notif"}, ["", 0]), ({"flashKind": "notif", "notifHold": True}, ["notif", 1]), ({"flashKind": "osd", "notifHold": True}, ["notif", 1]),
-                              ({"flashKind": "osd"}, ["notif", 1]), ({"flashKind": "osd", "stack": 0, "notifHold": True}, ["", 0]), ({"flashKind": "osd", "stack": 0, "hoverHold": True}, ["osd", 1])):
-            s = {"stack": 1, "hoverHold": False, "notifHold": False, **state}
-            code = f"""const root = {json.dumps(s)}, notices = {{replyOn: '', notifSummary: 'x', notifStack: Array(root.stack).fill(0)}}, demos = {{showing: false}}; let again = 0;
+                              ({"flashKind": "osd"}, ["notif", 1]), ({"flashKind": "osd", "stack": 0, "notifHold": True}, ["", 0]), ({"flashKind": "osd", "stack": 0, "hoverHold": True}, ["osd", 1]),
+                              ({"flashKind": "osd", "off": True}, ["", 0])):  # its own switch in Settings > Dynamic Island
+            s = {"stack": 1, "hoverHold": False, "notifHold": False, "off": False, **state}
+            code = f"""const root = {json.dumps(s)}, notices = {{replyOn: '', notifSummary: 'x', notifStack: Array(root.stack).fill(0)}}, demos = {{showing: false}}, IslandConfig = {{on: kind => kind !== 'notif' || !root.off}}; let again = 0;
                 const flashLife = {{restart: () => again++}}; (() => {{{body}}})();"""
             self.assertEqual(run_qml(code, "[root.flashKind, again]"), wanted, state)
         self.assertIn('onFlashKindChanged: if (root.flashKind === "" &&', source)

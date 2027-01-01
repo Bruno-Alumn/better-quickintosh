@@ -74,7 +74,7 @@ WidgetBase {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.timeText
                 color: TimerState.firing ? root.orange : root.fg
-                font.pixelSize: ring.width * 0.2
+                font.pixelSize: Math.round(ring.width * 0.2)
                 font.weight: Font.Medium
                 font.family:root.widgetData?.widgetFont || "SF Pro Text"
                 font.features: { "tnum": 1 }
@@ -84,7 +84,7 @@ WidgetBase {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.paused ? I18n.tr("Paused") : I18n.tr("Timer")
                 color: root.fg2
-                font.pixelSize: Math.max(9, ring.width * 0.085)
+                font.pixelSize: Math.max(9, Math.round(ring.width * 0.085))
                 font.family:root.widgetData?.widgetFont || "SF Pro Text"
                 renderType: Text.CurveRendering
             }
