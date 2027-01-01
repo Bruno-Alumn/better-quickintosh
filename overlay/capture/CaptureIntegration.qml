@@ -77,10 +77,12 @@ Scope {
   Quickshell.execDetached(['pw-play','--volume','0.55',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/screen-capture.wav'])
  }
  Connections {target:CaptureState;function onScreenshotSaved(path){
-   if(CaptureState.mode==='fullscreen')root.playShutter()
-   if(Rosa.IslandConfig.s('enabled') && Rosa.IslandConfig.on('shot'))Rosa.IslandBus.screenshotSaved(path)
-   else if(!Rosa.IslandConfig.s('enabled'))Quickshell.execDetached(['notify-send','-a','Quickintosh Capture','-i',path,'-h','string:x-quickintosh-path:'+path,'-h','string:image-path:'+path,'Screenshot saved',path])
-  } function onCaptured(){root.playShutter();root.captured()} function onFlashChanged(){if(CaptureState.flash)root.playShutter()} function onError(message){console.warn("Capture:",message);Quickshell.execDetached(['notify-send','-a','Quickintosh Capture','Screenshot',message])}}
+   if(CaptureState.mode==='fullscreen'){root.playShutter();if(CaptureState.options.feedback!=='notification')return}
+   // The classic island, or none, does not show it.
+   const island=ShellConfig.options.topbar.islandProvider==='rosa' && ShellConfig.options.topbar.notchVisible && Rosa.IslandConfig.s('enabled')
+   if(island && Rosa.IslandConfig.on('shot'))Rosa.IslandBus.screenshotSaved(path)
+   else if(!island)Quickshell.execDetached(['notify-send','-a','Quickintosh Capture','-i',path,'-h','string:x-quickintosh-path:'+path,'-h','string:image-path:'+path,I18n.tr('Screenshot saved'),path])
+  } function onTaken(){root.playShutter()} function onCaptured(){root.captured()} function onFlashChanged(){if(CaptureState.flash)root.playShutter()} function onError(message){console.warn("Capture:",message);Quickshell.execDetached(['notify-send','-a','Quickintosh Capture',I18n.tr('Screenshot'),message])}}
  CameraMirror {}
  PanelWindow {
     Binding on visible { when: Startup.Gate.pending; value: false }

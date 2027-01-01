@@ -4,6 +4,34 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.30 - 2027-01-01
+
+A twenty-fourth pass: notes in the classic island are not lost, screenshots sound and say so at the right time, and Spanish and Portuguese are complete.
+
+### Fixed
+
+- **Classic island, notes:** the first key typed in an existing note emptied it. What was typed is now also kept when the
+  island closes before "Confirm", for a notification or a click outside.
+- **Classic island, calendar:** events that are over are gone, and those of another day say so: "Tomorrow · 9:00 AM".
+  They were listed as if they were today's.
+- **Classic island:** the performance page says MB, GB and MB/s, not Mio, Gio and Mo/s. A computer that is plugged in and
+  not charging says "Not Charging" or "Fully Charged", not "On Battery". The picture is the one chosen in Settings, and a
+  Pomodoro break and the number of further tasks are not in French.
+- **Screenshots:** the shutter sounds when a picture is taken. It sounded as soon as the selection opened, also for the
+  color picker, for a recording and when nothing was taken at all.
+- **Screenshots:** with the classic island, or none, a saved picture is announced with a notification. Nothing said so.
+- **Screenshots:** "Flash only" and "Off" for the whole screen show no notice.
+- **Save screenshot:** Return in the file name saves.
+- **Spanish and Portuguese:** some 70 texts that were English now have a translation, among them the weather, batteries,
+  network errors and the chat. Spanish no longer has French ("Ciel dégagé") or English in displays and audio effects.
+- **Digital clock widget:** "Friday, January 1" in English and "viernes, 1 de enero" in Spanish. The two were swapped.
+- **Weather widget:** the highest temperature is "Máx:" in Spanish and Portuguese, not "h".
+
+### Not tested
+
+- On the laptop: it was off. The battery texts were not seen with a real battery, and the picture in the classic island
+  was loaded but not seen: the test computer cannot draw it round.
+
 ## 0.7.29 - 2027-01-01
 
 A twenty-third pass: the classic island can stop an alarm, the Pomodoro keeps its lengths, and numbers and days follow the language.

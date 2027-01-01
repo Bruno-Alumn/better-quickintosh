@@ -484,7 +484,7 @@ fwdBind("SUPER + BackSpace", function(w)
 end, { description = "Mac: Move to Trash (Finder) / Delete to line start" })
 
 -- macOS Screenshots (Cmd+Shift+3 / 4 / 5; with Ctrl, 3 and 4 only copy), VA-API Screen Recorder (Cmd+Shift+6) & Emoji Picker (Ctrl+Cmd+Space)
--- Shutter audio fires at the exact moment of capture inside CaptureIntegration.qml for all capture modes.
+-- CaptureIntegration.qml plays the shutter when a picture is taken, not when the area is still being chosen.
 hl.unbind("SUPER + SHIFT + 3")
 hl.unbind("SUPER + SHIFT + 4")
 hl.unbind("SUPER + SHIFT + 5")

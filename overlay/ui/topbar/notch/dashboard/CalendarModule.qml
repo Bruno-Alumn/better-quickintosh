@@ -10,9 +10,10 @@ Item {
 
     signal activated()
 
-    readonly property date today: new Date()
+    readonly property date today: clock.date
+    SystemClock { id: clock; precision: SystemClock.Minutes }
     readonly property int daySpan: 1
-    readonly property var upcoming: CalendarState.available ? CalendarState.events.slice(0, 2) : []
+    readonly property var upcoming: CalendarState.upcoming(clock.date).slice(0, 2)
 
     function dayAt(offset) {
         var d = new Date(root.today)
@@ -95,7 +96,7 @@ Item {
 
                     Text {
                         anchors.fill: parent
-                        text: ShellConfig.eventTime(parent.modelData.time) + "  " + parent.modelData.title
+                        text: CalendarState.whenText(parent.modelData, clock.date) + "  " + parent.modelData.title
                         color: "#C0C0C0"
                         font.pixelSize: 11
                         font.family: "SF Pro Text"

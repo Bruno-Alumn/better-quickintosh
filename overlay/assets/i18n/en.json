@@ -396,8 +396,8 @@
  "Zoom arrière": "Zoom Out",
  "Zoom avant": "Zoom In",
  "autre modèle (texte libre)": "other model (free text)",
- "ddd d MMM": "ddd d MMM",
- "dddd d MMMM": "dddd d MMMM",
+ "ddd d MMM": "ddd, MMM d",
+ "dddd d MMMM": "dddd, MMMM d",
  "ex : monprovider": "e.g. myprovider",
  "lundi 21 septembre": "Monday, September 21",
  "puis Entrée": "then Enter",
@@ -9437,5 +9437,13 @@
  "Hover and click": "Hover and click",
  "Web browser": "Web browser",
  "Invalid time zone": "Invalid time zone",
- "Missed while the computer was off": "Missed while the computer was off"
+ "Missed while the computer was off": "Missed while the computer was off",
+ "Copied ✓": "Copied ✓",
+ "Click a color to copy its HEX value": "Click a color to copy its HEX value",
+ "Select the text or copy the result below": "Select the text or copy the result below",
+ "Copy entire palette": "Copy entire palette",
+ "Color palette": "Color palette",
+ "Pixel color": "Pixel color",
+ "QR / barcode": "QR / barcode",
+ "Note": "Note"
 }

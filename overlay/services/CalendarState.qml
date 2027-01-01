@@ -65,6 +65,25 @@ Singleton {
         root.events = result
     }
 
+    // Without those of today that are over.
+    function upcoming(now) {
+        const day = Qt.formatDate(now, "yyyy-MM-dd"), time = Qt.formatTime(now, "HH:mm"), clock = /^\d\d:\d\d$/
+        return !root.available ? [] : root.events.filter(event => {
+            const [start, end] = (event.time || "").split("–")
+            if (event.day !== day) return event.day > day
+            return event.spans || !clock.test(start) || !clock.test(end || start) || (end || start) > time
+        })
+    }
+    function whenText(event, now) {
+        const time = event.allDay ? I18n.tr("All day") : ShellConfig.eventTime(event.time)
+        if (event.day === Qt.formatDate(now, "yyyy-MM-dd")) return time
+        const [year, month, day] = event.day.split("-").map(Number)
+        const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+        const name = next.getMonth() === month - 1 && next.getDate() === day ? I18n.tr("Tomorrow")
+            : Qt.locale(I18n.lang).dayName(new Date(year, month - 1, day).getDay(), Locale.ShortFormat)
+        return name + " · " + time
+    }
+
     Timer {
         interval: 15 * 60 * 1000
         running: root.available

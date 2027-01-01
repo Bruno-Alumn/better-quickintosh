@@ -528,6 +528,69 @@ class ClassicIsland(unittest.TestCase):
             self.assertEqual(run_qml(f"const root = {json.dumps(root)};", kind), wanted)
 
 
+class IslandDashboardNotes(unittest.TestCase):
+    def test_what_was_typed_is_kept(self):
+        code = "const log = [], NotesState = {addNote: t => log.push('add ' + t), updateNote: (id, t) => log.push(id + ' ' + t)}, editor = {text: 'milk'};\n" \
+            "const root = {edited: true, canValidate: true, composing: false, selectedId: 'a', current: {id: 'a'}};\n" + qml("ui/topbar/notch/dashboard/NotesModule.qml", "keep")
+        for state, wanted in (({}, ["a milk"]), ({"composing": True}, ["add milk"]), ({"edited": False, "composing": True}, []), ({"canValidate": False}, []),
+                              ({"current": {"id": "b"}}, ["add milk"]), ({"current": None}, ["add milk"])):  # it was deleted elsewhere meanwhile
+            self.assertEqual(run_qml(code, f"(Object.assign(root, {json.dumps(state)}), root.keep(), log)"), wanted, state)
+        source = (REPO / "overlay/ui/topbar/notch/dashboard/NotesModule.qml").read_text(encoding="utf-8")
+        self.assertIn("Component.onDestruction: root.keep()", source)
+        self.assertRegex(source, r"Binding \{\s+target: editor[^}]*restoreMode: Binding\.RestoreNone")  # the first key does not empty the note
+        self.assertLess(source.index("root.edited = true"), source.index("root.selectedId = root.current.id"))  # nor get lost itself
+
+
+class TakenPictures(unittest.TestCase):
+    def test_the_shutter_is_for_a_picture_of_the_screen(self):
+        code = "const log = [], options = {}, config = () => ({}), send = e => log.push(e.action), taken = () => log.push('taken'); let quietClipboardUntil, opened, busy, frame = {}; const root = {};\n" \
+            + qml("services/CaptureState.qml", "announce", "finish", "finishRaw") + "\nconst announce = root.announce, box = {x: 0, y: 0, w: 1, h: 1};"
+        for kind, wanted in (("copy", ["taken", "finishRaw"]), ("save", ["taken", "finishRaw"]), ("ocr", ["finishRaw"]), ("pin", ["finishRaw"])):
+            self.assertEqual(run_qml(code, f"(root.finishRaw('{kind}', box), log)"), wanted)
+        self.assertEqual(run_qml(code, "(root.finish('save', '/a', 1, 1), log)"), ["taken", "finish"])
+        self.assertEqual(run_qml(code, "(frame = {editSelection: {}}, root.finish('save', '/a', 1, 1), log)"), ["finish"])  # Markup of a file
+
+    def test_return_saves(self):
+        source = (REPO / "overlay/capture/SaveDialog.qml").read_text(encoding="utf-8")
+        self.assertRegex(source, r"TextField \{id:filename;.*onAccepted:if\(text\.trim\(\)\)root\.accept\(\)")
+
+    def test_where_a_saved_picture_is_announced(self):
+        source = (REPO / "overlay/capture/CaptureIntegration.qml").read_text(encoding="utf-8")
+        self.assertIn("function onTaken(){root.playShutter()} function onCaptured(){root.captured()}", source)  # silent when it opens
+        body = re.search(r"function onScreenshotSaved\(path\)\{(.*?)\n  \} function", source, re.S)[1]
+        for state, wanted in (({}, ["island"]), ({"provider": "classic"}, ["notice"]), ({"visible": False}, ["notice"]), ({"on": False}, ["notice"]), ({"shot": False}, []),
+                              ({"mode": "fullscreen"}, ["sound", "island"]), ({"mode": "fullscreen", "feedback": "flash"}, ["sound"]),
+                              ({"mode": "fullscreen", "feedback": "off", "provider": "classic"}, ["sound"]), ({"feedback": "off"}, ["island"])):
+            s = {"provider": "rosa", "visible": True, "on": True, "shot": True, "mode": "region", "feedback": "notification", **state}
+            code = f"""const s = {json.dumps(s)}, log = [], path = '/a.png', I18n = {{tr: t => t}}, root = {{playShutter: () => log.push('sound')}}, Quickshell = {{execDetached: () => log.push('notice')}};
+                const CaptureState = {{mode: s.mode, options: {{feedback: s.feedback}}}}, ShellConfig = {{options: {{topbar: {{islandProvider: s.provider, notchVisible: s.visible}}}}}};
+                const Rosa = {{IslandConfig: {{s: () => s.on, on: () => s.shot}}, IslandBus: {{screenshotSaved: () => log.push('island')}}}};
+                (() => {{{body}}})();"""
+            self.assertEqual(run_qml(code, "log"), wanted, state)
+
+
+class Translations(unittest.TestCase):
+    CODE = "const tables = {}, console = {warn: () => root.warned = true}, root = {};\n"
+
+    def test_ours_win_and_a_broken_file_does_not_hurt(self):
+        source = (SERVICES / "I18n.qml").read_text(encoding="utf-8")
+        accept = re.search(r" function accept\(.*?\n \}", source, re.S)[0]
+        run = lambda *texts: run_qml(f"let tables = {{en: {{a: 'x'}}}};\n{accept}", f"(accept('es', {json.dumps(texts)}), tables)")
+        self.assertEqual(run('{"a": "1", "b": "2"}', '{"b": "3", "c": "4"}'), {"en": {"a": "x"}, "es": {"a": "1", "b": "3", "c": "4"}})
+        self.assertEqual(run('{"a": "1"}', ""), {"en": {"a": "x"}, "es": {"a": "1"}})
+        self.assertEqual(run('{"a": "1"}', "[]")["es"], {"a": "1"})
+
+    def test_our_own_texts(self):
+        check = load(REPO / "tools/check-translations.py", "check_translations")
+        folder = REPO / "overlay/assets/i18n"
+        english, more = json.loads((folder / "en.json").read_text(encoding="utf-8")), {c: json.loads((folder / f"{c}.more.json").read_text(encoding="utf-8")) for c in ("es", "pt_BR")}
+        with tempfile.TemporaryDirectory() as tree:
+            (Path(tree) / "assets/i18n").mkdir(parents=True)
+            for code in more:  # as if Quickintosh had all but one of the others
+                (Path(tree) / f"assets/i18n/{code}.json").write_text(json.dumps({k: k for k in english if k not in more[code] and k != "Wi-Fi"}))
+            self.assertEqual(check.problems(tree), ["es: no translation of 'Wi-Fi'", "pt_BR: no translation of 'Wi-Fi'"])
+
+
 class Pomodoro(unittest.TestCase):
     CODE = """const root = {workMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, phase: 'work', running: false, remainingAtPauseMs: 25 * 60000, _restored: false, _early: false, _save() { root.saved = true }};
 const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseMs / 60000];
@@ -1827,19 +1890,27 @@ class CalendarDay(unittest.TestCase):
 class CalendarWidget(unittest.TestCase):
     CODE = """const two = n => String(n).padStart(2, '0'), Qt = {
         formatDate: d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()), formatTime: d => two(d.getHours()) + ':' + two(d.getMinutes())};
-        const I18n = {tr: t => t}, ShellConfig = {eventTime: t => t}, Locale = {ShortFormat: 1}, root = {loc: {dayName: d => 'day' + d}}, now = new Date(2026, 11, 31, 14, 30);
-    """ + qml("ui/widgets/types/CalendarWidget.qml", "upcoming", "whenText")
+        const I18n = {tr: t => t}, ShellConfig = {eventTime: t => t}, Locale = {ShortFormat: 1}, root = {available: true}, now = new Date(2026, 11, 31, 14, 30);
+        Qt.locale = () => ({dayName: d => 'day' + d});
+    """ + qml("services/CalendarState.qml", "upcoming", "whenText")
 
     def test_what_is_over_goes(self):
         event = lambda day, time: {"day": day, "time": time, "allDay": not time}
         events = [event("2026-12-31", t) for t in ("09:00–10:00", "14:00–14:30", "14:00–15:00", "08:00", "", "9:00 AM–10:00 AM")] + [dict(event("2026-12-31", "23:00–01:00"), spans=True), event("2027-01-01", "08:00–09:00")]
-        left = run_qml(self.CODE, f"root.upcoming({json.dumps(events)}, now).map(e => e.time)")
+        left = run_qml(self.CODE, f"(root.events = {json.dumps(events)}, root.upcoming(now).map(e => e.time))")
         self.assertEqual(left, ["14:00–15:00", "", "9:00 AM–10:00 AM", "23:00–01:00", "08:00–09:00"])
+        self.assertEqual(run_qml(self.CODE, f"(root.events = {json.dumps(events)}, root.available = false, root.upcoming(now))"), [])
 
     def test_another_day_is_named(self):
         said = lambda day, time="08:00–09:00": run_qml(self.CODE, "root.whenText(%s, now)" % json.dumps({"day": day, "time": time, "allDay": not time}))
         self.assertEqual([said("2026-12-31"), said("2026-12-31", ""), said("2027-01-01"), said("2027-01-02", "")],
                          ["08:00–09:00", "All day", "Tomorrow · 08:00–09:00", "day6 · All day"])
+
+    def test_the_classic_island_says_the_same(self):
+        for name in ("CalendarModule", "CalendarExpanded"):
+            source = (REPO / f"overlay/ui/topbar/notch/dashboard/{name}.qml").read_text(encoding="utf-8")
+            self.assertRegex(source, r"CalendarState\.upcoming\(clock\.date\)\.slice")
+            self.assertIn("CalendarState.whenText(parent.modelData, clock.date)", source)
 
 
 class EventTimes(unittest.TestCase):

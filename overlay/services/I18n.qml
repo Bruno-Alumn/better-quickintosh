@@ -24,11 +24,17 @@ Singleton {
  function date(value,format){return new Date(value).toLocaleString(Qt.locale(localeName),format===undefined ? Locale.LongFormat:format)}
  function number(value,precision){return Number(value).toLocaleString(Qt.locale(localeName),'f',precision===undefined ? 0:precision)}
  function plural(one,many,n,context){return root.tr(Math.abs(n)===1 ? one:many,context)}
- function accept(code,text){try{const parsed=JSON.parse(text);if(!parsed || Array.isArray(parsed) || typeof parsed!=='object')throw new Error('Invalid catalog');const next=Object.assign({},tables);next[code]=parsed;tables=next}catch(error){console.warn('Invalid '+code+' UI catalog')}}
+ // What is missing or wrong in a translation is in a second file of its language, which wins.
+ function accept(code,texts){
+  const next=Object.assign({},tables)
+  for(const text of texts)try{const parsed=JSON.parse(text);if(!parsed || Array.isArray(parsed) || typeof parsed!=='object')throw new Error('Invalid catalog');next[code]=Object.assign(next[code] || {},parsed)}catch(error){console.warn('Invalid '+code+' UI catalog')}
+  tables=next
+ }
  // English, where missing translations come from, and the language in use: a catalog is several MB
  // in memory. text() waits for the file (with blockLoading, only for the first), so that switching never paints a key or another language.
  FileView{id:file;preload:false;blockAllReads:true}
- function load(code){if(tables[code]!==undefined)return;file.path=Quickshell.shellPath('assets/i18n/'+code+'.json');accept(code,file.text())}
+ function read(name){file.path=Quickshell.shellPath('assets/i18n/'+name+'.json');return file.text()}
+ function load(code){if(tables[code]===undefined)accept(code,code==='en' ? [read(code)]:[read(code),read(code+'.more')])}
  onLangChanged:load(lang)
  Component.onCompleted:{load('en');load(lang)}
 }
