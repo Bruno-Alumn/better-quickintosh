@@ -1200,6 +1200,24 @@ class WeatherPlaces(unittest.TestCase):
         self.PLACES = [row for row in self.PLACES if row[0] == "Cologne"]
         self.assertEqual(self.found("Köln, DE", "Köln, Alemania"), ["DE North Rhine-Westphalia"] * 2)
 
+    def test_what_the_service_is_asked(self):
+        urls = js("WeatherPlace.js", "['Madrid, Spain', 'Salem, SC', 'München'].map(t => search(parse(t)))")
+        self.assertEqual([url.split("?name=")[1] for url in urls], ["Madrid&count=20&language=en&countryCode=ES", "Salem&count=100&language=en", "M%C3%BCnchen&count=20&language=en"])
+
+    def test_settings_tells_which_place_it_is(self):
+        place = (REPO / "overlay/services/WeatherPlace.js").read_text(encoding="utf-8").replace(".pragma library", "")
+        code = f"const WeatherPlace = (() => {{ {place}\nreturn {{parse, pick, search}} }})();" + """
+const asked = [], kept = [], I18n = {tr: text => text}, root = {place: '', asked: 0}, Rosa = {Prefs: {set(key, value) { kept.push(value); root.place = value }}};
+function XMLHttpRequest() { this.open = () => {}; this.send = () => asked.push(this) }
+XMLHttpRequest.DONE = 4;
+const answer = (request, ...results) => { Object.assign(request, {readyState: 4, status: 200, responseText: JSON.stringify({results})}); request.onreadystatechange() };
+""" + qml("settingsapp/WeatherPage.qml", "choose")
+        self.assertEqual(run_qml(code, """(() => { root.choose('Madrit'); answer(asked[0]); const wrong = [root.wrong, root.verdict];
+  root.choose('Madrid, Spain'); const waiting = root.verdict; root.choose('Porto'); answer(asked[2], {name: 'Porto', admin1: 'Porto', country: 'Portugal', country_code: 'PT'});
+  const right = root.verdict; answer(asked[1]); const late = [root.wrong, root.verdict]; root.choose('40.4,-3.7'); root.choose('40.4,-3.7');
+  return [wrong, waiting, right, late, root.verdict, asked.length, kept] })()"""),
+                         [[True, "No place with this name was found."], "", "Porto, Portugal", [False, "Porto, Portugal"], "", 3, ["Madrit", "Madrid, Spain", "Porto", "40.4,-3.7"]])
+
 
 class Wakeups(unittest.TestCase):
     def test_reminders_wake_the_shell_only_when_there_is_something(self):

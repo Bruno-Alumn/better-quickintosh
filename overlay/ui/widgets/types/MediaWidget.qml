@@ -25,7 +25,8 @@ WidgetBase {
         if (p.indexOf("/") === 0) return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F")
         return p
     }
-    readonly property url artSrc: w.fileUrl(MprisState.artUrl)
+    // The white note MprisState falls back on cannot be seen on a light card: PlayerArt has a tile of its own.
+    readonly property url artSrc: String(MprisState.artUrl).endsWith("/control-gallery/music.png") ? "" : w.fileUrl(MprisState.artUrl)
 
     function fa(a) { return w.dark ? Qt.rgba(1, 1, 1, a) : Qt.rgba(0, 0, 0, a) }
     readonly property color fg: w.fa(w.dark ? 0.90 : 0.86)

@@ -9552,5 +9552,8 @@
  "Paris": "Paris",
  "Dubai": "Dubai",
  "Tokyo": "Tokyo",
- "d MMMM yyyy": "MMMM d, yyyy"
+ "d MMMM yyyy": "MMMM d, yyyy",
+ "No location has been chosen.": "No location has been chosen.",
+ "No location": "No location",
+ "No place with this name was found.": "No place with this name was found."
 }

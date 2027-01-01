@@ -80,6 +80,8 @@ Item {
             text: tile.kind === PanelToggle.Focus ? (tile.active ? I18n.tr("Do Not Disturb") : I18n.tr("Focus"))
                   : (tile.wired ? I18n.tr("Ethernet") : I18n.tr("Wi-Fi"))
             wrapMode: Text.WordWrap
+            fontSizeMode: text.includes(" ") ? Text.FixedSize : Text.HorizontalFit // one long word has nowhere to wrap
+            minimumPixelSize: 9
             font.family: "SF Pro Text"
             font.pixelSize: 13
             font.weight: Font.DemiBold

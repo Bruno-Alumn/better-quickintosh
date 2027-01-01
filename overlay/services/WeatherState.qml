@@ -125,8 +125,7 @@ Singleton {
         const token=++root.requestGeneration,query=WeatherPlace.parse(root.configuredPlace)
         if(query.error || (!query.coordinates && !query.name)){root.available=false;return}
         if(query.coordinates){root.loc=query.coordinates;root.resolvedPlace=root.configuredPlace;root.city='';root._fetchWeather();return}
-        const country=query.country && !query.state && !query.brazil ? '&countryCode='+encodeURIComponent(query.country):''
-        root._get('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(query.name)+'&count='+(query.state || query.brazil ? 100:20)+'&language=en'+country,function(text){
+        root._get(WeatherPlace.search(query),function(text){
             if(token!==root.requestGeneration)return
             let response;try{response=JSON.parse(text)}catch(error){root.available=false;return}
             const found=WeatherPlace.pick(response.results || [],query)

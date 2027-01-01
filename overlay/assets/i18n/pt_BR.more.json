@@ -182,5 +182,11 @@
  "Dubai": "Dubai",
  "Tokyo": "Tóquio",
  "d MMMM yyyy": "d 'de' MMMM 'de' yyyy",
- "ddd MMM d": "ddd d MMM"
+ "ddd MMM d": "ddd d MMM",
+ "No location has been chosen.": "Nenhuma localização foi escolhida.",
+ "No location": "Sem localização",
+ "No place with this name was found.": "Nenhum lugar com este nome foi encontrado.",
+ "Foco": "Foco",
+ "Concentration": "Foco",
+ "Concentración": "Foco"
 }

@@ -539,6 +539,21 @@ def outside(size, name):
             if box[3] < H - 95 and (far := other.crop(tuple(map(int, box))).getextrema()[1]) > 12]
 
 
+def pale(size, name):
+    """The widgets on which next to nothing stands out from the card, and how many dots of a thousand do."""
+    from PIL import Image
+    shot(name)
+    picture, (w, h, _), found = Image.open(OUT / f"{name}.png").convert("L"), EVERY[size], []
+    for kind, x, y in places(size):
+        if y + h < H - 95:
+            dots = picture.crop((x + 8, y + 8, x + w - 8, y + h - 8)).histogram()
+            card = max(range(256), key=lambda v: sum(dots[max(0, v - 3):v + 4]))
+            ink = 1000 * sum(n for v, n in enumerate(dots) if abs(v - card) > 70) / sum(dots)
+            if ink < 10:
+                found.append((kind, round(ink, 1)))
+    return found
+
+
 def page(size, language):
     """All of this size on the desktop."""
     WIDGETS.write_text(json.dumps(widgets | {"desktop": [
@@ -579,6 +594,12 @@ for language in ("en", "es"):
               lambda: outside(size, f"widgets-{size}-{language}"))
 found = timer("m", 209, 117)
 check("the cross of the timer widget stops it", lambda: found[:2] == (False, 0), lambda: found, 0)
+ipc("rice", "theme")
+time.sleep(1.5)
+for size in EVERY:
+    page(size, "light")
+    check(f"every widget can be read in the light look ({size})", lambda: not pale(size, f"widgets-{size}-light"), lambda: pale(size, f"widgets-{size}-light"))
+ipc("rice", "theme")
 CONFIG.write_text(json.dumps(config))
 radio.kill()
 tape.kill()

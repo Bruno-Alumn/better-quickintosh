@@ -56,7 +56,8 @@ WidgetBase {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: root.phaseText
-        elide: Text.ElideRight
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 7
         color: root.phaseColor
         font.family:root.widgetData?.widgetFont || root.fam
         font.pixelSize: (root.isLarge ? 21 : 14) * root.k

@@ -123,6 +123,7 @@ function padActivate() { ExtraControls.run(tile.modelData.id) }
       x:brightness.leftPadding+brightness.visualPosition*(brightness.availableWidth-width)
       y:(brightness.height-height)/2
       radius:height/2;antialiasing:true;color:brightness.pressed ? '#dfeaff':'#f5f5f7'
+      border.width:1;border.color:'#33000000' // it is as white as a light card
      }
     }
    }
