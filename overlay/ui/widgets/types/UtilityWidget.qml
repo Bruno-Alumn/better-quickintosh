@@ -87,7 +87,7 @@ function padActivate() { ExtraControls.run(tile.modelData.id) }
    visible:root.mode==='storage' || root.mode==='system';Layout.fillWidth:true;Layout.fillHeight:true;spacing:10
    Repeater{model:root.metrics.length
     ColumnLayout{required property int index;readonly property var modelData:root.metrics[index] || ({title:'',value:0,detail:''});Layout.fillWidth:true;spacing:5
-     RowLayout{Layout.fillWidth:true;Text{text:modelData.title;color:root.secondary;font.pixelSize:11;Layout.fillWidth:true}Text{text:Math.round(modelData.value)+'%';color:root.foreground;font.pixelSize:root.compact ? 20:27;font.weight:Font.DemiBold}}
+     RowLayout{Layout.fillWidth:true;Text{text:modelData.title;color:root.secondary;font.pixelSize:11;Layout.fillWidth:true}Text{text:Math.round(modelData.value)+'%';color:root.foreground;font.pixelSize:root.compact || root.metrics.length>1 ? 20:27;font.weight:Font.DemiBold}}
      Rectangle{Layout.fillWidth:true;implicitHeight:6;radius:3;color:Qt.rgba(root.accent.r,root.accent.g,root.accent.b,.12);Rectangle{width:parent.width*Math.max(0,Math.min(1,modelData.value/100));height:parent.height;radius:3
       color:root.look?.theme!=="color" ? root.accent:root.mode==="storage" ? "#65e4ee":modelData.detail ? "#ffc069":"#70f6b0"}}
      Text{visible:text.length>0;text:modelData.detail;color:root.secondary;font.pixelSize:10}
@@ -98,10 +98,10 @@ function padActivate() { ExtraControls.run(tile.modelData.id) }
   }
   ColumnLayout{
    visible:root.mode==='display';Layout.fillWidth:true;Layout.fillHeight:true;spacing:6
-   RowLayout{Layout.fillWidth:true;CFVI{icon:'sun-small.svg';size:28;color:root.accent}Text{text:BrightnessController.available ? Math.round(BrightnessController.value*100)+'%':'—';color:root.foreground;font.pixelSize:root.compact ? 25:34;font.weight:Font.DemiBold;Layout.fillWidth:true}}
+   RowLayout{Layout.fillWidth:true;CFVI{icon:'sun-small.svg';size:28;color:root.accent}Text{text:BrightnessController.available ? Math.round(BrightnessController.value*100)+'%':'—';color:root.foreground;font.pixelSize:root.compact ? 25:27;font.weight:Font.DemiBold;Layout.fillWidth:true}}
    // Other utility cards must not instantiate hidden brightness controls.
    Loader {
-    Layout.fillWidth:true
+    Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:18;Layout.maximumHeight:32 // what the font leaves
     active:root.mode==='display'
     sourceComponent:Slider {
      id:brightness
@@ -126,7 +126,7 @@ function padActivate() { ExtraControls.run(tile.modelData.id) }
      }
     }
    }
-   TahoeButton{Layout.fillWidth:true;text:I18n.tr('Night Shift')+' · '+I18n.tr(NightShift.enabled ? 'On':'Off');onClicked:NightShift.toggle()}
+   TahoeButton{Layout.fillWidth:true;highlighted:NightShift.enabled;text:I18n.tr('Night Shift')+(root.compact ? '':' · '+I18n.tr(NightShift.enabled ? 'On':'Off'));onClicked:NightShift.toggle()}
   }
  }
 }

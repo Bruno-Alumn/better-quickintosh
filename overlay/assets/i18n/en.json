@@ -9545,5 +9545,12 @@
  "Something went wrong: see the output below.": "Something went wrong: see the output below.",
  "Degraded": "Degraded",
  "Service Recommended": "Service Recommended",
- "Searching for devices…": "Searching for devices…"
+ "Searching for devices…": "Searching for devices…",
+ "1 connected": "1 connected",
+ "New York": "New York",
+ "London": "London",
+ "Paris": "Paris",
+ "Dubai": "Dubai",
+ "Tokyo": "Tokyo",
+ "d MMMM yyyy": "MMMM d, yyyy"
 }

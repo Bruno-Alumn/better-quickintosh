@@ -173,5 +173,14 @@
  "Searching for devices…": "Procurando dispositivos…",
  "hyprshutdown -t 'Redémarrage...' --post-cmd 'systemctl reboot'": "hyprshutdown -t 'Reiniciando...' --post-cmd 'systemctl reboot'",
  "hyprshutdown -t 'Redémarrage vers le BIOS...' --post-cmd 'systemctl reboot --firmware-setup'": "hyprshutdown -t 'Reiniciando na BIOS...' --post-cmd 'systemctl reboot --firmware-setup'",
- "hyprshutdown -t 'Déconnexion...'": "hyprshutdown -t 'Encerrando a sessão...'"
+ "hyprshutdown -t 'Déconnexion...'": "hyprshutdown -t 'Encerrando a sessão...'",
+ "Focus": "Foco",
+ "1 connected": "1 conectado",
+ "New York": "Nova York",
+ "London": "Londres",
+ "Paris": "Paris",
+ "Dubai": "Dubai",
+ "Tokyo": "Tóquio",
+ "d MMMM yyyy": "d 'de' MMMM 'de' yyyy",
+ "ddd MMM d": "ddd d MMM"
 }

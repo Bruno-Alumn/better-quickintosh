@@ -9,17 +9,18 @@ WidgetBase {
     size: "m"
 
     readonly property bool isLarge: root.size === "l"
-    readonly property real k: Math.min(root.width / 330, root.height / (root.isLarge ? 326 : 140))
+    readonly property bool isSmall: root.size === "s"
+    readonly property real k: Math.min(root.width / (root.isSmall ? 140 : 330), root.height / (root.isLarge ? 326 : 140))
     readonly property color fg: root.look ? root.look.primary : "white"
     readonly property color fg2: root.look ? root.look.secondary : Qt.rgba(1, 1, 1, 0.6)
 
     readonly property var defaultCities: [
         { name: "Cupertino", tz: "America/Los_Angeles" },
-        { name: "New York", tz: "America/New_York" },
-        { name: "London", tz: "Europe/London" },
-        { name: "Paris", tz: "Europe/Paris" },
-        { name: "Dubai", tz: "Asia/Dubai" },
-        { name: "Tokyo", tz: "Asia/Tokyo" }
+        { name: I18n.tr("New York"), tz: "America/New_York" },
+        { name: I18n.tr("London"), tz: "Europe/London" },
+        { name: I18n.tr("Paris"), tz: "Europe/Paris" },
+        { name: I18n.tr("Dubai"), tz: "Asia/Dubai" },
+        { name: I18n.tr("Tokyo"), tz: "Asia/Tokyo" }
     ]
     readonly property var cities:widgetData?.worldCities?.length ? widgetData.worldCities:defaultCities
     readonly property bool dials: variant.startsWith("city")
@@ -104,13 +105,14 @@ WidgetBase {
                     text: row.modelData.name
                     elide: Text.ElideRight
                     color: root.fg
-                    font.pixelSize: 15 * root.k
+                    font.pixelSize: (root.isSmall ? 13 : 15) * root.k
                     font.weight: Font.Medium
                     font.family:root.widgetData?.widgetFont || "SF Pro Text"
                     renderType: Text.CurveRendering
                 }
 
                 Text {
+                    visible: !root.isSmall
                     text: !row.t ? "" : row.t.valid ? Qt.locale(I18n.localeName).dayName(row.t.weekday, Locale.ShortFormat) : I18n.tr(row.t.day)
                     color: root.fg2
                     font.pixelSize: 12 * root.k
@@ -122,7 +124,7 @@ WidgetBase {
                 Text {
                     text: row.t ? row.t.time : "--:--"
                     color: root.fg
-                    font.pixelSize: 22 * root.k
+                    font.pixelSize: (root.isSmall ? 18 : 22) * root.k
                     font.weight: Font.Light
                     font.family:root.widgetData?.widgetFont || "SF Pro Display"
                     font.features: { "tnum": 1 }

@@ -27,7 +27,7 @@ WidgetBase {
     readonly property bool on: BluetoothState.enabled
     readonly property var connected: BluetoothState.devices.filter(function(d) { return d.connected })
     readonly property int visibleCount: root.isLarge ? 6 : (root.isMedium ? 3 : 0)
-    readonly property string statusText: !root.on ? I18n.tr("Off") : (root.connected.length === 0 ? I18n.tr("No Devices") : I18n.tr("%1 connected").replace("%1", root.connected.length))
+    readonly property string statusText: !root.on ? I18n.tr("Off") : (root.connected.length === 0 ? I18n.tr("No Devices") : I18n.plural("1 connected", "%1 connected", root.connected.length).replace("%1", root.connected.length))
 
     function kindOf(dev) {
         var ic = ((dev && dev.icon) || "").toLowerCase()

@@ -65,7 +65,7 @@ WidgetBase {
   id:stack;anchors.centerIn:parent;width:parent.width-24;spacing:root.widgetData?.clockDateGap ?? 6
   component DateLine:Text{
    width:stack.width;horizontalAlignment:root.alignment;color:root.ink
-   text:I18n.date(clock.date,root.widgetData?.clockDateFormat || 'dddd, d MMMM')
+   text:I18n.date(clock.date,root.widgetData?.clockDateFormat || I18n.tr('dddd d MMMM'))
    layer.enabled:root.effect==='glass';layer.effect:MultiEffect{shadowEnabled:RenderPolicy.RenderingState.shadows && (true);shadowColor:'#80000000';shadowBlur:.4;shadowVerticalOffset:1;autoPaddingEnabled:true}
    font.family:root.widgetData?.clockDateFont || root.family;font.pixelSize:Math.round(root.widgetData?.clockDateSize || Math.max(11,Math.min(28,root.fittedSize*.17)));elide:Text.ElideRight
   }

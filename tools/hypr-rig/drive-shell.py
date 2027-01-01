@@ -506,6 +506,80 @@ check("the one for a pause too", lambda: told() == [[], ["Next", "Pause"]], told
 time.sleep(1)
 hands.combo("playpause")
 check("and after it that app goes on, not the other", lambda: told() == [[], ["Next", "Pause", "Play"]], told)
+
+# --- every widget in every size, in English and in a language with longer words. What one draws beside its frame is on the wallpaper.
+CONFIG = OUT / "home/.config/quickintosh/shell-config.json"
+EVERY = {
+    "l": (320, 320, """gamepads musicsticker:card musicsticker:disc lyricssticker:stacked personalclock:stacked calendar weather tasks notes battery media quote bluetooth
+        worldclock image"""),
+    "s": (153, 153, """gamepads personalclock:classic personalclock:stacked personalclock:minimal display storageinfo systeminfo microphone shortcuts clock:analog clock:digital
+        clock:numbered clock:indices clock:quarter calendar weather tasks notes battery media timer stopwatch focus volume bluetooth worldclock worldclock:cityNumbers
+        worldclock:cityIndices worldclock:cityQuarter worldclock:cityDigital image"""),
+    "m": (320, 153, """gamepads personalclock:classic personalclock:glass personalclock:minimal display storageinfo systeminfo microphone shortcuts clock:digital calendar weather
+        tasks notes battery media timer stopwatch focus quote volume bluetooth worldclock worldclock:cityNumbers worldclock:cityIndices textsticker:modern
+        textsticker:typewriter textsticker:neon lyricssticker:line image"""),
+}
+
+
+def places(size):
+    """Each widget, and its left and upper end on the display. The files are on the right."""
+    w, h, kinds = EVERY[size]
+    columns = (W - 250) // (w + 14)
+    return [(kind, 11 + k % columns * (w + 14), 44 + k // columns * (h + 14)) for k, kind in enumerate(kinds.split())]
+
+
+def outside(size, name):
+    """The widgets with something in the gap below or to the right of them, and how far it is from the wallpaper."""
+    from PIL import Image, ImageChops
+    shot(name)
+    before, after = (Image.open(OUT / f"{n}.png").convert("RGB") for n in ("no-widgets", name))
+    other, (w, h, _) = ImageChops.difference(before, after).convert("L"), EVERY[size]
+    return [(kind, side, far) for kind, x, y in places(size)
+            for side, box in (("below", (x, y + h + 2, x + w, y + h + 12)), ("right", (x + w + 2, y, x + w + 12, y + h)))
+            if box[3] < H - 95 and (far := other.crop(tuple(map(int, box))).getextrema()[1]) > 12]
+
+
+def page(size, language):
+    """All of this size on the desktop."""
+    WIDGETS.write_text(json.dumps(widgets | {"desktop": [
+        {"id": f"w_{size}_{kind}", "type": kind.partition(":")[0], "variant": kind.partition(":")[2], "size": size, "theme": "auto", "x": x - 4, "y": y - 44,
+         "lyricsHideUnavailable": False} for kind, x, y in places(size)]}))
+    check(f"all widgets are there ({size}, {language})", lambda: len(on_the_desktop()) == icons + len(places(size)), on_the_desktop, 10)
+    time.sleep(3)
+
+
+def timer(size, x, y):
+    """A click on the timer widget of this page, and what the shell has written about its timer then."""
+    left, top = next((a, b) for kind, a, b in places(size) if kind == "timer")
+    hands.click(left + x, top + y)
+    hands.move(W - 120, H - 200)
+    time.sleep(0.8)
+    told = json.loads((OUT / "home/.local/state/quickintosh/timer.json").read_text())
+    return told["running"], round(told["total"] / 60000), told["left"] < told["total"]
+
+
+config = json.loads(CONFIG.read_text())
+WIDGETS.write_text(json.dumps(widgets))
+hands.move(W - 120, H - 200)
+time.sleep(2)
+icons = len(on_the_desktop())
+shot("no-widgets")
+for language in ("en", "es"):
+    CONFIG.write_text(json.dumps(config | {"general": {**config.get("general", {}), "language": language}}))
+    for size in EVERY:
+        page(size, language)
+        if size != "l":
+            clicks = {("en", "s"): [], ("en", "m"): [((231, 125), (True, 25, False))], # 25 min
+                      ("es", "s"): [((56, 125), (False, 25, True)), ((56, 125), (True, 25, True))], # pause, and on
+                      ("es", "m"): []}[language, size]
+            for (x, y), wanted in clicks:
+                found = timer(size, x, y)
+                check(f"the timer widget does as it is told ({size}, {language})", lambda: found == wanted, lambda: (found, wanted), 0)
+        check(f"no widget draws outside its frame ({size}, {language})", lambda: not outside(size, f"widgets-{size}-{language}"),
+              lambda: outside(size, f"widgets-{size}-{language}"))
+found = timer("m", 209, 117)
+check("the cross of the timer widget stops it", lambda: found[:2] == (False, 0), lambda: found, 0)
+CONFIG.write_text(json.dumps(config))
 radio.kill()
 tape.kill()
 WIDGETS.write_text(json.dumps(widgets))

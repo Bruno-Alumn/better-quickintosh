@@ -64,7 +64,7 @@ WlSessionLockSurface {
 
     // Like the menu bar. Qt's "h" counts to 23 where the format has no AM or PM.
     readonly property string timeText: (/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? clock.hours : clock.hours % 12 || 12) + ":" + ("0" + clock.minutes).slice(-2)
-    readonly property string dateText: I18n.date(clock.date, "ddd MMM d")
+    readonly property string dateText: I18n.date(clock.date, I18n.tr("ddd MMM d"))
 
     function playUnlock() {
         if (unlockAnim.running) return

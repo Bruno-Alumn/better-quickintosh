@@ -361,6 +361,16 @@ const start = error => { inside = true; failed(error); inside = false; while (la
             self.assertEqual(run_qml(code, "[start(2), start(1), start(2), log]"), [0, 2, 2, [False, True]], name)
 
 
+class NewWidgets(unittest.TestCase):
+    def test_live_lyrics_tell_what_they_wait_for(self):
+        code = """let saved = []; const root = {areaWidth: 1920, areaHeight: 1000, hasWidget: () => false, listOf: () => [], setList: (zone, list) => saved = list, recordOrigin() {},
+  freeSlot: () => ({x: 7, y: 0}), snap: () => ({x: 7, y: 0}), desktopSize: () => ({w: 320, h: 153}), collides: () => false};
+""" + qml("services/WidgetState.qml", "fresh", "addWidget", "addWidgetAt")
+        for call in ("addWidget('desktop', 'KIND', 'm')", "addWidget('notifCenter', 'KIND', 'm')", "addWidgetAt('desktop', 'KIND', 'm', 'line', 7, 0)"):
+            added = [run_qml(code, f"(root.{call.replace('KIND', kind)}, saved.map(w => [w.type, w.lyricsHideUnavailable]))") for kind in ("lyricssticker", "timer")]
+            self.assertEqual(added, [[["lyricssticker", False]], [["timer", None]]], call)
+
+
 class FocusProfiles(unittest.TestCase):
     def test_an_app_that_turns_it_on(self):
         chosen = "firefox.desktop\norg.gnome.Nautilus.desktop, Code"

@@ -128,7 +128,7 @@ function padActivate() { root.adding ? root.closeEditor() : root.openEditor() }
                 TextEdit {
                     id: editor
                     width: editorScroll.width
-                    wrapMode: TextEdit.WrapAnywhere
+                    wrapMode: TextEdit.Wrap
                     onActiveFocusChanged: {
                         if (!editor.activeFocus && root.adding) root.commit()
                     }
@@ -218,7 +218,7 @@ function padActivate() { root.adding ? root.closeEditor() : root.openEditor() }
                             anchors.bottom: parent.bottom
                             text: row.modelData.text
                             textFormat: Text.PlainText
-                            wrapMode: Text.WrapAnywhere
+                            wrapMode: Text.Wrap
                             maximumLineCount: root.size === "s" ? 5 : (root.size === "m" ? 2 : 3)
                             elide: Text.ElideRight
                             lineHeight: 1.12

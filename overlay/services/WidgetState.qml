@@ -230,10 +230,14 @@ Singleton {
         expireOrigins.restart()
     }
     Timer { id: expireOrigins; interval: 900; onTriggered: root.insertOrigins = ({}) }
+    // New lyrics tell what they wait for: an empty box looks broken. Hiding that is among their settings.
+    function fresh(entry) {
+        return entry.type === "lyricssticker" ? Object.assign(entry, { lyricsHideUnavailable: false }) : entry
+    }
     function addWidget(zone, type, size, variant, theme, origin) {
         if (root.hasWidget(zone, type, size, variant, theme)) return
         var list = root.listOf(zone)
-        var entry = { id: "w_" + Date.now(), type: type, variant: variant || "", size: size, theme: theme || "auto", x: 0, y: 0 }
+        var entry = root.fresh({ id: "w_" + Date.now(), type: type, variant: variant || "", size: size, theme: theme || "auto", x: 0, y: 0 })
         if (zone === "desktop") {
             var p = root.freeSlot(list, "", entry)
             const dims = root.desktopSize(entry)
@@ -264,7 +268,7 @@ Singleton {
         if (!(free && root.allowCtrlFreePlacement) && root.collides(list,"",p.x,p.y,d.w,d.h)) return
         const newId = "w_" + Date.now()
         root.recordOrigin(newId, root.galleryDrag)
-        list.push({ id: newId, type: type, variant: variant || "", size: size, theme: theme || "auto", x: p.x, y: p.y, freePosition:!!free && root.allowCtrlFreePlacement })
+        list.push(root.fresh({ id: newId, type: type, variant: variant || "", size: size, theme: theme || "auto", x: p.x, y: p.y, freePosition:!!free && root.allowCtrlFreePlacement }))
         root.setList("desktop", list)
     }
 

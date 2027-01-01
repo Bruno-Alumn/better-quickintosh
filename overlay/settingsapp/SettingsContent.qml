@@ -19,7 +19,7 @@ ScrollView{
  Component.onDestruction:if(hotspotShown)Hotspot.watch(false)
  // The clock of Date & Time: it goes on, and a page that comes back is not from the last visit.
  SystemClock{id:pageClock;precision:SystemClock.Minutes;enabled:root.pageId==='datetime' && root.visible && !!root.QsWindow.window?.visible}
- readonly property string nowText:I18n.date(pageClock.date,'d MMMM yyyy, '+(/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? 'HH:mm':'h:mm AP'))
+ readonly property string nowText:I18n.date(pageClock.date,I18n.tr('d MMMM yyyy')+', '+(/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? 'HH:mm':'h:mm AP'))
  Connections{target:Hotspot;function onErrorChanged(){if(Hotspot.error)SettingsState.error=Hotspot.error}}
  readonly property var ethernetMonitor: pageId === 'network' ? NetworkManager : null
  onEthernetMonitorChanged: if (ethernetMonitor) Wired.refresh()

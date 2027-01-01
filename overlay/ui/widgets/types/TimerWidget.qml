@@ -100,6 +100,7 @@ WidgetBase {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
+            anchors.bottomMargin: root.isSmall ? 38 * root.k : 0 // for the buttons
             width: root.isSmall ? parent.width : parent.height
 
             Ring {
@@ -153,18 +154,18 @@ WidgetBase {
 
         Row {
             visible: root.isSmall
-            anchors.right: parent.right
-            anchors.top: parent.top
-            spacing: 5 * root.k
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            spacing: 14 * root.k
             ExtraBRoundBtn {
-                width: 22 * root.k
+                width: 32 * root.k
                 kind: TimerState.running ? "pause" : "play"
                 tint: root.orange
                 ink: "#ffffff"
                 onClicked: TimerState.running ? TimerState.pause() : TimerState.resume()
             }
             ExtraBRoundBtn {
-                width: 22 * root.k
+                width: 32 * root.k
                 kind: "close"
                 tint: root.btnTint
                 ink: root.btnInk
