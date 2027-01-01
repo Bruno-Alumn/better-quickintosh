@@ -70,7 +70,7 @@ Singleton {
         const session=frame.session
         scrolling=false
         busy=true
-        if(copy)send({action:"scrollFinish",config:config()})
+        if(copy){announce("copy");send({action:"scrollFinish",config:config()})}
         else Qt.callLater(() => {
             if (root.enabled && root.busy && root.frame.session===session) root.send({action:"scrollNext"})
         })

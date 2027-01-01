@@ -27,7 +27,7 @@ Singleton {
  // What is missing or wrong in a translation is in a second file of its language, which wins.
  function accept(code,texts){
   const next=Object.assign({},tables)
-  for(const text of texts)try{const parsed=JSON.parse(text);if(!parsed || Array.isArray(parsed) || typeof parsed!=='object')throw new Error('Invalid catalog');next[code]=Object.assign(next[code] || {},parsed)}catch(error){console.warn('Invalid '+code+' UI catalog')}
+  for(const text of texts)try{const parsed=JSON.parse(text);if(!parsed || Array.isArray(parsed) || typeof parsed!=='object')throw new Error('Invalid catalog');next[code]=Object.assign({},next[code],parsed)}catch(error){console.warn('Invalid '+code+' UI catalog')}
   tables=next
  }
  // English, where missing translations come from, and the language in use: a catalog is several MB

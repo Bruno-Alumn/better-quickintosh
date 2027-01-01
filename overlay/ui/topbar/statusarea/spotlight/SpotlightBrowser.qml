@@ -227,6 +227,7 @@ Item {
     function key(event) {
         const k = event.key, ctrl = event.modifiers & Qt.ControlModifier
         const i = win.currentIdx
+        if (event.isAutoRepeat && (k === Qt.Key_Return || k === Qt.Key_Enter)) return true // held, it would do the next row too
         if (k === Qt.Key_Escape) back()
         else if (ctrl && k >= Qt.Key_1 && k <= Qt.Key_4) switchTo(["applications","files","actions","clipboard"][k-Qt.Key_1])
         else if (ctrl && k === Qt.Key_Y) preview(current)

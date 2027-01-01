@@ -548,6 +548,7 @@ class TakenPictures(unittest.TestCase):
         for kind, wanted in (("copy", ["taken", "finishRaw"]), ("save", ["taken", "finishRaw"]), ("ocr", ["finishRaw"]), ("pin", ["finishRaw"])):
             self.assertEqual(run_qml(code, f"(root.finishRaw('{kind}', box), log)"), wanted)
         self.assertEqual(run_qml(code, "(root.finish('save', '/a', 1, 1), log)"), ["taken", "finish"])
+        self.assertIn('if(copy){announce("copy");send({action:"scrollFinish"', (SERVICES / "CaptureState.qml").read_text(encoding="utf-8"))
         self.assertEqual(run_qml(code, "(frame = {editSelection: {}}, root.finish('save', '/a', 1, 1), log)"), ["finish"])  # Markup of a file
 
     def test_return_saves(self):
@@ -569,9 +570,50 @@ class TakenPictures(unittest.TestCase):
             self.assertEqual(run_qml(code, "log"), wanted, state)
 
 
-class Translations(unittest.TestCase):
-    CODE = "const tables = {}, console = {warn: () => root.warned = true}, root = {};\n"
+class SpotlightNumbers(unittest.TestCase):
+    def test_as_the_language_writes_them(self):
+        folder = REPO / "overlay/ui/topbar/statusarea/spotlight"
+        sums = {",": {"1.500+500": 2000, "10.000/2": 5000, "1,125*2": 2.25, "1.234,5": 1234.5, "1.5*2": 3, "0.125*8": 1, "1.000.000": 1000000, "max(1.5,2)": 2, "3,14": 3.14},
+                ".": {"1,500+500": 2000, "1.125*2": 2.25, "1,234.5": 1234.5, "1.500+500": 501.5, "3,14": 3.14, "max(1,500)": 500}}
+        for mark, wanted in sums.items():
+            self.assertEqual(js("SpotlightCalc.js", f"{json.dumps(list(wanted))}.map(t => evaluate(t, '{mark}').value)", folder=folder), list(wanted.values()))
+        self.assertEqual(js("SpotlightUnits.js", "[convert('1125 m in km', t => ({ok: true, value: Number(t)}), n => '<' + n + '>').text, convert('2 km in m', t => ({ok: true, value: Number(t)})).value]", folder=folder), ["<1.125> km", "2000"])
 
+
+class SpotlightTasks(unittest.TestCase):
+    def test_a_double_click_does_not_delete(self):
+        source = (REPO / "overlay/ui/topbar/statusarea/spotlight/SpotlightWindow.qml").read_text(encoding="utf-8")
+        body = re.search(r"onTodoItemActivated: function\(id, done\) \{(.*?)\n {36}\}", source, re.S)[1]
+        code = f"let now = 1000; Date.now = () => now; const log = [], win = {{markedTask: null, markedAt: 0}}, TasksState = {{removeTask: id => log.push('remove ' + id), toggleTask: id => log.push('mark ' + id)}}; const press = (id, done) => {{{body}}};"
+        self.assertEqual(run_qml(code, "(press(1, false), now += 200, press(1, true), press(2, true), now += 400, press(1, true), log)"), ["mark 1", "remove 2", "remove 1"])
+
+    def test_a_held_return_does_nothing_more(self):
+        source = (REPO / "overlay/ui/topbar/statusarea/spotlight/SpotlightBrowser.qml").read_text(encoding="utf-8")
+        self.assertRegex(source, r"event\.isAutoRepeat && \(k === Qt\.Key_Return \|\| k === Qt\.Key_Enter\)\) return true[^\n]*\n\s+if \(k === Qt\.Key_Escape\)")
+
+
+class IslandNotifications(unittest.TestCase):
+    def test_how_long_one_stays(self):
+        source = (REPO / "overlay/rosa/overlays/Island.qml").read_text(encoding="utf-8")
+        body = re.search(r"id: flashLife\n.*?onTriggered: \{(.*?)\n        \}\n    \}", source, re.S)[1]
+        for state, wanted in (({"flashKind": "notif"}, ["", 0]), ({"flashKind": "notif", "notifHold": True}, ["notif", 1]), ({"flashKind": "osd", "notifHold": True}, ["notif", 1]),
+                              ({"flashKind": "osd"}, ["notif", 1]), ({"flashKind": "osd", "stack": 0, "notifHold": True}, ["", 0]), ({"flashKind": "osd", "stack": 0, "hoverHold": True}, ["osd", 1])):
+            s = {"stack": 1, "hoverHold": False, "notifHold": False, **state}
+            code = f"""const root = {json.dumps(s)}, notices = {{replyOn: '', notifSummary: 'x', notifStack: Array(root.stack).fill(0)}}, demos = {{showing: false}}; let again = 0;
+                const flashLife = {{restart: () => again++}}; (() => {{{body}}})();"""
+            self.assertEqual(run_qml(code, "[root.flashKind, again]"), wanted, state)
+        self.assertIn('onFlashKindChanged: if (root.flashKind === "" &&', source)
+
+
+class MediaKeys(unittest.TestCase):
+    def test_the_player_on_display(self):
+        code = "const log = [], root = {activePlayer: {canTogglePlaying: true, canGoNext: false, canGoPrevious: true, togglePlaying: () => log.push('toggle'), previous: () => log.push('back')}};\n" \
+            + qml("services/MprisState.qml", "key")
+        self.assertEqual(run_qml(code, "['play-pause', 'next', 'previous', 'else'].map(root.key).concat(log)"), ["ok", "cannot", "ok", "cannot", "toggle", "back"])
+        self.assertEqual(run_qml(code, "(root.activePlayer = null, root.key('next'))"), "no player")
+
+
+class Translations(unittest.TestCase):
     def test_ours_win_and_a_broken_file_does_not_hurt(self):
         source = (SERVICES / "I18n.qml").read_text(encoding="utf-8")
         accept = re.search(r" function accept\(.*?\n \}", source, re.S)[0]
@@ -588,7 +630,29 @@ class Translations(unittest.TestCase):
             (Path(tree) / "assets/i18n").mkdir(parents=True)
             for code in more:  # as if Quickintosh had all but one of the others
                 (Path(tree) / f"assets/i18n/{code}.json").write_text(json.dumps({k: k for k in english if k not in more[code] and k != "Wi-Fi"}))
-            self.assertEqual(check.problems(tree), ["es: no translation of 'Wi-Fi'", "pt_BR: no translation of 'Wi-Fi'"])
+            # And as if the texts that only Quickintosh translates were there.
+            check.asked = lambda overlay: {"Wi-Fi": "a.qml", "No such text": "b.qml"}
+            self.assertEqual(check.problems(tree), [f"{c}: no translation of {t}" for c in ("es", "pt_BR") for t in ("'Wi-Fi'", "'No such text' in b.qml")])
+
+    def test_a_command_stays_the_same_command(self):
+        folder = REPO / "overlay/assets/i18n"
+        plain = lambda text: re.sub(r"-t '[^']*'", "-t", text)
+        for code in ("es", "pt_BR"):
+            commands = {k: v for k, v in json.loads((folder / f"{code}.more.json").read_text(encoding="utf-8")).items() if k.startswith("hyprshutdown")}
+            self.assertEqual(len(commands), 3)
+            for key, text in commands.items():
+                self.assertEqual(plain(text), plain(key))
+
+    def test_what_the_user_wrote_is_not_translated(self):
+        theirs = re.search(r"readonly property bool theirs: (.*)", (REPO / "overlay/ui/topbar/statusarea/spotlight/SpotlightResults.qml").read_text(encoding="utf-8"))[1]
+        for data, wanted in (({"isTodoItem": True}, True), ({"isShellCmd": True}, True), ({"group": "custom"}, True), ({"path": "/a"}, True), ({"group": "power"}, False), ({"isEmoji": True}, False)):
+            self.assertEqual(run_qml(f"const row = {{isApp: false, modelData: {json.dumps(data)}}};", theirs), wanted, data)
+
+    def test_texts_in_the_code(self):
+        check = load(REPO / "tools/check-translations.py", "check_translations")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "a.qml").write_text("""Text { text: I18n.tr("Say \\"hi\\"") + I18n.tr('It\\'s', 'x') + I18n.tr("a" + b) + I18n.tr(c) + I18n.tr("·") }""")
+            self.assertEqual(check.asked(Path(folder)), {'Say "hi"': "a.qml", "It's": "a.qml"})
 
 
 class Pomodoro(unittest.TestCase):
@@ -644,6 +708,22 @@ class Stopwatch(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             if "StopwatchState.formatElapsed(" in source:
                 self.assertIn("StopwatchState.watchers += watched ? 1 : -1", source, f"{path} shows hundredths that stand still")
+
+
+class StopwatchAfterARestart(unittest.TestCase):
+    CODE = "let saved = null; const _file = {setText: t => { saved = JSON.parse(t) }}, root = {running: false, startedAtMs: 0, accumulatedMs: 0, _restored: false}; Date.now = () => 90000;\n" \
+        + qml("services/StopwatchState.qml", "_save", "_restore", "start", "stop", "reset")
+
+    def test_it_goes_on(self):
+        for was, wanted in (('{"running":true,"started":50000,"elapsed":1000}', [True, 50000, 1000]), ('{"running":false,"started":5,"elapsed":7}', [False, 5, 7]),
+                            ("", [False, 0, 0]), ("null", [False, 0, 0]), ('{"running":true,"started":90001,"elapsed":0}', [False, 0, 0]), ('{"running":true,"elapsed":1}', [False, 0, 0])):
+            self.assertEqual(run_qml(self.CODE, f"(root._restore({json.dumps(was)}), [root.running, root.startedAtMs, root.accumulatedMs])"), wanted, was)
+
+    def test_each_press_is_written(self):
+        self.assertEqual(run_qml(self.CODE, "(root.start(), saved)"), {"running": True, "started": 90000, "elapsed": 0})
+        self.assertEqual(run_qml(self.CODE, "(root.start(), root.startedAtMs = 80000, root.stop(), saved)"), {"running": False, "started": 80000, "elapsed": 10000})
+        self.assertEqual(run_qml(self.CODE, "(root._restore('{\"running\":true,\"started\":5,\"elapsed\":7}'), root.reset(), saved)"), {"running": False, "started": 0, "elapsed": 0})
+        self.assertEqual(run_qml(self.CODE, "(root.start(), root._restore('{\"running\":false,\"started\":5,\"elapsed\":7}'), root.startedAtMs)"), 90000)  # pressed before the file was read
 
 
 class LookOfOtherApps(unittest.TestCase):
@@ -1169,6 +1249,17 @@ class DesktopIcons(unittest.TestCase):
         self.assertIs(run_qml(code, "(root.clicked = true, root.windowActive(true), root.clicked)"), True)
         self.assertIs(run_qml(code, "(root.clicked = true, root.taking = false, root.windowActive(true), root.clicked)"), False)
         self.assertIs(run_qml(code, "(root.desktopFocused = false, root.windowActive(false), root.desktopFocused)"), True)
+
+    def test_the_desktop_asks_until_hyprland_has_heard(self):
+        # "active" from before a window opened ended it at once, and Cmd+V went to the window.
+        code = """const root = {}, draw = () => root.draw(); let stopped = false, drawn = 0, tries = 0, frames = 0, leftOver = false; const stop = () => { stopped = true }, restart = () => {};
+            const stage = {Window: {active: true, window: {update: () => drawn++}}};
+        """ + qml("ui/desktop/DesktopLayer.qml", "begin", "look", "draw")
+        self.assertEqual(run_qml(code, "(root.begin(), root.look(true), frames = 1, root.look(true), [stopped, drawn])"), [False, 3])
+        self.assertIs(run_qml(code, "(root.begin(), frames = 2, root.look(true), stopped)"), True)
+        self.assertIs(run_qml(code, "(root.begin(), root.look(false), root.look(true), stopped)"), True, "it lost it, and has it again")
+        self.assertIs(run_qml(code, "(stage.Window.active = false, root.begin(), root.look(true), stopped)"), True)
+        self.assertEqual(run_qml(code, "(root.begin(), [1, 2, 3, 4, 5, 6, 7, 8].map(() => (root.look(true), stopped)))"), [False] * 7 + [True], "no frame comes")
 
     def test_several_files_are_one_step_for_undo(self):
         code = "const asked = [], root = {targetsOf: () => ['/d/a', '/d/b'], fileCommand: (...a) => asked.push(a)};\n" + qml("services/DesktopFiles.qml", "handle")
@@ -4535,10 +4626,12 @@ class WallpaperVideos(unittest.TestCase):
                     self.assertEqual(len(left), 1)
                 else:
                     self.assertEqual(left, [])
-                    with self.assertRaises(ProcessLookupError):  # a busy system takes a moment to clear it away
-                        for _ in range(100):
-                            os.kill(converter, 0)
-                            time.sleep(.05)
+                    for _ in range(100):  # Z: ended, and a busy system has not cleared it away yet
+                        running = subprocess.run(["ps", "-o", "stat=", "-p", str(converter)], capture_output=True, text=True).stdout.strip()
+                        if running[:1] in ("", "Z"):
+                            break
+                        time.sleep(.05)
+                    self.assertIn(running[:1], ("", "Z"))
 
 
 class ThemeBackups(unittest.TestCase):

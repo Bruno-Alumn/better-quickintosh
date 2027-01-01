@@ -65,13 +65,28 @@ Scope {
         // Never while a button is down: Hyprland lets go of the buttons for a layer that takes the keyboard,
         // so that no file could be dragged and no band drawn.
         // Until it has it: a busy shell may show a frame only after a fixed time is over.
+        // "active" may be left over from before a window opened, which has the keyboard now. Hyprland hears that
+        // it is asked for with the next frame, so then two of them have to be out before "active" counts.
         Timer {
             id: taking
             property int tries: 0
+            property int frames: 0
+            property bool leftOver: false
             interval: 120
             repeat: true
-            onTriggered: if (stage.Window.active || ++tries >= 8) stop()
-            function begin() { tries = 0; restart() }
+            onTriggered: look(stage.Window.active)
+            function begin() { tries = 0; frames = 0; leftOver = stage.Window.active; restart(); draw() }
+            function look(active) {
+                if (!active) leftOver = false
+                if (active && (!leftOver || frames >= 2) || ++tries >= 8) stop()
+                else if (leftOver) draw()
+            }
+            function draw() { if (stage.Window.window) stage.Window.window.update() }
+        }
+        Connections {
+            target: stage.Window.window
+            enabled: taking.running
+            function onFrameSwapped() { taking.frames++ }
         }
         Binding { target: DesktopFiles; property: "taking"; value: win.wanted || taking.running }
         // The gallery gives way to the menu, and takes the keyboard again when it closes.

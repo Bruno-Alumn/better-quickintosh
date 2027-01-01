@@ -412,6 +412,10 @@ ShellRoot {
         onPressed: Qt.callLater(appRoot.riceReload)
     }
     IpcHandler {
+        target: "mediaKeys"
+        function press(name: string): string { return MprisState.key(name) }
+    }
+    IpcHandler {
         target: "rice"
         function status(): string { return appRoot.bootReady ? "ready" : "loading" }
         function bootProgress(): int { return appRoot.bootStage }

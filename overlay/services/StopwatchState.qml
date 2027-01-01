@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 Singleton {
     id: root
@@ -12,6 +13,30 @@ Singleton {
     property bool running: false
     property double startedAtMs: 0
     property double accumulatedMs: 0
+
+    // It goes on after the shell starts again, like one on a phone.
+    property bool _restored: false
+    function _save() {
+        root._restored = true // what is pressed before the file was read counts
+        _file.setText(JSON.stringify({ running: root.running, started: root.startedAtMs, elapsed: root.accumulatedMs }))
+    }
+    function _restore(text) {
+        if (root._restored) return
+        root._restored = true
+        let was = null
+        try { was = JSON.parse(text) } catch (error) {}
+        if (!(was?.elapsed >= 0) || !(was.started >= 0) || was.started > Date.now()) return
+        root.accumulatedMs = was.elapsed
+        root.startedAtMs = was.started
+        root.running = was.running === true
+    }
+    FileView {
+        id: _file
+        path: Quickshell.env("HOME") + "/.local/state/quickintosh/stopwatch.json"
+        printErrors: false
+        onLoaded: root._restore(text())
+        onLoadFailed: root._restore("")
+    }
 
     property int _tick: 0
     // How many places on the screen show the hundredths. For the others once a second is enough.
@@ -26,12 +51,14 @@ Singleton {
         if (root.running) return
         root.startedAtMs = Date.now()
         root.running = true
+        root._save()
     }
 
     function stop() {
         if (!root.running) return
         root.accumulatedMs += Date.now() - root.startedAtMs
         root.running = false
+        root._save()
     }
 
     function toggle() {
@@ -43,6 +70,7 @@ Singleton {
         root.running = false
         root.accumulatedMs = 0
         root.startedAtMs = 0
+        root._save()
     }
 
     function formatSeconds(ms) {

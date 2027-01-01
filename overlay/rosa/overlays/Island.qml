@@ -36,13 +36,18 @@ Scope {
         id: flashLife
         interval: root.flashKind === "notif" ? SettingsPreferences.notifications.duration : IslandConfig.s("dwellMs")
         onTriggered: {
-            if (root.hoverHold || demos.showing || notices.replyOn !== "") {
+            if (root.hoverHold || root.flashKind === "notif" && root.notifHold || demos.showing || notices.replyOn !== "") {
                 flashLife.restart();
                 return;
             }
             root.flashText="";root.flashGlyph="";root.flashFraction=-1;
-            root.flashKind = "";
             root.stacked = 0;
+            // The volume or a Space came in between: back to the notification.
+            if (root.flashKind !== "notif" && notices.notifStack.length > 0) {
+                root.flashGlyph = "󰂚"; root.flashText = notices.notifSummary;
+                root.flashKind = "notif";
+                flashLife.restart();
+            } else root.flashKind = "";
         }
     }
 
@@ -69,7 +74,8 @@ Scope {
     }
 
     property var holds: ({})
-    readonly property bool hoverHold: Object.keys(root.holds).length > 0
+    readonly property bool hoverHold: Object.keys(root.holds).some(name => !name.startsWith("notif-"))
+    readonly property bool notifHold: Object.keys(root.holds).some(name => name.startsWith("notif-"))
 
     function hold(screen, on) {
         const next = Object.assign({}, root.holds);
@@ -374,7 +380,7 @@ Scope {
         root.stacked = 0;
     }
 
-    onFlashKindChanged: if (root.flashKind !== "notif" && notices.notifStack.length > 0) notices.dropNotif()
+    onFlashKindChanged: if (root.flashKind === "" && notices.notifStack.length > 0) notices.dropNotif()
 
     property string clipImage: ""
     property bool btOn: false

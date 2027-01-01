@@ -43,13 +43,15 @@ Scope {
     }
 
     Timer{id:appsWarmup;interval:250;onTriggered:{if(!root.opened && spotlightLoader.item)spotlightLoader.item.prepareApps()}}
+    function takePending() {
+        const action = LauncherState.pendingAction
+        LauncherState.pendingAction = ""
+        root.askMode = action === "ask" && ShellConfig.options.spotlight.searchOrAsk
+        return action === "ask" ? "spotlight" : action
+    }
     function applyPending() {
         if (LauncherState.pendingAction === "" || !spotlightLoader.item) return
-        var a = LauncherState.pendingAction
-        root.askMode = a === "ask" && ShellConfig.options.spotlight.searchOrAsk
-        if (a === "ask") a = "spotlight"
-        LauncherState.pendingAction = ""
-        spotlightLoader.item.clickAction(a)
+        spotlightLoader.item.clickAction(takePending())
         spotlightLoader.item.openedIn = spotlightLoader.item.selectedAction
     }
 
@@ -434,15 +436,15 @@ Scope {
                 }
 
                 property alias showingShellOutput: shellOutput.showing
+                property var markedTask: null
+                property double markedAt: 0
 
                 Component.onCompleted: {
                     if (root.opened) {
                         win.reopen()
                     }
                     if (LauncherState.pendingAction !== "") {
-                        var pa = LauncherState.pendingAction
-                        LauncherState.pendingAction = ""
-                        win.clickAction(pa)
+                        win.clickAction(root.takePending())
                         win.openedIn = win.selectedAction
                     }
                 }
@@ -815,7 +817,9 @@ Scope {
                                     onShellCmdRequested: command => shellOutput.run(command)
                                     onTodoAddRequested: function(text) { TasksState.addTask(text); win.closeGracefully() }
                                     onTodoItemActivated: function(id, done) {
-                                        if (done) TasksState.removeTask(id); else TasksState.toggleTask(id)
+                                        // The second click of a double-click does not delete what the first one marked.
+                                        if (!done) { TasksState.toggleTask(id); win.markedTask = id; win.markedAt = Date.now() }
+                                        else if (id !== win.markedTask || Date.now() - win.markedAt > 500) TasksState.removeTask(id)
                                     }
                                     onRandomWallpaperRequested: wallpaperLayer.applyRandom()
                                 }

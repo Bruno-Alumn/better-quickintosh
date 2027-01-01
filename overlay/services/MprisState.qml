@@ -120,6 +120,16 @@ Singleton {
 
     function watchPosition(on) { root.positionWatchers = Math.max(0, root.positionWatchers + (on ? 1 : -1)) }
 
+    // The media keys (hypr/hyprland.lua): the player on display, which need not be the first one. "ok" or why not.
+    function key(name) {
+        const player = root.activePlayer
+        if (!player) return "no player"
+        if (name === "play-pause" && player.canTogglePlaying) player.togglePlaying()
+        else if (name === "next" && player.canGoNext) player.next()
+        else if (name === "previous" && player.canGoPrevious) player.previous()
+        else return "cannot"
+        return "ok"
+    }
     function togglePlaying() { if (root.activePlayer) root.activePlayer.togglePlaying() }
     function next()          { if (root.activePlayer) root.activePlayer.next() }
     function previous()      { if (root.activePlayer) root.activePlayer.previous() }

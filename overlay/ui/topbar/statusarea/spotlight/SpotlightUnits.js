@@ -83,8 +83,8 @@ function bitsOrBytes(typed, other) {
 }
 
 // { value, text, explicit } or null. `number` reads the amount: Calc.evaluate, which knows
-// decimal commas and thousands. explicit: a target unit was asked for.
-function convert(input, number) {
+// decimal commas and thousands. `format` writes the answer. explicit: a target unit was asked for.
+function convert(input, number, format) {
     var text = String(input || "").trim()
     if (text.length > 60) return null
     var amount = /^([-+]?\d[\d.,\s]*)\s*(.+)$/.exec(text)
@@ -99,6 +99,6 @@ function convert(input, number) {
     var value = from.kind === "temperature" ? fromCelsius(toCelsius(read.value, from.symbol), to.symbol)
                                             : read.value * from.size / to.size
     if (!isFinite(value)) return null
-    var shown = String(round(value))
+    var shown = (format || String)(round(value))
     return { value: shown, text: shown + " " + to.symbol, explicit: !!asked }
 }

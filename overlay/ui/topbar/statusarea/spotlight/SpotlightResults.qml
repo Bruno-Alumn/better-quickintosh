@@ -209,8 +209,9 @@ ListView {
             anchors.right:       parent.right
             anchors.rightMargin: 12
             textFormat:Text.PlainText
-            // The name of a file or an app is not a text of ours, even where a word like it is in the catalog.
-            text:           row.isApp || row.modelData.path ? row.modelData.name || row.modelData.title || "" : I18n.tr(row.modelData.name || row.modelData.title || "")
+            // The name of a file or an app, a task or a command is not a text of ours, even where a word like it is in the catalog.
+            readonly property bool theirs: row.isApp || !!row.modelData.path || !!row.modelData.isTodoItem || !!row.modelData.isShellCmd || row.modelData.group === "custom"
+            text:           theirs ? row.modelData.name || row.modelData.title || "" : I18n.tr(row.modelData.name || row.modelData.title || "")
             color: row.modelData.isTodoItem && row.modelData.todoDone ? Theme.textSecondary : Theme.textPrimary
             font.family:    root.fontFamilyMedium
             font.pixelSize: 15
