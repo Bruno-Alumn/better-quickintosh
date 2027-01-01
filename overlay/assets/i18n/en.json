@@ -5839,6 +5839,8 @@
  "Teleprompter": "Teleprompter",
  "Temp": "Temp",
  "Temperature": "Temperature",
+ "Celsius (°C)": "Celsius (°C)",
+ "Fahrenheit (°F)": "Fahrenheit (°F)",
  "Terminal": "Terminal",
  "Terminal commands": "Terminal commands",
  "Terminate Task...": "Terminate Task...",

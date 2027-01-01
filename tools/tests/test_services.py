@@ -1404,14 +1404,14 @@ class ResourceParse(unittest.TestCase):
 
 
 class WeatherCache(unittest.TestCase):
-    def view(self, age_hours):
+    def view(self, age_hours, fahrenheit="false"):
         return js("WeatherCache.js", f"""(()=>{{const at=Date.UTC(2026,11,23,9,10);const time=[],temps=[];
             for(let d=23;d<30;d++)for(let h=0;h<24;h++){{time.push('2026-12-'+d+'T'+String(h).padStart(2,'0')+':00');temps.push((d-23)*100+h)}}
             const days=[23,24,25,26,27,28,29].map(d=>'2026-12-'+d);
             const json={{utc_offset_seconds:3600,current:{{time:'2026-12-23T10:00',temperature_2m:5.5,apparent_temperature:4,relative_humidity_2m:70,wind_speed_10m:3,weather_code:2,is_day:1}},
               hourly:{{time:time,temperature_2m:temps,weather_code:temps.map(()=>3),is_day:temps.map(()=>0)}},
               daily:{{time:days,weather_code:days.map(()=>1),temperature_2m_max:days.map((_,i)=>i),temperature_2m_min:days.map(()=>0),sunrise:days.map(d=>d+'T08:3'+d.slice(-1)),sunset:days.map(d=>d+'T17:50')}}}};
-            return view(json,at,at+{age_hours}*3600000)}})()""")
+            return view(json,at,at+{age_hours}*3600000,{fahrenheit})}})()""")
 
     def test_a_fresh_answer_shows_the_measured_values(self):
         fresh = self.view(0)
@@ -1424,6 +1424,13 @@ class WeatherCache(unittest.TestCase):
         self.assertEqual((old["temp"], old["code"], old["isDay"]), (106, 3, False))
         self.assertEqual(old["hourly"][0]["time"], "2026-12-24T06:00")
         self.assertEqual((old["forecast"][0]["date"], old["sunrise"]), ("2026-12-24", "08:34"))
+
+    def test_fahrenheit(self):
+        fresh, old = self.view(0, "true"), self.view(20, "true")
+        self.assertEqual((round(fresh["temp"], 2), round(fresh["feelsLike"], 2), fresh["humidity"], fresh["wind"]), (41.9, 39.2, 70, 3))
+        self.assertEqual([h["temp"] for h in fresh["hourly"]], [50, 52, 54, 55, 57, 59])  # rounded once, from 10 to 15 degrees
+        self.assertEqual([(d["tempMax"], d["tempMin"]) for d in fresh["forecast"]][:3], [(32, 32), (34, 32), (36, 32)])
+        self.assertEqual(round(old["temp"], 1), 222.8)  # of 106
 
     def test_after_midnight_today_is_the_new_day(self):
         code = '''(()=>{const day=d=>'2026-12-'+d,time=[];for(const d of [30,31])for(let h=0;h<24;h++)time.push(day(d)+'T'+String(h).padStart(2,'0')+':00');

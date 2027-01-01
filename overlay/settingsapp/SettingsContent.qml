@@ -241,6 +241,7 @@ ScrollView{
   }else if(pageId==='language'){
    result.push(card('Calendar',[choice('Holiday region',['Automatic','Brasil','United States','España','Portugal','México','United Kingdom','Canada'],['auto','BR','US','ES','PT','MX','GB','CA'].indexOf(SettingsPreferences.holidayRegion),'holiday-region')]))
    result.push(card('Preferred Language',[choice('Shell Language',['Automatic','English','Español','Português (Brasil)'],['auto','en','es','pt_BR'].indexOf(ShellConfig.options.general.language==='fr' ? 'en':ShellConfig.options.general.language),'language'),info('System Locale',stateData.datetime?.locale)],'The shell language is separate from the languages used by your applications.'))
+   result.push(card('Weather',[choice('Temperature',['Celsius (°C)','Fahrenheit (°F)'],Calls.Prefs.weatherFahrenheit ? 1:0,'temperature')]))
   }else if(['network','vpn','sharing'].includes(pageId)){
    const network=stateData.network || {},profiles=network.profiles || [],vpn=profiles.filter(p=>['vpn','wireguard'].includes(p.type))
    if(pageId==='network') {
@@ -537,6 +538,7 @@ ScrollView{
   if(name==='clock-format-preset'){customClockFormat=value===4;if(value<4)ShellConfig.options.topbar.clockFormat=clockFormats[value];return}
   if(name==='clock-format'){ShellConfig.options.topbar.clockFormat=value;return}
   if(name==='holiday-region'){SettingsPreferences.holidayRegion=['auto','BR','US','ES','PT','MX','GB','CA'][value];return}
+  if(name==='temperature'){Calls.Prefs.set('weatherFahrenheit',value===1);return}
   if(name==='language'){ShellConfig.options.general.language=['auto','en','es','pt_BR'][value];return}
   if(name==='call-ringtone'){chooseSound('callRingtone',['opening','reflection','custom'][value],'callRingtoneFile',callRingtonePicker);return}
   if(name==='call-ringtone-file'){callRingtonePicker.open();return}

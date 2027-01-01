@@ -18,6 +18,9 @@ Singleton {
     property string city: ""
     property string loc: ""
 
+    // Fahrenheit, whatever their names say, if Settings says so; like every temperature below.
+    readonly property bool fahrenheit: Rosa.Prefs.weatherFahrenheit
+    onFahrenheitChanged: if (root._answer && root.resolvedPlace === root.configuredPlace) root._show(root._answer, root._answerAt)
     property real tempC: 0
     property real feelsLikeC: 0
     property string description: I18n.tr("")
@@ -160,7 +163,7 @@ Singleton {
     }
 
     function _show(json, at) {
-        const w = WeatherCache.view(json, at, Date.now())
+        const w = WeatherCache.view(json, at, Date.now(), root.fahrenheit)
         if (!w) return false
         root.tempC       = w.temp
         root.feelsLikeC  = w.feelsLike

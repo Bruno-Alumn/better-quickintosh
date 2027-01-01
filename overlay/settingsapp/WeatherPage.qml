@@ -14,6 +14,7 @@ ContentPage {
  SettingsCard{
   SettingsRow{label:I18n.tr('Location');kind:'button';buttonText:root.revealed ? I18n.tr('Hide location'):I18n.tr('Edit location…');onActivated:root.revealed=!root.revealed}
   TahoeField{visible:root.revealed;Layout.fillWidth:true;text:root.revealed ? Rosa.Prefs.weatherPlace:'';placeholderText:I18n.tr('City or city,country');onEditingFinished:if(root.revealed)Rosa.Prefs.set('weatherPlace',text.trim())}
+  SettingsRow{label:I18n.tr('Temperature');kind:'choice';choices:['Celsius (°C)','Fahrenheit (°F)'];selection:Rosa.Prefs.weatherFahrenheit ? 1:0;onPicked:index=>Rosa.Prefs.set('weatherFahrenheit',index===1)}
   SettingsRow{label:I18n.tr('Weather alerts');kind:'switch';checked:Rosa.Prefs.weatherEnabled;separator:false;onToggled:value=>Rosa.Prefs.set('weatherEnabled',value)}
  }
 }

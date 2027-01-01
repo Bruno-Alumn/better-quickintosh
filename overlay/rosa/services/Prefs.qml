@@ -17,6 +17,7 @@ Singleton {
     readonly property string design: adapter.design === undefined ? "native" : adapter.design
     readonly property bool apple: root.design === "apple"
     readonly property string weatherPlace: adapter.weatherPlace
+    readonly property bool weatherFahrenheit: adapter.weatherFahrenheit
     readonly property bool weatherEnabled:
         adapter.weatherEnabled === undefined ? true : adapter.weatherEnabled
     readonly property int weatherEveryMin:
@@ -100,6 +101,7 @@ Singleton {
             property string fontDisplay: "SF Pro Display"
             property string design: "apple"
             property string weatherPlace: ""
+            property bool weatherFahrenheit: false
             property bool weatherEnabled: false
             property int weatherEveryMin: 60
             property string barPosition: "top"
