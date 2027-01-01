@@ -17,6 +17,8 @@ A twenty-fifth pass: Spotlight counts as the language writes numbers and keeps t
 - **Spotlight:** "Search or Ask" finds something when it is the first thing opened with the power-saving profile.
 - **Island:** a notification stays while the pointer is on it. After the volume, the brightness or a change of Space it
   comes back; it was gone.
+- **Desktop:** a click on a file soon after a window opened did not always take the keyboard, and Cmd+C or Cmd+V went to
+  the window.
 - **Media keys:** they control the player that is shown, not the first one that is open.
 - **Stopwatch:** it goes on after the next login.
 - **Mission Control:** a click of more than half a second chooses the window too.

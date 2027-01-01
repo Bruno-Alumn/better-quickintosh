@@ -1250,6 +1250,17 @@ class DesktopIcons(unittest.TestCase):
         self.assertIs(run_qml(code, "(root.clicked = true, root.taking = false, root.windowActive(true), root.clicked)"), False)
         self.assertIs(run_qml(code, "(root.desktopFocused = false, root.windowActive(false), root.desktopFocused)"), True)
 
+    def test_the_desktop_asks_until_hyprland_has_heard(self):
+        # "active" from before a window opened ended it at once, and Cmd+V went to the window.
+        code = """const root = {}, draw = () => root.draw(); let stopped = false, drawn = 0, tries = 0, frames = 0, leftOver = false; const stop = () => { stopped = true }, restart = () => {};
+            const stage = {Window: {active: true, window: {update: () => drawn++}}};
+        """ + qml("ui/desktop/DesktopLayer.qml", "begin", "look", "draw")
+        self.assertEqual(run_qml(code, "(root.begin(), root.look(true), frames = 1, root.look(true), [stopped, drawn])"), [False, 3])
+        self.assertIs(run_qml(code, "(root.begin(), frames = 2, root.look(true), stopped)"), True)
+        self.assertIs(run_qml(code, "(root.begin(), root.look(false), root.look(true), stopped)"), True, "it lost it, and has it again")
+        self.assertIs(run_qml(code, "(stage.Window.active = false, root.begin(), root.look(true), stopped)"), True)
+        self.assertEqual(run_qml(code, "(root.begin(), [1, 2, 3, 4, 5, 6, 7, 8].map(() => (root.look(true), stopped)))"), [False] * 7 + [True], "no frame comes")
+
     def test_several_files_are_one_step_for_undo(self):
         code = "const asked = [], root = {targetsOf: () => ['/d/a', '/d/b'], fileCommand: (...a) => asked.push(a)};\n" + qml("services/DesktopFiles.qml", "handle")
         self.assertEqual(run_qml(code, "(root.handle('duplicate', {}), root.handle('compress', {}), asked)"), [["duplicate", ["/d/a", "/d/b"]], ["compress", ["/d/a", "/d/b"]]])
