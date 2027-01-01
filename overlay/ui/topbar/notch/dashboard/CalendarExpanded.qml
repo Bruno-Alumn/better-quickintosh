@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import qs.services
 
 Item {
@@ -9,14 +10,15 @@ Item {
 
     property int monthOffset: 0
 
-    readonly property date today: new Date()
+    readonly property date today: clock.date
+    SystemClock { id: clock; precision: SystemClock.Minutes }
     readonly property date shown: new Date(root.today.getFullYear(), root.today.getMonth() + root.monthOffset, 1)
     readonly property int firstDay: Qt.locale(I18n.localeName).firstDayOfWeek % 7
     readonly property int firstOffset: (root.shown.getDay() - root.firstDay + 7) % 7
     readonly property int daysInMonth: new Date(root.shown.getFullYear(), root.shown.getMonth() + 1, 0).getDate()
     readonly property int rows: Math.ceil((root.firstOffset + root.daysInMonth) / 7)
     readonly property var weekdays: [0, 1, 2, 3, 4, 5, 6].map(day => (day + root.firstDay) % 7)
-    readonly property var events: CalendarState.available ? CalendarState.events.slice(0, 4) : []
+    readonly property var events: CalendarState.upcoming(clock.date).slice(0, 4)
     readonly property string monthTitle: {
         var n = Qt.locale(I18n.lang).monthName(root.shown.getMonth(), Locale.LongFormat)
         return n.charAt(0).toUpperCase() + n.slice(1)
@@ -228,7 +230,7 @@ Item {
 
                     Text {
                         anchors.fill: parent
-                        text: ShellConfig.eventTime(parent.modelData.time) + "  " + parent.modelData.title
+                        text: CalendarState.whenText(parent.modelData, clock.date) + "  " + parent.modelData.title
                         color: "#FFFFFF"
                         font.pixelSize: 12
                         font.family: "SF Pro Text"

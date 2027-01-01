@@ -12,6 +12,7 @@ up="$(cd "$1" && pwd)"
 } > "$RIG/render.log" 2>&1 || { tail -n 30 "$RIG/render.log"; exit 1; }
 python3 "$here/base.py" "$up" "$RIG/new"
 python3 "$repo/tools/check-overlay-fit.py" "$RIG/new" "$repo/overlay"
+python3 "$repo/tools/check-translations.py" "$RIG/new"
 rm -rf "$RIG/newours" "$RIG/home-skel"
 cp -a "$RIG/new" "$RIG/newours"
 ( cd "$repo/overlay" && tar cf - --exclude __pycache__ . ) | tar xf - -C "$RIG/newours"
