@@ -603,7 +603,7 @@ The programs that start the shell now come along with an update of Quickintosh.
   Right go through all the menus of the bar: the Apple menu, the one with the name of the app, and the others.
 - Cmd+click adds an icon of the desktop to the selection.
 - What the assistant says and is told about its tools is English; some of it was French. An error of its service
-  names that service; it always said "Anthropic".
+  names that service; it always named the same one.
 - Settings > Search: the switches for actions such as "Clear Clipboard" work. They were for the French names. An action
   that was switched off stays off in another language.
 - A wallpaper with "#" or "?" in its name is shown.
