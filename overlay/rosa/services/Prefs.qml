@@ -81,10 +81,14 @@ Singleton {
         onLoaded: { Native.DamagedFile.keep(view); view.loaded = true }
         onLoadFailed: (error) => {
             if (error === FileViewError.FileNotFound) {
+                view.created = true;
                 view.writeAdapter();
                 view.loaded = true;
             }
         }
+        // There was no folder to watch either: start again, or Settings is not heard until a restart.
+        property bool created: false
+        onSaved: if (created) { created = false; watchChanges = false; watchChanges = true }
 
         JsonAdapter {
             id: adapter

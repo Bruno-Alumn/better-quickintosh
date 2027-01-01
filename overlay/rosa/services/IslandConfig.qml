@@ -319,8 +319,12 @@ Singleton {
             if (error !== FileViewError.FileNotFound)
                 return;
             root.style = ({});
+            created = true;
             root.save();
         }
+        // There was no folder to watch either: start again, or Settings is not heard until a restart.
+        property bool created: false
+        onSaved: if (created) { created = false; watchChanges = false; watchChanges = true }
 
         JsonAdapter {
             id: store

@@ -117,8 +117,11 @@ Singleton {
         onLoaded: DamagedFile.keep(widgetsFile)
         onAdapterUpdated: writeTimer.restart()
         onLoadFailed: function(error) {
-            if (error === FileViewError.FileNotFound) writeAdapter()
+            if (error === FileViewError.FileNotFound) { created = true; writeAdapter() }
         }
+        // There was no folder to watch either: start again, or Settings is not heard until a restart.
+        property bool created: false
+        onSaved: if (created) { created = false; watchChanges = false; watchChanges = true }
 
         JsonAdapter {
             id: widgetsAdapter
