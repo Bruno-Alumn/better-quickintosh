@@ -612,6 +612,10 @@ class MediaKeys(unittest.TestCase):
         self.assertEqual(run_qml(code, "['play-pause', 'next', 'previous', 'else'].map(root.key).concat(log)"), ["ok", "cannot", "ok", "cannot", "toggle", "back"])
         self.assertEqual(run_qml(code, "(root.activePlayer = null, root.key('next'))"), "no player")
 
+    def test_times_of_an_hour_and_more(self):
+        self.assertEqual(run_qml("const root = {};\n" + qml("services/MprisState.qml", "timeText"), "[0, 65.9, 3599, 3600, 4512, 36000, -3, undefined].map(root.timeText)"),
+                         ["0:00", "1:05", "59:59", "1:00:00", "1:15:12", "10:00:00", "0:00", "0:00"])
+
 
 class Translations(unittest.TestCase):
     def test_ours_win_and_a_broken_file_does_not_hurt(self):

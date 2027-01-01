@@ -16,11 +16,6 @@ Item {
     signal outputsRequested()
     implicitHeight: column.implicitHeight + 32
 
-    function formatTime(s) {
-        const t = Math.max(0, Math.floor(s))
-        return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0")
-    }
-
     // Read the player that is on display, not whichever one playerctl would pick.
     function refresh() {
         const player = MprisState.activePlayer
@@ -189,13 +184,13 @@ Item {
                 height: 14
                 CFText {
                     anchors.left: parent.left
-                    text: root.formatTime(root.position)
+                    text: MprisState.timeText(root.position)
                     font.pixelSize: 10
                     gray: true
                 }
                 CFText {
                     anchors.right: parent.right
-                    text: root.formatTime(root.length)
+                    text: MprisState.timeText(root.length)
                     font.pixelSize: 10
                     gray: true
                 }

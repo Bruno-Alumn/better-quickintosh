@@ -136,6 +136,15 @@ local function isSystemModal(w)
     return false
 end
 
+-- Apps of the desktop itself. They place themselves, as the other windows of it do, but on a Mac they are
+-- apps like any other: in Exposé, and when the others are hidden.
+local OWN_APPS = { settings = true, calculator = true, activitymonitor = true }
+local function isAppWindow(w)
+    if not w then return false end
+    local name = (classOf(w) or ""):lower():match("^org[.]quickintosh[.](%w+)$")
+    return OWN_APPS[name or ""] or w.title == "Quickintosh Calculator" or not isSystemModal(w)
+end
+
 -- English and Spanish: a dialog that is not recognised gets the size of the app's main window.
 local DIALOG_TITLES = {
     ["about"] = true, ["preferences"] = true, ["settings"] = true,
@@ -697,7 +706,7 @@ local function enterExpose(onlyAddrs)
     local wins = hl.get_workspace_windows(ws)
     local list = {}
     for _, w in ipairs(wins) do
-        if w and w.address and not w.hidden and not isSystemModal(w) then
+        if w and w.address and not w.hidden and isAppWindow(w) then
             if (not wanted) or wanted[w.address:lower()] then
                 list[#list + 1] = w
             end
@@ -754,6 +763,26 @@ local function enterExpose(onlyAddrs)
         hl.dispatch(hl.dsp.window.move({ x = tx, y = ty, exact = true, window = sel }))
         restoring[w.address] = nil
     end
+    -- A window larger than its cell, since it gets no smaller, stays in the middle of it: among many that
+    -- was under the menu bar. Some say only later how small they get.
+    local saved = expose.saved
+    local function keepInside()
+        if not expose.active or expose.saved ~= saved then return end
+        for _, w in ipairs(list) do
+            local now = hl.get_window("address:" .. w.address)
+            local x, y = vecXY(now and now.at)
+            local aw, ah = vecXY(now and now.size)
+            if x and aw and sameWorkspace(now.workspace, ws) and (aw > cellW or ah > cellH) then
+                local nx = math.max(wx, math.min(x, wx + ww - aw))
+                local ny = math.max(wy, math.min(y, wy + wh - ah))
+                if nx ~= x or ny ~= y then
+                    hl.dispatch(hl.dsp.window.move({ x = nx, y = ny, exact = true, window = "address:" .. w.address }))
+                end
+            end
+        end
+    end
+    keepInside()
+    hl.timer(keepInside, { timeout = 200, type = "oneshot" })
     if exposeEscape then exposeEscape:set_enabled(true) end
     if exposeClick then exposeClick:set_enabled(true) end
     return true
@@ -1025,7 +1054,7 @@ local function hideOthers(active)
     local activeClass = classOf(active)
     for _, w in ipairs(hl.get_workspace_windows(active.workspace)) do
         if w and w.address and w.address ~= active.address
-            and not w.hidden and not w.pinned and not isSystemModal(w)
+            and not w.hidden and not w.pinned and isAppWindow(w)
             and classOf(w) ~= activeClass
         then
             if MACOS_MINIMIZE and MACOS_MINIMIZE.push then
@@ -1111,11 +1140,11 @@ hl.on("window.open", function(w)
     if MACOS_APPS.is_popup(w) then return end
     if MACOS_APPS.is_pip(w) then placePip(w) return end
     focusOpened(w)
-    if reveal.active and not isSystemModal(w) and onRevealedSpace(w) then
+    if reveal.active and isAppWindow(w) and onRevealedSpace(w) then
         exitRevealDesktop(w.address)
     end
+    if expose.active and isAppWindow(w) then exitExpose(w.address) end
     if isSystemModal(w) then return end
-    if expose.active then exitExpose(w.address) end
     -- Hyprland refuses to move or resize a window that opens fullscreen or maximized, and a game
     -- picks its own size.
     if (w.fullscreen and w.fullscreen ~= 0) or MACOS_APPS.is_game(w) then return end

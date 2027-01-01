@@ -1330,6 +1330,22 @@ check("Settings opens", lambda: wait(lambda: titled("Settings"), 15), frames_now
 time.sleep(3)
 shot("settings")
 check("Settings has the keyboard", lambda: (ask("activewindow") or {}).get("title") == "Settings", lambda: ask("activewindow"))
+# Nine windows: the cells are smaller than Settings gets.
+was = frame("org.quickintosh.Settings")
+many = [start(f"rig.Many{i}") for i in range(7)]
+hands.combo("ctrl+up")
+time.sleep(1)
+shot("expose-settings")
+check("Settings is in Mission Control", lambda: not near(frame("org.quickintosh.Settings"), was), frames_now)
+check("below the menu bar", lambda: frame("org.quickintosh.Settings")[1] >= BAR, lambda: frame("org.quickintosh.Settings"))
+x, y, w, h = frame("org.quickintosh.Settings")
+hands.click(x + w / 2, y + h / 3)
+check("a click there chooses it", lambda: focused() == "org.quickintosh.Settings" and holds("not MACOS_EXPOSE.is_active()"), focused)
+check("as large as before", lambda: near(frame("org.quickintosh.Settings"), was), lambda: (frame("org.quickintosh.Settings"), was))
+for other in many:
+    other.kill()
+check("the others are gone", lambda: not [c for c in ask("clients") if c["class"].startswith("rig.Many")], frames_now)
+time.sleep(0.5)
 settings = SHELL.replace("shell.qml", "settings.qml")
 pages = state("settingsWindow", settings).get("pages", [])
 check("Settings has its pages", lambda: len(pages) > 40, lambda: pages)
