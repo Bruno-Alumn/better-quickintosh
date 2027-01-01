@@ -9,6 +9,7 @@ local mock = dofile(repo .. "/tools/tests/hl_mock.lua")
 -- hyprland.lua asks the shell what it supports; answer for it instead of running anything.
 local CAPABILITIES = 'return { ["switcher-next"] = true, ["screenshot-fullscreen"] = true, reload = true, session = true }'
 local capabilities = CAPABILITIES
+local realPopen = io.popen
 io.popen = function()
     return {
         read = function() return capabilities end,
@@ -1380,6 +1381,16 @@ test("the click that chooses a window in Exposé is not one for the app", functi
     eq(mock.press("mouse:272"), false); eq(mock.press("mouse:272", true), false)
     assert(not MACOS_EXPOSE.is_active()); eq(active(), a); eq(#mock.state.shortcuts, 0)
     eq(mock.press("mouse:272"), true, "the next click"); eq(mock.press("mouse:272", true), true)
+    MACOS_EXPOSE.enter()
+    mock.state.cursor = { x = a.at.x + 100, y = a.at.y + 100 }
+    local open, uptime = io.open, 100
+    io.open = function(path, ...)
+        if path ~= "/proc/uptime" then return open(path, ...) end
+        return { read = function() return uptime .. ".00 1.00" end, close = function() end }
+    end
+    mock.press("mouse:272"); uptime = 102; mock.press("mouse:272", true)
+    io.open = open
+    assert(not MACOS_EXPOSE.is_active(), "a slow one"); eq(active(), a)
     MACOS_EXPOSE.enter() -- the menu bar still gets its clicks
     mock.state.cursor = { x = 300, y = 10 }
     mock.press("mouse:272"); mock.press("mouse:272", true)
@@ -1549,6 +1560,21 @@ test("arrows and Escape belong to the open app switcher", function()
     mock.key(9, false, "Escape"); assert(not MACOS_SWITCHER.is_visual())
     mock.key(9, true, "Escape"); mock.press("SUPER + Escape"); eq(sent(), "session", "a second one is its own again")
     mock.key(133, false, "Super_L"); eq(active().class, "b")
+end)
+
+test("a media key asks the shell first, and playerctl only without one", function()
+    local bin = home .. "/.local/share/quickintosh/bin"
+    os.execute("mkdir -p '" .. bin .. "'"); os.execute("mkdir -p '" .. home .. "/fake'")
+    local function program(path, text) local f = assert(io.open(path, "w")); f:write("#!/bin/sh\n" .. text .. "\n"); f:close(); realPopen("chmod +x '" .. path .. "'"):close() end
+    program(home .. "/fake/timeout", 'shift; exec "$@"') -- macOS has none
+    program(bin .. "/playerctl", 'echo "playerctl $*"')
+    for answer, wanted in pairs({ ok = "", cannot = "", ["no player"] = "playerctl next\n", [""] = "playerctl next\n" }) do
+        program(bin .. "/quickintosh", '[ "$*" = "ipc call mediaKeys press next" ] && echo "' .. answer .. '"')
+        mock.state.commands = {}; mock.press("XF86AudioNext")
+        local p = assert(realPopen("PATH='" .. home .. "/fake':$PATH; " .. mock.state.commands[1])); local got = p:read("a"); p:close()
+        eq(got, wanted, answer)
+    end
+    os.remove(bin .. "/playerctl"); os.remove(bin .. "/quickintosh")
 end)
 
 test("a damaged file of the shell's does not take the Mac shortcuts along", function()

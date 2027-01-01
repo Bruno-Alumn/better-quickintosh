@@ -38,7 +38,9 @@ var MULTI_FUNCTIONS = {
     hypot: Math.hypot
 }
 
-function tokenize(input) {
+// `decimal` is the mark of the language. Where that is a comma, "1.500" and "1.234,5" group thousands with points.
+function tokenize(input, decimal) {
+    var groups = decimal === "," ? /^[1-9]\d{0,2}(?:\.\d{3})+(?![\d.])/ : /^[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/
     // Normalize space-separated thousands groups like "1 000" or "1 000 000" (including NBSP).
     var cleaned = String(input).replace(/(\d)[\u00A0\u202F ]+(?=\d{3}(?!\d))/g, "$1")
     // Convert decimal commas outside multi-argument function calls to dots.
@@ -55,8 +57,8 @@ function tokenize(input) {
             var dotCount = 0
             var raw = ""
             // "1,000" and "1,234,567.89" group thousands; "3,14" and "0,125" are decimal commas.
-            var grouped = callDepth === 0 ? /^[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/.exec(cleaned.slice(i)) : null
-            if (grouped) { raw = grouped[0].replace(/,/g, ""); i += grouped[0].length }
+            var grouped = callDepth === 0 ? groups.exec(cleaned.slice(i)) : null
+            if (grouped) { raw = grouped[0].replace(/[.,]/g, ""); i += grouped[0].length }
             while (i < n) {
                 var ch = cleaned[i]
                 if (ch >= "0" && ch <= "9") { raw += ch; i++ }
@@ -257,9 +259,9 @@ function formatResult(n) {
     return s
 }
 
-function evaluate(expr) {
+function evaluate(expr, decimal) {
     try {
-        var tokens = tokenize(expr)
+        var tokens = tokenize(expr, decimal)
         var result = parse(tokens)
         return { ok: true, value: result, display: formatResult(result) }
     } catch (e) {

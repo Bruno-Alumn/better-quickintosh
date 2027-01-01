@@ -211,6 +211,8 @@ property bool padRequested:false
         bump()
     }
     property bool pointerIn: false
+    // A notification stays while the pointer is on it.
+    onPointerInChanged: win.hub.hold("notif-" + win.modelData.name, win.pointerIn)
     property bool hovering: false
 
     Timer {
@@ -742,6 +744,7 @@ PadUI.ControllerScope {
     onHearingChanged: win.hearing ? Cava.hold() : Cava.release()
     Component.onDestruction: {
         IslandBus.setExpanded(win.modelData.name,false)
+        win.hub.hold("notif-" + win.modelData.name, false)
         if (win.hearing)
             Cava.release();
         if (win.voicing)

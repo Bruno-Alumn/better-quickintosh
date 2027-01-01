@@ -20,7 +20,7 @@ function searchRows(text, source) {
     function add(title, found) { if (found.length) sections.push({title, rows: found}) }
 
     // An answer comes first when the text can only be a sum or a conversion.
-    const unit = Units.convert(text, Calc.evaluate)
+    const unit = Units.convert(text, evaluate, formatNumber)
     const converted = unit ? [{title: unit.text, description: needle, icon: "accessories-calculator", isCalc: true, value: unit.value}] : []
     if (unit && unit.explicit) add(I18n.tr("Calculatrice"), converted)
 
@@ -180,10 +180,13 @@ function isExpression(text) {
         .replace(/\b(sqrt|cbrt|abs|sin|cos|tan|asin|acos|atan|sinh|cosh|tanh|ln|log2|log|exp|floor|ceil|round|sign|min|max|pow|atan2|hypot)\b/gi, "")
     return /[0-9]/.test(text) && /^[0-9+\-−*×/÷^%!().,\s]*$/.test(symbols)
 }
+// As the language writes numbers, so that an answer can be typed again.
+function evaluate(expression) { return Calc.evaluate(expression, Qt.locale(I18n.localeName).decimalPoint) }
+function formatNumber(value) { return Library.formatNumber(value, Qt.locale(I18n.localeName)) }
 function calculation(expression, description) {
-    const result = Calc.evaluate(expression)
+    const result = evaluate(expression)
     if (!result.ok) return [{title: result.error, description: I18n.tr("Expression invalide"), icon: "dialog-error", isCalcError: true}]
-    const number = Library.formatNumber(result.value, Qt.locale(I18n.localeName))
+    const number = formatNumber(result.value)
     return [{title: number, description, icon: "accessories-calculator", isCalc: true, value: number}]
 }
 

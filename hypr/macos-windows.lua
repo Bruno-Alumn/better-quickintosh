@@ -968,7 +968,7 @@ hl.bind("mouse:272", function()
         return
     end
     local now = nowMs()
-    if (now - clickTrack.downTime) > 500 then
+    if not expose.active and (now - clickTrack.downTime) > 500 then -- a slow click chooses a window too
         return
     end
     if MACOS_SNAP and MACOS_SNAP.is_dragging and MACOS_SNAP.is_dragging() then

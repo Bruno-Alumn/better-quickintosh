@@ -194,6 +194,11 @@ local userRice = rice
 local userRiceFile = io.open(userRice, "r")
 if userRiceFile then userRiceFile:close(); rice = userRice end
 local playerctl = HOME .. "/.local/share/quickintosh/bin/playerctl"
+local quickintosh = HOME .. "/.local/share/quickintosh/bin/quickintosh"
+-- The shell knows which player is on display; playerctl takes the first one, and is for when there is no shell.
+local function mediaKey(name)
+    return hl.dsp.exec_cmd('case "$(timeout 2 "' .. quickintosh .. '" ipc call mediaKeys press ' .. name .. ' 2>/dev/null)" in ok|cannot) ;; *) ' .. playerctl .. " " .. name .. " ;; esac")
+end
 local function riceAction(name)
     return hl.dsp.exec_cmd(rice .. " action " .. name)
 end
@@ -491,10 +496,10 @@ shellBind(m .. " + SHIFT + U", "dnd", { description = "Toggle do not disturb" })
 shellBind("XF86AudioRaiseVolume", "volume-up",    { repeating = true, description = "Volume up" })
 shellBind("XF86AudioLowerVolume", "volume-down",    { repeating = true, description = "Volume down" })
 shellBind("XF86AudioMute", "volume-mute",  { locked = true, description = "Mute audio" })
-hl.bind("XF86AudioPlay",        hl.dsp.exec_cmd(playerctl .. " play-pause"), { locked = true, description = "Play / pause media" })
-hl.bind("XF86AudioPause",       hl.dsp.exec_cmd(playerctl .. " play-pause"), { locked = true, description = "Play / pause media" })
-hl.bind("XF86AudioNext",        hl.dsp.exec_cmd(playerctl .. " next"),       { locked = true, description = "Next media track" })
-hl.bind("XF86AudioPrev",        hl.dsp.exec_cmd(playerctl .. " previous"),   { locked = true, description = "Previous media track" })
+hl.bind("XF86AudioPlay",        mediaKey("play-pause"), { locked = true, description = "Play / pause media" })
+hl.bind("XF86AudioPause",       mediaKey("play-pause"), { locked = true, description = "Play / pause media" })
+hl.bind("XF86AudioNext",        mediaKey("next"),       { locked = true, description = "Next media track" })
+hl.bind("XF86AudioPrev",        mediaKey("previous"),   { locked = true, description = "Previous media track" })
 shellBind("XF86MonBrightnessUp", "brightness-up", { repeating = true, description = "Brightness up" })
 shellBind("XF86MonBrightnessDown", "brightness-down", { repeating = true, description = "Brightness down" })
 

@@ -4,9 +4,34 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.31 - 2027-01-01
+
+A twenty-fifth pass: Spotlight counts as the language writes numbers and keeps tasks, and a notification stays while it is read.
+
+### Fixed
+
+- **Spotlight, sums:** in Spanish and Portuguese "1.500+500" is 2000, and "1.234,5" can be typed again. A point was always
+  the decimal point, and conversions were written the English way: "1.125 km" for 1,125 km.
+- **Spotlight, tasks:** holding Return marked a task as done, deleted it and went on with the next, until the list was
+  empty. A double-click deleted one as well. And a task is shown as it was written: in Spanish, "one" became "uno".
+- **Spotlight:** "Search or Ask" finds something when it is the first thing opened with the power-saving profile.
+- **Island:** a notification stays while the pointer is on it. After the volume, the brightness or a change of Space it
+  comes back; it was gone.
+- **Media keys:** they control the player that is shown, not the first one that is open.
+- **Stopwatch:** it goes on after the next login.
+- **Mission Control:** a click of more than half a second chooses the window too.
+- **Screenshots:** a scrolling one sounds the shutter again when it is done. That was lost in 0.7.30.
+- **Spanish and Portuguese:** another 98 texts, among them those of shortcuts, Ethernet, the battery menu and the chat.
+  They were in no catalog, so the check of 0.7.30 did not see them; now it does. Spanish says "Cerrando sesión...", not
+  "Déconnexion...", at a log out from Spotlight.
+
+### Not tested
+
+- On the laptop: it was off. The media keys were tried through the shell, with two made-up players, not with real keys.
+
 ## 0.7.30 - 2027-01-01
 
-A twenty-fourth pass: notes in the classic island are not lost, screenshots sound and say so at the right time, and Spanish and Portuguese are complete.
+A twenty-fourth pass: notes in the classic island are not lost, screenshots sound and say so at the right time, and Spanish and Portuguese have over 70 more texts.
 
 ### Fixed
 

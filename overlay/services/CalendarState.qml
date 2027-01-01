@@ -79,7 +79,7 @@ Singleton {
         if (event.day === Qt.formatDate(now, "yyyy-MM-dd")) return time
         const [year, month, day] = event.day.split("-").map(Number)
         const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-        const name = next.getMonth() === month - 1 && next.getDate() === day ? I18n.tr("Tomorrow")
+        const name = next.getFullYear() === year && next.getMonth() === month - 1 && next.getDate() === day ? I18n.tr("Tomorrow")
             : Qt.locale(I18n.lang).dayName(new Date(year, month - 1, day).getDay(), Locale.ShortFormat)
         return name + " · " + time
     }
