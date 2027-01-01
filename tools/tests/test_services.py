@@ -336,6 +336,18 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
 
 
 class FirstStart(unittest.TestCase):
+    """Settings files that are not there yet, nor their folder: nothing can watch them before the shell has written them."""
+    # Quickshell forgets an operation when the handler of its end has run, also one that began in there: it never says "saved" for that.
+    VIEW = """const FileViewError = {FileNotFound: 1}, log = [], later = [];
+let inside = false;
+const write = () => { if (BLOCKS) saved(); else if (!inside) later.push(() => saved()) };
+const soon = {restart() { later.push(write) }}, Qt = {callLater(what) { later.push(what) }};
+const scope = {created: false, writeAdapter: write, get watchChanges() { return true }, set watchChanges(on) { log.push(on) },
+  save: soon, writeTimer: soon, root: {folderMade() {}, save: soon.restart}};
+scope.file = scope.view = scope;
+with (scope) { var failed = FAILED, saved = () => { SAVED } }
+const start = error => { inside = true; failed(error); inside = false; while (later.length) later.shift()(); return log.length };"""
+
     def test_settings_are_watched_once_their_file_exists(self):
         for name in ("services/SettingsPreferences", "services/PrivacyPreferences", "services/WidgetState", "rosa/services/IslandConfig", "rosa/services/Prefs"):
             source = (REPO / f"overlay/{name}.qml").read_text(encoding="utf-8")
@@ -344,12 +356,9 @@ class FirstStart(unittest.TestCase):
             while depth:
                 depth += {"{": 1, "}": -1}.get(source[end], 0)
                 end += 1
-            saved = re.search(r"onSaved: *(if ?\(created\).*)", source)[1]
-            code = "const FileViewError = {FileNotFound: 1}, root = {folderMade() {}, save() {}}, log = [];\n" \
-                   "const scope = {created: false, writeAdapter() {}, get watchChanges() { return true }, set watchChanges(on) { log.push(on) }}, file = scope, view = scope;\n" \
-                   f"with (scope) {{ var failed = {source[start:end]}, saved = () => {{ {saved} }} }}"
-            self.assertEqual(run_qml(code, "(() => { saved(); failed(2); saved(); const before = log.length; failed(1); saved(); saved(); return [before, log] })()"),
-                             [0, [False, True]], name)
+            code = self.VIEW.replace("BLOCKS", "true" if re.search(r"blockWrites: *true", source) else "false") \
+                .replace("FAILED", source[start:end]).replace("SAVED", re.search(r"onSaved: *(if ?\(created\).*)", source)[1])
+            self.assertEqual(run_qml(code, "[start(2), start(1), start(2), log]"), [0, 2, 2, [False, True]], name)
 
 
 class FocusProfiles(unittest.TestCase):

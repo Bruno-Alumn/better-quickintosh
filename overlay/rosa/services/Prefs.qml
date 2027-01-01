@@ -82,7 +82,7 @@ Singleton {
         onLoadFailed: (error) => {
             if (error === FileViewError.FileNotFound) {
                 view.created = true;
-                view.writeAdapter();
+                Qt.callLater(() => view.writeAdapter()); // Quickshell never says "saved" for a write that begins in here
                 view.loaded = true;
             }
         }

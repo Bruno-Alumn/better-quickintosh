@@ -117,7 +117,8 @@ Singleton {
         onLoaded: DamagedFile.keep(widgetsFile)
         onAdapterUpdated: writeTimer.restart()
         onLoadFailed: function(error) {
-            if (error === FileViewError.FileNotFound) { created = true; writeAdapter() }
+            // Not at once: Quickshell never says "saved" for a write that begins in here.
+            if (error === FileViewError.FileNotFound) { created = true; writeTimer.restart() }
         }
         // There was no folder to watch either: start again, or Settings is not heard until a restart.
         property bool created: false
