@@ -176,8 +176,7 @@ Item {
     readonly property string persistentLabel: {
         if(pill.kind==="record" && Native.CaptureState.recording)return Native.CaptureState.recordTime;
         if(pill.kind!=="timer" || !Timers.soonest)return "";
-        const seconds=Math.max(0,Math.ceil(Timers.left(Timers.soonest)));
-        return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+        return Timers.clock(Timers.left(Timers.soonest));
     }
     TextMetrics{id:persistentEm;font.family:"SF Pro Text";font.pixelSize:13;font.weight:Font.DemiBold;text:pill.persistentLabel}
     readonly property real coreW:Math.max(pill.hideClock && !IslandConfig.s("reserveClockSpace") ? 0:clockEm.width,pill.eventW,pill.persistentIndicator ? pill.inner+(pill.persistentLabel ? 9+persistentEm.width:0):0)

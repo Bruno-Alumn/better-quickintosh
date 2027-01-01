@@ -356,7 +356,6 @@ Item {
             readonly property real len: media.pl && media.pl.lengthSupported ? media.pl.length : 0
             property real pos: 0
             readonly property real frac: len > 0 ? Math.max(0, Math.min(1, pos / len)) : 0
-            function fmt(s) { s = Math.max(0, Math.floor(s)); var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r; }
             Timer {
                 interval: 500; repeat: true; triggeredOnStart: true
                 running: media.visible && media.pl !== null && media.pl.isPlaying
@@ -375,13 +374,13 @@ Item {
             Text {
                 id: tL
                 anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                text: scrub.fmt(scrub.pos)
+                text: MprisState.timeText(scrub.pos)
                 color: Qt.rgba(1, 1, 1, 0.6); font.family: ls.fam; font.pixelSize: 11 * ls.u; font.features: { "tnum": 1 }
             }
             Text {
                 id: tR
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                text: scrub.len > 0 ? "-" + scrub.fmt(scrub.len - scrub.pos) : "--:--"
+                text: scrub.len > 0 ? "-" + MprisState.timeText(scrub.len - scrub.pos) : "--:--"
                 color: Qt.rgba(1, 1, 1, 0.6); font.family: ls.fam; font.pixelSize: 11 * ls.u; font.features: { "tnum": 1 }
             }
             Item {

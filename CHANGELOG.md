@@ -4,6 +4,25 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.32 - 2027-01-01
+
+A twenty-sixth pass: the apps of the desktop itself behave like all others.
+
+### Fixed
+
+- **Mission Control (Control-Up):** Settings, Calculator and Activity Monitor are in it. They stayed where they were, among
+  the small windows. Opening one of them closes it, as with any app, and ends Show Desktop too.
+- **Mission Control:** with many windows, one that gets no smaller than its cell was pushed under the menu bar. It stays
+  on the screen.
+- **Hide Others:** it hides those three apps too.
+- **Now Playing:** from one hour on the times are written as 1:15:12, not 75:12, in Control Center, in the island and on
+  the lock screen. So is the timer in the island.
+
+### Not tested
+
+- On the laptop: it was off. Calculator and Activity Monitor were only tried with windows that have their names, Settings
+  itself in a real Hyprland.
+
 ## 0.7.31 - 2027-01-01
 
 A twenty-fifth pass: Spotlight counts as the language writes numbers and keeps tasks, and a notification stays while it is read.

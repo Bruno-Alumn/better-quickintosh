@@ -16,6 +16,13 @@ io.popen = function()
         close = function() end,
     }
 end
+-- The time of the config. The real one made a slow click of a quick one now and then: a Mac has no
+-- /proc/uptime, and the whole seconds used instead had one more between the press and the release.
+local uptime, realOpen = 100, io.open
+io.open = function(path, ...)
+    if path ~= "/proc/uptime" then return realOpen(path, ...) end
+    return { read = function() return string.format("%.2f 1.00", uptime) end, close = function() end }
+end
 local realExecute = os.execute
 os.execute = function(cmd)
     assert(cmd:match("^mkdir %-p ") and cmd:find(home, 1, true), "unexpected os.execute: " .. cmd)
@@ -553,6 +560,10 @@ test("Hide Others hides whole apps", function()
     local b = mock.open({ class = "b" })
     mock.press("SUPER + ALT + H")
     eq(wsOf(a), "special:minimized"); eq(a.tags[1], "quickintosh-hidden"); eq(wsOf(b), "1")
+    local settings = mock.open({ class = "org.quickintosh.Settings" })
+    local ask = mock.open({ class = "org.quickintosh.PolkitAgent" })
+    hl.dispatch(hl.dsp.focus({ window = "address:" .. b.address })); mock.press("SUPER + ALT + H")
+    eq(wsOf(settings), "special:minimized"); eq(wsOf(ask), "1", "a password dialog")
 end)
 
 test("spreading four fingers closes a panel before showing the desktop", function()
@@ -1373,6 +1384,39 @@ test("what the shell keeps on screen all the time is not an open panel", functio
     mock.open_layer({ namespace = "quickintosh-island-dashboard" }); eq(MACOS_WINDOWS.has_popup(), true)
 end)
 
+test("Settings, Calculator and Activity Monitor are in Exposé, password dialogs are not", function()
+    local a = openAt({ class = "a" }, 50, 60)
+    local own = {}
+    for i, class in ipairs({ "org.quickintosh.Settings", "org.quickintosh.Calculator", "org.quickintosh.ActivityMonitor" }) do
+        own[i] = openAt({ class = class }, 100 * i, 90)
+    end
+    local ask = openAt({ class = "org.quickintosh.PolkitAgent" }, 500, 300)
+    MACOS_EXPOSE.enter()
+    for _, w in ipairs(own) do assert(MACOS_EXPOSE.frame_of(w.address), w.class) end
+    eq(MACOS_EXPOSE.frame_of(ask.address), nil); eq(frame(ask), "500,300 800x600")
+    mock.state.cursor = { x = own[1].at.x + 100, y = own[1].at.y + 100 }
+    mock.press("mouse:272"); mock.press("mouse:272", true)
+    assert(not MACOS_EXPOSE.is_active()); eq(active(), own[1]); eq(frame(own[1]), "100,90 800x600")
+    MACOS_EXPOSE.enter()
+    mock.open({ class = "org.quickintosh.PolkitAgent" }); assert(MACOS_EXPOSE.is_active())
+    mock.open({ class = "org.quickintosh.Settings" }); assert(not MACOS_EXPOSE.is_active(), "an app that opens ends it")
+    eq(frame(a), "50,60 800x600")
+    MACOS_REVEAL.enter(); mock.open({ class = "org.quickintosh.PolkitAgent" }); assert(MACOS_REVEAL.is_active())
+    mock.open({ class = "org.quickintosh.Calculator" }); assert(not MACOS_REVEAL.is_active(), "and Show Desktop")
+end)
+
+test("a window larger than its cell in Exposé stays on the screen", function()
+    for i = 1, 8 do openAt({ class = "a" .. i }, 50, 60) end
+    local big = openAt({ class = "org.quickintosh.Settings" }, 300, 200)
+    big._.min_size = { x = 640, y = 420 }
+    local late = openAt({ class = "late" }, 300, 200)
+    MACOS_EXPOSE.enter()
+    eq(big.size.x, 640); assert(big.at.y + big.size.y <= 900, frame(big)); assert(big.at.y >= 30, frame(big))
+    place(late, late.at.x, 2, 640, 420); mock.advance(250) -- said its smallest size only now
+    assert(late.at.y >= 30, frame(late))
+    MACOS_EXPOSE.exit(nil); eq(frame(big), "300,200 800x600")
+end)
+
 test("the click that chooses a window in Exposé is not one for the app", function()
     local a = openAt({ class = "a" }, 50, 60)
     openAt({ class = "b" }, 700, 90)
@@ -1383,13 +1427,7 @@ test("the click that chooses a window in Exposé is not one for the app", functi
     eq(mock.press("mouse:272"), true, "the next click"); eq(mock.press("mouse:272", true), true)
     MACOS_EXPOSE.enter()
     mock.state.cursor = { x = a.at.x + 100, y = a.at.y + 100 }
-    local open, uptime = io.open, 100
-    io.open = function(path, ...)
-        if path ~= "/proc/uptime" then return open(path, ...) end
-        return { read = function() return uptime .. ".00 1.00" end, close = function() end }
-    end
-    mock.press("mouse:272"); uptime = 102; mock.press("mouse:272", true)
-    io.open = open
+    mock.press("mouse:272"); uptime = uptime + 2; mock.press("mouse:272", true)
     assert(not MACOS_EXPOSE.is_active(), "a slow one"); eq(active(), a)
     MACOS_EXPOSE.enter() -- the menu bar still gets its clicks
     mock.state.cursor = { x = 300, y = 10 }

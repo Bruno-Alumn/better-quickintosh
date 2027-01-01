@@ -130,6 +130,11 @@ Singleton {
         else return "cannot"
         return "ok"
     }
+    // 1:15:12, not 75:12, as soon as it is an hour.
+    function timeText(seconds) {
+        const s = Math.max(0, Math.floor(seconds || 0)), two = n => String(n).padStart(2, "0")
+        return (s >= 3600 ? Math.floor(s / 3600) + ":" + two(Math.floor(s / 60) % 60) : Math.floor(s / 60)) + ":" + two(s % 60)
+    }
     function togglePlaying() { if (root.activePlayer) root.activePlayer.togglePlaying() }
     function next()          { if (root.activePlayer) root.activePlayer.next() }
     function previous()      { if (root.activePlayer) root.activePlayer.previous() }

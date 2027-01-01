@@ -40,7 +40,6 @@ Item {
  property bool held:false
  readonly property bool watching:visible && !!QsWindow.window && QsWindow.window.visible
  function syncWatch(){if(held!==watching){held=watching;MprisState.watchPosition(held)}}
- function timeText(value){const n=Math.max(0,Math.floor(value || 0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
  onWatchingChanged:syncWatch()
  Component.onCompleted:syncWatch()
  Component.onDestruction:if(held)MprisState.watchPosition(false)
@@ -118,7 +117,7 @@ Item {
   Item{visible:!root.portrait;Layout.fillHeight:true;Layout.minimumHeight:12}
   RowLayout {
    Layout.fillWidth:true;Layout.maximumHeight:20;spacing:10
-   Text{text:root.timeText(root.position);font.family:ShelfStyle.textFamily;font.pixelSize:13;font.weight:Font.Medium;font.features:({tnum:1});color:'#b5b5bb'}
+   Text{text:MprisState.timeText(root.position);font.family:ShelfStyle.textFamily;font.pixelSize:13;font.weight:Font.Medium;font.features:({tnum:1});color:'#b5b5bb'}
    MediaSeek {
     id:seek
     Layout.fillWidth:true
@@ -127,7 +126,7 @@ Item {
     value:root.position
     enabled:!root.sample && MprisState.canSeek && root.duration>0
    }
-   Text{text:root.duration>0 ? '−'+root.timeText(root.duration-root.position):'—:—';font.family:ShelfStyle.textFamily;font.pixelSize:13;font.weight:Font.Medium;font.features:({tnum:1});color:'#b5b5bb'}
+   Text{text:root.duration>0 ? '−'+MprisState.timeText(root.duration-root.position):'—:—';font.family:ShelfStyle.textFamily;font.pixelSize:13;font.weight:Font.Medium;font.features:({tnum:1});color:'#b5b5bb'}
   }
   RowLayout {
    id:transport;Layout.fillWidth:true;Layout.maximumHeight:Layout.preferredHeight;Layout.preferredHeight:root.queueSelected ? 56:root.portrait ? 54:40;spacing:Math.max(2,Math.min(18,(transport.width-144-(root.showUtilityButtons ? (root.queueSelected ? 108:96):0))/6))
