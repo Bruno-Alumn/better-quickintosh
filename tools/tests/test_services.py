@@ -472,6 +472,10 @@ class MenuKeys(unittest.TestCase):
         for key in (5, 6, 7):
             self.assertEqual(run_qml(code, f"[press(3), press(3), press({key}), press({key}, true), press({key}, true), log.join()]"), [True] * 5 + ["Quit"])
         self.assertEqual(run_qml(code, "[press(3), press(3, true), root.keyboardIndex]"), [True, True, 2])  # held arrows go on
+        apple = "const Qt = {Key_Escape: 1, Key_Left: 2, Key_Down: 3, Key_Up: 4, Key_Return: 5, Key_Enter: 6, Key_Space: 7, Key_Right: 8}, log = [], recentRow = null, recentSub = {items: []};\n" \
+            + "const root = {opened: true, recentIndex: -1, highlight() {}, stepRequested(by) { log.push(by) }}, rows = () => [], AppleMenuKeys = {press: key => ({row: -1, item: -1, action: key === 'right' ? 'next' : ''})};\n" \
+            + qml("ui/topbar/menubar/applemenu/AppleMenu.qml", "keyPressed") + "\nconst press = key => { const event = {key}; root.keyPressed(event); return event.accepted };\n"
+        self.assertEqual(run_qml(apple, "[press(8), root.opened = false, press(8), log.join()]"), [True, False, True, "1"])
         self.assertEqual(run_qml(code, "(root.closes = true, [press(3), press(5), press(5), log.join()])"), [True, True, True, "Hide"])  # closed is closed
 
 
@@ -485,16 +489,65 @@ class WallpaperShuffle(unittest.TestCase):
 
     def test_the_next_one_is_another(self):
         three = json.dumps([{"path": p} for p in "abc"])
-        self.assertEqual(js("WallpaperShuffle.js", f"['a','c','x'].map(p => pick({three}, p, -1).path)"), ["b", "a", "a"])
-        self.assertEqual(js("WallpaperShuffle.js", f"[0, .49, .5, .999].map(n => pick({three}, 'b', n).path)"), ["a", "a", "c", "c"])
-        self.assertEqual(js("WallpaperShuffle.js", "[pick([], 'a', 0), pick([{path: 'a'}], 'a', 0), pick([{path: 'a'}], 'b', -1).path]"), [None, None, "a"])
+        self.assertEqual(js("WallpaperShuffle.js", f"['a','c','x'].map(p => pick({three}, p, -1, (a, b) => a === b).path)"), ["b", "a", "a"])
+        self.assertEqual(js("WallpaperShuffle.js", f"[0, .49, .5, .999].map(n => pick({three}, 'b', n, (a, b) => a === b).path)"), ["a", "a", "c", "c"])
+        self.assertEqual(js("WallpaperShuffle.js", "(same => [pick([], 'a', 0, same), pick([{path: 'a'}], 'a', 0, same), pick([{path: 'a'}], 'b', -1, same).path])((a, b) => a === b)"), [None, None, "a"])
 
     def test_a_day_goes_on_while_the_computer_is_off(self):
         code = "const log = [], root = {}, FocusState = {}, WallpaperLibrary = {loaded: true, personal: [{path: 'a'}, {path: 'b'}], shipped: []}, favorites = [], apply = (n, t, i) => { options.path = i.path; log.push(i.path) };\n" \
             + "const Shuffle = (() => {" + (SERVICES / "WallpaperShuffle.js").read_text(encoding="utf-8").replace(".pragma library", "") + "\nreturn {candidates, pick, due}})();\n" \
+            + "const previewPath = () => options.path, sameWallpaper = (a, b) => a === b;\n" \
             + "let now = 1e12; Date.now = () => now; const options = {path: 'a', shuffleSeconds: 86400, shuffleLast: 0}, hour = 36e5;\n" + qml("services/WallpaperSettings.qml", "next") \
             + "\nconst at = h => { now = 1e12 + h * hour; root.next(); return log.join('') };\n"
         self.assertEqual(run_qml(code, "[at(0), at(2), at(25), at(26), at(50), at(-5), at(18), at(19)]"), ["", "", "b", "b", "ba", "ba", "ba", "bab"])
+
+
+    def test_the_copy_in_the_home_folder_is_the_same_picture(self):
+        code = "const root = {}, Theme = {isDark: true}, options = {path: '/h/.local/share/quickintosh/wallpapers/a.jpg', pathDark: ''}, profile = () => options;\n" \
+            + qml("services/WallpaperSettings.qml", "bundledName", "sameWallpaper", "previewPath") + "\nconst {bundledName, sameWallpaper, previewPath} = root;\n" \
+            + (SERVICES / "WallpaperShuffle.js").read_text(encoding="utf-8").replace(".pragma library", "") \
+            + "\nconst S = SHELL + '/assets/wallpapers/', list = ['a.jpg', 'b.jpg', 'c.jpg'].map(n => ({path: S + n}));" \
+            + "\nconst next = random => pick(list, previewPath('', 'desktop'), random, sameWallpaper).path.slice(S.length);\n"
+        installed = re.search(r'^OV="\$HOME(/.*)"$', (REPO / "tools/deploy.sh").read_text(encoding="utf-8"), re.M)[1]
+        for shell in ("/h" + installed, "/nix/store/x-quickintosh-source-1"):
+            here = f"const SHELL = '{shell}';\n" + code
+            self.assertEqual(run_qml(here, "[next(-1), next(0), next(.99)]"), ["b.jpg", "b.jpg", "c.jpg"])
+            self.assertEqual(run_qml(here, "(options.pathDark = S + 'b.jpg', [next(-1), next(0), next(.99)])"), ["c.jpg", "a.jpg", "c.jpg"])  # what is seen counts
+            # One that was chosen from the package, before the shell was installed beside it.
+            self.assertEqual(run_qml(here, "(options.path = '/nix/store/y-quickintosh-source-0/assets/wallpapers/a.jpg', next(-1))"), "b.jpg")
+            self.assertEqual(run_qml(here, "(options.path = '/h/Pictures/a.jpg', next(-1))"), "a.jpg")  # only its name is the same
+
+
+class ClassicIsland(unittest.TestCase):
+    def test_what_rings_can_be_stopped(self):
+        """ui/topbar/notch/NotchExpandedContent.qml shows the page of this kind."""
+        kind = re.search(r"readonly property string primaryKind: (.*)", (SERVICES / "NotchState.qml").read_text(encoding="utf-8"))[1]
+        for state, wanted in (({"alarmFiring": True}, "alarm"), ({"timerFiring": True}, "timer"), ({"alarmFiring": True, "topUrgent": {"kind": "bluetooth"}}, "alarm"),
+                              ({"topUrgent": {"kind": "bluetooth"}}, "bluetooth"), ({}, "media")):
+            root = {"ambientKind": "media", "alarmFiring": False, "timerFiring": False, "topUrgent": None, **state}
+            self.assertEqual(run_qml(f"const root = {json.dumps(root)};", kind), wanted)
+
+
+class Pomodoro(unittest.TestCase):
+    CODE = """const root = {workMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, phase: 'work', running: false, remainingAtPauseMs: 25 * 60000, _restored: false, _early: false, _save() { root.saved = true }};
+const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseMs / 60000];
+"""
+
+    def test_the_lengths_are_there_again(self):
+        code = self.CODE + qml("services/PomodoroState.qml", "_phaseDurationMs", "_restore")
+        for saved, wanted in (('{"work": 50, "rest": 10}', [50, 10, 50]), ("", [25, 5, 25]), ('{"work": 0, "rest": "9"}', [25, 5, 25]), ("null", [25, 5, 25]), ('{"work": 481, "rest": 480}', [25, 480, 25])):
+            self.assertEqual(run_qml(code, f"(root._restore({json.dumps(saved)}), shown())"), wanted, saved)
+        self.assertEqual(run_qml(code, """(root.remainingAtPauseMs = 60000, root._restore('{"work": 50, "rest": 10}'), shown())"""), [50, 10, 1])  # one that has begun goes on
+        self.assertEqual(run_qml(code, """(root.workMinutes = 40, root._early = true, root._restore('{"work": 50, "rest": 10}'), [root.workMinutes, root.breakMinutes, root.saved])"""), [40, 10, True])
+
+
+class CalculatorNumbers(unittest.TestCase):
+    def test_as_the_language_writes_them(self):
+        source = (REPO / "overlay/components/CalculatorApp.qml").read_text(encoding="utf-8")
+        decimal = re.search(r"readonly property string decimal:(.*)", source)[1]
+        for lang, wanted in (("en", ["1,234.5", "3.125", "-1,000"]), ("es", ["1.234,5", "3,125", "-1.000"]), ("pt_BR", ["1.234,5", "3,125", "-1.000"])):
+            code = f"const root = {{}}, state = {{mode: 'basic'}}, I18n = {{lang: '{lang}'}}, decimal = {decimal};\n" + qml("components/CalculatorApp.qml", "formatted")
+            self.assertEqual(run_qml(code, "['1234.5', '3.125', '-1000'].map(root.formatted)"), wanted)
 
 
 class TrackpadSettings(unittest.TestCase):
@@ -789,10 +842,18 @@ class SyncedCalendar(unittest.TestCase):
         store.calendar_sync_pairs = lambda: pairs
         return store, folder / "a.ics", lambda: store.synced_items(pairs)
 
+    @staticmethod
+    def today(tz):
+        """Not date.today(): this computer may have another day than the place of the test."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(tz)).date()
+
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_events_that_repeat_are_shown(self):
-        from datetime import date, timedelta
-        day = lambda n: date.today() + timedelta(days=n)
+        from datetime import timedelta
+        today = self.today("Europe/Madrid")
+        day = lambda n: today + timedelta(days=n)
         code = lambda n: day(n).strftime("%Y%m%d")
         store, _, rows = self.synced(f"""BEGIN:VEVENT
             UID:1
@@ -834,7 +895,8 @@ class SyncedCalendar(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")
     def test_odd_rules_cost_only_themselves(self):
         from datetime import date, timedelta
-        code = lambda n: (date.today() + timedelta(days=n)).strftime("%Y%m%d")
+        today = self.today("America/New_York")
+        code = lambda n: (today + timedelta(days=n)).strftime("%Y%m%d")
         event = lambda uid, *lines: "\n".join(["BEGIN:VEVENT", f"UID:{uid}", *lines, "END:VEVENT"])
         start = f"DTSTART:{code(0)}T100000"
         store, _, rows = self.synced(event("stuck", start, "RRULE:FREQ=DAILY;INTERVAL=0"), event("never", start, "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"),
@@ -847,14 +909,14 @@ class SyncedCalendar(unittest.TestCase):
         found = rows()
         self.assertLess(time.monotonic() - began, 20)
         shown = lambda uid: [(row["day"], row["time"], row["end_time"]) for row in found if row["uid"] == uid]
-        day = lambda n: str(date.today() + timedelta(days=n))
+        day = lambda n: str(today + timedelta(days=n))
         self.assertEqual(shown("floating"), [(day(0), "10:00", "11:00"), (day(2), "10:00", "11:00")])
         self.assertEqual(shown("guest"), [(day(5), "10:00", "11:00")])
         self.assertEqual(shown("spans"), [(day(0), "10:00", "11:00"), (day(3), "10:00", "13:00")])
         self.assertFalse({"stuck", "hourly"} & {row["uid"] for row in found}, "khal shows those")
         near = store.nearest(found)
         self.assertEqual(sum(not row["id"] for row in near), 2000)
-        self.assertLess(max(abs((date.fromisoformat(row["day"]) - date.today()).days) for row in near), 101)
+        self.assertLess(max(abs((date.fromisoformat(row["day"]) - today).days) for row in near), 101)
         self.assertLess(len(json.dumps(near)), 1_000_000)
 
     @unittest.skipUnless(importlib.util.find_spec("icalendar"), "needs icalendar")

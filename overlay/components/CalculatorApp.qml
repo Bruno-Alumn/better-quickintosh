@@ -56,10 +56,11 @@ Scope {
   const day=days=>new Date(now.getFullYear(),now.getMonth(),now.getDate()-days).getTime()
   return at>=day(0) ? 'Today':at>=day(1) ? 'Yesterday':at>=day(7) ? 'Previous 7 Days':at>=day(30) ? 'Previous 30 Days':'Earlier'
  }
+ readonly property string decimal:I18n.lang==='en' ? '.':','
  function formatted(value){
   if(state.mode==='programmer')return value
   const parts=String(value).split('.');if(parts[0].indexOf('e')>=0)return value
-  const decimal=I18n.lang.startsWith('pt') ? ',':'.',group=decimal===',' ? '.':','
+  const group=decimal===',' ? '.':','
   return parts[0].replace(/\B(?=(\d{3})+(?!\d))/g,group)+(parts.length>1 ? decimal+parts[1]:'')
  }
   function execute(action:string):void{
@@ -359,7 +360,7 @@ Scope {
      }
      Grid {id:numberKeys;columns:4;spacing:8;x:pad.stacked ? (pad.width-width)/2:extraKeys.visible ? extraKeys.width+10:0;y:pad.stacked ? extraKeys.height+18:0
       Repeater {model:['AC','±','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','mode','0','.','=']
-       CalcButton{required property string modelData;keyValue:modelData;label:modelData==='mode' ? '▦':modelData==='±' ? '+/−':modelData==='=' && app.state.rpn ? '↵':modelData;implicitWidth:pad.cell;implicitHeight:pad.rowHeight;textSize:modelData==='±' ? 23:modelData==='mode' ? 25:modelData==='=' && app.state.rpn ? 26:29;orange:['÷','×','−','+','='].includes(modelData);utility:['AC','±','%'].includes(modelData);enabled:app.state.mode!=='programmer' || !/^[0-9]$/.test(modelData) || Number(modelData)<app.state.base}
+       CalcButton{required property string modelData;keyValue:modelData;label:modelData==='mode' ? '▦':modelData==='±' ? '+/−':modelData==='=' && app.state.rpn ? '↵':modelData==='.' ? app.decimal:modelData;implicitWidth:pad.cell;implicitHeight:pad.rowHeight;textSize:modelData==='±' ? 23:modelData==='mode' ? 25:modelData==='=' && app.state.rpn ? 26:29;orange:['÷','×','−','+','='].includes(modelData);utility:['AC','±','%'].includes(modelData);enabled:app.state.mode!=='programmer' || !/^[0-9]$/.test(modelData) || Number(modelData)<app.state.base}
       }
      }
     }

@@ -127,6 +127,7 @@ Singleton {
         return "none"
     }
 
-    readonly property string primaryKind: root.topUrgent ? root.topUrgent.kind : root.ambientKind
+    // What rings comes first: its page has the buttons that stop it.
+    readonly property string primaryKind: root.alarmFiring ? "alarm" : root.timerFiring ? "timer" : root.topUrgent ? root.topUrgent.kind : root.ambientKind
     readonly property bool hasUrgentActivity: root.topUrgent !== null || root.alarmFiring || root.timerFiring
 }

@@ -15,6 +15,38 @@ Singleton {
     property int longBreakMinutes: 15
     property int cyclesBeforeLongBreak: 4
 
+    // The lengths are still there after the shell starts again.
+    property bool _restored: false
+    property bool _early: false // one was changed before the file was read: that one counts
+    onWorkMinutesChanged: _save()
+    onBreakMinutesChanged: _save()
+    function _save() { if (root._restored) _later.restart(); else root._early = true }
+    Timer {
+        id: _later
+        interval: 300 // a drag of the ruler is one change
+        onTriggered: _file.setText(JSON.stringify({ work: root.workMinutes, rest: root.breakMinutes }))
+    }
+    function _restore(text) {
+        if (root._restored) return
+        const early = root._early
+        let was = null
+        try { was = JSON.parse(text) } catch (error) {}
+        const minutes = (value, usual) => Number.isInteger(value) && value >= 1 && value <= 480 ? value : usual
+        const untouched = !root.running && root.remainingAtPauseMs === root._phaseDurationMs(root.phase)
+        if (root.workMinutes === 25) root.workMinutes = minutes(was?.work, 25)
+        if (root.breakMinutes === 5) root.breakMinutes = minutes(was?.rest, 5)
+        if (untouched) root.remainingAtPauseMs = root._phaseDurationMs(root.phase)
+        root._restored = true
+        if (early) root._save()
+    }
+    FileView {
+        id: _file
+        path: Quickshell.env("HOME") + "/.local/state/quickintosh/pomodoro.json"
+        printErrors: false
+        onLoaded: root._restore(text())
+        onLoadFailed: root._restore("")
+    }
+
     property bool running: false
 
     property string phase: "work"

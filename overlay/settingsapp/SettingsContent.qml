@@ -17,6 +17,9 @@ ScrollView{
  readonly property bool hotspotShown:pageId==='hotspot' && visible && !!QsWindow.window?.visible
  onHotspotShownChanged:Hotspot.watch(hotspotShown)
  Component.onDestruction:if(hotspotShown)Hotspot.watch(false)
+ // The clock of Date & Time: it goes on, and a page that comes back is not from the last visit.
+ SystemClock{id:pageClock;precision:SystemClock.Minutes;enabled:root.pageId==='datetime' && root.visible && !!root.QsWindow.window?.visible}
+ readonly property string nowText:I18n.date(pageClock.date,'d MMMM yyyy, '+(/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? 'HH:mm':'h:mm AP'))
  Connections{target:Hotspot;function onErrorChanged(){if(Hotspot.error)SettingsState.error=Hotspot.error}}
  readonly property var ethernetMonitor: pageId === 'network' ? NetworkManager : null
  onEthernetMonitorChanged: if (ethernetMonitor) Wired.refresh()
@@ -233,7 +236,7 @@ ScrollView{
    result.push(card('Open at Login',(stateData.login?.items || []).map(item=>toggle(item.name,item.enabled,'login-toggle',{target:item.id,description:item.description})), 'Choose which applications start when you sign in. The original login-item preferences are restored when leaving this rice.'))
    if(!stateData.login?.items?.length)result.push(card('Login Items',[info('Applications','None')]))
   }else if(pageId==='datetime'){
-   result.push(card('Date & Time',[info('Current Date',stateData.datetime?.date ? I18n.date(new Date(stateData.datetime.date),'d MMMM yyyy, '+(/H/.test(String(ShellConfig.options.topbar.clockFormat)) ? 'HH:mm':'h:mm AP')):undefined),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? 'On':'Off'),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? 'Synchronized':'Not synchronized')],'The system clock is managed by NixOS. Display formatting is configured separately for this shell.'))
+   result.push(card('Date & Time',[row('Current Date','info',{clock:true}),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? 'On':'Off'),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? 'Synchronized':'Not synchronized')],'The system clock is managed by NixOS. Display formatting is configured separately for this shell.'))
    result.push(card('Clock Display',[choice('Date & Time Format',['Date and 24-hour time','Date and 12-hour time','24-hour time','12-hour time','Custom'],customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? 4:clockFormats.indexOf(ShellConfig.options.topbar.clockFormat),'clock-format-preset'),...(customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? [row('Custom Format','field',{value:ShellConfig.options.topbar.clockFormat,action:'clock-format',description:I18n.tr('Example: ddd d MMM HH:mm')})]:[]),nav('menubar')]))
   }else if(pageId==='language'){
    result.push(card('Calendar',[choice('Holiday region',['Automatic','Brasil','United States','España','Portugal','México','United Kingdom','Canada'],['auto','BR','US','ES','PT','MX','GB','CA'].indexOf(SettingsPreferences.holidayRegion),'holiday-region')]))
@@ -809,7 +812,7 @@ ScrollView{
       liveVolume:modelData.action==='audio-volume'
       livePercentage:liveVolume || (modelData.action==='pref' && modelData.group==='notifications' && modelData.key==='soundVolume')
       valueIdentity:modelData.action==='audio-volume' ? String(modelData.target==='output' ? liveAudio.snapshot.output.id:liveAudio.snapshot.input.id):modelData.id
-      label:modelData.label;description:modelData.description || '';kind:modelData.kind;value:modelData.value || '';checked:!!modelData.checked
+      label:modelData.label;description:modelData.description || '';kind:modelData.kind;value:modelData.clock ? root.nowText:modelData.value || '';checked:!!modelData.checked
       maximumLength:modelData.maximumLength===undefined ? 32767:modelData.maximumLength
       choices:modelData.choices || [];selection:modelData.selection===undefined ? -1:modelData.selection;number:modelData.number || 0;minimum:modelData.minimum || 0;maximum:modelData.maximum===undefined ? 1:modelData.maximum;step:modelData.step || .01
       secondaryButtonText:modelData.action==='account-photo' && ProfileState.avatarPath ? I18n.tr('Remove Photo') : ''

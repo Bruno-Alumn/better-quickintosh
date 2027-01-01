@@ -109,7 +109,7 @@ RowLayout{visible:root.entry.type==='weather';Layout.fillWidth:true;Layout.minim
 WidgetFontPicker{visible:!['personalclock','musicsticker','textsticker','lyricssticker','image'].includes(root.entry.type);entry:root.entry}
 RowLayout{Layout.fillWidth:true;Layout.minimumHeight:40
       Text{text:I18n.tr('Size');color:Theme.textPrimary;Layout.fillWidth:true}
-      TahoeCombo{model:WidgetRegistry.sizesOf(root.entry.type,root.entry.variant || '');textRole:'';currentIndex:Math.max(0,model.indexOf(root.entry.size));displayText:WidgetRegistry.sizeLabels[currentText] || currentText;onActivated:i=>WidgetState.resizeWidget(WidgetState.editingZone,WidgetState.editingId,model[i])}
+      TahoeCombo{readonly property var sizes:WidgetRegistry.sizesOf(root.entry.type,root.entry.variant || '');model:sizes.map(size=>WidgetRegistry.sizeLabels[size] || size);currentIndex:Math.max(0,sizes.indexOf(root.entry.size));onActivated:i=>WidgetState.resizeWidget(WidgetState.editingZone,WidgetState.editingId,sizes[i])}
      }
 RowLayout{Layout.fillWidth:true;Layout.minimumHeight:40
       Text{text:I18n.tr('Appearance');color:Theme.textPrimary;Layout.fillWidth:true}

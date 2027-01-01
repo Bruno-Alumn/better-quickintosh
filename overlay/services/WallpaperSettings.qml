@@ -51,8 +51,9 @@ Singleton{
  function pathFor(name){const c=itemFor(name);return frames[name] || (Theme.isDark ? c.pathDark:c.pathLight) || c.path || ''}
  function videoFor(name){if(sharedVideos[name])return sharedVideos[name];const c=itemFor(name);return (Theme.isDark ? c.pathDark:c.pathLight) ? '' : (c.videoPath || '')}
  function isVideo(path){return /\.(mp4|webm|mkv|mov|m4v)$/i.test(path || '')}
- // Bundled images are kept in the user's home, so the same image can have two paths.
- function bundledName(path){return (/^(?:\/nix\/store\/[^/]+-quickintosh-source-[^/]+\/assets\/(?:wallpapers|colors)|.*\/\.local\/share\/quickintosh\/wallpapers)\/([^/]+)$/.exec(path || '') || [])[1] || ''}
+ // Bundled images are kept in the user's home, so the same image can have several paths: there, in the shell as
+ // tools/deploy.sh installs it, and in the package.
+ function bundledName(path){return (/^(?:(?:\/nix\/store\/[^/]+|.*\/\.local\/share\/quickintosh\/overlay)-quickintosh-source-[^/]+\/assets\/(?:wallpapers|colors)|.*\/\.local\/share\/quickintosh\/wallpapers)\/([^/]+)$/.exec(path || '') || [])[1] || ''}
  function sameWallpaper(a,b){return !!a && (a===b || !!bundledName(a) && bundledName(a)===bundledName(b))}
  function previewPath(name,target){
   if(target==='lockscreen')return options.lockscreenPath || ''
@@ -94,7 +95,7 @@ Singleton{
   if(!options.shuffleLast || options.shuffleLast>now){options.shuffleLast=now;return}
   if(!Shuffle.due(options.shuffleLast,now,options.shuffleSeconds))return
   const list=Shuffle.candidates(WallpaperLibrary.personal,WallpaperLibrary.shipped,favorites,options.shuffleFavorites)
-  const item=Shuffle.pick(list,options.path,options.shuffleRandom ? Math.random():-1)
+  const item=Shuffle.pick(list,previewPath('','desktop'),options.shuffleRandom ? Math.random():-1,sameWallpaper)
   if(!item)return
   options.shuffleLast=now
   apply('','desktop',item)
