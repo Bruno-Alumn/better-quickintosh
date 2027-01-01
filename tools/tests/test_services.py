@@ -506,10 +506,16 @@ class WallpaperShuffle(unittest.TestCase):
         code = "const root = {}, Theme = {isDark: true}, options = {path: '/h/.local/share/quickintosh/wallpapers/a.jpg', pathDark: ''}, profile = () => options;\n" \
             + qml("services/WallpaperSettings.qml", "bundledName", "sameWallpaper", "previewPath") + "\nconst {bundledName, sameWallpaper, previewPath} = root;\n" \
             + (SERVICES / "WallpaperShuffle.js").read_text(encoding="utf-8").replace(".pragma library", "") \
-            + "\nconst S = '/nix/store/x-quickintosh-source-1/assets/wallpapers/', list = ['a.jpg', 'b.jpg', 'c.jpg'].map(n => ({path: S + n}));" \
+            + "\nconst S = SHELL + '/assets/wallpapers/', list = ['a.jpg', 'b.jpg', 'c.jpg'].map(n => ({path: S + n}));" \
             + "\nconst next = random => pick(list, previewPath('', 'desktop'), random, sameWallpaper).path.slice(S.length);\n"
-        self.assertEqual(run_qml(code, "[next(-1), next(0), next(.99)]"), ["b.jpg", "b.jpg", "c.jpg"])
-        self.assertEqual(run_qml(code, "(options.pathDark = S + 'b.jpg', [next(-1), next(0), next(.99)])"), ["c.jpg", "a.jpg", "c.jpg"])  # what is seen counts
+        installed = re.search(r'^OV="\$HOME(/.*)"$', (REPO / "tools/deploy.sh").read_text(encoding="utf-8"), re.M)[1]
+        for shell in ("/h" + installed, "/nix/store/x-quickintosh-source-1"):
+            here = f"const SHELL = '{shell}';\n" + code
+            self.assertEqual(run_qml(here, "[next(-1), next(0), next(.99)]"), ["b.jpg", "b.jpg", "c.jpg"])
+            self.assertEqual(run_qml(here, "(options.pathDark = S + 'b.jpg', [next(-1), next(0), next(.99)])"), ["c.jpg", "a.jpg", "c.jpg"])  # what is seen counts
+            # One that was chosen from the package, before the shell was installed beside it.
+            self.assertEqual(run_qml(here, "(options.path = '/nix/store/y-quickintosh-source-0/assets/wallpapers/a.jpg', next(-1))"), "b.jpg")
+            self.assertEqual(run_qml(here, "(options.path = '/h/Pictures/a.jpg', next(-1))"), "a.jpg")  # only its name is the same
 
 
 class ClassicIsland(unittest.TestCase):
@@ -523,7 +529,7 @@ class ClassicIsland(unittest.TestCase):
 
 
 class Pomodoro(unittest.TestCase):
-    CODE = """const root = {workMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, phase: 'work', running: false, remainingAtPauseMs: 25 * 60000, _restored: false};
+    CODE = """const root = {workMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, phase: 'work', running: false, remainingAtPauseMs: 25 * 60000, _restored: false, _early: false, _save() { root.saved = true }};
 const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseMs / 60000];
 """
 
@@ -532,6 +538,7 @@ const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseM
         for saved, wanted in (('{"work": 50, "rest": 10}', [50, 10, 50]), ("", [25, 5, 25]), ('{"work": 0, "rest": "9"}', [25, 5, 25]), ("null", [25, 5, 25]), ('{"work": 481, "rest": 480}', [25, 480, 25])):
             self.assertEqual(run_qml(code, f"(root._restore({json.dumps(saved)}), shown())"), wanted, saved)
         self.assertEqual(run_qml(code, """(root.remainingAtPauseMs = 60000, root._restore('{"work": 50, "rest": 10}'), shown())"""), [50, 10, 1])  # one that has begun goes on
+        self.assertEqual(run_qml(code, """(root.workMinutes = 40, root._early = true, root._restore('{"work": 50, "rest": 10}'), [root.workMinutes, root.breakMinutes, root.saved])"""), [40, 10, True])
 
 
 class CalculatorNumbers(unittest.TestCase):
