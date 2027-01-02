@@ -458,7 +458,7 @@ class DockStackRemoval(unittest.TestCase):
         self.assertEqual(len(re.findall(r"(?<![\w.])folder=", source)), len(re.findall(r"(?<![\w.])folder=stackRoot=", source)))
         steps = "openStack(p('Downloads')); sub(p('Downloads/Sub')); remove()", "openStack(p('Downloads')); rightClick(p('Work')); remove()", "rightClick('recent'); remove()", "openStack('trash'); rightClick(p('Downloads')); remove()", \
             "openStack(p('Downloads')); sub(p('Work')); root.stackOpen = true; openStack(p('Work')); remove()"
-        code = "const log = [], p = name => '/home/me/' + name, Quickshell = {env: () => '/home/me'}, Qt = {point: () => 0}, DockDrag = {stackDragging: false};\n" \
+        code = "const log = [], p = name => '/home/me/' + name, DesktopFiles = {downloads: '/home/me/Downloads'}, Quickshell = {env: () => '/home/me'}, Qt = {point: () => 0}, DockDrag = {stackDragging: false};\n" \
             + "const options = {set showTrash(v) { log.push('trash') }, set showRecentFiles(v) { log.push('recent') }, set showDownloads(v) { log.push('downloads') }}, controller = {unpinFile: path => log.push(path)};\n" \
             + "const scope = {folder: '', stackRoot: '', stackOpen: false, stackMenuOnly: false, stackDropMode: false, stackTitle: '', stackPoint: 0, frozenZoomIndex: 0, hoveredIndex: 0, stackPending: false, send() {}, preference() {}}, root = scope;\n" \
             + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "openStack") + "\nvar remove = () => " + handler("onRemoveRequested") + ", sub = " + handler("onFolderRequested") \
@@ -656,6 +656,11 @@ class Translations(unittest.TestCase):
         self.assertEqual(run('{"a": "1"}', ""), {"en": {"a": "x"}, "es": {"a": "1"}})
         self.assertEqual(run('{"a": "1"}', "[]")["es"], {"a": "1"})
 
+    def test_what_a_worker_says(self):
+        code = "const root = {}, catalog = {'It is there': 'Ya existe', 'a: b': 'c'}, tr = text => catalog[text] || text;\n" + qml("services/I18n.qml", "problem")
+        self.assertEqual(run_qml(code, "['It is there', 'It is there: Notes: old.txt', 'a: b', 'Something else: x', '', undefined].map(root.problem)"),
+                         ["Ya existe", "Ya existe: Notes: old.txt", "c", "Something else: x", "", ""])
+
     def test_our_own_texts(self):
         check = load(REPO / "tools/check-translations.py", "check_translations")
         folder = REPO / "overlay/assets/i18n"
@@ -822,16 +827,148 @@ class LookOfOtherApps(unittest.TestCase):
         self.assertEqual(told, ["shell.qml"])
 
 
+def library(path, name):
+    """A QML library file as an object with its functions."""
+    source = (REPO / "overlay" / path).read_text(encoding="utf-8").replace(".pragma library", "", 1)
+    return f"const {name} = (() => {{ {source}\nreturn {{{', '.join(re.findall(r'^function (\w+)', source, re.M))}}} }})();\n"
+
+
+class DockClicks(unittest.TestCase):
+    """tahoedock/DockPolicy.js: which window a click on an icon brings."""
+    def ask(self, expression):
+        return run_qml(library("tahoedock/DockPolicy.js", "Policy")
+                       + "const w = (address, ws, focusOrder, more) => Object.assign({address, ws, focusOrder, wsName: String(ws)}, more), names = list => list.map(x => x.address).join('');", expression)
+
+    def test_a_window_on_this_space_comes_first(self):
+        windows = "[w('a', 2, 0), w('b', 1, 5), w('c', 1, 3)]"
+        self.assertEqual(self.ask(f"[[1], [2], [3], [1, 2]].map(spaces => names(Policy.nearest({windows}, spaces)))"), ["cb", "a", "acb", "acb"])
+        staged = "[w('a', 2, 0), w('b', -95, 1, {wsName: 'special:qistage_1'}), w('m', -98, 2, {wsName: 'special:minimized'})]"
+        self.assertEqual(self.ask(f"[[1], [3]].map(spaces => names(Policy.nearest({staged}, spaces)))"), ["b", "ab"], "beside the stage is here too, and reachable from other Spaces; minimized is nowhere")
+        self.assertEqual(self.ask("names(Policy.nearest([w('m', -98, 2, {wsName: 'special:minimized'})], [1]))"), "")
+
+    def test_the_icon_of_the_app_in_front_goes_on_to_the_next_space(self):
+        windows = "[w('a', 1, 0), w('b', 1, 4), w('c', 2, 5), w('d', 2, 2), w('e', 4, 1)]"
+        on = lambda windows, space, active: self.ask(f"names(Policy.onward({windows}, [{space}], '{active}'))")
+        self.assertEqual(on(windows, 1, "a"), "dc", "the next Space, its last used window first")
+        self.assertEqual(on("[w('a', 1, 2), w('b', 2, 0), w('e', 4, 1)]", 2, "b"), "e")
+        self.assertEqual(on("[w('a', 1, 2), w('b', 2, 1), w('e', 4, 0)]", 4, "e"), "a", "and from the last one to the first")
+        self.assertEqual(on("[w('a', 1, 0), w('b', -95, 1, {wsName: 'special:qistage_2'})]", 1, "a"), "b", "includes Stage Manager-parked windows on other Spaces")
+        self.assertEqual(on(windows, 1, "x"), "ab", "another app is in front: its windows here")
+        self.assertEqual(on("[w('a', 1, 0), w('b', 1, 4)]", 1, "a"), "ab", "it is on this Space only")
+        self.assertEqual(on("[w('a', 1, 0), w('m', -98, 1, {wsName: 'special:minimized'})]", 1, "a"), "a")
+
+    def test_what_the_setting_says(self):
+        code = "const put = x => /^special:minimized/.test(x.wsName), here = [w('b', 1, 1), w('a', 1, 0)], away = [w('m', -98, 3, {wsName: 'special:minimized'}), w('n', -98, 2, {wsName: 'special:minimized'})], " \
+            + "told = (action, windows, active) => { const d = Policy.choose(action, windows, active, put); return d.op + (d.target ? ' ' + d.target.address : '') };"
+        ask = lambda expression: self.ask(f"(() => {{ {code} return {expression} }})()")
+        self.assertEqual(ask("['default', 'focus', 'new'].map(action => told(action, here.concat(away), 'a'))"), ["bring", "bring", "new"])
+        self.assertEqual(ask("[told('toggle', here, 'a'), told('toggle', here, 'x')]"), ["minimize a", "bring"])
+        self.assertEqual(ask("[told('restore', here.concat(away), 'a'), told('restore', here, 'a')]"), ["window n", "bring"], "the last one that was minimized")
+        self.assertEqual(ask("[told('cycle', here, 'a'), told('cycle', here, 'b'), told('cycle', here, 'x'), told('cycle', [here[0]], 'b')]"), ["window b", "window a", "bring", "bring"])
+
+    def test_one_icon_can_stand_for_two_apps(self):
+        code = "const whose = x => ({code: 'code', insiders: 'code-insiders'})[x.cls] || '', all = [w('a', 1, 0, {cls: 'code'}), w('b', 1, 1, {cls: 'insiders'}), w('c', 1, 2, {cls: 'electron'})]; return "
+        ask = lambda expression: self.ask(f"(() => {{ {code + expression} }})()")
+        self.assertEqual(ask("[names(Policy.belonging(all, 'code', whose, true)), names(Policy.belonging(all, 'code-insiders', whose, false))]"), ["a", "b"])
+        self.assertEqual(ask("names(Policy.belonging([all[1]], 'code', whose, true))"), "", "only the other app is open")
+        self.assertEqual(ask("[true, false].map(icon => names(Policy.belonging([all[2]], 'code', whose, icon)))"), ["c", ""], "its class does not say what it is: the icon does")
+
+
+class DockStarts(unittest.TestCase):
+    """tahoedock/TahoeDockSurface.qml: which application an icon is, and one that was started and has no window yet."""
+    def ask(self, steps):
+        code = library("tahoedock/DockPolicy.js", "Policy") + """let time = 1e6; Date.now = () => time;
+            const log = [], installed = {'brave-browser': {id: 'brave-browser', startupClass: 'brave-browser'}, code: {id: 'code', startupClass: 'Code'}, 'code-insiders': {id: 'code-insiders', startupClass: ''}, slack: {id: 'slack', startupClass: ''}};
+            const DesktopEntries = {heuristicLookup: name => installed[String(name).toLowerCase()] || null}, RunningApps = {expect: name => log.push('expect ' + name)}, raising = {entry: null, panels: 0, restart() { log.push('later') }};
+            const w = (address, cls) => ({address, cls, ws: 1, focusOrder: 1}), app = (key, ...instances) => ({kind: 'app', key, cmd: key, instances});
+            const scope = {starting: {}, entries: [app('brave'), {kind: 'separator'}, app('code', w('a', 'code-insiders')), app('slack', w('s', 'electron')), {kind: 'app', key: 'minimized-0x1', instances: [w('m', 'Brave-browser')]}],
+                controller: {pinnedApps: [{cmd: 'brave', icon: 'brave-browser'}, {cmd: 'code', icon: '/home/me/code.png'}], pinnedKey: pin => pin.cmd},
+                bringNow() { log.push('bring ' + raising.entry.instances.map(x => x.address)) }, launchApplication: entry => log.push('start ' + entry.key)}, root = scope;
+            with (scope) { """ + qml("tahoedock/TahoeDockSurface.qml", "desktopOf", "noteStart", "expectWindow", "settleStarts", "launchOnce", "raiseRunning") + "}\n" \
+            + "const brave = scope.entries[0], code = scope.entries[2];\n"
+        return run_qml(code, f"(() => {{ with (scope) {{ {steps} }} }})()")
+
+    def test_which_application_an_icon_is(self):
+        self.assertEqual(self.ask("return scope.entries.filter(e => e.kind === 'app').map(e => desktopOf(e)?.id || '')"), ["brave-browser", "code", "slack", ""])
+
+    def test_a_second_click_does_not_start_it_twice(self):
+        self.assertEqual(self.ask("launchOnce(brave); time += 3000; settleStarts(); launchOnce(brave); return log"), ["expect brave-browser", "start brave"])
+        self.assertEqual(self.ask("launchOnce(brave); brave.instances.push(w('b', 'brave-browser')); settleStarts(); return scope.starting"), {}, "its window is there")
+        self.assertEqual(self.ask("launchOnce(brave); time += 11000; settleStarts(); launchOnce(brave); return log.filter(x => x.startsWith('start'))"), ["start brave", "start brave"], "nothing came of it")
+
+    def test_spotlight_finds_the_windows_of_an_app(self):
+        raised = lambda name, before="": self.ask(f"{before}; return [raiseRunning(installed['{name}']), log]")
+        self.assertEqual(raised("code-insiders"), [True, ["bring a"]], "behind the icon of another app")
+        self.assertEqual(raised("code"), [False, ["expect code"]], "only the other app is open")
+        self.assertEqual(raised("code", "code.instances.push(w('b', 'Code'))"), [True, ["bring b"]])
+        self.assertEqual(raised("slack"), [True, ["bring s"]], "Electron does not say what it is")
+        self.assertEqual(raised("brave-browser", "scope.entries.pop()"), [False, ["expect brave-browser"]])
+        self.assertEqual(raised("brave-browser", "scope.entries.pop(); noteStart(brave)"), [True, ["expect brave-browser"]], "it is starting already")
+        self.assertEqual(raised("brave-browser", "raising.panels = 1"), [True, ["later"]], "once the panel is gone")
+
+    def test_not_installed_only_clears_its_own_starting_key(self):
+        code = "const notified = [], Quickshell = {execDetached: cmd => notified.push(cmd)}, I18n = {tr: s => ({arg: v => s.replace('%1', v)})};\n" \
+            + "const scope = {starting: {a: 100, b: 200}}, root = scope;\n" \
+            + "with (scope) { " + qml("tahoedock/TahoeDockSurface.qml", "notInstalled") + " }\n"
+        self.assertEqual(run_qml(code, "(scope.notInstalled('b', 'Ghost'), [Object.keys(scope.starting), notified.length])"), [["a"], 1])
+
+    def test_click_boxes_coalesce_without_starvation_and_exact_edges(self):
+        code = "const writes = [], file = {setText: t => writes.push(t)}, writing = {running: false, starts: 0, start() { this.running = true; this.starts++ }, fire() { this.running = false; scope.flush() }};\n" \
+            + "const scope = {taken: {}, dirty: false, scale: 1.2}, root = scope;\n" \
+            + "with (scope) { " + qml("services/ClickBoxes.qml", "put", "flush") + " }\n"
+        out = run_qml(code, """(() => {
+            scope.put('a', 'qs-island', 'eDP-1', [{x: 10.6, y: 0, width: 10.6, height: 10}]);
+            const starts1 = writing.starts;
+            // Identical integer result does not re-dirty or restart.
+            scope.put('a', 'qs-island', 'eDP-1', [{x: 10.6, y: 0, width: 10.6, height: 10}]);
+            // Continuous animation updates while timer is running do not restart or starve it.
+            scope.put('b', 'quickshell:dock', 'eDP-1', [{x: 0, y: 0, width: 100, height: 50}]);
+            const starts2 = writing.starts;
+            writing.fire();
+            // Zero-size box is skipped and clears entry.
+            scope.put('a', 'qs-island', 'eDP-1', [{x: 0, y: 0, width: 0, height: 10}]);
+            writing.fire();
+            return [starts1, starts2, writes];
+        })()""")
+        self.assertEqual(out[0], 1)
+        self.assertEqual(out[1], 1, "does not restart timer during continuous updates")
+        # 10.6*1.2 = 12.72 -> floor=12; (10.6+10.6)*1.2 = 25.44 -> ceil=26 -> width = 26-12 = 14
+        self.assertIn("qs-island\teDP-1\t12\t0\t14\t12\n", out[2][0])
+        self.assertIn("quickshell:dock\teDP-1\t0\t0\t120\t60\n", out[2][0])
+        self.assertEqual(out[2][1], "quickshell:dock\teDP-1\t0\t0\t120\t60\n")
+
+
+class DockMenuItems(unittest.TestCase):
+    """tahoedock/DockMenuModel.js"""
+    def menu(self, context):
+        return run_qml(library("tahoedock/DockMenuModel.js", "Menu") + "const w = (address, wsName, more) => Object.assign({address, wsName, title: address, focusOrder: 1}, more);\n",
+                       f"Menu.build({context}).map(i => i.separator ? '-' : (i.enabled ? '' : 'no ') + i.label)")
+
+    def test_hide_and_show(self):
+        last = lambda windows: self.menu(f"{{key: 'mail', name: 'Mail', windows: [{windows}]}}")[-2]
+        self.assertEqual(last("w('0xa', '1')"), "Hide")
+        self.assertEqual(last("w('0xa', 'special:hidden_mail', {hidden: true})"), "Show")
+        self.assertEqual(last("w('0xa', 'special:hidden_mail', {hidden: true}), w('0xb', 'special:hidden_qimin_1_1')"), "Show", "minimized before it was hidden")
+        self.assertEqual(last("w('0xa', 'special:hidden_mail', {hidden: true}), w('0xb', '2')"), "Hide", "a window has opened since")
+        self.assertEqual(last("w('0xa', 'special:minimized')"), "no Hide", "there is nothing to hide")
+
+    def test_the_icon_of_a_minimized_window_is_that_windows(self):
+        self.assertEqual(self.menu("{mode: 'window', key: 'minimized-0xa', name: 'Notes.txt', windows: [w('0xa', 'special:hidden_qimin_1_1')]}"), ["0xa", "-", "Close Window"])
+
+
 class DockMenuShow(unittest.TestCase):
     def test_every_window_comes_back_to_its_own_space(self):
-        code = "const log = [], tahoeSurface = {focusWindow: a => log.push('focus ' + a)}, Hyprland = {focusedWorkspace: {id: 9}}, Quickshell = {execDetached: c => log.push('restore ' + c[c.length - 1]), shellDir: ''};\n" \
-            + "const root = {hiddenDestinations: {'0xa': 2, '0xb': 3}, dispatchLua: s => log.push(s.replace(/\\s/g, ''))}, dockRoot = root;\n" + qml("ui/dock/Dock.qml", "bringBack", "unhideWindows", "cycleWindow") \
+        code = library("tahoedock/DockMenuModel.js", "MenuModel") + "const log = [], tahoeSurface = {focusWindow: a => log.push('focus ' + a)}, Hyprland = {focusedWorkspace: {id: 9}}, Quickshell = {execDetached: c => log.push('restore ' + c[c.length - 1]), shellDir: ''};\n" \
+            + "const root = {hiddenDestinations: {'0xa': 2, '0xb': 3}, dispatchLua: s => log.push(s.replace(/\\s/g, ''))}, dockRoot = root;\n" + qml("ui/dock/Dock.qml", "bringBack", "unhideWindows", "cycleWindow", "showWindow") \
             + "const w = (address, focusOrder, wsName, more) => Object.assign({address, focusOrder, wsName, ws: -98, hidden: true, cls: 'mail'}, more);\n"
         code += "root.menuInstances = [w('0xa', 2, 'special:hidden_mail'), w('0xb', 1, 'special:hidden_mail', {cls: 'mail-2'}), w('0xc', 3, 'special:hidden_mail'), w('finder-minimized:1', 4, '')];\n"
         moves = [step for a, ws in (("0xa", 2), ("0xb", 3), ("0xc", 9)) for step in
                  (f'hl.dsp.window.move({{workspace={ws},window="address:{a}",follow=false}})', f'hl.dsp.window.tag({{tag="-quickintosh-hidden",window="address:{a}"}})')]
-        self.assertEqual(run_qml(code, "(root.unhideWindows(), log)"), ["restore finder-minimized:1", *moves, "focus 0xb"])
+        self.assertEqual(run_qml(code, "(root.unhideWindows(), log)"), [*moves, "focus 0xb"], "what was minimized before stays so")
+        self.assertEqual(run_qml(code, "(root.menuInstances = root.menuInstances.slice(3), root.unhideWindows(), log)"), ["restore finder-minimized:1"])
         self.assertEqual(run_qml(code, "(root.cycleWindow('mail', [w('0xa', 1, '2', {ws: 2, hidden: false})]), log)"), ["focus 0xa"])
+        # One window of a hidden application, by its name in the menu: all of its windows, and no others.
+        self.assertEqual(run_qml(code, "(root.showWindow(root.menuInstances[0], root.menuInstances.slice(0, 3)), log)"), [*moves[:2], *moves[4:], "focus 0xa"])
 
 
 class DockByKeyboard(unittest.TestCase):
@@ -932,6 +1069,24 @@ class MissionControl(unittest.TestCase):
         code = "const asked = [], root = {opened: true, output: 'DP-1', leaveThen: then => root.then = then, targetOn: () => root.space, focusWorkspace: id => asked.push(id)};" \
             " const opened = true, output = 'DP-1', targetOn = root.targetOn, leaveThen = root.leaveThen, focusWorkspace = root.focusWorkspace; let closedHere = %s; root.space = 1;\n" + qml("services/WorkspaceOverviewState.qml", "close")
         self.assertEqual([run_qml(code % closed, "(root.close(), root.space = 2, root.then(), asked)") for closed in ("false", "true")], [[], [1]])
+
+
+class AssignedSpaces(unittest.TestCase):
+    """An application that the menu of its Dock icon assigned to a Space."""
+    def ask(self, steps):
+        code = "let time = 1e6; Date.now = () => time; const log = [], SettingsPreferences = {spaceAssignments: {mail: 2, notes: 'all'}}, Model = {selector: a => 'address:' + a}, WorkspaceOverviewState = {assignmentKey: name => String(name).toLowerCase()};\n" \
+            + "const running = {asked: {}}, moveWindow = (address, space) => log.push(address + ' to ' + space), dispatch = text => log.push(text.replace(/\\s/g, '')), assignmentKey = WorkspaceOverviewState.assignmentKey;\n" \
+            + "const expect = name => running.expect(name), RunningApps = running; const {asked} = running;\n" \
+            + "{ const root = running; " + qml("services/RunningApps.qml", "expect", "expected") + " }\nconst root = {}; " + qml("services/WorkspaceOverviewState.qml", "applyAssignment")
+        return run_qml(code, f"(() => {{ {steps}; return log }})()")
+
+    def test_who_opens_it_goes_along(self):
+        self.assertEqual(self.ask("expect('Mail'); time += 8000; root.applyAssignment('mail', '0xa', '1')"), ["0xa to 2", 'hl.dsp.focus({window="address:0xa"})'])
+        self.assertEqual(self.ask("root.applyAssignment('mail', '0xa', '1')"), ["0xa to 2"], "it opened by itself")
+        self.assertEqual(self.ask("expect('Mail'); time += 30000; root.applyAssignment('mail', '0xa', '1')"), ["0xa to 2"], "long ago")
+        self.assertEqual(self.ask("expect('Mail'); root.applyAssignment('mail', '0xa', '1'); log.length = 0; root.applyAssignment('mail', '0xb', '1')"), ["0xb to 2"], "only the first window")
+        self.assertEqual(self.ask("expect('Mail'); root.applyAssignment('mail', '0xa', '2'); root.applyAssignment('other', '0xa', '1')"), [], "it is there, or has no Space of its own")
+        self.assertEqual(self.ask("root.applyAssignment('notes', '0xa', '1')"), [f'hl.dsp.window.{what}({{action="enable",window="address:0xa"}})' for what in ("float", "pin")])
 
 
 class DoneSound(unittest.TestCase):
@@ -1281,7 +1436,8 @@ class DesktopIcons(unittest.TestCase):
 
     def test_spotlight_brings_an_app_forward_once(self):
         code = """const asked = [], WorkspaceOverviewState = {opened: false}, Hyprland = {usingLua: true, focusedWorkspace: {id: 1}, dispatch: text => asked.push(text)};
-            const root = {}, raising = {entry: null, panels: 0, special: false, stop: () => {}}, bring = entry => asked.push('worker'), bringNow = () => root.bringNow();
+            const root = {}, raising = {entry: null, panels: 0, special: false, stop: () => {}}, bring = entry => asked.push('worker'), bringNow = () => root.bringNow(),
+                nearest = entry => entry.instances.slice().sort((a, b) => a.focusOrder - b.focusOrder);
             const app = ws => ({instances: [{address: '0xb', ws: ws, focusOrder: 2}, {address: '0xa', ws: ws, focusOrder: 1}]});
         """ + qml("tahoedock/TahoeDockSurface.qml", "panelEvent", "bringNow")
         panel = "root.panelEvent('openlayer', 'quickshell:spotlight'), raising.entry = app(%s), root.panelEvent('closelayer', 'quickshell:dock'), asked.push('gone'), root.panelEvent('closelayer', 'quickshell:spotlight'), root.panelEvent('closelayer', 'quickshell:spotlight')"
@@ -3781,6 +3937,13 @@ class TrayFiles(unittest.TestCase):
         self.copy(shelf, [self.home / "many", good])
         made = next((self.home / "Downloads").iterdir())
         self.assertEqual(sorted(str(p.relative_to(made)) for p in made.rglob("*")), ["good", "many", "many/a", "many/b"])
+
+    def test_downloads_have_the_name_of_the_system(self):
+        (self.home / ".config").mkdir(exist_ok=True)
+        (self.home / ".config/user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Descargas"\n')
+        self.copy(self.shelf(), [self.file("in/good")])
+        self.assertEqual(len(list((self.home / "Descargas").iterdir())), 1)
+        self.assertFalse((self.home / "Downloads").exists())
 
     def test_a_note_keeps_its_line_endings_and_permissions(self):
         vault = load(REPO / "overlay/island-shelf/vault_ops.py", "vault_ops").VaultOperations()

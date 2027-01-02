@@ -137,8 +137,13 @@ Singleton {
     // Only act on creation so manually moving an existing window always wins.
     function applyAssignment(name, address, workspace) {
         if (!Object.keys(SettingsPreferences.spaceAssignments).length || !name || !Model.selector(address) || !/^\d+$/.test(workspace)) return
-        const target = SettingsPreferences.spaceAssignments[assignmentKey(name)]
-        if (Number.isSafeInteger(target) && target > 0 && target !== Number(workspace)) moveWindow(address, target)
+        const key = assignmentKey(name), target = SettingsPreferences.spaceAssignments[key], wanted = RunningApps.expected(key)
+        if (Number.isSafeInteger(target) && target > 0 && target !== Number(workspace)) {
+            moveWindow(address, target)
+            // Whoever opened it goes along. A window that comes by itself takes nobody to another Space.
+            const window = Model.selector(address)
+            if (wanted) dispatch('hl.dsp.focus({window="' + window + '"})', 'focuswindow ' + window)
+        }
         if (target === "all") for (const action of ["float", "pin"])
             dispatch('hl.dsp.window.' + action + '({action="enable",window="' + Model.selector(address) + '"})',
                 (action === "float" ? "setfloating " : "pin ") + Model.selector(address))

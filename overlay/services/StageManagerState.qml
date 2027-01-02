@@ -175,8 +175,13 @@ Singleton {
         for (const c of row.windows) if (Model.origin(c)) move(c, space)
         if (!join) park(space, all.filter(r => r.active && r.key !== row.key))
         recent = [chosen.address, ...recent.filter(a => a !== chosen.address)]
-        Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + chosen.address + '"})' : 'focuswindow address:' + chosen.address)
+        show(chosen.address)
         settle.restart()
+    }
+    // The focus alone leaves a window behind the others of its app.
+    function show(address) {
+        Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + address + '"})' : 'focuswindow address:' + address)
+        Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.window.alter_zorder({mode="top",window="address:' + address + '"})' : 'alterzorder top,address:' + address)
     }
     function detach(c) {
         if (!enabled || !Model.eligible(c) || Model.origin(c)) return
@@ -219,7 +224,7 @@ Singleton {
             for (const c of front.windows) if (Model.origin(c)) move(c, space)
             // The last window here was closed: the next one gets the keyboard too.
             if (back.length && !ToplevelManager.activeToplevel && Hyprland.focusedMonitor?.name === monitor.name)
-                Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:' + back[0].address + '"})' : "focuswindow address:" + back[0].address)
+                show(back[0].address)
             park(space, visible.slice(1))
         }
     }

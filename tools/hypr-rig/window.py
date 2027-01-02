@@ -1,7 +1,7 @@
-"""window.py CLASS WIDTH HEIGHT: a GTK window. It minimizes itself when it gets SIGUSR1, and goes to full
-screen and back when it gets SIGHUP. It prints the keys that reach it, clicks with
-1 for Shift and 4 for Ctrl, and with RIG_TEXT=1 it is
-a text field and prints what is in it. GDK_BACKEND=x11 makes it an X11 one."""
+"""window.py CLASS WIDTH HEIGHT: a GTK window. It minimizes itself when it gets SIGUSR1, goes to full
+screen and back when it gets SIGHUP, and makes itself large and small again when it gets SIGWINCH. It prints the
+keys that reach it, clicks with 1 for Shift and 4 for Ctrl, and with RIG_TEXT=1 it is a text field and prints what
+is in it. With RIG_BAR=1 it has a title bar of its own. GDK_BACKEND=x11 makes it an X11 one."""
 import json
 import os
 import signal
@@ -21,6 +21,10 @@ def activate(app):
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (w.minimize(), True)[1])
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGHUP,
                          lambda: (w.unfullscreen() if w.is_fullscreen() else w.fullscreen(), True)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGWINCH,
+                         lambda: (w.unmaximize() if w.is_maximized() else w.maximize(), True)[1])
+    if os.environ.get("RIG_BAR"):
+        w.set_titlebar(Gtk.HeaderBar())
     keys = Gtk.EventControllerKey()
     keys.connect("key-pressed", lambda _c, key, *_: print("key", Gdk.keyval_name(key), flush=True))
     w.add_controller(keys)

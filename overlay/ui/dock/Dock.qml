@@ -1,6 +1,7 @@
 import qs.tahoedock
 import QtQuick
 import "../../tahoedock/AppIdentity.js" as AppIdentity
+import "../../tahoedock/DockMenuModel.js" as MenuModel
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
@@ -417,8 +418,11 @@ Scope {
 
     function cycleWindow(groupKey, instances) {
         if (!instances || instances.length === 0) return
-        var inst = instances.slice().sort(function(a, b) { return a.focusOrder - b.focusOrder })[0]
-        // The windows of an application that was hidden come back together.
+        dockRoot.showWindow(instances.slice().sort(function(a, b) { return a.focusOrder - b.focusOrder })[0], instances)
+    }
+
+    // The windows of an application that was hidden come back together.
+    function showWindow(inst, instances) {
         dockRoot.bringBack(inst.hidden ? instances.filter(function(i) { return i.hidden && i.cls === inst.cls }) : [inst])
         tahoeSurface.focusWindow(inst.address)
     }
@@ -594,22 +598,27 @@ Scope {
 
     function hideWindows() {
         const destinations=Object.assign({},dockRoot.hiddenDestinations)
-        for(const inst of dockRoot.menuInstances)if(inst.ws>0)destinations[inst.address]=inst.ws
+        // As with Cmd+H: what is minimized stays minimized.
+        const open=dockRoot.menuInstances.filter(w => !MenuModel.minimized(w))
+        for(const inst of open)if(inst.ws>0)destinations[inst.address]=inst.ws
         dockRoot.hiddenDestinations=destinations;dockRoot.saveState()
 
         var wsName = "special:" + dockRoot.hiddenWorkspaceName(dockRoot.menuGroupKey)
-        for (var i = 0; i < dockRoot.menuInstances.length; i++) {
-            // Same tag as Cmd+H, so a click on the icon brings back every window.
-            dockRoot.dispatchLua('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:' +
-                                  dockRoot.menuInstances[i].address + '" })')
-            dockRoot.dispatchLua('hl.dsp.window.move({ workspace = "' + wsName + '", window = "address:' +
-                                  dockRoot.menuInstances[i].address + '", follow = false })')
-        }
+        const addrs = open.map(w => w.address).filter(a => /^0x[0-9a-f]+$/i.test(a))
+        if (!addrs.length) return
+        // Wait for the Dock menu to give up the keyboard before hiding, then focus the next visible window.
+        const list = "{" + addrs.map(a => JSON.stringify(a)).join(",") + "}"
+        Quickshell.execDetached(["hyprctl", "eval",
+            "if MACOS_APP and MACOS_APP.hide_group then MACOS_APP.hide_group(" + list + "," + JSON.stringify(wsName) + ")"
+            + " else for _,a in ipairs(" + list + ") do"
+            + " hl.dispatch(hl.dsp.window.tag({tag='+quickintosh-hidden',window='address:'..a}))"
+            + " hl.dispatch(hl.dsp.window.move({workspace=" + JSON.stringify(wsName) + ",window='address:'..a,follow=false}))"
+            + " end end"])
     }
 
     function unhideWindows() {
-        const windows = []
-        for (const inst of dockRoot.menuInstances) {
+        const windows = [], hidden = dockRoot.menuInstances.filter(MenuModel.hidden)
+        for (const inst of hidden.length ? hidden : dockRoot.menuInstances) {
             if(inst.address.indexOf('shell-minimized:')===0)
                 Quickshell.execDetached(["/nix/store/vq4nai7cxppipd3qgirdnma27hxm0m8y-python3-3.14.7-env/bin/python3",Quickshell.shellDir+'/tahoedock/window_state.py','restore-hidden',inst.address])
             else if(inst.address.indexOf('finder-minimized:')===0)

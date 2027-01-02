@@ -281,5 +281,21 @@
  "No place with this name was found.": "No se ha encontrado ningún lugar con este nombre.",
  "Foco": "Concentración",
  "Concentration": "Concentración",
- "Concentración": "Concentración"
+ "Concentración": "Concentración",
+ "%1 item will be permanently deleted.\nYou can’t undo this action.": "Se eliminará %1 elemento permanentemente.\nEsta acción no se puede deshacer.",
+ "“%1” can’t be opened": "No se puede abrir “%1”",
+ "The application is no longer installed.": "La aplicación ya no está instalada.",
+ "Unable to complete file operation": "No se pudo completar la operación con archivos",
+ "The window has closed": "La ventana se ha cerrado",
+ "That name already exists": "Ese nombre ya existe",
+ "Choose a simple file name": "Elige un nombre de archivo sencillo",
+ "Choose a ZIP archive": "Elige un archivo ZIP",
+ "Archive is too large": "El archivo comprimido es demasiado grande",
+ "Selection is too large": "La selección es demasiado grande",
+ "A destination file already exists": "Ya existe un archivo en el destino",
+ "Cannot copy a folder into itself": "No se puede copiar una carpeta dentro de sí misma",
+ "File transfer failed": "No se pudieron transferir los archivos",
+ "Saved copy": "Copia guardada",
+ "Saved %1": "Se ha guardado %1",
+ "Folder is unavailable": "La carpeta no está disponible"
 }

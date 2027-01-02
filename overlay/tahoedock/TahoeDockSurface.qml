@@ -5,6 +5,7 @@ import qs.services as RenderPolicy
 import qs.components
 import QtQuick
 import "DockPolicy.js" as Policy
+import "DockMenuModel.js" as MenuModel
 import "../components/MenuKeys.js" as MenuKeys
 import "AppIdentity.js" as AppIdentity
 import QtQuick.Layouts
@@ -42,13 +43,15 @@ Scope {
  function blocked(key){return options.recentAppBlacklist.some(item=>String(item.key || item).toLowerCase()===String(key).toLowerCase())}
  function removeRecent(key,name,permanent){if(permanent && !blocked(key))options.recentAppBlacklist=options.recentAppBlacklist.concat([{key:key,name:name || key}]);recentApps=recentApps.filter(app=>app.key!==key);send({action:'forget',key:key})}
  function focusWindow(address,candidates){
-  if (WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(address)) {
-   WorkspaceOverviewState.showWindow(address)
+  const minimized=entries.some(e=>(e.instances || []).some(w=>w.address===address && MenuModel.native(w) && MenuModel.minimized(w)))
+  if(WorkspaceOverviewState.opened){
+   // What comes back does so once the overview has gone: it covers the window, and takes the keyboard from it.
+   if(minimized || !/^0x[0-9a-f]+$/i.test(address))WorkspaceOverviewState.leaveThen(()=>root.focusWindow(address,candidates))
+   else WorkspaceOverviewState.showWindow(address)
    return
   }
-  if (StageManagerState.selectAddress(address)) return
-  for(const entry of entries)for(const w of entry.instances || [])
-   if(w.address===address && WindowManager.rank(w.wsName)){WindowManager.request(address,true);return}
+  if(StageManagerState.selectAddress(address))return
+  if(minimized){WindowManager.request(address,true);return}
   send({action:'focusWindow',address:address,candidates:candidates || []})}
  function emptyTrash(){if(trashCount>0)Quickshell.execDetached(['pw-play','--volume','0.60',Quickshell.env('HOME')+'/.local/share/quickintosh/sounds/empty-trash.wav']);root.emptyAsked=Date.now();send({action:'empty'})}
  // When the Trash was last asked to be emptied; 0 once the worker has said that it is done.
@@ -180,7 +183,7 @@ Scope {
      : dockGlass.ready && dockGlass.captureSettled),
     obstructed:!!windowWatcher.item?.settledBlocked,monitor:dock.screen?.name,
     applications:controller.groupedClients.map(g=>({id:g.key,name:g.displayName,icon:g.iconPath,windows:g.instances.length})),
-    entries:root.entries.filter(e=>e.kind==='app').map(e=>({key:e.key,name:e.name,pinned:!!e.pinned,running:!!e.running,windows:(e.instances||[]).length})),
+    entries:root.entries.map((e,i)=>({kind:e.kind,key:e.key || '',name:e.name,pinned:!!e.pinned,running:!!e.running,windows:(e.instances||[]).length,at:(p=>[p.x,p.y])(root.anchorOf(i))})).filter(e=>e.kind==='app'),
     rectangle:r ? [r.x,r.y,r.width,r.height]:null,
     scale:windowWatcher.item?.shellScale || 1})
   }
@@ -212,10 +215,17 @@ Scope {
  FrameAnimation{running:dock.shown && !Theme.plainSurfaces && dockGlass.captureSettled && !root.glassPresented;onTriggered:if(++root.glassFrames>=2)root.glassPresented=true}
  property bool revealed:false
  Timer{id:revealRecovery;interval:600;repeat:true;running:root.options.hoverToReveal && root.revealed && !!windowWatcher.item?.settledBlocked && !root.stackOpen && !root.stackPending && !root.controller.menuVisible && !root.dockDragging && !DockDrag.desktopDragging && !DockDrag.stackDragging;onTriggered:if(!cursorRecovery.running)cursorRecovery.running=true}
- Process{id:cursorRecovery;command:['hyprctl','cursorpos','-j'];stdout:StdioCollector{onStreamFinished:{try{const p=JSON.parse(text),r=windowWatcher.item?.dockRect,m=GlassTracker.monitorSnapshots.find(m=>m.name===dock.screen?.name),scale=Number(Quickshell.env('QT_SCALE_FACTOR') || 1);if(!r || !m)return;const x=m.x+r.x*scale,y=m.y+r.y*scale;if(p.x<x-8 || p.x>x+r.width*scale+8 || p.y<y-8 || p.y>y+r.height*scale+8){root.lensHovered=false;root.hoveredIndex=-1;root.hoverLabel='';root.revealed=false}}catch(_){}}}}
+ Process{id:cursorRecovery;command:['hyprctl','cursorpos','-j'];stdout:StdioCollector{onStreamFinished:{try{const p=JSON.parse(text),r=windowWatcher.item?.dockRect,m=GlassTracker.monitorSnapshots.find(m=>m.name===dock.screen?.name),scale=Number(Quickshell.env('QT_SCALE_FACTOR') || 1);if(!r || !m)return;const ov=root.enlarged ? root.lensOverflow*scale:0,pos=root.options.position;const x=m.x+r.x*scale-(pos==='right' ? ov:0),y=m.y+r.y*scale-(pos==='bottom' ? ov:0),w=r.width*scale+(root.vertical ? ov:0),h=r.height*scale+(pos==='bottom' ? ov:0);if(p.x<x-8 || p.x>x+w+8 || p.y<y-8 || p.y>y+h+8){root.lensHovered=false;root.hoveredIndex=-1;root.hoverLabel='';root.revealed=false}}catch(_){}}}}
 
  // How far the magnified icon stands out of the plate: that part is still the icon.
  readonly property real lensOverflow:Math.ceil(Math.max(0,(Math.max(1,...lensLayout.zooms)-1)*actualSize-(thickness-actualSize)/2+options.iconOverflow))
+ // Where a click is for the Dock. Keep the box tight to the plate while covering any magnified icon overflow.
+ readonly property bool enlarged:options.magnificationEnabled && lensOverflow>0
+ ClickBox{layer:'quickshell:dock';display:dock.screen?.name || '';boxes:{
+  if(!dock.visible || !dock.shown)return []
+  const length=Math.min(root.vertical ? dock.height:dock.width,Math.ceil(root.vertical ? plate.height:plate.width))
+  const across=root.thickness+root.metrics.edge+(root.enlarged ? root.lensOverflow:0)
+  return [root.vertical ? Qt.rect(root.options.position==='right' ? dock.width-across:0,(dock.height-length)/2,across,length):Qt.rect((dock.width-length)/2,dock.height-across,length,across)]}}
  property int hoveredIndex:-1
  // The item the keyboard is on; -1 while the Dock does not have the keyboard (Control-F3).
  property int keyIndex:-1
@@ -316,7 +326,7 @@ Scope {
  property var minimizedWindows:[]
  function identifyClients(clients){
   // Capture these before Dock.qml filters out utilities such as Quick Look.
-  const hidden=clients.filter(c=>WindowManager.rank(c.workspace?.name)).map(c=>({
+  const hidden=clients.filter(c=>WindowManager.rank(c.workspace?.name) || c.workspace?.name==='special:minimized').map(c=>({
    address:c.address,pid:c.pid,cls:c.class || c.initialClass,title:c.title,ws:-1,wsName:c.workspace.name,
    w:c.size?.[0],h:c.size?.[1]
   }))
@@ -331,7 +341,7 @@ Scope {
   const covered=new Set()
   for(const app of apps)for(const w of app.instances || [])covered.add(w.address)
   return minimizedWindows.filter(w=>!covered.has(w.address)).map(w=>({
-   kind:'app',name:w.title || w.cls,key:'minimized-'+w.address,
+   kind:'app',window:true,name:w.title || w.cls,key:'minimized-'+w.address,
    icon:appIcon(w.cls) || DockIcons.byName('preferences-system'),running:false,instances:[w]
   }))
  }
@@ -382,13 +392,14 @@ Scope {
   else if(operation==='removeRecent'){send({action:'removeRecentFiles',paths:entries.map(e=>e.path)});stackRefresh.restart();previewsDelay.restart()}
   else QuickLookState.fileAction(operation,paths,name,destination)
  }
- function refreshPreviews(){if(!workerReady)return;const folders=['recent',Quickshell.env('HOME')+'/Downloads'].concat(controller.pinnedFiles.filter(f=>f.isDir).map(f=>f.path));for(const path of folders)send({action:'previews',folders:[path],sort:preference(path,'sort')})}
+ function refreshPreviews(){if(!workerReady)return;const folders=['recent',DesktopFiles.downloads].concat(controller.pinnedFiles.filter(f=>f.isDir).map(f=>f.path));for(const path of folders)send({action:'previews',folders:[path],sort:preference(path,'sort')})}
  function updateThumbnail(path,url){const map=Object.assign({},thumbnails);map[path]=url;thumbnails=map}
 
  // Launchpad and Dock share the installed DesktopEntry, including Exec flags.
  // A pinned command is also an identity key; it is not necessarily an executable.
  function launchApplication(entry){
   const cmd=String(entry.cmd || '').trim()
+  if(cmd==='__settings-app__'){SettingsLauncher.open('');return}
   const key=String(entry.key || '').toLowerCase()
   const tok=AppIdentity.commandName(cmd)
   // For an application that is not pinned, cmd is the window class: never a command line.
@@ -396,17 +407,37 @@ Scope {
   if(key==='com.mitchellh.ghostty' || tok==='ghostty'){controller.launchDetached('env -u LD_LIBRARY_PATH -u LD_PRELOAD ghostty --gtk-single-instance=true');return}
   if(key==='org.gnome.nautilus' || cmd==='quickintosh-finder'){controller.launchDetached('quickintosh-finder');return}
   const app=DesktopEntries.heuristicLookup(entry.desktopId || entry.key || entry.cmd)
-  if(app)app.execute();else launchFallback(cmd,entry.key)
+  if(app)app.execute();else launchFallback(cmd,entry.key,label(entry))
  }
  // No desktop entry: the remaining string may be a window class the client
  // picked itself, so only ever launch a single plain word (never arguments).
- function launchFallback(cmd,key){
-  const c=String(cmd || '').trim()
-  if(c && c.indexOf(' ')<0)controller.launchDetached(c)
-  else if(!c && /^[A-Za-z0-9._+-]+$/.test(String(key || '')))controller.launchDetached(String(key))
-  else console.warn('Dock: no desktop entry for '+JSON.stringify(c || key)+'; not launching')
+ function launchFallback(cmd,key,name){
+  const c=String(cmd || '').trim(),k=key || c
+  if(c && c.indexOf(' ')<0)startWord(c,k,name)
+  else if(!c && /^[A-Za-z0-9._+-]+$/.test(String(key || '')))startWord(String(key),k,name)
+  else{console.warn('Dock: no desktop entry for '+JSON.stringify(c || key)+'; not launching');notInstalled(k,name || c || key)}
  }
- function launchNewWindow(cmd,key){
+ // The icon of an application stays in the Dock when it is removed from the computer.
+ property var pendingWords:[]
+ function startWord(word,key,name){
+  pendingWords=pendingWords.concat([{word:word,key:key || word,name:name || word}])
+  runNextWord()
+ }
+ function runNextWord(){
+  if(program.running || !pendingWords.length)return
+  const next=pendingWords[0];pendingWords=pendingWords.slice(1)
+  program.word=next.word;program.appKey=next.key;program.name=next.name
+  program.command=['sh','-c','command -v -- "$1" >/dev/null','_',next.word]
+  program.running=true
+ }
+ Process{id:program;property string word:'';property string appKey:'';property string name:''
+  onExited:code=>{const w=word,k=appKey,n=name;if(code===0)root.controller.launchDetached(w);else root.notInstalled(k,n);root.runNextWord()}}
+ function notInstalled(key,name){
+  if(key && starting[key]!==undefined){const left=Object.assign({},starting);delete left[key];starting=left}
+  const title=I18n.tr('“%1” can’t be opened').arg(name),body=I18n.tr('The application is no longer installed.')
+  Quickshell.execDetached(['sh','-c','notify-send -a Dock -- "$1" "$2" 2>/dev/null || python3 -c "import sys; from gi.repository import Gio, GLib; Gio.bus_get_sync(Gio.BusType.SESSION).call_sync(\'org.freedesktop.Notifications\', \'/org/freedesktop/Notifications\', \'org.freedesktop.Notifications\', \'Notify\', GLib.Variant(\'(susssasa{sv}i)\', (\'Dock\', 0, \'\', sys.argv[1], sys.argv[2], [], {}, -1)), None, 0, 5000)" "$1" "$2"','_',title,body])
+ }
+ function launchNewWindow(cmd,key,name){
   const rawCmd=String(cmd || '').trim()
   const k=String(key || '').toLowerCase()
   const tok=AppIdentity.commandName(rawCmd) || AppIdentity.commandName(k)
@@ -426,56 +457,99 @@ Scope {
    return
   }
   const app=DesktopEntries.heuristicLookup(key || rawCmd)
-  if(app)app.execute();else launchFallback(rawCmd,key)
+  if(app)app.execute();else launchFallback(rawCmd,key,name || '')
  }
- property var launchTimes: ({})
- function launchOnce(entry) {
-  const key=entry.key || entry.cmd, now=Date.now()
-  if (now-(launchTimes[key] || 0)<750) return
-  launchTimes[key]=now
+ // A pin may store a command ("brave") whose desktop entry has another id ("brave-browser"): its theme icon then carries the id.
+ // Looked up by identity: a minimized window's own tile is not marked as pinned.
+ function desktopOf(entry){
+  const pin=controller.pinnedApps.find(p=>controller.pinnedKey(p)===entry.key)
+  for(const name of [entry.desktopId,entry.key,entry.cmd,pin?.icon]){
+   const found=name ? DesktopEntries.heuristicLookup(name):null
+   if(found)return found
+  }
+  return null
+ }
+ // When applications were started that have no window yet. Until then their icon bounces, and another click does not
+ // start them a second time. Not for long: some only open in the menu bar, or under another name.
+ property var starting:({})
+ function noteStart(entry){
+  starting=Object.assign({},starting,{[entry.key || entry.cmd]:Date.now()})
+  expectWindow(entry)
+ }
+ // The person asked for a window of this application, and goes along to the Space it is assigned to.
+ function expectWindow(entry){RunningApps.expect(desktopOf(entry)?.id || entry.key || entry.cmd)}
+ function settleStarts(){
+  const left={},now=Date.now()
+  for(const key in starting)if(now-starting[key]<10000 && !entries.some(e=>(e.key || e.cmd)===key && e.instances?.length))left[key]=starting[key]
+  if(Object.keys(left).length!==Object.keys(starting).length)starting=left
+ }
+ onEntriesChanged:settleStarts()
+ Timer{interval:1000;repeat:true;running:Object.keys(root.starting).length>0;onTriggered:root.settleStarts()}
+ function launchOnce(entry){
+  if(starting[entry.key || entry.cmd])return
+  noteStart(entry)
   launchApplication(entry)
  }
  function activate(entry,modifiers,tile){
   if(entry.kind==='pin'){options.hoverToReveal=!options.hoverToReveal;return}
-  if(entry.kind==='trash'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack('trash','Trash',Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
+  if(entry.kind==='trash'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack('trash',I18n.tr('Trash'),Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
   if(entry.kind==='stack'){const p=tile.mapToItem(dock.contentItem,tile.width/2,tile.height/2);openStack(entry.path,entry.name,Qt.point(p.x+root.origin.x,p.y+root.origin.y));return}
   if(entry.kind==='file'){send({action:'recent',path:entry.path});Quickshell.execDetached(['xdg-open',entry.path]);return}
-  if((modifiers & Qt.ShiftModifier) && entry.cmd && !String(entry.cmd).startsWith('__')){root.launchNewWindow(entry.cmd,entry.key);return}
+  if((modifiers & Qt.ShiftModifier) && entry.cmd && !String(entry.cmd).startsWith('__')){newWindow(entry);return}
   if(entry.instances && entry.instances.length){
-   const desktop=DesktopEntries.heuristicLookup(entry.key || entry.cmd)
-   const mode=Policy.actionFor(options,entry.key,desktop?.id)
-   const decision=Policy.choose(mode,entry.instances,controller.focusedAddress,w=>WindowManager.rank(w))
-   if(decision.op==='new' && entry.cmd && !String(entry.cmd).startsWith('__')){root.launchNewWindow(entry.cmd,entry.key);return}
-   if(decision.op==='minimize' || decision.op==='restore'){
-    WindowManager.request(decision.target.address,decision.op==='restore')
-    return
-   }
-   if(decision.op==='focus' && mode!=='default'){focusWindow(decision.target.address);return}
-   bring(entry);return}
+   const decision=Policy.choose(clickAction(entry),entry.instances,controller.focusedAddress,MenuModel.minimized)
+   if(decision.op==='new' && entry.cmd && !String(entry.cmd).startsWith('__'))newWindow(entry)
+   else if(decision.op==='minimize')WindowManager.request(decision.target.address,false)
+   else if(decision.op==='window')focusWindow(decision.target.address)
+   else bring(entry,true)
+   return}
   if(entry.cmd==='__launchpad__'){LauncherState.openApplications();return}
   if(entry.cmd==='__settings-app__' || (!entry.cmd && entry.name==='Settings')){SettingsLauncher.open('');return}
   root.launchOnce(entry)
  }
+ function newWindow(entry){expectWindow(entry);launchNewWindow(entry.cmd,entry.key,label(entry))}
+ function clickAction(entry){return Policy.actionFor(options,entry.key,desktopOf(entry)?.id)}
+ // The wheel turns many times in a row: it shows windows, and neither opens new ones nor minimizes any.
+ function scroll(entry,tile){
+  if(entry.kind!=='app' || clickAction(entry)==='cycle')activate(entry,0,tile)
+  else if(entry.instances?.length)bring(entry)
+ }
+ // Its windows that are nearest, last used first: one on this Space comes before any on another.
+ function nearest(entry,clicked){
+  const spaces=Hyprland.monitors.values.map(m=>m.activeWorkspace?.id)
+  return clicked ? Policy.onward(entry.instances,spaces,controller.focusedAddress):Policy.nearest(entry.instances,spaces)
+ }
  // Its last used window to the front, from the Dock or another Space if need be.
- function bring(entry){
-   const visible=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)
-   if(visible.length){focusWindow(visible[0].address,visible.map(w=>w.address));return}
-   const hidden=entry.instances.filter(w=>!WindowManager.rank(w.wsName))
+ function bring(entry,clicked){
+   const visible=nearest(entry,clicked && !WorkspaceOverviewState.opened)
+   if(visible.length){focusWindow(visible[0].address,visible.filter(w=>w.ws>=0).map(w=>w.address));return}
+   if(WorkspaceOverviewState.opened){WorkspaceOverviewState.leaveThen(()=>root.bring(entry));return}
+   const hidden=entry.instances.filter(w=>!MenuModel.minimized(w))
    const appHidden=hidden.find(w=>!w.hidden && /^0x[0-9a-f]+$/i.test(w.address) && String(w.wsName).startsWith('special:hidden_') && !controller.hiddenDestinations[w.address])
    if(appHidden && WindowManager.macKeys){
     Quickshell.execDetached(['hyprctl','eval','local s=hl._quickintoshMacState;if s and s.unhide then s.unhide('+JSON.stringify(appHidden.address)+') end'])
     return
    }
    if(hidden.length){controller.cycleWindow(entry.key,hidden);return}
-   const latest=entry.instances.slice().sort((a,b)=>WindowManager.rank(b.wsName)-WindowManager.rank(a.wsName))[0]
+   const latest=entry.instances.slice().sort((a,b)=>(WindowManager.rank(b.wsName)-WindowManager.rank(a.wsName)) || (a.focusOrder-b.focusOrder))[0]
    WindowManager.request(latest.address,true)
  }
- // For Spotlight (RunningApps.qml), with the application's desktop entry.
+ // For Spotlight (RunningApps.qml), with the application's desktop entry. False: it has to be started.
  function raiseRunning(desktop){
   const own=String(desktop.startupClass || '').toLowerCase()
-  const entry=root.entries.find(e=>e.kind==='app' && e.instances && e.instances.length &&
-   (own!=='' && String(e.key || '').toLowerCase()===own || DesktopEntries.heuristicLookup(e.key || e.cmd)?.id===desktop.id))
-  if(!entry)return false
+  const known=root.entries.filter(e=>e.kind==='app' && (own!=='' && String(e.key || '').toLowerCase()===own || desktopOf(e)?.id===desktop.id))
+  // The class of a window of Electron does not say which application it is.
+  const whose=w=>own!=='' && String(w.cls).toLowerCase()===own ? desktop.id:/^(electron|org\.quickshell)/i.test(w.cls) ? '':DesktopEntries.heuristicLookup(w.cls || '')?.id || ''
+  let entry=null
+  for(const e of root.entries){
+   const windows=e.kind==='app' && !entry ? Policy.belonging(e.instances || [],desktop.id,whose,known.includes(e)):[]
+   if(windows.length)entry=Object.assign({},e,{instances:windows})
+  }
+  if(!entry){
+   if(known.some(e=>starting[e.key || e.cmd]))return true
+   if(known.length)noteStart(known[0])
+   return false
+  }
   raising.entry=entry
   if(raising.panels>0)raising.restart();else bringNow()
   return true
@@ -494,7 +568,7 @@ Scope {
   raising.entry=null
   if(!entry)return
   // Here on the desktop: without the worker, which asks Hyprland three things first and can be a second late.
-  const here=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)[0]
+  const here=nearest(entry)[0]
   if(here && here.ws>0 && here.ws===Hyprland.focusedWorkspace?.id && !raising.special && !WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(here.address)){
    Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:'+here.address+'"})':'focuswindow address:'+here.address)
    // The keyboard alone leaves it behind the windows that cover it.
@@ -505,12 +579,15 @@ Scope {
  // Should the panel never say that it is gone.
  Timer{id:raising;interval:3000;property var entry:null;property int panels:0;property bool special:false;onTriggered:{panels=0;root.bringNow()}}
  Component.onDestruction:if(RunningApps.dock===root)RunningApps.dock=null
- function menu(entry,index){
-  if(!entry || entry.kind==='pin')return
-  // Anchor to the resting icon and plate: magnification settles as the menu opens.
+ // Where the middle of an icon at rest meets the edge of the plate: magnification settles as the menu opens.
+ function anchorOf(index){
   const cell=lensBase.cells[index],length=lensBase.length,span=vertical ? dock.height:dock.width
   const along=(span-length)/2+(cell ? cell.center:length/2),edge=options.position==='left' ? plate.x+plate.width:vertical ? plate.x:plate.y
-  const anchor=Qt.point(origin.x+(vertical ? edge:along),origin.y+(vertical ? along:edge))
+  return Qt.point(origin.x+(vertical ? edge:along),origin.y+(vertical ? along:edge))
+ }
+ function menu(entry,index){
+  if(!entry || entry.kind==='pin')return
+  const anchor=anchorOf(index)
   hoverLabel=''
   if(entry.kind==='stack'){
    folder=stackRoot=entry.path;stackTitle=entry.name;stackPoint=anchor;frozenZoomIndex=hoveredIndex;stackMenuOnly=true;stackOpen=true
@@ -539,14 +616,14 @@ Scope {
   if(recent.length){list.push({kind:'separator'});for(const a of recent)list.push({kind:'app',name:a.name,key:a.key,cmd:a.key,icon:appIcon(a.key) || a.icon,running:false,instances:[],recent:true})}
   const minimized=ungroupedMinimized(list)
   if(!options.minimizeToAppIcon){
-   for(const g of groups)for(const c of g.instances)if(/^special:(minimized|hidden_)/.test(c.wsName || '') || /^(finder|shell)-minimized:/.test(c.address))minimized.push({kind:'app',name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
+   for(const g of groups)for(const c of g.instances)if(MenuModel.minimized(c))minimized.push({kind:'app',window:true,name:c.title || g.displayName,key:g.key,icon:g.iconPath,running:false,instances:[c]})
   }
   if(minimized.length){list.push({kind:'separator'});list=list.concat(minimized)}
   if(controller.pinnedFiles.length || options.showDownloads || options.showRecentFiles || options.showTrash)list.push({kind:'separator'})
   for(const f of controller.pinnedFiles)list.push({kind:f.isDir ? 'stack':'file',name:f.path.split('/').pop(),path:f.path,icon:controller.fileIconPath(f),stack:!!f.isDir})
   if(options.showRecentFiles)list.push({kind:'stack',name:I18n.tr('Recent Files'),path:'recent',stack:true,icon:themeIcon('folder')})
-  if(options.showDownloads)list.push({kind:'stack',name:I18n.tr('Downloads'),path:Quickshell.env('HOME')+'/Downloads',stack:true,icon:themeIcon('folder-download')})
-  if(options.showTrash)list.push({kind:'trash',name:trashCount ? I18n.tr('Trash')+' · '+I18n.tr('%1 items').arg(trashCount) : I18n.tr('Trash'),icon:themeIcon(trashCount ? 'user-trash-full':'user-trash')})
+  if(options.showDownloads)list.push({kind:'stack',name:I18n.tr('Downloads'),path:DesktopFiles.downloads,stack:true,icon:themeIcon('folder-download')})
+  if(options.showTrash)list.push({kind:'trash',name:trashCount ? I18n.tr('Trash')+' · '+I18n.plural('%1 item','%1 items',trashCount).arg(trashCount) : I18n.tr('Trash'),icon:themeIcon(trashCount ? 'user-trash-full':'user-trash')})
   if(options.showPinButton)list.push({kind:'pin',name:options.hoverToReveal ? I18n.tr('Keep Dock visible'):I18n.tr('Hide Dock automatically'),icon:Qt.resolvedUrl('../layered-icons/native/'+(Theme.isLight?'light':'dark')+'/pinapp.png').toString()})
   for(const entry of list)if(entry.kind==='stack'){entry.previews=folderPreviews[entry.path] || [];entry.display=preference(entry.path,'display')}
   return list
@@ -575,7 +652,7 @@ Scope {
     else if(e.type==='changed'){previewsDelay.restart();if(root.stackOpen && !root.stackMenuOnly && (e.folder===root.folder || root.folder==='recent' || root.folder==='trash'))stackRefresh.restart()}
     else if(e.type==='trash'){if(root.trashCount!==e.count){root.trashCount=e.count;previewsDelay.restart();if(root.stackOpen && root.folder==='trash')stackRefresh.restart()}}
     else if(e.type==='thumbnailRetry'){previewsDelay.restart();if(root.stackOpen)stackRefresh.restart()}
-    else if(e.type==='error'){root.stackPending=false;console.warn('Dock:',e.message);Quickshell.execDetached(['notify-send','-a','Dock','Operation failed',e.message])}
+    else if(e.type==='error'){root.stackPending=false;console.warn('Dock:',e.message);Quickshell.execDetached(['notify-send','-a','Dock','--',I18n.tr('Operation failed'),I18n.problem(e.message)])}
    }catch(err){console.warn(err)}
   }}
   // Not onExited: a program that could not be started at all does not report an exit.
@@ -601,6 +678,7 @@ Scope {
   stackRefresh.restart();previewsDelay.restart();root.send({action:'refresh'})
  }}
  Connections{target:CaptureState;function onScreenshotSaved(path){root.send({action:'recent',path:path});previewsDelay.restart()}}
+ Connections{target:DesktopFiles;function onDownloadsChanged(){root.refreshPreviews()}}
  Timer{id:previewsDelay;interval:120;onTriggered:root.refreshPreviews()}
  Timer{id:springDismiss;interval:1000;running:root.stackOpen && root.stackDropMode && root.dragHoveredPath==='' && !sourceStack.dropInside;onTriggered:{root.stackOpen=false;root.stackPending=false;root.stackDropMode=false}}
  Timer{id:stackRefresh;interval:120;onTriggered:root.send({action:'list',folder:root.folder,sort:root.preference(root.folder,'sort')})}
@@ -644,7 +722,8 @@ Scope {
    id:otherEdge
    required property var modelData
    screen:modelData
-   anchors{bottom:!root.vertical;top:root.vertical;left:root.options.position==='left' || !root.vertical;right:root.options.position==='right' || !root.vertical}
+   // At the side it takes the whole edge: in a corner it would be one pixel.
+   anchors{bottom:true;top:root.vertical;left:root.options.position!=='right';right:root.options.position!=='left'}
    implicitHeight:1;implicitWidth:1
    exclusionMode:ExclusionMode.Ignore
    color:'transparent'
@@ -661,7 +740,8 @@ Scope {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
   screen:dock.screen
-  anchors{bottom:!root.vertical;top:root.vertical;left:options.position==='left' || !root.vertical;right:options.position==='right' || !root.vertical}
+  // Hyprland keeps no room free for what hangs in a corner.
+  anchors{bottom:true;top:root.vertical;left:options.position!=='right';right:options.position!=='left'}
   implicitWidth:1;implicitHeight:1
   color:"transparent"
   mask:Region{}
@@ -812,7 +892,9 @@ gap:tiles.spacing/2;visible:!slot.separator;iconSize:root.actualSize;vertical:ro
        thumbnailMap:root.thumbnails;dropTarget:stackDrop.containsDrag || trashDrop.containsDrag
        zoom:root.lensLayout.zooms[slot.index] || 1
        onHovered:on=>{if(on){root.revealed=true;hideDelay.stop()}if(root.dockDragging || root.stackOpen || root.stackPending)return;if(on){root.hoveredIndex=slot.index;root.hoverLabel=entry.name}else{if(root.hoveredIndex===slot.index){root.hoveredIndex=-1;root.hoverLabel=''}if(!root.lensHovered && !edgeHover.hovered && (options.hoverToReveal || controller.fullscreenActive))hideDelay.restart()}}
+       starting:!!root.starting[entry.key || entry.cmd]
        onActivated:modifiers=>{if(root.keyIndex>=0)root.openAt(slot.index,modifiers);else root.activate(entry,modifiers,tile)}
+       onScrolled:root.scroll(entry,tile)
        onContextRequested:{root.leaveKeys();root.menu(entry,slot.index)}
        onDragMoved:(delta,outside)=>root.dragItem(entry,tile,delta,outside)
        onDragFinished:(delta,outside)=>root.finishDrag(tile,outside)
@@ -823,7 +905,7 @@ DropArea{id:appDrop;anchors.fill:parent;enabled:slot.modelData.kind==='app'
        onExited:{appSpring.stop();root.finishDragLens()}
        // Hover only: never consume or launch a file on an application tile.
        onDropped:drop=>{appSpring.stop();root.finishDragLens();drop.accepted=false}
-       Timer{id:appSpring;interval:900;onTriggered:if(appDrop.containsDrag){const instances=slot.modelData.instances || [];if(instances.length)root.focusWindow(instances[0].address)}}
+       Timer{id:appSpring;interval:900;onTriggered:if(appDrop.containsDrag && slot.modelData.instances?.length)root.bring(slot.modelData)}
       }
 DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
        onPositionChanged:drag=>root.trackDrag(stackDrop,drag)
@@ -887,7 +969,7 @@ DropArea{id:stackDrop;anchors.fill:parent;enabled:slot.modelData.kind==='stack'
  // Keep one surface alive when a manually opened stack becomes a drop target.
  DockStack {id:sourceStack;screen:root.dockScreen;opened:root.stackOpen;dropMode:root.stackDropMode;settingsOnly:root.stackMenuOnly;title:root.stackTitle;files:root.files;total:root.stackTotal;folder:root.folder;point:root.stackPoint;dockPosition:options.position;view:root.preference(root.folder,'view');sort:root.preference(root.folder,'sort');display:root.preference(root.folder,'display');thumbnailMap:root.thumbnails
   onCloseRequested:if(!DockDrag.stackDragging && !DockDrag.desktopDragging){root.stackOpen=false;root.stackPending=false;root.stackDropMode=false;root.dragHoveredPath=''}
-  onRemoveRequested:{const path=root.stackRoot;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===Quickshell.env('HOME')+'/Downloads')options.showDownloads=false;else controller.unpinFile(path)}
+  onRemoveRequested:{const path=root.stackRoot;root.stackOpen=false;if(path==='trash')options.showTrash=false;else if(path==='recent')options.showRecentFiles=false;else if(path===DesktopFiles.downloads)options.showDownloads=false;else controller.unpinFile(path)}
   onPreferenceRequested:(key,value)=>root.setPreference(root.folder,key,value)
   onFileActionRequested:(operation,entries,name,destination)=>root.fileAction(operation,entries,name,destination)
   onClearRecentRequested:{root.stackOpen=false;root.clearRecentConfirm=true}

@@ -32,6 +32,7 @@ Scope{
   id:bannerLoader
   active:root.warmed || root.hasPopups
   sourceComponent:PanelWindow{
+   id:bannerWin
     Binding on visible { when: Startup.Gate.pending; value: false }
 
    visible:root.hasPopups;color:'transparent';exclusiveZone:-1
@@ -63,6 +64,7 @@ spacing:10
       // Region.item does not observe movement of the item's ancestors.
       // Bind surface coordinates explicitly so reflow cannot leave stale hit boxes.
       Region{id:cardInput;x:Math.round(column.x+wrap.x+(1-wrap.progress)*38)-6;y:Math.round(column.y+wrap.y)-6;width:wrap.inputActive ? wrap.width+6:0;height:wrap.inputActive ? wrap.height+6:0;radius:23}
+      ClickBox{layer:'quickintosh:notification-banners';display:bannerWin.screen?.name || '';boxes:bannerWin.visible && wrap.inputActive ? [Qt.rect(cardInput.x,cardInput.y,cardInput.width,cardInput.height)] : []}
       Component.onDestruction:{
        root.inputRegions=root.inputRegions.filter(region=>region!==cardInput)
        if(dismissAfter)NotifService.dismissSoon(notifObj) // a sixth banner took its place before it was gone

@@ -39,7 +39,7 @@ if [ "$1" != windows ]; then
     mv "$tmp/window-frames.so" "$tmp/hyprglass.so" "$RIG/"
     cp "$repo/upstream-src/modules/quickintosh/compositor/load-plugin.py" "$RIG/"
 fi
-[ "$1" != shell ] || get -S pipewire wireplumber pipewire-pulse python-dbusmock networkmanager upower bluez-utils wl-clipboard
+[ "$1" != shell ] || get -S pipewire wireplumber pipewire-pulse python-dbusmock networkmanager upower bluez-utils wl-clipboard libnotify
 if [ "$1" = shell ]; then echo "rig ALL=(root) NOPASSWD: ALL" > /etc/sudoers.d/rig; fi # for machine.py
 if [ "$1" = lock ]; then
     get -S hyprlock rust

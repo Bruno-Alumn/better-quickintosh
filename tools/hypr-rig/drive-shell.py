@@ -15,6 +15,8 @@ from person import (HERE, OUT, Hands, ask, check, clicks_of, config_loads, ctl, 
                     space, start, still, wait, window)
 
 SHELL = os.environ["RIG"] + "/newours/shell.qml"
+CONFIG = OUT / "home/.config/quickintosh/shell-config.json"
+SAVED = OUT / "home/.config/quickintosh/core/settings-preferences.json"
 
 
 # What QML says when a name, a type or a property is wrong. Files and programs a rig does not have are not that.
@@ -37,6 +39,13 @@ def state(target="rice", of=SHELL):
         return json.loads(ipc(target, "state", of=of))
     except ValueError:
         return {}
+
+
+def prefer(group, **values):
+    saved = json.loads(SAVED.read_text())
+    saved.setdefault(group, {}).update(values)
+    SAVED.write_text(json.dumps(saved))
+    time.sleep(1.5)
 
 
 def dock_apps():
@@ -373,7 +382,7 @@ check("a button of a notification reaches the app", lambda: sent.answer() == "ye
 time.sleep(1)
 sent = Notification("Anna Lee", "default", "Open")
 time.sleep(1.5)
-hands.click(1700, 100)
+hands.click(W - 220, 100)
 check("so does a click on it", lambda: sent.answer() == "default", lambda: sent.got)
 time.sleep(1)
 kept = [Notification(who) for who in ("Anna Lee", "Ben")]
@@ -508,7 +517,6 @@ hands.combo("playpause")
 check("and after it that app goes on, not the other", lambda: told() == [[], ["Next", "Pause", "Play"]], told)
 
 # --- every widget in every size, in English and in a language with longer words. What one draws beside its frame is on the wallpaper.
-CONFIG = OUT / "home/.config/quickintosh/shell-config.json"
 EVERY = {
     "l": (320, 320, """gamepads musicsticker:card musicsticker:disc lyricssticker:stacked personalclock:stacked calendar weather tasks notes battery media quote bluetooth
         worldclock image"""),
@@ -948,6 +956,175 @@ for name in ("rig.Editor", "rig.Painter"):
 first.kill()
 check("all are closed", lambda: not ask("clients"), frames_now)
 
+# --- the Dock, with the mouse, and what the shell shows in front of the windows
+def icon(key):
+    """Where the middle of the icon of an application at rest meets the top of the Dock."""
+    return next((e["at"] for e in state("dock").get("entries", []) if e["key"].lower() == key), None)
+
+
+def over(key):
+    """Go to the icon of an application, by way of the edge, where the Dock shows itself when a window is in its place.
+    The icon grows under the pointer and stays there. Returns where to click."""
+    check(f"{key} is in the Dock", lambda: icon(key), lambda: [e["key"] for e in state("dock").get("entries", [])])
+    x, y = icon(key) or (W / 2, H)
+    hands.move(x, H - 1)
+    check("the Dock is there", lambda: state("dock").get("visible"), lambda: state("dock"))
+    time.sleep(0.5)
+    hands.move(x, y + 40)
+    time.sleep(0.8)
+    return x, y + 40
+
+
+def lay(name, x, y, w, h):
+    for what in (f"resize({{ x = {w}, y = {h}", f"move({{ x = {x}, y = {y}"):
+        lua(f"hl.dispatch(hl.dsp.window.{what}, exact = true, window = 'class:{name}' }}))")
+    still(name)
+
+
+def here():
+    return ask("activeworkspace")["name"]
+
+
+def overview():
+    return "quickintosh:workspace-overview" in layers()
+
+
+def windows_of(name):
+    return {c["address"]: c["workspace"]["name"] for c in ask("clients") if c["class"] == name}
+
+
+def from_menu(key, label):
+    """Choose a row of the menu of an icon with the keyboard, from the last one up."""
+    ipc("dock", "openMenu", key)
+    wait(lambda: "quickshell:dockmenu" in layers())
+    time.sleep(0.4)
+    press(*["up"] * (1 + ["Quit", "Hide", "Show All Windows"].index(label)), "enter")
+
+
+behind, front = start("rig.Behind"), start("rig.Front", 300, 200)
+lay("rig.Behind", 500, 620, 900, 440)
+lay("rig.Front", 100, 100, 300, 200)
+lua("hl.dispatch(hl.dsp.focus({ window = 'class:rig.Front' }))")
+check("a window is open above another that is behind the Dock", lambda: focused() == "rig.Front", focused)
+quiet = len(clicks_of("rig.Behind"))
+x, y = over("kitty")
+shot("dock-grown")
+hands.click(x, y - 50)
+check("the icon of an app that is not installed says so", lambda: banners() == 1, banners)
+check("a click on a grown icon is not one on the window behind it", lambda: focused() == "rig.Front" and len(clicks_of("rig.Behind")) == quiet, focused, 0)
+shot("dock-not-installed")
+hands.move(200, H / 2)
+time.sleep(0.5)
+hands.click(200, H / 2)
+check("with a banner up too, a click on the wallpaper shows the desktop", lambda: str(space("rig.Front")).startswith("special:"), lambda: (space("rig.Front"), banners()))
+hands.click(200, H / 2)
+check("and another brings the windows back", lambda: space("rig.Front") == space("rig.Behind") == "1", frames_now)
+check("the banner goes", lambda: banners() == 0, banners, 15)
+time.sleep(1)
+lay("rig.Behind", 1300, 60, 600, 400)
+lua("hl.dispatch(hl.dsp.focus({ window = 'class:rig.Front' }))")
+check("a window is behind the place of the banners", lambda: focused() == "rig.Front", focused)
+sent = Notification("Fay", "default", "Open")
+time.sleep(1.5)
+hands.click(W - 220, 100)
+check("a click on a banner reaches the app", lambda: sent.answer() == "default", lambda: sent.got)
+check("and not the window behind it", lambda: focused() == "rig.Front" and len(clicks_of("rig.Behind")) == quiet, focused, 0)
+
+for turn in range(3):  # the menu has the keyboard until after the window is gone
+    from_menu("rig.front", "Hide")
+    check("Hide in the menu of a Dock icon hides the app", lambda: str(space("rig.Front")).startswith("special:"), lambda: (space("rig.Front"), layers()))
+    time.sleep(0.5)
+    check(f"and the next app has the keyboard ({turn + 1})", lambda: focused() == "rig.Behind" and typed("rig.Behind", "a"), focused)
+    hands.click(*over("rig.front"))
+    check("a click on its icon shows it again", lambda: space("rig.Front") == "1" and focused() == "rig.Front", lambda: (space("rig.Front"), focused()))
+
+ipc("windowManager", "minimize", window("rig.Front")["address"])
+check("it is minimized", lambda: space("rig.Front") == "special:minimized" and state("windowManager").get("busy") is False, lambda: space("rig.Front"))
+ipc("workspaces", "open")
+check("Mission Control is open", overview, layers)
+time.sleep(1)
+hands.click(*over("rig.front"))
+check("its icon brings it back from there", lambda: space("rig.Front") == "1" and not overview(), lambda: (space("rig.Front"), layers()))
+check("with the keyboard", lambda: typed("rig.Front", "a"), lambda: (focused(), layers()))
+
+# One app with a window on each of two Spaces. The one on the other Space was used last.
+twice = [start("rig.Twice", 400, 300)]
+here_one = next(iter(windows_of("rig.Twice")))
+twice.append(subprocess.Popen([sys.executable, str(HERE / "window.py"), "rig.Twice", "400", "300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+check("an app has two windows", lambda: len(windows_of("rig.Twice")) == 2, frames_now)
+time.sleep(0.5)
+there_one = next(a for a in windows_of("rig.Twice") if a != here_one)
+lua(f"hl.dispatch(hl.dsp.window.move({{ workspace = '2', follow = true, window = 'address:{there_one}' }}))")
+check("one is on the next Space", lambda: here() == "2" and windows_of("rig.Twice") == {here_one: "1", there_one: "2"}, lambda: (here(), frames_now()))
+lua("hl.dispatch(hl.dsp.focus({ workspace = 1 }))")
+check("back on Space 1", lambda: here() == "1", here)
+time.sleep(0.3)
+hands.click(200, 200)
+check("another app is in use", lambda: here() == "1" and focused() == "rig.Front", lambda: (here(), focused(), frames_now()))
+time.sleep(0.8)
+
+
+def in_front():
+    return here(), (ask("activewindow") or {}).get("address")
+
+
+hands.click(*over("rig.twice"))
+time.sleep(1)
+check("a click on its icon stays on this Space", lambda: in_front() == ("1", here_one), in_front)
+hands.click(*over("rig.twice"))
+check("a second one goes on to the other", lambda: in_front() == ("2", there_one), in_front)
+time.sleep(0.8)
+hands.click(*over("rig.twice"))
+check("and a third comes back", lambda: in_front() == ("1", here_one), in_front)
+time.sleep(0.8)
+from_menu("rig.twice", "Show All Windows")
+check("Show All Windows opens the overview", overview, layers)
+time.sleep(1.2)
+shot("dock-all-windows")
+hands.combo("esc")
+check("which Escape closes", lambda: not overview(), layers)
+time.sleep(0.5)
+for p in twice:
+    p.kill()
+check("they are gone", lambda: not windows_of("rig.Twice") and here() == "1", lambda: (here(), frames_now()))
+
+# An app that takes its time, with its own Space. It is in the Dock because it was used before.
+(OUT / "slowly").touch()
+count = noted("rig.Painter.args").count("\n")
+prefer("spaceAssignments", **{"rig.painter": 2})
+px, py = over("rig.painter")
+hands.click(px, py)
+time.sleep(0.6)
+hands.click(px, py)
+check("an app that is slow to start opens", lambda: window("rig.Painter"), frames_now, 10)
+time.sleep(3)
+check("once, whatever is clicked meanwhile", lambda: noted("rig.Painter.args").count("\n") == count + 1 and len(windows_of("rig.Painter")) == 1,
+      lambda: (count, noted("rig.Painter.args"), frames_now()), 0)
+check("it goes to the Space it is assigned to, and I with it", lambda: space("rig.Painter") == here() == "2" and focused() == "rig.Painter",
+      lambda: (space("rig.Painter"), here(), focused()))
+(OUT / "slowly").unlink()
+saved = json.loads(SAVED.read_text())
+saved["spaceAssignments"] = {}
+SAVED.write_text(json.dumps(saved))
+ctl("dispatch", "hl.dsp.window.close({ window = 'class:rig.Painter' })")
+lua("hl.dispatch(hl.dsp.focus({ workspace = 1 }))")
+check("the first Space is back", lambda: here() == "1", here)
+
+config = json.loads(CONFIG.read_text())
+for number, place in enumerate(("left", None, "right", "bottom")):  # as Hyprland lists the room it keeps free
+    if place:
+        CONFIG.write_text(json.dumps({**config, "dockAppearance": {**config.get("dockAppearance", {}), "position": place, "hoverToReveal": False}}))
+        check(f"a Dock that stays, at the {place}, has its room to itself", lambda: [n for n in (0, 2, 3) if ask("monitors")[0]["reserved"][n] > 40] == [number],
+              lambda: ask("monitors")[0]["reserved"], 8)
+        time.sleep(1)
+        shot(f"dock-{place}")
+CONFIG.write_text(json.dumps(config))
+check("one that goes away takes none", lambda: ask("monitors")[0]["reserved"] == [0, BAR, 0, 0], lambda: ask("monitors")[0]["reserved"], 8)
+behind.kill()
+front.kill()
+check("the Dock section leaves no window", lambda: not ask("clients"), frames_now)
+time.sleep(1)
+
 # --- screenshots. Their files go to the desktop.
 def pictures():
     return sorted(DESK.glob("Screenshot*.png"), key=lambda p: p.stat().st_mtime)
@@ -1236,16 +1413,6 @@ check("the menus leave nothing behind", lambda: not ask("clients"), frames_now)
 time.sleep(0.5)
 
 # --- a reply in the island. The island has the keyboard only for as long as somebody writes in it.
-SAVED = OUT / "home/.config/quickintosh/core/settings-preferences.json"
-
-
-def prefer(group, **values):
-    saved = json.loads(SAVED.read_text())
-    saved.setdefault(group, {}).update(values)
-    SAVED.write_text(json.dumps(saved))
-    time.sleep(1.5)
-
-
 def banners_in(place):
     prefer("notifications", placement=place)
 
@@ -1409,6 +1576,13 @@ check("Show Desktop shows the desktop", lambda: stage() == {"rig.One": "special:
 shot("stage-desktop")
 hands.combo("f11")
 check("and brings the app back", lambda: stage().get("rig.One") == "1" and focused() == "rig.One", lambda: (stage(), focused()))
+time.sleep(1)
+hands.click(66, H / 2 - 42)
+check("a click in the rail changes the stage", lambda: stage().get("rig.One") == RAIL and stage().get(focused()) == "1", lambda: (stage(), focused()))
+time.sleep(1)
+check("and does not show the desktop", lambda: "special:desktop_reveal" not in stage().values() and holds("not MACOS_REVEAL.is_active()"), stage, 0)
+lua(f"hl.dispatch(hl.dsp.focus({{ window = 'address:{address}' }}))")
+check("the first app is on the stage again", lambda: stage() == {"rig.One": "1", "rig.Two": RAIL, "rig.Three": RAIL}, stage)
 time.sleep(1)
 CHOOSER = "org.quickintosh.Finder.FileChooser"
 chooser = start(CHOOSER, 400, 300)

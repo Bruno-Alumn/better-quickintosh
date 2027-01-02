@@ -1,5 +1,5 @@
 """Local Dock file services: recent documents, folder stacks and reversible trash."""
-import os,sys,json,time,signal,ctypes,subprocess,urllib.parse,xml.etree.ElementTree as ET
+import os,re,sys,json,time,signal,ctypes,subprocess,urllib.parse,xml.etree.ElementTree as ET
 import threading,hashlib,struct,shutil,concurrent.futures,stat as statmod
 from datetime import datetime
 from PIL import Image,ImageOps
@@ -109,6 +109,19 @@ def fileitem(path,info=None,generate=True,name_hint=None):
     else:_deferred=True
  return dict(path=str(path),name=path.name,directory=directory,modified=info.st_mtime,added=info.st_ctime,created=getattr(info,'st_birthtime',info.st_ctime),size=info.st_size,thumbnail=target.as_uri() if exists else '',image=extension in ['.png','.jpg','.jpeg','.webp','.avif'])
 
+def user_folder(key,name):
+ """The person's folder: "Descargas" for DOWNLOAD on a system that was set up in Spanish."""
+ config=Path(os.environ.get('XDG_CONFIG_HOME') or HOME/'.config')/'user-dirs.dirs'
+ try:matches=re.findall(r'^\s*XDG_'+key+r'_DIR="((?:\\.|[^"\\\n])*)"',config.read_text(errors='surrogateescape'),re.M)
+ except OSError:matches=[]
+ for raw in reversed(matches):
+  val=re.sub(r'\\(["\\$])',r'\1',raw)
+  if val.startswith('$HOME/'):rel=val[6:]
+  elif val.startswith('/'):rel=val
+  else:continue
+  p=(HOME/rel) if not rel.startswith('/') else Path(rel)
+  if p!=Path('/') and p!=HOME:return p
+ return HOME/name
 def capture_directory():
  try:return Path(json.loads((HOME/'.config/quickintosh/shell-config.json').read_text()).get('capture',{}).get('directory','~/Desktop')).expanduser()
  except (OSError,ValueError):return HOME/'Desktop'
@@ -192,10 +205,15 @@ class Watcher:
   # The folder does not exist before the first file is thrown away.
   return any([self.add(trash_root()/'files'),self.add(trash_root()/'info')])
 
+BY_NAME=lambda item:item['name'].casefold()
+BY_KIND=lambda item:(not item['directory'],Path(item['name']).suffix.casefold(),BY_NAME(item))
 def listfiles(folder,sort,limit=100):return listed(folder,sort,limit)[0]
 def listed(folder,sort,limit=100):
  """The first items, and how many there are in all."""
- if folder=='recent':return recent(limit)
+ if folder=='recent':
+  # As they come, the one used last is first: that is their date.
+  items,total=recent(limit);key={'name':BY_NAME,'kind':BY_KIND,**{k:lambda i,k=k:-i[k] for k in ('added','created','size')}}.get(sort)
+  return (sorted(items,key=key) if key else items),total
  if folder=='trash':items=trashfiles(sort,limit);return items,max(len(items),trashcount())
  p=Path(folder).expanduser()
  if not p.is_dir():raise ValueError('Folder is unavailable')
@@ -205,7 +223,7 @@ def listed(folder,sort,limit=100):
   try:
    stat=f.stat();items.append((f,stat))
   except OSError:pass
- key={'name':lambda x:x[0].name.casefold(),'kind':lambda x:(not x[0].is_dir(),x[0].suffix,x[0].name.casefold()),'modified':lambda x:x[1].st_mtime,'size':lambda x:x[1].st_size,'added':lambda x:x[1].st_ctime,'created':lambda x:getattr(x[1],'st_birthtime',x[1].st_ctime)}.get(sort,lambda x:x[1].st_mtime)
+ key={'name':lambda x:x[0].name.casefold(),'kind':lambda x:(not x[0].is_dir(),x[0].suffix.casefold(),x[0].name.casefold()),'modified':lambda x:x[1].st_mtime,'size':lambda x:x[1].st_size,'added':lambda x:x[1].st_ctime,'created':lambda x:getattr(x[1],'st_birthtime',x[1].st_ctime)}.get(sort,lambda x:x[1].st_mtime)
  return [fileitem(f,info) for f,info in sorted(items,key=key,reverse=sort in ['modified','size','added','created'])[:limit]],len(items)
 def trash_root():
  return Path(os.environ.get('XDG_DATA_HOME',str(HOME/'.local/share')))/'Trash'
@@ -223,7 +241,7 @@ def trashfiles(sort='modified',limit=100):
    except ValueError:pass
    items.append(item)
   except OSError:continue
- key={'name':lambda i:i['name'].casefold(),'kind':lambda i:(not i['directory'],Path(i['name']).suffix,i['name'].casefold()),'size':lambda i:i['size'],'added':lambda i:i['added']}.get(sort,lambda i:i['modified'])
+ key={'name':BY_NAME,'kind':BY_KIND,'size':lambda i:i['size'],'added':lambda i:i['added']}.get(sort,lambda i:i['modified'])
  selected=sorted(items,key=key,reverse=sort in ['modified','size','added','created'])[:limit]
  for item in selected:
   try:
@@ -272,7 +290,7 @@ def main():
  signal.signal(signal.SIGTERM,lambda *_:sys.exit(0));ctypes.CDLL(None).prctl(1,signal.SIGTERM,0,0,0)
  if os.getppid()==1:return
  watcher=Watcher()
- for folder in [HOME/'Downloads',HOME/'Desktop',capture_directory(),HOME/'.local/share',trash_root()/'files',trash_root()/'info']:watcher.add(folder,recent_only=folder==HOME/'.local/share')
+ for folder in [user_folder('DOWNLOAD','Downloads'),user_folder('DESKTOP','Desktop'),capture_directory(),HOME/'.local/share',trash_root()/'files',trash_root()/'info']:watcher.add(folder,recent_only=folder==HOME/'.local/share')
  history=STATE/'recent-apps.json'
  try:apps=json.loads(history.read_text())
  except (OSError,ValueError):apps=[]
@@ -338,7 +356,8 @@ def main():
     if paths:subprocess.run(['gio','trash','--',*paths],check=True,timeout=20);watcher.watch_trash();_drives.wake()
     emit('trash',count=trashcount())
    elif action=='restore':
-    uris=r.get('uris') or [r['uri']]
+    uris=r['uris'] if 'uris' in r else ([r['uri']] if 'uri' in r else [])
+    if not uris:continue
     if not all(str(uri).startswith('trash:///') for uri in uris):raise ValueError('Not a trashed item')
     subprocess.run(['gio','trash','--restore','--',*uris],check=True,timeout=30);_drives.wake();emit('trash',count=trashcount())
    elif action=='empty':

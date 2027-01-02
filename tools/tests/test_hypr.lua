@@ -251,6 +251,8 @@ test("a client's minimize button round-trips", function()
     eq(wsOf(b), "special:minimized"); eq(active(), a)
     mock.emit("window.minimize", b, false)
     eq(wsOf(b), "1"); eq(active(), b)
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:hidden_b", follow = false, window = "address:" .. b.address }))
+    mock.emit("window.minimize", b, true); eq(wsOf(b), "special:hidden_b", "it is put away already")
 end)
 
 test("un-minimizing does not return to a Space the window has left since", function()
@@ -406,15 +408,23 @@ test("a snapped window stays small in picture-in-picture, and is snapped again a
     mock.press("CTRL + ALT + left")
 end)
 
-test("dragging a maximized window leaves it floating", function()
-    local w = mock.open({ class = "a" })
+test("a maximized window that is dragged snaps at the edge like any other", function()
+    local w = openAt({ class = "a" }, 10, 45, 1580, 845)
     w._.fullscreen = 1
-    mock.state.cursor = { x = 700, y = 210 }
+    mock.state.cursor = { x = 700, y = 60 }
     mock.press("mouse:272")
-    mock.state.cursor = { x = 740, y = 260 }
-    mock.advance(120)
-    eq(w.fullscreen, 0); eq(w.floating, true)
-    mock.press("mouse:272", true)
+    -- The app asks for a move, and Hyprland gives the window its own size under the pointer (DragController.cpp).
+    w._.fullscreen = 0
+    for _, x in ipairs({ 690, 400, 200, 5 }) do
+        mock.state.cursor = { x = x, y = 500 }
+        place(w, x - 350, 490, 800, 600)
+        mock.advance(64)
+    end
+    mock.advance(400)
+    mock.press("mouse:272", true); mock.advance(100)
+    eq(frame(w), "10,45 785x845")
+    mock.press("CTRL + ALT + Return"); mock.press("CTRL + ALT + Return")
+    eq(w.size.x .. "x" .. w.size.y, "800x600", "its own size again")
 end)
 
 test("Exposé restores frames, tiling and maximized state", function()
@@ -518,6 +528,99 @@ test("desktop icons are only in the way on the display that shows them", functio
     end)
     os.remove(path)
     if not ok then error(err, 0) end
+end)
+
+test("a click on what the shell shows in front of the windows is not one for what is behind", function()
+    local path = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-click-boxes.tsv"
+    local function told(text) local f = assert(io.open(path, "w")); f:write(text); f:close() end
+    local ok, err = pcall(function()
+        local behind = openAt({ class = "behind" }, 300, 500, 600, 398)
+        local front = openAt({ class = "front" }, 100, 100, 200, 200)
+        local function ignored(x, y, where)
+            click(x, y); eq(active(), front, where .. ", window behind it")
+            place(behind, 1500, 1400, 90, 90)
+            click(x, y); assert(not MACOS_REVEAL.is_active(), where .. ", wallpaper behind it")
+            place(behind, 300, 500, 600, 398)
+        end
+        local one = mock.state.monitors[1]
+        mock.open_layer({ namespace = "quickshell:dock", mapped = true, monitor = one, x = 0, y = 700, w = 1600, h = 200 })
+        told("quickshell:dock\teDP-1\t400\t95\t800\t105\n")
+        ignored(800, 800, "the Dock with its icons enlarged")
+        click(800, 790); eq(active(), behind, "just above it"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        click(350, 850); eq(active(), behind, "beside it"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        told("quickshell:dock\tDP-1\t400\t95\t800\t105\n")
+        click(800, 800); eq(active(), behind, "the box of another display"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        told("")
+        click(800, 800); eq(active(), behind, "a hidden Dock"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        -- These take clicks wherever they are. None is an open panel.
+        for _, namespace in ipairs({ "quickintosh:recording-control", "quickintosh:scroll-tools", "quickintosh-drag-basket" }) do
+            local layer = { namespace = namespace, mapped = true, monitor = one, x = 500, y = 600, w = 260, h = 46 }
+            mock.open_layer(layer); eq(MACOS_WINDOWS.has_popup(), false)
+            ignored(600, 620, namespace)
+            mock.close_layer(layer)
+            click(600, 620); eq(active(), behind, namespace .. " is gone"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        end
+        -- Notification banners and Battery OSD have transparent margins: only their ClickBoxes block clicks.
+        local banner = { namespace = "quickintosh:notification-banners", mapped = true, monitor = one, x = 500, y = 560, w = 418, h = 160 }
+        mock.open_layer(banner); eq(MACOS_WINDOWS.has_popup(), false)
+        told("quickintosh:notification-banners\teDP-1\t20\t42\t384\t80\n")
+        ignored(600, 620, "banner card")
+        click(505, 570); eq(active(), behind, "transparent banner margin passes through"); hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        mock.close_layer(banner)
+        -- Non-zero monitor origin (second display) and right-side Dock.
+        local two = { id = 2, name = "DP-1", x = 1600, y = 0, width = 1920, height = 1080, scale = 1, active_workspace = { id = 2, name = "2" } }
+        mock.state.monitors[2] = two
+        mock.open_layer({ namespace = "quickshell:dock", mapped = true, monitor = two, x = 3140, y = 0, w = 380, h = 1080 })
+        told("quickshell:dock\tDP-1\t300\t200\t80\t680\n")
+        eq(MACOS_WINDOWS.on_shell(3480, 500), true, "right-side dock on second monitor")
+        eq(MACOS_WINDOWS.on_shell(3200, 500), false, "transparent area beside right-side dock")
+        mock.state.monitors[2] = nil
+        -- Two pictures pinned to the screen: each has all of it, and takes clicks where the picture is.
+        for _ = 1, 2 do mock.open_layer({ namespace = "quickintosh:pinned-capture", mapped = true, monitor = one, x = 0, y = 0, w = 1600, h = 900 }) end
+        told("quickintosh:pinned-capture\teDP-1\t350\t550\t100\t100\nquickintosh:pinned-capture\teDP-1\t600\t550\t100\t100\n")
+        ignored(400, 600, "the first picture"); ignored(650, 600, "the second")
+        click(500, 600); eq(active(), behind, "between them")
+    end)
+    os.remove(path)
+    if not ok then error(err, 0) end
+end)
+
+test("a click on the Dock ends Exposé and is for the Dock", function()
+    local path = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-click-boxes.tsv"
+    local f = assert(io.open(path, "w")); f:write("quickshell:dock\teDP-1\t400\t95\t800\t105\n"); f:close()
+    local ok, err = pcall(function()
+        mock.open_layer({ namespace = "quickshell:dock", mapped = true, monitor = mock.state.monitors[1], x = 0, y = 700, w = 1600, h = 200 })
+        local a = openAt({ class = "a" }, 300, 100); local b = openAt({ class = "b" }, 400, 150)
+        MACOS_EXPOSE.enter()
+        place(a, 300, 500, 900, 390) -- one that gets no smaller, so that it is under the Dock
+            click(800, 800)
+        assert(not MACOS_EXPOSE.is_active()); eq(active(), b, "chosen through the Dock")
+    end)
+    os.remove(path)
+    if not ok then error(err, 0) end
+end)
+
+test("selecting text in a maximized window leaves it maximized", function()
+    local w = openAt({ class = "firefox" }, 200, 200, 800, 500)
+    hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, action = "set", window = "address:" .. w.address }))
+    eq(w.fullscreen, 1, "as its own button does it")
+    mock.state.cursor = { x = 700, y = 500 }; mock.press("mouse:272")
+    for i = 1, 10 do mock.state.cursor = { x = 700 - 69 * i, y = 500 + i }; mock.advance(64) end -- up to the edge
+    mock.advance(600)
+    mock.press("mouse:272", true); mock.advance(200)
+    eq(w.fullscreen, 1, "after the selection"); assert(not MACOS_SNAP.is_snapped(w.address), "nor is it snapped")
+end)
+
+test("clicking a maximized window's restore button with pointer jitter does not snap it", function()
+    local w = openAt({ class = "firefox" }, 0, 36, 1600, 864)
+    hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 1, action = "set", window = "address:" .. w.address }))
+    mock.state.cursor = { x = 60, y = 48 }; mock.press("mouse:272"); mock.advance(64)
+    -- The app un-maximizes itself while the button is still down with small pointer jitter; the window stays put.
+    w._.fullscreen = 0; w._.at = { x = 200, y = 120 }; w._.size = { x = 800, y = 500 }
+    mock.state.cursor = { x = 52, y = 44 }; mock.advance(64)
+    mock.state.cursor = { x = 2, y = 44 }; mock.advance(600)
+    mock.press("mouse:272", true); mock.advance(200)
+    assert(not MACOS_SNAP.is_snapped(w.address), "window never tracked cursor, so it must not snap")
 end)
 
 test("titlebar double-click zooms, and zooms again after a manual move", function()
@@ -975,6 +1078,11 @@ test("selecting text upwards under the menu bar does not fill the screen, pushin
         mock.press("mouse:272", true)
     end
     pull(400); eq(frame(w), "200,36 800x600")
+    local bpath = os.getenv("XDG_RUNTIME_DIR") .. "/quickintosh-click-boxes.tsv"
+    local bf = assert(io.open(bpath, "w")); bf:write("quickintosh:notification-banners\teDP-1\t0\t0\t400\t90\n"); bf:close()
+    local banner = { namespace = "quickintosh:notification-banners", mapped = true, monitor = mock.state.monitors[1], x = 400, y = 36, w = 400, h = 90 }
+    mock.open_layer(banner); pull(50); eq(frame(w), "200,36 800x600", "a banner over the titlebar"); mock.close_layer(banner)
+    os.remove(bpath)
     pull(50); eq(frame(w), "10,45 1580x845")
 end)
 
@@ -1313,6 +1421,34 @@ test("the menu bar can hide, minimize and quit the app of any window", function(
     MACOS_APP.hide_others(b.address); eq(wsOf(c), "special:minimized"); eq(wsOf(b), "1")
     MACOS_APP.quit(a1.address); eq(#hl.get_windows(), 2)
     MACOS_APP.quit("0xdead"); MACOS_APP.hide(nil); MACOS_APP.hide("x"); eq(#hl.get_windows(), 2)
+end)
+
+test("an app that is hidden from the menu of its Dock icon does not keep the keyboard", function()
+    local a, b = mock.open({ class = "a" }), mock.open({ class = "b" })
+    mock.advance(1000)
+    -- Hyprland gives no window the focus while the menu has the keyboard: the hidden one still has it then.
+    local function from(space)
+        local menu = mock.open_layer({ namespace = "quickshell:dockmenu", mapped = true, keyboard_interactivity = 1 })
+        hl.dispatch(hl.dsp.window.move({ workspace = space, follow = false, window = "address:" .. b.address }))
+        mock.focus(b)
+        mock.close_layer(menu); mock.advance(100)
+        return active()
+    end
+    eq(from("special:hidden_b"), a, "hidden")
+    eq(from("special:minimized"), a, "minimized")
+    eq(from("1"), b, "a window that can be seen")
+    eq(from("special:music"), b, "a scratchpad")
+    -- MACOS_APP.hide_group waits for the Dock menu to close, hides all windows, and focuses the next visible window.
+    hl.dispatch(hl.dsp.window.move({ workspace = "1", follow = false, window = "address:" .. b.address }))
+    local c = mock.open({ class = "b" }); mock.focus(c)
+    local menu = mock.open_layer({ namespace = "quickshell:dockmenu", mapped = true, keyboard_interactivity = 1 })
+    MACOS_APP.hide_group({ b.address, c.address }, "special:hidden_b")
+    mock.advance(30)
+    eq(b.workspace.name, "1", "waits while menu holds keyboard")
+    mock.close_layer(menu); mock.advance(30)
+    eq(b.workspace.name, "special:hidden_b", "both windows hidden together")
+    eq(c.workspace.name, "special:hidden_b")
+    eq(active(), a, "next visible window focused atomically")
 end)
 
 test("the shell's window requests go through our own minimize, hide and zoom", function()

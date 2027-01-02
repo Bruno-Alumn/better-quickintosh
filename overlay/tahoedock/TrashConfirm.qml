@@ -14,7 +14,7 @@ PanelWindow {
  property int count:0
  property string iconSource:'file://'+Quickshell.shellDir+'/assets/icons_desktop/MacTahoe-light/places/scalable/user-trash-full.svg'
  property string heading:I18n.tr('Empty Trash?')
- property string message:I18n.tr('%1 items will be permanently deleted.\nYou can’t undo this action.').arg(count)
+ property string message:I18n.plural('%1 item will be permanently deleted.\nYou can’t undo this action.','%1 items will be permanently deleted.\nYou can’t undo this action.',count).arg(count)
  property string confirmText:I18n.tr('Empty Trash')
  signal cancelled()
  signal confirmed()

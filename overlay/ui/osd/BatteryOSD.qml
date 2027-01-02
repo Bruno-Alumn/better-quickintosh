@@ -222,6 +222,7 @@ Scope {
         active: false
         sourceComponent: Component {
             PanelWindow {
+                id: osdWin
     Binding on visible { when: Startup.Gate.pending; value: false }
 
                 screen: {
@@ -242,6 +243,11 @@ Scope {
                 exclusiveZone: -1
                 mask:          Region { item: pill }
                 BackgroundEffect.blurRegion: Region { item: pill; radius: 27 }
+                ClickBox {
+                    layer: "quickshell:batteryosd"
+                    display: osdWin.screen?.name || ""
+                    boxes: osdWin.visible && root._visible ? [Qt.rect(pill.x, pill.y, pill.width, pill.height)] : []
+                }
 
                 anchors {
                     top:   true
