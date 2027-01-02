@@ -372,5 +372,6 @@
  "Sharing": "Compartir",
  "second.": "segundo.",
  "Lyrics are unavailable right now": "La letra no está disponible en este momento",
- "No lyrics for this song": "Esta canción no tiene letra"
+ "No lyrics for this song": "Esta canción no tiene letra",
+ "<provider>": "<proveedor>"
 }

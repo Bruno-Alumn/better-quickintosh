@@ -30,6 +30,8 @@ A thirtieth pass: the shell knows when the screen is locked, and the lock screen
   Settings it opens. "Wi-Fi Settings…" and "Ethernet Settings…" light up under the pointer like the others.
 - **Brightness** changed in the Display menu no longer shows the brightness display as well, and with two displays only
   the icon of the one in use is lit.
+- **Show Desktop:** Cmd+Tab right after F11 goes back to the app used last too. Ctrl+Up pressed several times in a row
+  with Stage Manager no longer loses track of whether Mission Control is open.
 - **Keyboard layout on the lock screen:** an unknown one shows nothing instead of "ES".
 - **Saving a screenshot** in a folder whose name has a "#", "?" or "%" works.
 

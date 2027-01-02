@@ -9623,5 +9623,6 @@
  "applications::None": "None",
  "second.": "second.",
  "Lyrics are unavailable right now": "Lyrics are unavailable right now",
- "No lyrics for this song": "No lyrics for this song"
+ "No lyrics for this song": "No lyrics for this song",
+ "<provider>": "<provider>"
 }

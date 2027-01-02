@@ -243,5 +243,6 @@
  "set <provider> <clé> | remove <provider>": "set <provedor> <chave> | remove <provedor>",
  "second.": "segundo.",
  "Lyrics are unavailable right now": "A letra não está disponível no momento",
- "No lyrics for this song": "Esta música não tem letra"
+ "No lyrics for this song": "Esta música não tem letra",
+ "<provider>": "<provedor>"
 }

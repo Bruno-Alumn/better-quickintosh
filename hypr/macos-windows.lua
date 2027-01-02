@@ -727,12 +727,13 @@ exitExpose = function(focusAddr)
 end
 
 -- The shell's own overview (Show All Windows, the Spaces tile) is another kind of Mission Control.
-local missionAsked = false -- it takes the shell a moment to show it
+local missionAsked = nil -- it takes the shell a moment to show it
 local function askMission(name)
-    missionAsked = name == "mission-open"
+    local asked = name == "mission-open" and {} or nil
+    missionAsked = asked
     -- Not from the shortcut itself: Hyprland runs one that sent a global again when its key is let go.
     hl.timer(function() hl.dispatch(hl.dsp.global("quickintosh:" .. name)) end, { timeout = 1, type = "oneshot" })
-    hl.timer(function() missionAsked = false end, { timeout = 600, type = "oneshot" })
+    hl.timer(function() if missionAsked == asked then missionAsked = nil end end, { timeout = 600, type = "oneshot" })
 end
 
 local function overviewOpen()

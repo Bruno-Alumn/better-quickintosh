@@ -984,11 +984,10 @@ switcherWatchTimer:set_enabled(false)
 
 local function onCmdTab(dir)
     leaveExpose()
-    local fromDesktop = desktopHasKeyboard() or (switcher.active and switcher.fromDesktop)
-    -- From the desktop itself the windows stay aside until one is chosen: their return would make the last one active.
-    if not fromDesktop and MACOS_REVEAL and MACOS_REVEAL.is_active and MACOS_REVEAL.is_active() then
-        MACOS_REVEAL.exit()
-    end
+    -- Show Desktop counts before the desktop has the keyboard. The windows stay aside until one is chosen:
+    -- their return would make the last one active.
+    local fromDesktop = desktopHasKeyboard() or (MACOS_REVEAL and MACOS_REVEAL.is_active())
+        or (switcher.active and switcher.fromDesktop)
     if not switcher.active then
         local keys = snapshotModifiers()
         if #keys == 0 then -- nothing to let go of
