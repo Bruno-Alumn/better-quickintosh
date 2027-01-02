@@ -21,6 +21,24 @@ Loader {
 
     property var items: []
     property var player: null
+    Connections {
+        target: menu.controller
+        enabled: menu.active && !!menu.entry && menu.entry.kind === 'app'
+        function onGroupedClientsChanged() {
+            const live = menu.surface.entries.find(e => e.kind === 'app' && e.key === menu.entry.key)
+            if (!live) return
+            const windows = Array.from(live.instances || [])
+            menu.controller.menuInstances = windows
+            const open = windows.some(w => Model.native(w) && !Model.hidden(w) && !Model.minimized(w))
+            const next = !open && windows.some(Model.hidden) ? Model.item('show', 'Show') : Model.item('hide', 'Hide', {enabled: open})
+            const idx = menu.items.findIndex(r => r && (r.id === 'hide' || r.id === 'show'))
+            if (idx >= 0 && (menu.items[idx].id !== next.id || menu.items[idx].enabled !== next.enabled)) {
+                const copy = menu.items.slice()
+                copy[idx] = next
+                menu.items = copy
+            }
+        }
+    }
     function desktopEntry() {
         return Model.appKind(entry.key) === 'launchpad' ? null : surface.desktopOf(entry)
     }
@@ -55,7 +73,7 @@ Loader {
     function perform(row) {
         const target = entry, application = target.kind === 'app' ? desktopEntry() : null, media = player
         controller.closeContextMenu()
-        const value = row.value, windows = Array.from(target.instances || [])
+        const value = row.value, windows = Array.from(controller.menuInstances || target.instances || [])
         if (['launch', 'action', 'finder', 'calculator', 'ardia'].includes(row.id)) surface.expectWindow(target)
         switch (row.id) {
         case 'toggle-hiding': surface.options.hoverToReveal = !surface.options.hoverToReveal; break

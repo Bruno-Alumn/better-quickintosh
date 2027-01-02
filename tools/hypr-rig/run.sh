@@ -20,6 +20,9 @@ echo "{\"topbar\": {\"clockFormat\": \"'Sat 26 Dec' HH:mm\"}}" > "$out/home/.con
 # The size of the display. In this copy, because the shell writes its own settings files and reloads the config.
 echo 'hl.monitor({ output = "", mode = "1920x1080", position = "auto", scale = 1 })' \
     >> "$out/home/.config/quickintosh/hypr/hyprland.lua"
+# Software rendering can delay key release; keep key repeat off even after hyprctl reload.
+[ "$1" = shell ] && echo 'hl.config({ input = { repeat_rate = 0 } })' \
+    >> "$out/home/.config/quickintosh/hypr/hyprland.lua"
 
 if [ "$1" = lock ]; then
     bin="$out/home/.local/share/quickintosh/bin"

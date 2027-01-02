@@ -970,6 +970,29 @@ class DockMenuShow(unittest.TestCase):
         # One window of a hidden application, by its name in the menu: all of its windows, and no others.
         self.assertEqual(run_qml(code, "(root.showWindow(root.menuInstances[0], root.menuInstances.slice(0, 3)), log)"), [*moves[:2], *moves[4:], "focus 0xa"])
 
+    def test_open_menu_flushes_pending_refresh_and_updates_hide_row_live(self):
+        code = "const log = [], _fullscreenMenuClose = {stop() { log.push('stop-fs') }}, _eventRefreshTimer = {running: true, stop() { this.running = false; log.push('stop-ev') }};\n" \
+            + "const dockRoot = {refreshWindows() { log.push('refresh') }}, root = dockRoot;\n" + qml("ui/dock/Dock.qml", "openContextMenu")
+        self.assertEqual(run_qml(code, "(dockRoot.openContextMenu(10, 20, 'Mail', 'mail', [], ''), log)"), ["stop-fs", "stop-ev", "refresh"])
+        # DockMenu updates its Hide/Show item in place when groupedClients catches up after an unhide.
+        src = (REPO / "overlay/tahoedock/DockMenu.qml").read_text(encoding="utf-8")
+        self.assertIn("function onGroupedClientsChanged()", src)
+        self.assertIn("menu.controller.menuInstances = windows", src)
+        self.assertIn("Array.from(controller.menuInstances || target.instances || [])", src)
+
+    def test_global_menu_waits_for_workspace_focus_to_settle(self):
+        code = "const DesktopFiles = {desktopFocused: false, clicked: false}, focusRefresh = {running: false, restart() { this.running = true }};\n" \
+            + "const root = {workspaceSettling: true, currentWindowVisible: false};\n" \
+            + qml("ui/topbar/menubar/globalmenu/GlobalMenuService.qml", "syncDesktopFocus")
+        # While settling across a workspace switch, stale !currentWindowVisible must not grab desktop focus.
+        self.assertEqual(run_qml(code, "(root.syncDesktopFocus(), DesktopFiles.desktopFocused)"), False)
+        # Once settled on an empty Space, desktop focus activates; on an occupied Space it stays false.
+        self.assertEqual(run_qml(code, "(root.workspaceSettling = false, root.syncDesktopFocus(), DesktopFiles.desktopFocused)"), True)
+        self.assertEqual(run_qml(code, "(root.workspaceSettling = false, root.currentWindowVisible = true, DesktopFiles.desktopFocused = true, root.syncDesktopFocus(), DesktopFiles.desktopFocused)"), False)
+        src = (REPO / "overlay/ui/topbar/menubar/globalmenu/GlobalMenuService.qml").read_text(encoding="utf-8")
+        self.assertIn("root.workspaceSettling=true", src)
+        self.assertIn("if(!focusRefresh.running && root.workspaceSettling){root.workspaceSettling=false;root.syncDesktopFocus()}", src)
+
 
 class DockByKeyboard(unittest.TestCase):
     """tahoedock/TahoeDockSurface.qml: Control-F3, then the arrow keys."""

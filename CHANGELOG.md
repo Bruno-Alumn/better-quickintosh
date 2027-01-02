@@ -22,9 +22,13 @@ switching behave like macOS, and selecting text in a maximized window leaves it 
   Spaces. **Show All Windows** shows the app's windows across every Space, and opening an app assigned to a Space
   follows it there (from the Dock, Spotlight, Desktop, Notifications, or the island's Navigation widget).
 - **Dock menu, Hide and Mission Control:** **Hide** in a Dock icon's menu waits for the menu to release the keyboard,
-  leaves already-minimized windows minimized, and hands keyboard focus to the next visible window. Clicking a minimized
-  app's icon while Mission Control is open restores it with keyboard focus. Minimized window tiles get their own menu
-  (**Close Window**), and **Show** appears when open windows are hidden even if another window is minimized.
+  leaves already-minimized windows minimized, hands keyboard focus to the next visible window, and updates its
+  **Hide**/**Show** row immediately if opened right after unhiding. Clicking a minimized app's icon while Mission
+  Control is open restores it with keyboard focus. Minimized window tiles get their own menu (**Close Window**), and
+  **Show** appears when open windows are hidden even if another window is minimized.
+- **Space switches with the pointer over the Dock:** switching Spaces no longer briefly hands keyboard focus to the
+  desktop while the active-window query is in flight, which could bounce the display back to the previous Space when
+  the pointer rested over the Dock.
 - **Dock launching and layout:** clicking a slow-starting app keeps bouncing and avoids duplicate launches until its
   window opens; clicking an uninstalled app's icon notifies that it can't be opened without interrupting other starting
   apps; hovering the top of a magnified icon no longer auto-hides the Dock; a permanent Dock on the left or right

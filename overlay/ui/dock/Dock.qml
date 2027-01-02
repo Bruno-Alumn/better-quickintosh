@@ -498,6 +498,10 @@ Scope {
         dockRoot.menuY          = y
         dockRoot.menuVisible    = true
         _fullscreenMenuClose.stop()
+        if (_eventRefreshTimer.running) {
+            _eventRefreshTimer.stop()
+            dockRoot.refreshWindows()
+        }
     }
 
     function closeContextMenu() { dockRoot.menuVisible = false }
