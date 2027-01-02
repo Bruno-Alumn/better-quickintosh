@@ -6,7 +6,7 @@ import sys
 import time
 
 from person import (HERE, OUT, Hands, ask, check, clicks_of, config_loads, ctl, finish, focused, frame, frames_now, holds, lua, near,
-                    shot, space, start, still, window)
+                    preview, shot, space, start, still, window)
 
 BAR = 30
 
@@ -123,6 +123,36 @@ check("the green button makes it large", lambda: frame("rig.Two")[2] > W * 0.9 a
 still("rig.Two")
 lua(f"hl._quickintoshWM.zoom('{window('rig.Two')['address']}', false)")
 check("and small again", lambda: near(frame("rig.Two"), frames["rig.Two"]), lambda: frame("rig.Two"))
+
+# --- an app that makes its own window large, as with a double-click on its title bar
+big = start("rig.Big", 640, 420, RIG_BAR="1")
+home = still("rig.Big")
+size = lambda: (window("rig.Big")["fullscreen"], frame("rig.Big"))
+big.send_signal(signal.SIGWINCH)
+check("an app can maximize its window", lambda: window("rig.Big")["fullscreen"] == 1 and frame("rig.Big")[2] > W * 0.9, size)
+large = still("rig.Big")
+hands.carry(W / 2 - 200, H / 2, W / 2 + 200, H / 2 + 120)
+time.sleep(0.3)
+check("text selected in it leaves it large", lambda: window("rig.Big")["fullscreen"] == 1 and near(frame("rig.Big"), large), size)
+hands.carry(W / 2, large[1] + 20, W / 2 + 90, large[1] + 220)
+check("dragged by its title bar it has its own size again", lambda: window("rig.Big")["fullscreen"] == 0 and near(frame("rig.Big")[2:], home[2:]), size)
+moved = still("rig.Big")
+check("and is where it was let go", lambda: moved[1] > large[1] + 120, size)
+big.send_signal(signal.SIGWINCH)
+check("it can do so again", lambda: window("rig.Big")["fullscreen"] == 1, size)
+still("rig.Big")
+hands.move(W / 2, large[1] + 20)
+time.sleep(0.2)
+hands.dev.button("left", True)
+time.sleep(0.2)
+for i in range(1, 21):
+    hands.move(W / 2 + (2 - W / 2) * i / 20, large[1] + 20 + (H / 2 - large[1] - 20) * i / 20)
+    time.sleep(0.03)
+check("dragged to the edge it shows where it will go", preview)
+hands.dev.button("left", False)
+check("and fills that half", lambda: near(frame("rig.Big"), (10, BAR + 10, half, fill[3])), size)
+big.kill()
+check("it is gone", lambda: window("rig.Big") is None)
 
 # --- full screen, and an app that knows only X11
 three = start("rig.Three", 640, 420, GDK_BACKEND="x11")

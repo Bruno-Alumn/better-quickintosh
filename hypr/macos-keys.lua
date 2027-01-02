@@ -1211,25 +1211,54 @@ end, { description = "Mac: Hide application (all windows)" })
 --   hyprctl eval 'if MACOS_APP and MACOS_APP.hide then MACOS_APP.hide("0x55...") end'
 -- The menu still has the keyboard when it asks, and Hyprland lets no window have the focus until it is
 -- gone: a hidden app kept the keyboard. So wait for that, but not forever.
+local function whenKeysFree(run)
+    if not keyboardLayer() then return run() end
+    local waited, timer = 0, nil
+    timer = hl.timer(function()
+        waited = waited + 10
+        if keyboardLayer() and waited < 500 then return end
+        timer:set_enabled(false)
+        run()
+    end, { timeout = 10, type = "repeat" })
+end
+
 local function forWindow(fn)
     return function(addr)
         if type(addr) ~= "string" or not addr:match("^0x%x+$") then return end
-        local function run()
+        whenKeysFree(function()
             local w = hl.get_window("address:" .. addr)
             if w and w.address then fn(w) end
-        end
-        if not keyboardLayer() then return run() end
-        local waited, timer = 0, nil
-        timer = hl.timer(function()
-            waited = waited + 10
-            if keyboardLayer() and waited < 500 then return end
-            timer:set_enabled(false)
-            run()
-        end, { timeout = 10, type = "repeat" })
+        end)
     end
 end
+
+local function hideGroup(addrs, wsName)
+    if type(addrs) ~= "table" or type(wsName) ~= "string" or not wsName:match("^special:hidden_[A-Za-z0-9_]+$") then return end
+    whenKeysFree(function()
+        local hiding, list = {}, {}
+        for _, addr in ipairs(addrs) do
+            if type(addr) == "string" and addr:match("^0x%x+$") and not hiding[addr] then
+                hiding[addr] = true
+                list[#list + 1] = addr
+            end
+        end
+        if #list == 0 then return end
+        local active = hl.get_active_window()
+        local nextAddr = active and hiding[active.address] and active.workspace and MACOS_WINDOWS
+            and MACOS_WINDOWS.top_remaining(active.workspace.name, hiding)
+        for _, addr in ipairs(list) do
+            hl.dispatch(hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = "address:" .. addr }))
+            hl.dispatch(hl.dsp.window.move({ workspace = wsName, follow = false, window = "address:" .. addr }))
+        end
+        if nextAddr then
+            hl.dispatch(hl.dsp.focus({ window = "address:" .. nextAddr }))
+        end
+    end)
+end
+
 _G.MACOS_APP = {
     hide = forWindow(hideApp),
+    hide_group = hideGroup,
     quit = forWindow(quitApp),
     minimize = forWindow(minimizeWindow),
     hide_others = forWindow(function(w) MACOS_WINDOWS.hide_others(w) end),

@@ -15,6 +15,7 @@ local STATE_FILE = STATE_DIR .. "/window-geometry.tsv"
 local WIDGETS_FILE = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/quickintosh/core/widgets.json"
 local RUNTIME_DIR = os.getenv("XDG_RUNTIME_DIR")
 local HITBOXES_FILE = RUNTIME_DIR and (RUNTIME_DIR .. "/quickintosh-desktop-hitboxes.tsv") or nil
+local CLICKS_FILE = RUNTIME_DIR and (RUNTIME_DIR .. "/quickintosh-click-boxes.tsv") or nil
 local TOP_BAR_FALLBACK = 35
 local DOCK_H = 78
 local GAP = 10
@@ -367,7 +368,65 @@ local BASELINE_LAYERS = {
     ["quickintosh:recording-control"] = true,
     ["quickintosh:scroll-tools"] = true,
     ["quickintosh-fullscreen-privacy"] = true,
+    ["quickintosh:notification-banners"] = true,
+    ["quickintosh:pinned-capture"] = true,   -- pictures pinned to the screen, and the camera
+    ["quickshell:osd"] = true,               -- volume, brightness
+    ["quickshell:batteryosd"] = true,
+    ["quickintosh:window-genie"] = true,
+    ["quickintosh:capture-flash"] = true,
+    ["quickintosh-inteligence-glow"] = true,
 }
+
+-- Those of them that take clicks in front of the windows: anywhere, or only in the parts that the shell writes
+-- down (ClickBoxes.qml). A click there is for the shell alone, but Hyprland calls the handlers below as well.
+local CLICK_LAYERS = {
+    ["quickintosh:notification-banners"] = "parts",
+    ["quickshell:batteryosd"] = "parts",
+    ["quickintosh:recording-control"] = "all",
+    ["quickintosh:scroll-tools"] = "all",
+    ["quickintosh-drag-basket"] = "all",
+    ["quickshell:dock"] = "parts",
+    ["qs-island"] = "parts",
+    ["quickintosh:stage-manager"] = "parts",
+    ["quickintosh:pinned-capture"] = "parts",
+}
+
+local function within(cx, cy, x, y, w, h)
+    return cx >= x and cx < x + w and cy >= y and cy < y + h
+end
+
+-- "LAYER<TAB>DISPLAY<TAB>X<TAB>Y<TAB>W<TAB>H", from the corner of the layer.
+local function clickParts()
+    local parts = {}
+    local f = CLICKS_FILE and io.open(CLICKS_FILE, "r")
+    if not f then return parts end
+    for line in f:lines() do
+        local key, x, y, w, h = line:match("^([^\t]+\t[^\t]+)\t(-?%d+)\t(-?%d+)\t(%d+)\t(%d+)$")
+        if key then
+            parts[key] = parts[key] or {}
+            table.insert(parts[key], { x = tonumber(x), y = tonumber(y), w = tonumber(w), h = tonumber(h) })
+        end
+    end
+    f:close()
+    return parts
+end
+
+local function pointOnShell(cx, cy)
+    local parts
+    local ok, layers = pcall(hl.get_layers)
+    for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
+        local taking = l.mapped ~= false and l.x and CLICK_LAYERS[l.namespace]
+        if taking == "all" then
+            if within(cx, cy, l.x, l.y, l.w, l.h) then return true end
+        elseif taking then
+            parts = parts or clickParts()
+            for _, b in ipairs(parts[l.namespace .. "\t" .. (l.monitor and l.monitor.name or "")] or {}) do
+                if within(cx, cy, l.x + b.x, l.y + b.y, b.w, b.h) then return true end
+            end
+        end
+    end
+    return false
+end
 
 -- The island opens downwards over the wallpaper, and only it knows how far: leave clicks around it alone.
 local function pointNearIsland(cx, cy, mon)
@@ -375,7 +434,8 @@ local function pointNearIsland(cx, cy, mon)
     if math.abs(cx - (mx + mw / 2)) > 280 or cy - my > 240 then return false end
     local ok, layers = pcall(hl.get_layers)
     for _, l in ipairs(ok and type(layers) == "table" and layers or {}) do
-        if l.namespace == "qs-island" and l.mapped ~= false then return true end
+        if l.namespace == "qs-island" and l.mapped ~= false
+            and (not mon or not l.monitor or l.monitor.name == mon.name) then return true end
     end
     return false
 end
@@ -902,8 +962,10 @@ hl.bind("mouse:272", function()
     local mon = cursorMonitor()
     local mx, my, mw, mh, topH = monitorBox(mon)
     if cy < my + topH then return end
+    local onShell = pointOnShell(cx, cy)
+    if onShell and not expose.active then return end -- there any click is for ending it
 
-    local hitW = windowAtCursor(cx, cy, mon)
+    local hitW = not onShell and windowAtCursor(cx, cy, mon) or nil
     if hitW and hitW.address then
         clickTrack.hitWinAddr = hitW.address
         clickTrack.winX, clickTrack.winY = vecXY(hitW.at)
@@ -1214,14 +1276,22 @@ end)
 local minimizedOriginWs = {}
 local wasMaximized = {}
 
+-- Whether a window is where nobody sees it: minimized, or of a hidden application.
+local function putAway(w)
+    local name = w.workspace and w.workspace.name or ""
+    return name == "special:minimized" or name:sub(1, 15) == "special:hidden_"
+end
+
 -- Address of the front-most window on `wsName` besides `excludeAddr`: the one macOS focuses once
 -- that window is minimized or hidden. Ask before moving it away: Hyprland then focuses some
 -- other window by itself, which would make that one the most recent.
 local function topRemainingOn(wsName, excludeAddr)
     if not wsName or wsName == "" then return nil end
     local best, bestHist = nil, 999999
+    local excludeSet = type(excludeAddr) == "table" and excludeAddr or nil
     for _, win in ipairs(hl.get_windows()) do
-        if win and win.address and win.address ~= excludeAddr
+        local excluded = excludeSet and excludeSet[win.address] or (win.address == excludeAddr)
+        if win and win.address and not excluded
             and not win.hidden and win.visible
             and win.workspace and win.workspace.name == wsName
         then
@@ -1262,9 +1332,7 @@ hl.on("window.minimize", function(w, minimized)
     end
 
     -- Minimize request from ANY Wayland or XWayland app's Minimize button
-    if wsName == "special:minimized" or wsName == "special:desktop_reveal" or wsName:sub(1, 15) == "special:hidden_" then
-        return
-    end
+    if wsName == "special:desktop_reveal" or putAway(w) then return end
     if not stashed then
         minimizedOriginWs[addr] = workspaceSelector(ws)
     end
@@ -1353,14 +1421,15 @@ hl.on("window.close", function(w)
 end)
 
 -- Keyboard focus safety net: when any popup layer (Tinycast, Spotlight, Control Center,
--- Launchpad, Notification Center, Switcher) closes and leaves no window focused, refocus
--- the top visible window on the active workspace so keyboard input can never go dead.
+-- Launchpad, Notification Center, Switcher) closes and leaves no window focused, or one that was
+-- put away meanwhile (Hide in the menu of a Dock icon), refocus the top visible window on the
+-- active workspace so keyboard input can never go dead.
 hl.on("layer.closed", function()
     if reveal.active then return end
     hl.timer(function()
         if reveal.active or hasPopupLayerOpen() then return end
         local active = hl.get_active_window()
-        if active and active.address then return end
+        if active and active.address and not putAway(active) then return end
         local ws = hl.get_active_workspace()
         if not ws or ws.special then return end
         local best, bestHist = nil, 999999
@@ -1441,4 +1510,5 @@ MACOS_WINDOWS = {
         geomMap = loadGeometry()
     end,
     has_popup = hasPopupLayerOpen,
+    on_shell = pointOnShell,
 }

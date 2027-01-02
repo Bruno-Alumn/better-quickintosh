@@ -370,6 +370,7 @@ local state = {
     startWx = 0, startWy = 0, startWw = 0, startWh = 0,
     startCx = 0, startCy = 0,
     grabbed = false, -- pressed on the titlebar, or with Cmd held
+    maximized = false, -- when it was pressed, and still
     origX = nil, origY = nil, -- frame origin to restore to after a snap
     candidateZone = nil,
     dwellMs = 0,
@@ -394,6 +395,8 @@ local function resetState()
     state.dragging = false
     state.resizing = false
     state.tornOff = false
+    state.grabbed = false
+    state.maximized = false
     state.pendingTearOff = nil
     state.addr = nil
     state.cachedMonId = nil
@@ -533,6 +536,7 @@ local function onWatchTick()
 
     if w.address ~= state.addr then
         state.addr = w.address
+        state.maximized = w.fullscreen == 1
         state.startWx, state.startWy, state.startWw, state.startWh = wx, wy, ww, wh
         state.startCx, state.startCy = cx, cy
         state.origX, state.origY = wx, wy
@@ -545,29 +549,23 @@ local function onWatchTick()
         return
     end
 
+    -- Hyprland itself ends "maximized" where a move begins. While it lasts, the button selects text or drags a file.
+    if state.maximized then
+        if w.fullscreen == 1 then return end
+        state.maximized = false
+        -- Snapping from here must restore the un-maximized frame, not the maximized one,
+        -- and only once the window actually tracks the cursor (not a Restore button click with jitter).
+        state.startWx, state.startWy, state.startWw, state.startWh = wx, wy, ww, wh
+        state.startCx, state.startCy = cx, cy
+        state.origX, state.origY = wx, wy
+        return
+    end
+
     -- Detect manual resize early and disable watchTimer completely until release!
     if math.abs(ww - state.startWw) > 2 or math.abs(wh - state.startWh) > 2 then
         state.resizing = true
         preSnapGeom[w.address] = nil
         if watchTimer then watchTimer:set_enabled(false) end
-        return
-    end
-
-    -- Dragging a maximized (fullscreen=1) window: un-maximize cleanly so it moves immediately!
-    if w.fullscreen == 1 and (math.abs(dcx) >= 14 or math.abs(dcy) >= 14) then
-        local sel = "address:" .. w.address
-        hl.dispatch(hl.dsp.window.fullscreen_state({
-            internal = 0, client = 0, action = "set", layout_aware = false, window = sel,
-        }))
-        -- "enable", not "set": Hyprland reads any unknown action as a toggle, which
-        -- tiled an already-floating window in the middle of the drag.
-        hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
-        -- Snapping from here must restore the un-maximized frame, not the maximized one.
-        state.startWw, state.startWh = vecXY(w.size)
-        state.origX, state.origY = vecXY(w.at)
-        state.dragging = true
-        if watchTimer then watchTimer:set_enabled(false) end
-        if dragTimer then dragTimer:set_enabled(true) end
         return
     end
 
@@ -603,6 +601,7 @@ hl.bind("mouse:272", function()
     local topFloor = ((m and m.y) or 0) + getTopBarH(m)
     -- Never start drag tracking when clicking inside the top menu bar
     if cy < topFloor then return end
+    if MACOS_WINDOWS and MACOS_WINDOWS.on_shell and MACOS_WINDOWS.on_shell(cx, cy) then return end
 
     local hitW = findWindowAtPoint(cx, cy)
     if not hitW or not hitW.address then return end
@@ -614,6 +613,7 @@ hl.bind("mouse:272", function()
     state.resizing = false
     state.tornOff = false
     state.addr = hitW.address
+    state.maximized = hitW.fullscreen == 1
     state.topFloor = topFloor
     state.startWx, state.startWy = vecXY(hitW.at)
     state.startWw, state.startWh = vecXY(hitW.size)

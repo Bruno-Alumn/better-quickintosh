@@ -30,6 +30,7 @@ Item {
  property real pressX:0
  property real pressY:0
  signal activated(int modifiers)
+ signal scrolled()
  signal contextRequested()
  signal hovered(bool on)
  property real dragSceneX:0
@@ -39,16 +40,20 @@ Item {
  width:vertical ? iconSize+16 : iconSize
  height:vertical ? iconSize : iconSize+16
  property real bounce:0
- readonly property bool bouncing:bouncer.running
- SequentialAnimation {id:bouncer;loops:2;NumberAnimation{target:root;property:'bounce';to:16;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutQuad}NumberAnimation{target:root;property:'bounce';to:0;duration:RenderPolicy.ShellMotion.duration(200);easing.type:Easing.InQuad}}
- function launch(){if(animateLaunch && entry.kind==='app' && !entry.running)bouncer.restart()}
+ // Started, and it has no window yet: the icon goes on bouncing.
+ property bool starting:false
+ onStartingChanged:if(starting)launch()
+ readonly property bool bouncing:bouncer.running || again.running
+ Timer{id:again;interval:200;onTriggered:if(root.starting)root.launch()}
+ SequentialAnimation {id:bouncer;loops:2;onFinished:if(root.starting)again.restart();NumberAnimation{target:root;property:'bounce';to:16;duration:RenderPolicy.ShellMotion.duration(150);easing.type:Easing.OutQuad}NumberAnimation{target:root;property:'bounce';to:0;duration:RenderPolicy.ShellMotion.duration(200);easing.type:Easing.InQuad}}
+ function launch(){if(animateLaunch && entry.kind==='app' && !entry.running && !bouncer.running && RenderPolicy.ShellMotion.duration(150)>0)bouncer.restart()}
  Item {
   id:artwork
   visible:!root.dragging
   x:(parent.width-width)/2;y:root.vertical ? (parent.height-height)/2:parent.height-8-height
   transformOrigin:root.vertical ? (ShellConfig.options.dockAppearance.position==='right' ? Item.Right:Item.Left):Item.Bottom
   width:root.iconSize;height:width;scale:root.dragging ? 1:root.zoom*root.dropScale
-  transform:Translate{y:(!root.dragging && !root.vertical ? -root.bounce : 0);x:(!root.dragging && root.vertical ? root.bounce : 0);Behavior on x{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}Behavior on y{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}}
+  transform:Translate{y:(!root.dragging && !root.vertical ? -root.bounce : 0);x:(!root.dragging && root.vertical ? (ShellConfig.options.dockAppearance.position==='right' ? -root.bounce : root.bounce) : 0);Behavior on x{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}Behavior on y{enabled:!root.dragging;NumberAnimation{duration:RenderPolicy.ShellMotion.duration(160);easing.type:Easing.OutCubic}}}
   Rectangle{visible:root.keyed;anchors.fill:parent;anchors.margins:-3;radius:width*.24;color:'transparent';border.width:2;border.color:'#0a84ff'}
   // Qt's platform icon provider shares QPixmap state with the GUI thread.
   // Decode local files in the background, never image:// provider requests.
@@ -112,7 +117,7 @@ Item {
    const now=Date.now()
    if(now-root.lastWheelAt<200)return
    root.lastWheelAt=now
-   if((root.entry.instances && root.entry.instances.length>0) || root.entry.kind==='stack' || root.entry.kind==='trash')root.activated(0)
+   if((root.entry.instances && root.entry.instances.length>0) || root.entry.kind==='stack' || root.entry.kind==='trash')root.scrolled()
   }
  }
 }

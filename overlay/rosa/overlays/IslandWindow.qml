@@ -186,6 +186,11 @@ property bool padRequested:false
     }
 
     mask: Region { item: stage }
+    NativeSettings.ClickBox {
+        layer: "qs-island"
+        display: win.modelData.name
+        boxes: win.visible ? [Qt.rect(stage.x, stage.y, stage.width, stage.height)] : []
+    }
 
     // If the first frame was delayed, wide may already be true when
     // the presentation crosses its threshold. No second wideChanged follows.

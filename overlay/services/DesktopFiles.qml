@@ -56,7 +56,7 @@ Singleton {
         stdout:SplitParser{onRead:line=>{try{
             const data=JSON.parse(line)
             if(!data.ok){
-                Quickshell.execDetached(['notify-send','-a','Files','Unable to complete file operation',data.message])
+                Quickshell.execDetached(['notify-send','-a','Files','--',I18n.tr('Unable to complete file operation'),I18n.problem(data.message)])
                 // Of several files, some may have made it.
                 if(!(data.paths || []).length && !(data.changes || []).length){if(data.token)QuickLookState.transferFailed(data.token);return}
             }
@@ -127,15 +127,19 @@ Singleton {
     onRenamingChanged: renameDraft = null
     property var infoTarget: null
 
+    // Where downloads arrive: "Descargas" on a system that was set up in Spanish.
+    property string downloads: Quickshell.env("HOME") + "/Downloads"
     Process {
         running: true
         command: ["sh", "-c",
-            'd=; command -v xdg-user-dir >/dev/null 2>&1 && d=$(xdg-user-dir DESKTOP); ' +
-            'case "$d" in ""|"$HOME"|"$HOME/") d="$HOME/Desktop";; esac; mkdir -p -- "$d"; printf "%s\n" "$d"']
+            'folder() { d=; command -v xdg-user-dir >/dev/null 2>&1 && d=$(xdg-user-dir "$1"); ' +
+            'case "$d" in ""|"$HOME"|"$HOME/") d="$HOME/$2";; esac; printf "%s\n" "$d"; }; ' +
+            'folder DESKTOP Desktop; mkdir -p -- "$d"; folder DOWNLOAD Downloads']
         stdout: StdioCollector {
             onStreamFinished: {
-                var path = text.trim()
-                if (path !== "") root.dir = path
+                var [path, downloads] = text.split("\n")
+                if (path) root.dir = path
+                if (downloads) root.downloads = downloads
                 folderModel.folder = Qt.binding(() => "file://" + root.dir)
                 root.folderReady = true
             }
@@ -257,7 +261,7 @@ Singleton {
     function open(path, name) {
         var entry = root.entryFor(name)
         if (entry) {
-            entry.execute()
+            RunningApps.open(entry)
             return
         }
         Quickshell.execDetached(["xdg-open", path])

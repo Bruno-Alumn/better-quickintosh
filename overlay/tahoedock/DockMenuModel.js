@@ -126,7 +126,9 @@ function appMenu(context) {
     else if (!running) state.push(item('open', 'Open', {context: 'action'}));
     else {
         state.push(item('overview', 'Show All Windows'));
-        state.push(windows.every(w => hidden(w)) ? item('show', 'Show') : item('hide', 'Hide', {enabled: windows.some(w => native(w) && !hidden(w) && !minimized(w))}));
+        // What was minimized before the application was hidden does not count.
+        const open = windows.some(w => native(w) && !hidden(w) && !minimized(w));
+        state.push(!open && windows.some(hidden) ? item('show', 'Show') : item('hide', 'Hide', {enabled: open}));
         state.push(item('quit', kind === 'finder' ? 'Close All Windows' : 'Quit'));
     }
     const tasksGroup = kind === 'settings' && tasks.length ? [{id: 'pages', label: 'Go to', enabled: true, submenu: tasks}] : tasks;
@@ -144,5 +146,7 @@ function build(context) {
         [item('file-open', 'Open', {context: 'action'}), item('file-reveal', 'Show in Finder'), item('file-copy', 'Copy Path')],
         [item('file-remove', 'Remove from Dock')]
     ]);
+    // The icon of one minimized window, not of its application.
+    if (context.mode === 'window') return join([windowItems(context.windows, context.name), [item('quit', 'Close Window')]]);
     return appMenu(context);
 }

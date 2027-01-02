@@ -289,7 +289,7 @@ class Worker(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        patch = mock.patch.dict(os.environ, HOME=temp.name, XDG_DATA_HOME=temp.name + "/.local/share")
+        patch = mock.patch.dict(os.environ, HOME=temp.name, XDG_CONFIG_HOME=temp.name + "/.config", XDG_DATA_HOME=temp.name + "/.local/share")
         patch.start()
         self.addCleanup(patch.stop)
         pil = types.ModuleType("PIL")
@@ -333,9 +333,33 @@ class Worker(unittest.TestCase):
         journal = {str(path): now - n for n, path in enumerate(files)}
         with mock.patch.object(self.backend, "journal", lambda: journal), \
              mock.patch.object(self.backend, "recent_policy", lambda: {"clearBefore": 0, "paths": {str(files[1]): now, str(files[129]): now}}):
-            items, total = self.backend.listed("recent", "added")
+            items, total = self.backend.listed("recent", "modified")
         # One was deleted, and two were removed from the list: one shown, one beyond the first hundred.
         self.assertEqual((len(items), [i["name"] for i in items[:2]], total), (100, ["000.txt", "002.txt"], 128))
+
+    def test_recent_files_are_sorted_as_their_menu_says(self):
+        now, sizes = time.time(), {"b.txt": 1, "A.png": 3, "c.txt": 2}
+        for name, size in sizes.items():
+            (self.home / name).write_text("x" * size)
+        (self.home / "folder").mkdir()
+        used = {str(self.home / name): now - n for n, name in enumerate(["b.txt", "folder", "c.txt", "A.png"])}
+        with mock.patch.object(self.backend, "journal", lambda: used):
+            order = {sort: [i["name"] for i in self.backend.listed("recent", sort)[0]] for sort in ("modified", "name", "kind", "size")}
+        self.assertEqual(order["modified"], ["b.txt", "folder", "c.txt", "A.png"], "the one used last is first")
+        self.assertEqual(order["name"], ["A.png", "b.txt", "c.txt", "folder"])
+        self.assertEqual(order["kind"], ["folder", "A.png", "b.txt", "c.txt"])
+        self.assertEqual([name for name in order["size"] if name in sizes], ["A.png", "c.txt", "b.txt"])
+
+    def test_folders_have_the_name_of_the_system(self):
+        config = self.home / ".config/user-dirs.dirs"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        asked = lambda: [str(self.backend.user_folder(key, name)) for key, name in (("DOWNLOAD", "Downloads"), ("DESKTOP", "Desktop"))]
+        home = str(self.home)
+        self.assertEqual(asked(), [home + "/Downloads", home + "/Desktop"], "without the file")
+        config.write_text('# XDG_DOWNLOAD_DIR="$HOME/Old"\nXDG_DESKTOP_DIR="$HOME/Escritorio"\nXDG_DOWNLOAD_DIR="/mnt/data/My downloads"\n')
+        self.assertEqual(asked(), ["/mnt/data/My downloads", home + "/Escritorio"])
+        config.write_text('XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\nXDG_DESKTOP_DIR="relative"\n')
+        self.assertEqual(asked(), [home + "/Téléchargements", home + "/Desktop"])
 
     def test_thumbnail_names_are_unchanged(self):
         import hashlib
@@ -404,6 +428,32 @@ class Worker(unittest.TestCase):
         (trash / "files/a").write_text("x")
         watcher.watch()
         self.assertEqual([data for kind, data in self.sent if kind == "trash"], [{"count": 1}] * 2)
+
+    def test_user_folder_edge_cases_and_case_insensitive_kind_sort(self):
+        cfg = self.home / ".config/user-dirs.dirs"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        # Repeated definitions: last valid wins; "/" and "$HOME/" are rejected.
+        cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/First"\nXDG_DOWNLOAD_DIR="$HOME/Descargas"\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Descargas")
+        cfg.write_text('XDG_DOWNLOAD_DIR="/"\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Downloads")
+        cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/"\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Downloads")
+        cfg.write_text('XDG_DOWNLOAD_DIR="$HOME//DoubleSlash"\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "DoubleSlash")
+        cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/My \\"Downloads\\""\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / 'My "Downloads"')
+        # Custom absolute XDG_CONFIG_HOME is respected; relative XDG_CONFIG_HOME falls back to $HOME/.config.
+        alt = self.home / "alt-cfg"
+        alt.mkdir()
+        (alt / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/CustomDL"\n')
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(alt)):
+            self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "CustomDL")
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME="relative/cfg"):
+            self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / 'My "Downloads"')
+        # BY_KIND sorts extensions case-insensitively.
+        items = [{"name": n, "directory": False} for n in ("b.PNG", "a.jpg", "c.png")]
+        self.assertEqual([i["name"] for i in sorted(items, key=self.backend.BY_KIND)], ["a.jpg", "b.PNG", "c.png"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Bounded local operations. Generated outputs never overwrite input files."""
 from pathlib import Path
 import fcntl
-import mimetypes,os,shutil,stat,tempfile,zipfile,json,hashlib,time,subprocess,itertools
+import mimetypes,os,re,shutil,stat,tempfile,zipfile,json,hashlib,time,subprocess,itertools
 
 from media_ops import MediaOperations
 
@@ -26,6 +26,21 @@ def eight(image):
     # 16 bits of grey to 8: Pillow's own way cuts off all above 255, which is nearly everything.
     return image.convert('I').point(lambda value:value*(1/257)).convert('L')
 
+def downloads():
+    """Where downloads arrive: "Descargas" on a system that was set up in Spanish."""
+    home=Path.home()
+    xdg=os.environ.get('XDG_CONFIG_HOME','')
+    config=(Path(xdg) if xdg.startswith('/') else home/'.config')/'user-dirs.dirs'
+    try:matches=re.findall(r'^\s*XDG_DOWNLOAD_DIR="((?:\\.|[^"\\\n])*)"',config.read_text(errors='surrogateescape'),re.M)
+    except OSError:matches=[]
+    for raw in reversed(matches):
+        val=re.sub(r'\\(["\\$])',r'\1',raw)
+        if val.startswith('$HOME/'):p=home/val[6:].lstrip('/')
+        elif val.startswith('/'):p=Path(val)
+        else:continue
+        if p!=Path('/') and p!=home:return p
+    return home/'Downloads'
+
 def opaque(image):
     # Behind what is transparent comes white, not the colour that happens to be stored there.
     if image.mode.startswith('I'):image=eight(image)
@@ -36,7 +51,7 @@ def opaque(image):
 
 class FileOperations(MediaOperations):
     def output(self,source,suffix,where='downloads'):
-        folder=source.parent if where=='beside' else Path.home()/'Downloads'
+        folder=source.parent if where=='beside' else downloads()
         folder.mkdir(parents=True,exist_ok=True)
         fd,name=tempfile.mkstemp(prefix=source.stem+'-',suffix=suffix,dir=folder);os.close(fd)
         return Path(name)
@@ -111,7 +126,7 @@ class FileOperations(MediaOperations):
         if target:
             if str(target) not in allowed or not target.is_dir() or target.is_symlink():raise ValueError('Choose a folder in the tray')
         total=0
-        folder=Path.home()/'Downloads'
+        folder=downloads()
         for src in sources:
             if src.is_symlink():raise ValueError('Copy symbolic links in Finder')
             if (target or folder).is_relative_to(src):raise ValueError('Cannot copy a folder into itself')

@@ -287,7 +287,7 @@ Singleton {
             target.window.activate()
             if (action) action.invoke()
         } else if (action) action.invoke()
-        else if (launch && target.entry) target.entry.execute()
+        else if (launch && target.entry) RunningApps.open(target.entry)
     }
 
     function openNotificationApp(notification) {

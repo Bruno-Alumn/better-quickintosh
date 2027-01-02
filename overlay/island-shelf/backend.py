@@ -4,7 +4,7 @@ import json,math,mimetypes,os,re,stat,subprocess,sys,tempfile,time,zipfile
 from pathlib import Path
 from urllib.parse import unquote_to_bytes,urlparse
 
-from file_ops import FileOperations,keep_broken,opaque
+from file_ops import FileOperations,downloads,keep_broken,opaque
 from app_ops import AppOperations
 from cleanup_ops import CleanupOperations
 from vault_ops import VaultOperations
@@ -101,7 +101,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
                 total+=p.stat().st_size
                 if len(files)>=10000 or total>2*1024**3:raise ValueError('Selection is too large; archive it in Finder')
                 files.append((p,str(Path(base.name)/p.relative_to(base)) if base.is_dir() else base.name))
-        folder=Path.home()/'Downloads';folder.mkdir(exist_ok=True)
+        folder=downloads();folder.mkdir(parents=True,exist_ok=True)
         fd,tmp=tempfile.mkstemp(prefix='Quickintosh-',suffix='.zip',dir=folder)
         try:
             with os.fdopen(fd,'wb') as f:
@@ -312,7 +312,7 @@ class Shelf(FileOperations,AppOperations,CleanupOperations,VaultOperations,Media
             paths=self.managed(values);fmt=event.get('format','png')
             if fmt not in ('png','jpeg','webp'):raise ValueError('Unsupported image format')
             from PIL import Image
-            folder=Path.home()/'Downloads';folder.mkdir(exist_ok=True)
+            folder=downloads();folder.mkdir(parents=True,exist_ok=True)
             for original in paths[:32]:
                 with Image.open(original) as image:
                     if getattr(image,'is_animated',False):raise ValueError('Use Finder to convert animated media')

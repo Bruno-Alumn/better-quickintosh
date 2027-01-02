@@ -137,3 +137,5 @@ singleton ControllerPower ControllerPower.qml
 singleton ControllerPhotos ControllerPhotos.qml
 CompositorQuery CompositorQuery.qml
 singleton RunningApps RunningApps.qml
+singleton ClickBoxes ClickBoxes.qml
+ClickBox ClickBox.qml

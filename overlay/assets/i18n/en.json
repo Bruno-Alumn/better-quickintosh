@@ -9555,5 +9555,21 @@
  "d MMMM yyyy": "MMMM d, yyyy",
  "No location has been chosen.": "No location has been chosen.",
  "No location": "No location",
- "No place with this name was found.": "No place with this name was found."
+ "No place with this name was found.": "No place with this name was found.",
+ "%1 item will be permanently deleted.\nYou can’t undo this action.": "%1 item will be permanently deleted.\nYou can’t undo this action.",
+ "“%1” can’t be opened": "“%1” can’t be opened",
+ "The application is no longer installed.": "The application is no longer installed.",
+ "Unable to complete file operation": "Unable to complete file operation",
+ "The window has closed": "The window has closed",
+ "That name already exists": "That name already exists",
+ "Choose a simple file name": "Choose a simple file name",
+ "Choose a ZIP archive": "Choose a ZIP archive",
+ "Archive is too large": "Archive is too large",
+ "Selection is too large": "Selection is too large",
+ "A destination file already exists": "A destination file already exists",
+ "Cannot copy a folder into itself": "Cannot copy a folder into itself",
+ "File transfer failed": "File transfer failed",
+ "Saved copy": "Saved copy",
+ "Saved %1": "Saved %1",
+ "Folder is unavailable": "Folder is unavailable"
 }

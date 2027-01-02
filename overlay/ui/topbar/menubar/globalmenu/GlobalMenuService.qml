@@ -26,16 +26,26 @@ Item {
     Timer{id:focusRefresh;interval:16;onTriggered:root.refreshFocus()}
     CompositorQuery{id:focusQuery;queries: ["activewindow"];command:[(Quickshell.env("QUICKINTOSH_ISOLATED")==="1" ? "/nix/store/3wb1qkzr90r0hwcss26kgl8ncp11pfnk-quickintosh-query/bin/quickintosh-query" : "hyprctl"),"activewindow","-j"]
         onFinished:text=>{try{const next=JSON.parse(text);root.acceptWindowSnapshot(next)}catch(error){console.warn("Menubar focus query:",error)}}
-        onExited:if(root.focusQueryAgain){root.focusQueryAgain=false;focusRefresh.restart()}
+        onExited:{
+            if(root.focusQueryAgain){root.focusQueryAgain=false;focusRefresh.restart();return}
+            if(!focusRefresh.running && root.workspaceSettling){root.workspaceSettling=false;root.syncDesktopFocus()}
+        }
     }
     property var workspaceHint:null
     property var specialHint:null
+    property bool workspaceSettling:false
     readonly property var focusedMonitor:GlassTracker.monitorSnapshots.find(m=>m.name===Hyprland.focusedMonitor?.name) || null
     readonly property bool currentWindowVisible:DesktopFocus.windowVisible(root.windowSnapshot,root.focusedMonitor,root.workspaceHint,root.specialHint)
     // Only what this knows late: DesktopFiles hears itself which window is active, and at once. An answer that
-    // came after a click on the desktop took the keyboard from it again.
-    onCurrentWindowVisibleChanged:if(!currentWindowVisible)DesktopFiles.desktopFocused=true;else if(!DesktopFiles.clicked)DesktopFiles.desktopFocused=false
-    readonly property bool desktopMode:DesktopFiles.desktopFocused || !root.currentWindowVisible
+    // came after a click on the desktop took the keyboard from it again. While a workspace change is in flight,
+    // windowSnapshot still names the previous Space; do not hand keyboard focus to the desktop until it settles.
+    function syncDesktopFocus(){
+        if(root.workspaceSettling)return
+        if(!root.currentWindowVisible)DesktopFiles.desktopFocused=true
+        else if(!DesktopFiles.clicked)DesktopFiles.desktopFocused=false
+    }
+    onCurrentWindowVisibleChanged:root.syncDesktopFocus()
+    readonly property bool desktopMode:DesktopFiles.desktopFocused || (!root.workspaceSettling && !root.currentWindowVisible)
     readonly property bool hasWindow: true
     readonly property string appId: root.currentWayland ? (root.currentWayland.appId ? root.currentWayland.appId : "") : ""
     readonly property string category:root.desktopMode ? "filemanager":root.currentWayland?.title==="Quickintosh Calculator" ? "calculator":root.classify(root.appId)
@@ -48,11 +58,11 @@ Item {
         }
         function onRawEvent(event) {
             if(["activewindow","activewindowv2","windowtitle","windowtitlev2","workspace","workspacev2","activespecial","activespecialv2","focusedmon","closewindow"].includes(event.name))focusRefresh.restart()
-            if(event.name==='workspacev2'){const fields=String(event.data).split(',');root.workspaceHint={id:fields[0],name:fields[1],address:fields[0]};GlassTracker.refreshMonitorSnapshot()}
-            else if(event.name==='focusedmon'){root.workspaceHint=null;root.specialHint=null;GlassTracker.refreshMonitorSnapshot()}
+            if(event.name==='workspacev2'){root.workspaceSettling=true;const fields=String(event.data).split(',');root.workspaceHint={id:fields[0],name:fields[1],address:fields[0]};GlassTracker.refreshMonitorSnapshot()}
+            else if(event.name==='focusedmon'){root.workspaceSettling=true;root.workspaceHint=null;root.specialHint=null;GlassTracker.refreshMonitorSnapshot()}
             else if(event.name==='activespecial' || event.name==='activespecialv2'){
                 const hint=DesktopFocus.specialEvent(event.name,event.data,Hyprland.focusedMonitor?.name);
-                if(hint!==null){root.specialHint=hint;root.workspaceHint=null;}
+                if(hint!==null){root.workspaceSettling=true;root.specialHint=hint;root.workspaceHint=null;}
                 GlassTracker.refreshMonitorSnapshot();Hyprland.refreshToplevels()
             }
             if (event.name === "openwindow" || event.name === "activewindow" || event.name === "activewindowv2") {

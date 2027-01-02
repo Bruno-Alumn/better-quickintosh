@@ -24,6 +24,11 @@ Singleton {
  function date(value,format){return new Date(value).toLocaleString(Qt.locale(localeName),format===undefined ? Locale.LongFormat:format)}
  function number(value,precision){return Number(value).toLocaleString(Qt.locale(localeName),'f',precision===undefined ? 0:precision)}
  function plural(one,many,n,context){return root.tr(Math.abs(n)===1 ? one:many,context)}
+ // What a worker says went wrong, in English. The name that it is about can follow after a colon.
+ function problem(message){
+  const text=String(message || ''),colon=text.indexOf(': ')
+  return colon<0 || catalog[text]!==undefined ? tr(text):tr(text.slice(0,colon))+text.slice(colon)
+ }
  // What is missing or wrong in a translation is in a second file of its language, which wins.
  function accept(code,texts){
   const next=Object.assign({},tables)

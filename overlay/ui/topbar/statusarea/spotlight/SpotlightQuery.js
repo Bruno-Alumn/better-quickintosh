@@ -153,7 +153,7 @@ function verb(row) {
 
 function appRow(entry, category) {
     return {id: entry.id, name: entry.name, icon: entry.icon, _category: category, 
-        execute: () => { if (!Services.RunningApps.raise(entry)) entry.execute() }}
+        execute: () => Services.RunningApps.open(entry)}
 }
 function fileRow(path) {
     const name = path.split("/").pop()

@@ -229,7 +229,7 @@ ConfigSwitch {text:I18n.tr("Show recent applications");checked:ShellConfig.optio
 ConfigSwitch {text:I18n.tr("Minimize windows into application icon");checked:ShellConfig.options.dockAppearance.minimizeToAppIcon;onToggled:v=>ShellConfig.options.dockAppearance.minimizeToAppIcon=v}
 ConfigSwitch {text:I18n.tr("Animate opening applications");checked:ShellConfig.options.dockAppearance.animateOpening;onToggled:v=>ShellConfig.options.dockAppearance.animateOpening=v}
 ConfigSwitch {text:I18n.tr("Show indicators for open applications");checked:ShellConfig.options.dockAppearance.showIndicators;onToggled:v=>ShellConfig.options.dockAppearance.showIndicators=v}
-ConfigSlider {text:I18n.tr("Auto-hide delay");from:0;to:1500;decimals:0;valueSuffix:" ms";value:ShellConfig.options.dockAppearance.hideDelay;onMoved:v=>ShellConfig.options.dockAppearance.hideDelay=Math.round(v)}
+ConfigSlider {text:I18n.tr("Auto-hide delay");from:400;to:1500;decimals:0;valueSuffix:" ms";value:ShellConfig.options.dockAppearance.hideDelay;onMoved:v=>ShellConfig.options.dockAppearance.hideDelay=Math.round(v)}
 ConfigSwitch {
             text: I18n.tr("Masquer et afficher automatiquement le Dock")
             checked: ShellConfig.options.dockAppearance.hoverToReveal

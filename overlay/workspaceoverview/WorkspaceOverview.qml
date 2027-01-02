@@ -87,6 +87,8 @@ Scope {
                     }
                 }
                 property bool draggingWindow: false
+                property string dragFrom: "" // the Space of the window that is dragged
+                function spaceOf(address) { return desktops.find(desktop => desktop.windows.some(c => c.address === address)) ?? null }
                 property string reordering: ""
                 property bool nearTop: false
                 readonly property bool spread: draggingWindow || !!reordering || nearTop
@@ -122,7 +124,9 @@ Scope {
                 property string shownKey: ""
                 readonly property var shown: desktops.find(desktop => desktop.key === shownKey)
                     ?? desktops.find(desktop => desktop.active) ?? null
-                readonly property var windows: Model.spatial((shown?.windows ?? []).filter(c =>
+                // "Show All Windows" in the Dock has those of one application from every Space.
+                readonly property var windows: Model.spatial((root.state.filterAddresses.length
+                    ? desktops.reduce((all, desktop) => all.concat(desktop.windows), []) : shown?.windows ?? []).filter(c =>
                     (!root.state.filterClass || c.class === root.state.filterClass)
                     && (!root.state.filterAddresses.length || root.state.filterAddresses.includes(c.address))))
                 readonly property bool previewing: !!shown && !shown.active
@@ -197,9 +201,9 @@ Scope {
                     const key = tileAt(position)
                     draggingWindow = false
                     dropKey = ""
-                    const target = desktops.find(d => d.key === key)
-                    if (key !== "new" && (!target || target.full || key === shown?.key)) return
-                    if (shown?.full) root.state.exitFull(address)
+                    const target = desktops.find(d => d.key === key), own = spaceOf(address)
+                    if (key !== "new" && (!target || target.full || key === own?.key)) return
+                    if (own?.full) root.state.exitFull(address)
                     if (key === "new") createDesktop(address)
                     else root.state.moveWindow(address, target.target)
                 }
@@ -421,7 +425,7 @@ Scope {
                                     page.dropKey = ""
                                 }
                                 previewed: page.shown?.key === modelData && !desktop.active
-                                dropTarget: page.dropKey === modelData && page.shown?.key !== modelData
+                                dropTarget: page.dropKey === modelData && (page.draggingWindow ? page.dragFrom : page.shown?.key) !== modelData
                                 removable: !!desktop.full || !!Model.neighbor(page.desktops, modelData)
                                 onRemoved: exitTile.start()
                                 SequentialAnimation {
@@ -495,7 +499,7 @@ Scope {
                             selected: page.selectedAddress === modelData
                             onActivated: root.state.showWindow(modelData)
                             onCloseRequested: root.state.closeWindow(modelData)
-                            onDragMoved: position => { page.draggingWindow = true; page.dropKey = page.tileAt(position) }
+                            onDragMoved: position => { page.dragFrom = page.spaceOf(modelData)?.key ?? ""; page.draggingWindow = true; page.dropKey = page.tileAt(position) }
                             onDragCanceled: { page.draggingWindow = false; page.dropKey = "" }
                             onDropped: position => page.drop(modelData, position)
                         }

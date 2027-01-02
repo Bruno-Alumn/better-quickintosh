@@ -51,7 +51,10 @@ Scope {
  property bool present:false
  property real progress:0
  property int selectedIndex:0
- readonly property string effectiveView:view==='automatic' ? (dockPosition==='bottom' && files.length<=9 ? 'fan':'grid') : view
+ // "Show all" in a fan: until it is closed, or another view is chosen.
+ property bool showAll:false
+ function chooseView(value){showAll=false;preferenceRequested('view',value)}
+ readonly property string effectiveView:showAll ? 'grid':view==='automatic' ? (dockPosition==='bottom' && files.length<=9 ? 'fan':'grid') : view
  readonly property bool fan:effectiveView==='fan' && dockPosition==='bottom'
  signal closeRequested()
  signal folderRequested(string path)
@@ -59,7 +62,7 @@ Scope {
  signal removeRequested()
  signal preferenceRequested(string key,string value)
  Behavior on progress{NumberAnimation{duration:ShellMotion.duration(root.opened ? 240 : 170);easing.type:Easing.InOutCubic}}
- onOpenedChanged:{if(opened){closeDelay.stop();present=true;selectedIndex=0;selection=[];anchorIndex=0;Qt.callLater(()=>{if(!root.opened)return;root.progress=1;if(!root.dropMode && !root.dragging)keys.forceActiveFocus();if(root.opened && root.settingsOnly)preferences.open()})}else{preferences.close();progress=0;closeDelay.restart()}}
+ onOpenedChanged:{if(opened){closeDelay.stop();present=true;showAll=false;selectedIndex=0;selection=[];anchorIndex=0;Qt.callLater(()=>{if(!root.opened)return;root.progress=1;if(!root.dropMode && !root.dragging)keys.forceActiveFocus();if(root.opened && root.settingsOnly)preferences.open()})}else{preferences.close();progress=0;closeDelay.restart()}}
  Timer{id:closeDelay;interval:ShellMotion.duration(180);onTriggered:if(!root.opened && !root.dragging && !root.nativeRequested)root.present=false}
  ListModel{id:fileModel;dynamicRoles:true}
  function syncFiles(){
@@ -262,10 +265,10 @@ PadUI.ControllerScope {
     StackOption{text:I18n.tr('Display as Stack');marked:root.display==='stack';onTriggered:root.preferenceRequested('display','stack')}
     StackOption{text:I18n.tr('Display as Folder');marked:root.display==='folder';onTriggered:root.preferenceRequested('display','folder')}
     StackDivider{}
-    StackOption{text:I18n.tr('Fan');marked:root.view==='fan';enabled:root.dockPosition==='bottom';onTriggered:root.preferenceRequested('view','fan')}
-    StackOption{text:I18n.tr('Grid');marked:root.view==='grid';onTriggered:root.preferenceRequested('view','grid')}
-    StackOption{text:I18n.tr('List');marked:root.view==='list';onTriggered:root.preferenceRequested('view','list')}
-    StackOption{text:I18n.tr('Automatic');marked:root.view==='automatic';onTriggered:root.preferenceRequested('view','automatic')}
+    StackOption{text:I18n.tr('Fan');marked:root.view==='fan';enabled:root.dockPosition==='bottom';onTriggered:root.chooseView('fan')}
+    StackOption{text:I18n.tr('Grid');marked:root.view==='grid';onTriggered:root.chooseView('grid')}
+    StackOption{text:I18n.tr('List');marked:root.view==='list';onTriggered:root.chooseView('list')}
+    StackOption{text:I18n.tr('Automatic');marked:root.view==='automatic';onTriggered:root.chooseView('automatic')}
     StackDivider{}
     StackOption{text:I18n.tr('Sort by Name');marked:root.sort==='name';onTriggered:root.preferenceRequested('sort','name')}
     StackOption{text:I18n.tr('Sort by Date Added');marked:root.sort==='added';onTriggered:root.preferenceRequested('sort','added')}
@@ -273,7 +276,7 @@ PadUI.ControllerScope {
     StackOption{text:I18n.tr('Sort by Kind');marked:root.sort==='kind';onTriggered:root.preferenceRequested('sort','kind')}
     StackDivider{}
     StackOption{text:I18n.tr('Open in File Manager');onTriggered:{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}
-    StackOption{text:I18n.tr('Put Back');height:visible ? implicitHeight:0;visible:root.trashStack;enabled:fileModel.count>0;onTriggered:root.restoreRequested((root.picked().length ? root.picked():[fileModel.get(root.selectedIndex).payload]).map(f=>f.trashUri))}
+    StackOption{text:I18n.tr('Put Back');height:visible ? implicitHeight:0;visible:root.trashStack;enabled:root.selection.length>0;onTriggered:{const uris=root.picked().map(f=>f.trashUri).filter(Boolean);if(uris.length)root.restoreRequested(uris)}}
     StackOption{text:I18n.tr('Empty Trash…');height:visible ? implicitHeight:0;visible:root.trashStack;enabled:fileModel.count>0;onTriggered:root.emptyRequested()}
     StackOption{text:I18n.tr('Clear Recent Files…');height:visible ? implicitHeight:0;visible:root.folder==='recent';onTriggered:root.clearRecentRequested()}
     StackOption{text:I18n.tr('Remove from Dock');height:visible ? implicitHeight:0;visible:!root.trashStack;onTriggered:root.removeRequested()}
@@ -316,7 +319,7 @@ PadUI.ControllerScope {
    Rectangle{
     anchors.bottom:parent.bottom;anchors.bottomMargin:9;anchors.horizontalCenter:parent.horizontalCenter;width:parent.width-28;height:29;radius:9;color:folderMouse.containsMouse ? MenuBarMetrics.selectedFill:root.fan ? MenuBarMetrics.submenuFill:MenuBarMetrics.menuBorder
     Text{anchors.centerIn:parent;text:(root.fan && fileModel.count>9 ? (root.cut ? I18n.tr('Show %1 of %2 items').arg(fileModel.count).arg(root.total):I18n.tr('Show all %1 items').arg(fileModel.count)):(root.cut ? I18n.tr('%1 of %2 items').arg(fileModel.count).arg(root.total)+' · ':'')+I18n.tr('Open in File Manager'))+'  ↗';color:Theme.textPrimary;font.pixelSize:12}
-    MouseArea{id:folderMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{if(root.fan && fileModel.count>9)root.preferenceRequested('view','grid');else{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}}
+    MouseArea{id:folderMouse;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:{if(root.fan && fileModel.count>9)root.showAll=true;else{Quickshell.execDetached(['xdg-open',root.folder==='trash' ? 'trash:///':root.folder==='recent' ? Quickshell.env('HOME'):root.folder]);root.closeRequested()}}}
    }
   }
  }

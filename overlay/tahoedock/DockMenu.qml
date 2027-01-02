@@ -21,15 +21,28 @@ Loader {
 
     property var items: []
     property var player: null
-    function desktopEntry() {
-        if (Model.appKind(entry.key) === 'launchpad') return null
-        // A pin may store a command ("brave") whose entry has another id ("brave-browser");
-        // its theme icon then carries the id.
-        for (const name of [entry.desktopId, entry.key, entry.cmd, pin()?.icon]) {
-            const found = name ? DesktopEntries.heuristicLookup(name) : null
-            if (found) return found
+    function syncLiveApp() {
+        if (!menu.active || !menu.entry || menu.entry.kind !== 'app' || menu.entry.window) return
+        const live = menu.surface.entries.find(e => e.kind === 'app' && !e.window && e.key === menu.entry.key)
+        if (!live) return
+        const windows = Array.from(live.instances || [])
+        menu.controller.menuInstances = windows
+        const open = windows.some(w => Model.native(w) && !Model.hidden(w) && !Model.minimized(w))
+        const next = !open && windows.some(Model.hidden) ? Model.item('show', 'Show') : Model.item('hide', 'Hide', {enabled: open})
+        const idx = menu.items.findIndex(r => r && (r.id === 'hide' || r.id === 'show'))
+        if (idx >= 0 && (menu.items[idx].id !== next.id || menu.items[idx].enabled !== next.enabled)) {
+            const copy = menu.items.slice()
+            copy[idx] = next
+            menu.items = copy
         }
-        return null
+    }
+    Connections {
+        target: menu.controller
+        enabled: menu.active && !!menu.entry && menu.entry.kind === 'app' && !menu.entry.window
+        function onGroupedClientsChanged() { menu.syncLiveApp() }
+    }
+    function desktopEntry() {
+        return Model.appKind(entry.key) === 'launchpad' ? null : surface.desktopOf(entry)
     }
     // Looked up by identity: a minimized window's own tile is not marked as pinned.
     function pin() { return controller.pinnedApps.find(p => controller.pinnedKey(p) === entry.key) || null }
@@ -44,7 +57,7 @@ Loader {
             items = Model.separatorMenu(surface.options)
             return
         }
-        const mode = entry.kind === 'trash' ? 'trash' : entry.kind === 'file' ? 'file' : 'app'
+        const mode = entry.kind === 'trash' ? 'trash' : entry.kind === 'file' ? 'file' : entry.window ? 'window' : 'app'
         const application = mode === 'app' ? desktopEntry() : null
         player = mode === 'app' ? playerFor(application) : null
         items = Model.build({
@@ -62,13 +75,18 @@ Loader {
     function perform(row) {
         const target = entry, application = target.kind === 'app' ? desktopEntry() : null, media = player
         controller.closeContextMenu()
-        const value = row.value
+        const value = row.value, windows = Array.from(controller.menuInstances || target.instances || [])
+        if (['launch', 'action', 'finder', 'calculator', 'ardia'].includes(row.id)) surface.expectWindow(target)
         switch (row.id) {
         case 'toggle-hiding': surface.options.hoverToReveal = !surface.options.hoverToReveal; break
         case 'toggle-magnification': surface.options.magnificationEnabled = !surface.options.magnificationEnabled; break
         case 'dock-position': surface.options.position = value; break
         case 'minimize-effect': surface.options.minimizeEffect = value; break
-        case 'window': surface.activate(Object.assign({}, target, {instances: Array.from(target.instances).filter(w => w.address === value)}), 0, null); break
+        case 'window': { // To the front, whatever a click on the icon does.
+            const chosen = windows.find(w => w.address === value)
+            if (chosen) controller.showWindow(chosen, windows)
+            break
+        }
         case 'open': surface.activate(target, 0, null); break
         case 'launch': surface.launchApplication(target); break
         case 'action': {
@@ -98,11 +116,17 @@ Loader {
         case 'assign':
             if (value === 'all') controller.assignAllDesktops()
             else controller.assignThisDesktop()
-            WorkspaceOverviewState.assign(application?.id || target.key, value, Array.from(target.instances || []))
+            WorkspaceOverviewState.assign(application?.id || target.key, value, windows)
             break
         case 'forget': surface.removeRecent(target.key, target.name, false); break
         case 'block': surface.removeRecent(target.key, target.name, true); break
-        case 'overview': WorkspaceOverviewState.openApp(Array.from(target.instances || []).map(w => w.address)); break
+        case 'overview': {
+            // The overview has no place for minimized and hidden windows.
+            const open = windows.filter(w => Model.native(w) && !Model.minimized(w) && !Model.hidden(w))
+            if (open.length) WorkspaceOverviewState.openApp(open.map(w => w.address))
+            else surface.bring(Object.assign({}, target, {instances: windows}))
+            break
+        }
         case 'hide': controller.hideWindows(); break
         case 'show': controller.unhideWindows(); break
         case 'quit': controller.quitWindows(); break

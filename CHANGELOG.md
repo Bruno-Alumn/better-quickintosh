@@ -4,6 +4,45 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.34 - 2027-01-02
+
+A twenty-eighth pass: clicks on the Dock and floating overlays stay on the shell, Dock menus and multi-Space app
+switching behave like macOS, and selecting text in a maximized window leaves it maximized.
+
+### Fixed
+
+- **Clicks on shell surfaces:** clicking the Dock (including magnified icons), the open island, Stage Manager's rail,
+  notification banners, Battery OSD, pinned screenshots/camera, or recording controls no longer passes through to focus
+  the window behind them or reveal the desktop. Transparent margins around banners, Battery OSD, and the Dock still
+  pass clicks through to windows behind them.
+- **Maximized windows:** dragging to select text inside a window maximized with its own button no longer un-maximizes
+  or snaps it, and clicking its restore button with slight pointer jitter no longer triggers snapping.
+- **Dock, Spaces and multi-window apps:** clicking an open app's Dock icon stays on the current Space when it has a
+  window there (or in Stage Manager's rail), and clicking the front app's icon again cycles to its windows on other
+  Spaces. **Show All Windows** shows the app's windows across every Space, and opening an app assigned to a Space
+  follows it there (from the Dock, Spotlight, Desktop, Notifications, or the island's Navigation widget).
+- **Dock menu, Hide and Mission Control:** **Hide** in a Dock icon's menu waits for the menu to release the keyboard,
+  leaves already-minimized windows minimized, hands keyboard focus to the next visible window, and updates its
+  **Hide**/**Show** row immediately if opened right after unhiding. Clicking a minimized app's icon while Mission
+  Control is open restores it with keyboard focus. Minimized window tiles get their own menu (**Close Window**), and
+  **Show** appears when open windows are hidden even if another window is minimized.
+- **Space switches with the pointer over the Dock:** switching Spaces no longer briefly hands keyboard focus to the
+  desktop while the active-window query is in flight, which could bounce the display back to the previous Space when
+  the pointer rested over the Dock.
+- **Dock launching and layout:** clicking a slow-starting app keeps bouncing and avoids duplicate launches until its
+  window opens; clicking an uninstalled app's icon notifies that it can't be opened without interrupting other starting
+  apps; hovering the top of a magnified icon no longer auto-hides the Dock; a permanent Dock on the left or right
+  reserves its screen edge cleanly and bounces inward on the right; the Auto-hide delay slider starts at 400 ms.
+- **Stage Manager:** bringing a window from the rail raises it to the top as well as focusing it.
+- **Downloads, Trash and translations:** the Downloads stack and island file tools follow the localized
+  `XDG_DOWNLOAD_DIR`, sort by kind case-insensitively, guard empty **Put Back** requests, use singular/plural Trash
+  confirmation text, and translate worker error messages in Spanish and Portuguese.
+
+### Not tested
+
+- On the laptop: it was off. Multi-monitor side-Dock click boxes, right-edge bounce, and hardware sensors/hotplug were
+  checked only with unit tests and single-display virtual Hyprland runs.
+
 ## 0.7.33 - 2027-01-02
 
 A twenty-seventh pass: every widget in every size, in three languages and both looks, and the first start on a new
