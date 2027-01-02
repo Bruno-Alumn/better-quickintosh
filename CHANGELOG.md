@@ -25,10 +25,11 @@ A thirtieth pass: the shell knows when the screen is locked, and the lock screen
 - **Menu bar:** a submenu without room on its right opens on the left of its menu instead of over it, and a label that
   is too long ends in "…".
 - **Spanish and Portuguese:** "Stop recording", "Join" for a Wi-Fi network and the snooze button of an alarm fit
-  their buttons. The countdown before a shutdown, two lines of the lyrics and the microphone in Spotlight are translated.
+  their buttons, and the names of the display sizes in Settings are no longer cut off. The countdown before a shutdown, two lines of the lyrics and the microphone in Spotlight are translated.
 - **Control Center:** a click on the camera and microphone notice closes it, so that it is not in front of the
   Settings it opens. "Wi-Fi Settings…" and "Ethernet Settings…" light up under the pointer like the others.
-- **Brightness** changed in the Display menu no longer shows the brightness display as well.
+- **Brightness** changed in the Display menu no longer shows the brightness display as well, and with two displays only
+  the icon of the one in use is lit.
 - **Keyboard layout on the lock screen:** an unknown one shows nothing instead of "ES".
 - **Saving a screenshot** in a folder whose name has a "#", "?" or "%" works.
 
