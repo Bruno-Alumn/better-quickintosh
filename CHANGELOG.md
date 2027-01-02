@@ -25,9 +25,8 @@ opened on, and Settings speaks Spanish and Portuguese throughout.
 - **Two displays:** the Apple menu, the menus of the menu bar, Edit Controls, the assistant, the app switcher and the
   volume and battery displays open on the display in use and stay there. Before, some kept to one display, and
   others jumped along with the pointer. The battery of a Bluetooth device shows under the icon clicked.
-- **Settings in Spanish and Portuguese:** some 50 texts were still English, among them most of Focus and Mouse. Menus
-  are as wide as their longest option, and a saved network, user or server called "Home" keeps its name. Texts that
-  spoke of NixOS, or of leaving "this rice", say what applies here.
+- **Settings in Spanish and Portuguese:** some 40 texts were still English, among them most of Focus and Mouse. Menus
+  are as wide as their longest option, and a saved network, user or server called "Home" keeps its name.
 - **Assistant:** the names of values in the help of its commands are translated, and `/key remove` no longer shows a
   translated word that is not a command.
 - **Reduce Motion** in Settings also applies to the preview shown while a window snaps.
