@@ -727,7 +727,16 @@ exitExpose = function(focusAddr)
 end
 
 -- The shell's own overview (Show All Windows, the Spaces tile) is another kind of Mission Control.
+local missionAsked = false -- it takes the shell a moment to show it
+local function askMission(name)
+    missionAsked = name == "mission-open"
+    -- Not from the shortcut itself: Hyprland runs one that sent a global again when its key is let go.
+    hl.timer(function() hl.dispatch(hl.dsp.global("quickintosh:" .. name)) end, { timeout = 1, type = "oneshot" })
+    hl.timer(function() missionAsked = false end, { timeout = 600, type = "oneshot" })
+end
+
 local function overviewOpen()
+    if missionAsked then return true end
     for _, l in ipairs(hl.get_layers()) do
         if l.mapped and l.namespace == "quickintosh:workspace-overview" then return true end
     end
@@ -758,7 +767,7 @@ local function enterExpose(onlyAddrs)
     local ws = hl.get_active_workspace()
     if not ws or ws.special then return false end
     if not wanted and hasStaged(ws) then
-        hl.dispatch(hl.dsp.global("quickintosh:mission-open"))
+        askMission("mission-open")
         return true
     end
 
@@ -870,7 +879,7 @@ end
 
 local function toggleExpose()
     if overviewOpen() then
-        hl.dispatch(hl.dsp.global("quickintosh:mission-close"))
+        askMission("mission-close")
     elseif expose.active then
         exitExpose(nil)
     else

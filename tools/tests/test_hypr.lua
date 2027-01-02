@@ -1779,14 +1779,18 @@ test("there is one Mission Control at a time, and Stage Manager's windows are in
     local a, b = openAt({ class = "a" }, 100, 100), openAt({ class = "b" }, 300, 300)
     mock.state.globals = {}
     mock.state.layers = { { namespace = "quickintosh:workspace-overview", mapped = true, keyboard_interactivity = 1 } }
-    MACOS_EXPOSE.toggle(); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
+    mock.press("CTRL + up"); eq(sent(), nil, "from within the shortcut"); mock.advance(20); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
     MACOS_EXPOSE.enter(); eq(sent(), nil); assert(not MACOS_EXPOSE.is_active())
     mock.state.layers = {}
     hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_2", follow = false, window = "address:" .. b.address }))
     MACOS_EXPOSE.toggle(); assert(MACOS_EXPOSE.is_active(), "those of another Space do not matter"); MACOS_EXPOSE.toggle()
     hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_1", follow = false, window = "address:" .. b.address }))
     mock.state.globals = {}
-    MACOS_EXPOSE.toggle(); eq(sent(), "quickintosh:mission-open"); assert(not MACOS_EXPOSE.is_active())
+    MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-open"); assert(not MACOS_EXPOSE.is_active())
+    -- Again before it is there, with the windows back already.
+    hl.dispatch(hl.dsp.window.move({ workspace = "1", follow = false, window = "address:" .. b.address }))
+    MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
+    mock.advance(700); MACOS_EXPOSE.toggle(); assert(MACOS_EXPOSE.is_active())
 end)
 
 test("arrows and Escape belong to the open app switcher", function()
