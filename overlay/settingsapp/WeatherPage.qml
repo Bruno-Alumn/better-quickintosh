@@ -18,7 +18,7 @@ ContentPage {
  property bool wrong:false
  property int asked:0
  readonly property var host:QsWindow.window
- Connections{target:root.host;function onVisibleChanged(){if(!root.host.visible){root.revealed=false;root.wrong=false;root.verdict=''}}}
+ Connections{target:root.host;function onVisibleChanged(){if(!root.host.visible){root.asked++;root.revealed=false;root.wrong=false;root.verdict=''}}}
  function choose(text){
   if(text!==root.place)Rosa.Prefs.set('weatherPlace',text)
   root.verdict='';root.wrong=false
@@ -39,7 +39,7 @@ ContentPage {
   request.open('GET',WeatherPlace.search(query));request.send()
  }
  SettingsCard{
-  SettingsRow{label:I18n.tr('Location');kind:root.place && !root.wrong ? 'button':'info';buttonText:root.revealed ? I18n.tr('Hide location'):I18n.tr('Edit location…');onActivated:{root.revealed=!root.revealed;root.verdict=''}}
+  SettingsRow{label:I18n.tr('Location');kind:root.place && !root.wrong ? 'button':'info';buttonText:root.revealed ? I18n.tr('Hide location'):I18n.tr('Edit location…');onActivated:{root.asked++;root.revealed=!root.revealed;root.verdict=''}}
   TahoeField{visible:root.editing;Layout.fillWidth:true;text:root.editing ? Rosa.Prefs.weatherPlace:'';placeholderText:I18n.tr('City or city,country');onEditingFinished:if(root.editing)root.choose(text.trim())}
   Text{visible:!!root.verdict;Layout.fillWidth:true;text:root.verdict;textFormat:Text.PlainText;color:Theme.textSecondary;font.family:'SF Pro Text';font.pixelSize:12;wrapMode:Text.WordWrap}
   SettingsRow{label:I18n.tr('Temperature');kind:'choice';choices:['Celsius (°C)','Fahrenheit (°F)'];selection:Rosa.Prefs.weatherFahrenheit ? 1:0;onPicked:index=>Rosa.Prefs.set('weatherFahrenheit',index===1)}

@@ -74,7 +74,7 @@ WidgetBase {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.timeText
                 color: TimerState.firing ? root.orange : root.fg
-                font.pixelSize: Math.round(ring.width * 0.2)
+                font.pixelSize: Math.max(1, Math.round(ring.width * 0.2))
                 font.weight: Font.Medium
                 font.family:root.widgetData?.widgetFont || "SF Pro Text"
                 font.features: { "tnum": 1 }

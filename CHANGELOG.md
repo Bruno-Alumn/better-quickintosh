@@ -22,7 +22,8 @@ account.
 - **Weather without a place:** the widget says that none has been chosen and has a button for it; it said "Weather
   Unavailable". In Settings the field is there at once, and it tells which place was found, such as "Porto, Portugal", or
   that there is none with this name.
-- **Widgets, medium:** the lowest part of Timer, Display and Activity could be outside the card.
+- **Widgets, medium:** the lowest part of Stopwatch, Display and Activity could be outside the card, and a running
+  Timer's time and buttons could extend past its right edge.
 - **Widgets, small:** the text of World Clock is large enough to read, and the buttons of the timer are below its ring, not
   on it.
 - **Widgets in the light look:** Accessory Batteries was white on white, also in the gallery. The weather is dark on pale
