@@ -41,9 +41,17 @@ ComboBox{
  property bool openBelow:false
  property string emptyText:""
  readonly property int optionHeight:openBelow ? 34:26
- implicitHeight:26;implicitWidth:Math.max(76,display.implicitWidth+fieldIcon.inset+44)
+ implicitHeight:26;implicitWidth:Math.max(76,Math.ceil(display.implicitWidth)+fieldIcon.inset+44)
  leftPadding:8;rightPadding:indicator.width+20;font.family:'SF Pro Text';font.pixelSize:13
  background:Rectangle{radius:6;color:control.hovered || control.popup.visible ? Theme.fillHover:'transparent'}
+ FontMetrics{id:optionFont;font:control.font}
+ // As wide as its longest option: a translation is often longer than the English word. Asked when it opens.
+ function popupWidth(){
+  let widest=0
+  for(let i=0;i<control.count;i++)widest=Math.max(widest,optionFont.advanceWidth(control.literalChoices ? control.textAt(i):I18n.tr(control.textAt(i))))
+  const room=control.Window.window ? control.Window.window.width-16:480
+  return Math.max(control.width,180,Math.min(480,room,Math.ceil(widest)+56+(control.iconSources.some(Boolean) ? 24:0)))
+ }
  contentItem:Item {
   AppIcon{id:fieldIcon;objectName:"choice-current-icon";source:control.iconSources[control.currentIndex] || ""}
   Text {
@@ -86,9 +94,15 @@ ComboBox{
  }
 
  popup:Popup{
+  id:menu
+  property int fitted:180
+  property real zoom:1 // Settings enlarges its whole page, but no popup
+  onAboutToShow:{fitted=control.popupWidth();zoom=control.mapToItem(null,1,0).x-control.mapToItem(null,0,0).x || 1}
+  // It ends where its chevron ends; the margins keep it inside the window.
+  x:control.Layout.fillWidth ? 0:control.width-width/zoom
   onOpened:{optionList.currentIndex=control.popupOrder.indexOf(control.currentIndex);optionList.positionViewAtIndex(Math.max(0,optionList.currentIndex),ListView.Contain)}
   margins:8
-  y:control.openBelow ? control.height+6:-(6+Math.min(7,Math.max(0,control.popupOrder.indexOf(control.currentIndex)))*26);width:Math.max(control.width,180);padding:6;implicitHeight:Math.min(300,Math.max(control.openBelow ? 48:0,contentItem.implicitHeight+12))
+  y:control.openBelow ? control.height+6:-(6+Math.min(7,Math.max(0,control.popupOrder.indexOf(control.currentIndex)))*26);width:Math.max(control.width,menu.fitted);padding:6;implicitHeight:Math.min(300,Math.max(control.openBelow ? 48:0,contentItem.implicitHeight+12))
   enter:Transition{ParallelAnimation{NumberAnimation{property:'opacity';from:0;to:1;duration:SettingsPreferences.accessibility.reduceMotion ? 0:160;easing.type:Easing.OutCubic}NumberAnimation{property:'scale';from:.97;to:1;duration:SettingsPreferences.accessibility.reduceMotion ? 0:180;easing.type:Easing.OutCubic}}}
   exit:Transition{NumberAnimation{property:'opacity';to:0;duration:SettingsPreferences.accessibility.reduceMotion ? 0:140;easing.type:Easing.OutCubic}}
   background:Rectangle {

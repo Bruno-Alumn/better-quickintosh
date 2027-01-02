@@ -11,6 +11,7 @@ import Quickshell.Hyprland
 import qs.components.glass
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 import "../../tahoedock/AppIdentity.js" as AppIdentity
 
 Scope {
@@ -136,6 +137,9 @@ property bool individual:false
             // No window is active while the Dock has the keyboard, but one still is where the user comes from.
             const active = ToplevelManager.activeToplevel, dock = root.normalize(WindowManager.keysFrom)
             root.index = (active ? list[0].handle === active : dock !== "" && list[0].addr === dock) ? 0 : forward ? -1 : list.length
+            // As the quick tap in hypr/macos-keys.lua: to another app, if there is one. Cmd+` is for the windows of one.
+            const other = forward && root.index === 0 && !root.fromController ? list.findIndex(item => item.cls !== list[0].cls) : -1
+            if (other > 0) root.index = other - 1
             root.opened = true
             if(root.fromController) root.shown=true; else revealTimer.restart()
         }
@@ -224,12 +228,16 @@ property bool individual:false
     function hideSelected() {
         const target = root.opened ? root.apps[root.index] : null
         if (!target) return
+        // Our own policy also knows them for Cmd+Option+M, and which window is next.
+        let plain = ""
         for (const item of root.windowsOf(target)) {
             if (root.workspaceName(item).startsWith("special:")) continue
-            const selector = '"address:' + root.normalize(item.address) + '"'
-            Hyprland.dispatch('hl.dsp.window.tag({ tag = "+quickintosh-hidden", window = ' + selector + ' })')
-            Hyprland.dispatch('hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = ' + selector + ' })')
+            const selector = JSON.stringify("address:" + root.normalize(item.address))
+            plain += 'hl.dispatch(hl.dsp.window.tag({tag="+quickintosh-hidden",window=' + selector + '}));' +
+                'hl.dispatch(hl.dsp.window.move({workspace="special:minimized",follow=false,window=' + selector + '}));'
         }
+        Quickshell.execDetached(["hyprctl", "eval", target.addr === "" ? plain
+            : "if MACOS_APP and MACOS_APP.hide then MACOS_APP.hide(" + JSON.stringify(target.addr) + ") else " + plain + " end"])
         root.removeApplication(target)
     }
 
@@ -329,6 +337,7 @@ property bool individual:false
         onPressed: root.commit()
         onReleased: root.commit()
     }
+    FocusedScreen { id: panelScreen; held: root.opened || root.shown }
     Loader {
         active: root.shown
 
@@ -337,15 +346,10 @@ property bool individual:false
 
             id: win
 
-            screen: {
-                var focused = Hyprland.focusedMonitor
-                if (focused) {
-                    var s = Quickshell.screens.find(function(sc) { return sc.name === focused.name })
-                    if (s) return s
-                }
-                return Quickshell.screens[0]
-            }
+            screen: panelScreen.screen
+            onClosed: if (root.opened) root.cancel()
 
+            property var pointer: null
             readonly property int count: root.apps.length
             readonly property real maxWidth: Math.max(240, (screen ? screen.width : 1200) - 120)
             readonly property real cell: Math.max(1, Math.min(116, (maxWidth - 48) / Math.max(1, count)))
@@ -470,7 +474,12 @@ PadUI.ControllerScope {
                             MouseArea {
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onPositionChanged: {
+                                // The panel grows under a pointer that rests: only one that moves chooses.
+                                onPositionChanged: mouse => {
+                                    const at = mapToItem(null, mouse.x, mouse.y), from = win.pointer
+                                    if (!from) { win.pointer = at; return }
+                                    if (Math.abs(at.x - from.x) + Math.abs(at.y - from.y) < 2) return
+                                    win.pointer = at
                                     if (root.index === cellItem.index) return
                                     root.index = cellItem.index
                                     if (!root.fromController) idleTimer.restart()

@@ -182,6 +182,10 @@ const WATCH_ENDS: u32 = libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
 /// Becomes readable when a file in `dir` is written or replaced. The directory, not the
 /// file: the settings are saved by renaming a new file over the old one.
 fn watch_dir(dir: &Path) -> Option<OwnedFd> {
+    watch(dir, libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO)
+}
+
+fn watch(dir: &Path, events: u32) -> Option<OwnedFd> {
     let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
     unsafe {
         let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
@@ -189,9 +193,37 @@ fn watch_dir(dir: &Path) -> Option<OwnedFd> {
             return None;
         }
         let fd = OwnedFd::from_raw_fd(fd);
-        let mask = libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | WATCH_ENDS | libc::IN_ONLYDIR;
+        let mask = events | WATCH_ENDS | libc::IN_ONLYDIR;
         (libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) >= 0).then_some(fd)
     }
+}
+
+struct SettingsWatch {
+    fd: OwnedFd,
+    /// A new account has no settings directory yet: the next one on the way to it that is
+    /// missing, while its parent is watched.
+    missing: Option<PathBuf>,
+}
+
+fn watch_settings(dir: &Path) -> Option<SettingsWatch> {
+    // Again when the directory appeared just before the watch on its parent began.
+    for _ in 0..4 {
+        let mut missing: Option<&Path> = None;
+        for d in dir.ancestors() {
+            let fd = match missing {
+                None => watch_dir(d),
+                Some(_) => watch(d, libc::IN_CREATE | libc::IN_MOVED_TO),
+            };
+            if let Some(fd) = fd {
+                if missing.is_some_and(Path::is_dir) {
+                    break;
+                }
+                return Some(SettingsWatch { fd, missing: missing.map(Path::to_path_buf) });
+            }
+            missing = Some(d);
+        }
+    }
+    None
 }
 
 /// Read all events of a directory watch. False when it does not follow the directory any more.
@@ -686,7 +718,7 @@ fn event_loop(
     // Open only while a stage is blocked: the kernel reports far more than chargers.
     let mut uevents: Option<OwnedFd> = None;
     let settings = settings_path();
-    let mut saved: Option<OwnedFd> = None;
+    let mut saved: Option<SettingsWatch> = None;
     let mut active = current_plan();
     let raw = |fd: &Option<OwnedFd>| fd.as_ref().map_or(-1, |f| f.as_raw_fd());
     loop {
@@ -694,10 +726,9 @@ fn event_loop(
             return connection_lost("Wayland error", &e);
         }
         if saved.is_none() {
-            // The directory may not be there yet. Read once more after the watch began: a
-            // change just before it would go unseen.
-            saved = settings.parent().and_then(watch_dir);
-            if saved.is_some() {
+            // Read once more after the watch began: a change just before it would go unseen.
+            saved = settings.parent().and_then(watch_settings);
+            if saved.as_ref().is_some_and(|w| w.missing.is_none()) {
                 reload_plan(app, &mut active, &qh);
             }
         }
@@ -721,7 +752,7 @@ fn event_loop(
             libc::pollfd { fd: refusals.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: raw(&alarm), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: raw(&uevents), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: raw(&saved), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: saved.as_ref().map_or(-1, |w| w.fd.as_raw_fd()), events: libc::POLLIN, revents: 0 },
         ];
         let timeout = poll_timeout(app.any_idle(), app.any_blocked(), alarm.is_some(), uevents.is_some());
         let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout) };
@@ -734,11 +765,14 @@ fn event_loop(
         if let Some(a) = alarm.as_ref().filter(|_| pfds[3].revents != 0) {
             rearm_clock_jump_alarm(a);
         }
-        if let Some(fd) = saved.as_ref().filter(|_| pfds[5].revents != 0) {
-            if drain_watch(fd) && pfds[5].revents & libc::POLLIN != 0 && settings.parent().is_some_and(|d| d.is_dir()) {
+        if pfds[5].revents != 0 {
+            saved = saved.filter(|w| {
+                let alive = drain_watch(&w.fd) && pfds[5].revents & libc::POLLIN != 0;
+                // The missing one is there: watch that one from the next round on.
+                alive && w.missing.as_ref().map_or_else(|| settings.parent().is_some_and(Path::is_dir), |d| !d.is_dir())
+            });
+            if saved.as_ref().is_some_and(|w| w.missing.is_none()) {
                 reload_plan(app, &mut active, &qh);
-            } else {
-                saved = None;
             }
         }
         if uevents.as_ref().filter(|_| pfds[4].revents != 0).is_some_and(drain_power_uevents) {
@@ -941,6 +975,34 @@ mod tests {
         assert!(ready(&fd));
         assert!(!drain_watch(&fd), "the directory of that name is another one now");
         let _ = fs::remove_dir_all(&old);
+    }
+
+    #[test]
+    fn a_settings_directory_made_later_is_noticed() {
+        let d = temp_dir("later");
+        let (folder, core) = (d.join("quickintosh"), d.join("quickintosh/core"));
+        let first = watch_settings(&core).unwrap();
+        assert_eq!(first.missing.as_deref(), Some(folder.as_path()));
+        let ready = |w: &SettingsWatch| {
+            let mut p = libc::pollfd { fd: w.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            unsafe { libc::poll(&mut p, 1, 200) == 1 }
+        };
+        // A file written beside it is no reason to wake up.
+        fs::write(d.join("other"), "").unwrap();
+        assert!(ready(&first) && drain_watch(&first.fd));
+        fs::write(d.join("other"), "more").unwrap();
+        assert!(!ready(&first));
+        fs::create_dir(&folder).unwrap();
+        assert!(ready(&first) && folder.is_dir());
+        let second = watch_settings(&core).unwrap();
+        assert_eq!(second.missing.as_deref(), Some(core.as_path()));
+        fs::create_dir(&core).unwrap();
+        assert!(ready(&second));
+        let last = watch_settings(&core).unwrap();
+        assert!(last.missing.is_none() && !ready(&last));
+        fs::write(core.join("settings-preferences.json"), "{}").unwrap();
+        assert!(ready(&last));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

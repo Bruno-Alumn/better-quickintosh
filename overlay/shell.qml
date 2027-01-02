@@ -482,6 +482,7 @@ ShellRoot {
     }
 
     function closePanels() {
+        WorkspaceOverviewState.close()
         EmojiState.close()
         Panels.closeMenus()
         Panels.aboutOpened = false

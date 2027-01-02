@@ -124,7 +124,7 @@ Loader {
             // The overview has no place for minimized and hidden windows.
             const open = windows.filter(w => Model.native(w) && !Model.minimized(w) && !Model.hidden(w))
             if (open.length) WorkspaceOverviewState.openApp(open.map(w => w.address))
-            else surface.bring(Object.assign({}, target, {instances: windows}))
+            else if (windows.length) surface.bring(Object.assign({}, target, {instances: windows}))
             break
         }
         case 'hide': controller.hideWindows(); break

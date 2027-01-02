@@ -86,5 +86,6 @@ RowLayout {
 
     BTBatteryPopup {
         id: _popup
+        targetScreen: root.QsWindow.window ? root.QsWindow.window.screen : null
     }
 }

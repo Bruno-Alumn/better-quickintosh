@@ -133,19 +133,23 @@ struct Look {
     reduce_motion: bool,
 }
 
-fn parse_look(raw: &str) -> Look {
-    let v: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+/// Reduce Motion is a switch of the Settings application, which has its own file. The key
+/// in shell-config.json is the older one; both count, as in ShellMotion.qml.
+fn parse_look(config: &str, settings: &str) -> Look {
+    let read = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+    let (v, saved) = (read(config), read(settings));
     Look {
         light: v["appearance"]["mode"].as_str().is_some_and(|m| m.eq_ignore_ascii_case("light")),
-        reduce_motion: v["appearance"]["reduceMotion"].as_bool().unwrap_or(false),
+        reduce_motion: v["appearance"]["reduceMotion"].as_bool().unwrap_or(false)
+            || saved["accessibility"]["reduceMotion"].as_bool().unwrap_or(false),
     }
 }
 
 fn read_look() -> Look {
     let Some(home) = env::var_os("HOME") else { return Look::default() };
-    fs::read_to_string(PathBuf::from(home).join(".config/quickintosh/shell-config.json"))
-        .map(|s| parse_look(&s))
-        .unwrap_or_default()
+    let dir = PathBuf::from(home).join(".config/quickintosh");
+    let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+    parse_look(&text("shell-config.json"), &text("core/settings-preferences.json"))
 }
 
 /// Watches the state file itself, not the busy runtime dir around it, so other
@@ -1039,12 +1043,17 @@ mod tests {
 
     #[test]
     fn look_defaults_survive_bad_config() {
-        assert_eq!(parse_look("not json"), Look::default());
-        assert_eq!(parse_look("{\"appearance\":3}"), Look::default());
+        assert_eq!(parse_look("not json", ""), Look::default());
+        assert_eq!(parse_look("{\"appearance\":3}", "{\"accessibility\":[]}"), Look::default());
         assert_eq!(
-            parse_look(r#"{"appearance":{"mode":"Light","reduceMotion":true}}"#),
+            parse_look(r#"{"appearance":{"mode":"Light","reduceMotion":true}}"#, "{"),
             Look { light: true, reduce_motion: true }
         );
+        // The switch in Settings, also without the other file.
+        let on = r#"{"accessibility":{"reduceMotion":true}}"#;
+        for config in ["", r#"{"appearance":{"reduceMotion":false}}"#] {
+            assert_eq!(parse_look(config, on), Look { light: false, reduce_motion: true });
+        }
     }
 
     #[test]

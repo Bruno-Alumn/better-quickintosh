@@ -50,6 +50,10 @@ Singleton {
     }
     onOverviewChanged: {
         cancelStart()
+        if (overview) {
+            overlay.stop()
+            restore()
+        }
         settle.restart()
     }
     function cancelStart() {
@@ -105,7 +109,7 @@ Singleton {
             if (!root.enabled) return
             // An app in the rail that comes to the front by itself, a browser with a link: Hyprland shows the
             // hidden workspace over the desktop for it, with all that is parked there.
-            if (event.name === "activespecial" && event.data.startsWith("special:qistage_")) {
+            if (!root.overview && event.name === "activespecial" && event.data.startsWith("special:qistage_")) {
                 overlay.name = event.data.split(",")[0].slice(8)
                 overlay.restart()
             }

@@ -788,6 +788,16 @@ local function isStashed(w)
     return w ~= nil and w.workspace ~= nil and w.workspace.special == true
 end
 
+-- Stage Manager keeps the apps beside the stage on special:qistage_N. They are open on Space N, not put away.
+local function stageOrigin(w)
+    if not isStashed(w) then return nil end
+    return tonumber((tostring(w.workspace.name):match("^special:qistage_([1-9]%d*)$")))
+end
+
+local function isPutAway(w)
+    return isStashed(w) and not stageOrigin(w)
+end
+
 local function workspaceSelector(ws)
     if not ws then return nil end
     if ws.id then return tostring(ws.id) end
@@ -808,14 +818,14 @@ local function buildAppMru()
         local cls = winClass(w)
         if cls ~= "" and w.address then
             local app = byClass[cls]
-            if not app or (app.stashed and not isStashed(w)) then
+            if not app or (app.stashed and not isPutAway(w)) then
                 if not app then
                     app = { cls = cls }
                     byClass[cls] = app
                     table.insert(apps, app)
                 end
                 app.addr = w.address
-                app.stashed = isStashed(w)
+                app.stashed = isPutAway(w)
                 app.ws = workspaceSelector(w.workspace)
             end
         end
@@ -850,14 +860,14 @@ local function quickSwitchApp(dir, apps, activeCls)
         if win.address and winClass(win) == target.cls and hasHiddenTag(win) then
             local wsel = "address:" .. win.address
             if isStashed(win) then
-                hl.dispatch(hl.dsp.window.move({ workspace = curWs, follow = false, window = wsel }))
+                hl.dispatch(hl.dsp.window.move({ workspace = stageOrigin(win) or curWs, follow = false, window = wsel }))
             end
             hl.dispatch(hl.dsp.window.tag({ tag = "-quickintosh-hidden", window = wsel }))
         end
     end
     local win = hl.get_window(sel)
     if isStashed(win) then
-        hl.dispatch(hl.dsp.window.move({ workspace = curWs, follow = false, window = sel }))
+        hl.dispatch(hl.dsp.window.move({ workspace = stageOrigin(win) or curWs, follow = false, window = sel }))
     end
     -- Focusing a window on another Space switches to it.
     hl.dispatch(hl.dsp.focus({ window = sel }))
@@ -903,8 +913,10 @@ local function leaveDock()
     dockTimer:set_enabled(true)
 end
 
-local function tapSwitch(dir)
-    if dockLeaving then dockLeaving.dir = dir else quickSwitchApp(dir) end
+-- From the desktop the app that was used last comes first: nothing is left behind, the Finder has no window here.
+local function tapSwitch(dir, fromDesktop)
+    if fromDesktop and MACOS_REVEAL and MACOS_REVEAL.is_active() then MACOS_REVEAL.exit() end
+    if dockLeaving then dockLeaving.dir = dir else quickSwitchApp(dir, nil, fromDesktop and "" or nil) end
 end
 
 -- The modifiers that are down: Cmd, or what else the shortcut was given in Settings.
@@ -942,12 +954,12 @@ end
 local function finishSwitcher()
     if not switcher.active then return end
     local wasVisual = switcher.visualShown
-    local dir = switcher.dir
+    local dir, fromDesktop = switcher.dir, switcher.fromDesktop
     resetSwitcher()
     if wasVisual then
         hl.dispatch(hl.dsp.global("quickshell:switcher-commit"))
     else
-        tapSwitch(dir)
+        tapSwitch(dir, fromDesktop)
     end
 end
 
@@ -972,18 +984,21 @@ switcherWatchTimer:set_enabled(false)
 
 local function onCmdTab(dir)
     leaveExpose()
-    if MACOS_REVEAL and MACOS_REVEAL.is_active and MACOS_REVEAL.is_active() then
+    local fromDesktop = desktopHasKeyboard() or (switcher.active and switcher.fromDesktop)
+    -- From the desktop itself the windows stay aside until one is chosen: their return would make the last one active.
+    if not fromDesktop and MACOS_REVEAL and MACOS_REVEAL.is_active and MACOS_REVEAL.is_active() then
         MACOS_REVEAL.exit()
     end
     if not switcher.active then
         local keys = snapshotModifiers()
         if #keys == 0 then -- nothing to let go of
-            tapSwitch(dir)
+            tapSwitch(dir, fromDesktop)
             return
         end
         switcher.active = true
         switcher.visualShown = false
         switcher.dir = dir
+        switcher.fromDesktop = fromDesktop
         switcher.elapsedMs = 0
         switcher.watchedKeys = keys
         switcherWatchTimer:set_enabled(true)
@@ -1045,7 +1060,7 @@ local function cycleSameApp(dir)
     end
     local same, alive = {}, {}
     for _, win in ipairs(hl.get_windows()) do
-        if win.address and not win.hidden and winClass(win) == cls and not isStashed(win) then
+        if win.address and not win.hidden and winClass(win) == cls and not isPutAway(win) then
             same[#same + 1] = win
             alive[win.address] = true
         end
@@ -1072,6 +1087,8 @@ local function cycleSameApp(dir)
         if alive[run.order[run.index]] then break end -- skip windows closed or minimized mid-run
     end
     local sel = "address:" .. run.order[run.index]
+    local origin = stageOrigin(hl.get_window(sel))
+    if origin then hl.dispatch(hl.dsp.window.move({ workspace = origin, follow = false, window = sel })) end
     hl.dispatch(hl.dsp.focus({ window = sel }))
     hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = sel }))
 end
@@ -1182,7 +1199,7 @@ local function hideApp(w)
     local wasActive = active ~= nil and (active.address == w.address or (cls ~= "" and winClass(active) == cls))
     for _, win in ipairs(hl.get_windows()) do
         if win.address and win.address ~= w.address and cls ~= "" and winClass(win) == cls
-            and not win.hidden and not win.pinned and not isStashed(win)
+            and not win.hidden and not win.pinned and not isPutAway(win)
         then
             stashWindow(win.address, true)
         end

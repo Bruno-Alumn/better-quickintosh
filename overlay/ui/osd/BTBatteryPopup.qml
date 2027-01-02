@@ -4,10 +4,10 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import qs.components.glass
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Scope {
     id: root
@@ -52,6 +52,9 @@ Scope {
         onTriggered: _panelLoader.active = false
     }
 
+    // The display whose menu bar was clicked. Without one: the display in use.
+    property var targetScreen: null
+    FocusedScreen { id: panelScreen; held: root._visible || _panelLoader.active }
     Loader {
         id: _panelLoader
         active: false
@@ -59,16 +62,8 @@ Scope {
             PanelWindow {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) {
-                            return sc.name === focused.name
-                        })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: Quickshell.screens.includes(root.targetScreen) ? root.targetScreen : panelScreen.screen
+                onClosed: if (root._visible) root.dismiss()
 
                 WlrLayershell.namespace:     "quickshell:btbattery"
                 WlrLayershell.layer:         WlrLayer.Top

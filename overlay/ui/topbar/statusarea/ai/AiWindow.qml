@@ -10,6 +10,7 @@ import Quickshell.Wayland
 import qs.components
 import qs.components.glass
 import qs.services
+import qs.ui.topbar.statusarea
 import "AiText.js" as AiText
 
 Scope {
@@ -27,6 +28,7 @@ Scope {
         wanted: root.opened
         exitDuration: ShellMotion.fade()
     }
+    FocusedScreen { id: panelScreen; held: presence.present }
 
     Loader {
         active: presence.present
@@ -35,6 +37,8 @@ Scope {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
                 id: win
+                screen: panelScreen.screen
+                onClosed: if (root.opened) root.closing()
                 mask: Region {x:0;y:32;width:win.width;height:root.opened ? Math.max(0,win.height-32):0}
 
                 anchors.top:    true

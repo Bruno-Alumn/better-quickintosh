@@ -4,6 +4,42 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.35 - 2027-01-02
+
+A twenty-ninth pass: Mission Control, Stage Manager and Cmd+Tab work together, panels stay on the display they were
+opened on, and Settings speaks Spanish and Portuguese throughout.
+
+### Fixed
+
+- **Mission Control and Stage Manager:** the apps beside the stage are in Mission Control from its first frame, and one
+  that is chosen there stays on the stage. Before, it could be put away again while Mission Control was still closing.
+  Ctrl+Up opens that same Mission Control while Stage Manager has apps beside the stage, and closes it again.
+- **Cmd+Tab with Stage Manager:** a quick Cmd+Tab takes an app beside the stage to its own Space instead of pulling its
+  window over to this one. Cmd+` also goes through the windows beside the stage, and Cmd+H hides them with their app.
+- **Cmd+Tab:** held, it starts at the next app, as a quick press does, and not at another window of the same one. A
+  pointer that merely rests where the panel opens no longer chooses. From the desktop, or with Show Desktop, it goes
+  back to the app used last. Hiding an app in the panel (H) is the same as Cmd+H, so Cmd+Option+M brings it back.
+- **Spaces:** switching to the next Space from the shell no longer waits a third of a second while Mission Control is
+  closed, and works before it was opened once. A full screen window stays marked as the current Space while another
+  display is in use.
+- **Two displays:** the Apple menu, the menus of the menu bar, Edit Controls, the assistant, the app switcher and the
+  volume and battery displays open on the display in use and stay there. Before, some kept to one display, and
+  others jumped along with the pointer. The battery of a Bluetooth device shows under the icon clicked.
+- **Settings in Spanish and Portuguese:** some 50 texts were still English, among them most of Focus and Mouse. Menus
+  are as wide as their longest option, and a saved network, user or server called "Home" keeps its name. Texts that
+  spoke of NixOS, or of leaving "this rice", say what applies here.
+- **Assistant:** the names of values in the help of its commands are translated, and `/key remove` no longer shows a
+  translated word that is not a command.
+- **Reduce Motion** in Settings also applies to the preview shown while a window snaps.
+- **Auto-lock times** saved for the first time on a new account count at once, not only after the next login.
+- **Less work in the background:** no search for Wi-Fi networks while the screen is locked, and a fan that runs at full
+  speed gets the order once a minute instead of every two seconds.
+
+### Not tested
+
+On a laptop: this pass ran on the offline checks and in a virtual display only. Two real displays, the fan, Bluetooth
+devices, and the texts with a native speaker of Portuguese.
+
 ## 0.7.34 - 2027-01-02
 
 A twenty-eighth pass: clicks on the Dock and floating overlays stay on the shell, Dock menus and multi-Space app

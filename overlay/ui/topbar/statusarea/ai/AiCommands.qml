@@ -179,7 +179,7 @@ Singleton {
             return root._filterList(["set", "remove"], typing, function(v) {
                 return v === "set"
                     ? { value: v, label: "set", sub: I18n.tr("<provider> <clé>"), desc: I18n.tr("Définir une clé API"), insertSuffix: " ", freeform: false }
-                    : { value: v, label: I18n.tr("remove"), sub: "<provider>", desc: I18n.tr("Supprimer une clé API"), insertSuffix: " ", freeform: false }
+                    : { value: v, label: "remove", sub: "<provider>", desc: I18n.tr("Supprimer une clé API"), insertSuffix: " ", freeform: false }
             })
         }
         if (rest[0] === "set" && rest.length === 1) {

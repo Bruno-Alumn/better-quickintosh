@@ -63,7 +63,7 @@ ColumnLayout {
   Caption { Layout.fillWidth:true; Layout.minimumWidth:60; text:parent.label }
  }
  component Choice: TahoeCombo {
-  Layout.maximumWidth:Math.max(120,root.width*.46)
+  Layout.maximumWidth:Math.max(120,root.width*.6)
   Layout.minimumWidth:110
   enabled:count>0
  }

@@ -4,11 +4,11 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Scope {
     id: root
@@ -21,6 +21,7 @@ Scope {
     property real kbdBrtValue:    0.0
     property bool blocked:        false
     Presence { id: osdPresence; wanted: root._visible; exitDuration: Math.min(110, ShellMotion.fade()) }
+    FocusedScreen { id: panelScreen; held: osdPresence.present }
     Timer { interval: 600; running: true; onTriggered: _panelLoader.active = true }
     property bool batteryShowing: false
 
@@ -273,16 +274,8 @@ Scope {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
                 visible:osdPresence.present
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) {
-                            return sc.name === focused.name
-                        })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: panelScreen.screen
+                onClosed: { root._visible = false; _hideTimer.stop() }
 
                 WlrLayershell.namespace:     "quickshell:osd"
                 WlrLayershell.layer:         WlrLayer.Top

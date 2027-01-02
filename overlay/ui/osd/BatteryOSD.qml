@@ -6,10 +6,10 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import Quickshell.Hyprland
 import Quickshell.Services.UPower
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Scope {
     id: root
@@ -217,6 +217,7 @@ Scope {
         onTriggered: _panelLoader.active = false
     }
 
+    FocusedScreen { id: panelScreen; held: root._visible || _panelLoader.active }
     Loader {
         id: _panelLoader
         active: false
@@ -225,16 +226,8 @@ Scope {
                 id: osdWin
     Binding on visible { when: Startup.Gate.pending; value: false }
 
-                screen: {
-                    var focused = Hyprland.focusedMonitor
-                    if (focused) {
-                        var s = Quickshell.screens.find(function(sc) {
-                            return sc.name === focused.name
-                        })
-                        if (s) return s
-                    }
-                    return Quickshell.screens[0]
-                }
+                screen: panelScreen.screen
+                onClosed: if (root._visible) root.dismiss()
 
                 WlrLayershell.namespace:     "quickshell:batteryosd"
                 WlrLayershell.layer:         WlrLayer.Top
