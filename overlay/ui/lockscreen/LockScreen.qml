@@ -12,7 +12,30 @@ Scope {
     id: root
 
     property bool _sessionLocked:false
-    readonly property bool locked:_sessionLocked
+    readonly property bool locked:_sessionLocked || hyprlocked
+
+    // The usual lock screen is hyprlock. lock-screen.sh keeps this file for as long as it is up.
+    property bool hyprlocked: false
+    FileView {
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/quickintosh-lock-active"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.hyprlocked = true
+        onLoadFailed: root.hyprlocked = false
+    }
+    // The file of a script that was killed stays behind. Hyprland knows better, and is asked while it lies there only.
+    Timer {
+        interval: 30000
+        repeat: true
+        running: root.hyprlocked
+        onTriggered: stillLocked.running = true
+    }
+    Process {
+        id: stillLocked
+        command: ["hyprctl", "-j", "locked"]
+        stdout: StdioCollector { onStreamFinished: if (/"locked":\s*false/.test(text)) root.hyprlocked = false }
+    }
 
     function synchronizeLockState() {
         const current = lock.locked
@@ -159,10 +182,10 @@ Scope {
     Binding {
         target: GlassTracker
         property: "sessionLocked"
-        value: root.locked
+        value: root._sessionLocked // not for hyprlock: the glass would need a moment to come back after it
     }
 
-    Binding { target: lockContext; property: "videoActive"; value: root.locked }
+    Binding { target: lockContext; property: "videoActive"; value: root._sessionLocked }
 
     // onLockedChanged does not come for every end of a lock, nor when the compositor refuses one.
     Timer { interval: 750; repeat: true; running: root._sessionLocked || lock.locked; onTriggered: root.synchronizeLockState() }
@@ -195,7 +218,7 @@ Scope {
         }
 
         function state(): string {
-            return JSON.stringify({nativeLocked:lock.locked,publishedLocked:root.locked,
+            return JSON.stringify({nativeLocked:lock.locked,publishedLocked:root._sessionLocked,
                 captureBlocked:GlassTracker.captureBlocked,pending:root.lockPending,videoReady:lockContext.videoReady,videoPosition:lockContext.videoPosition,desktopVideoPaused:WallpaperVideo.pauseReason("")==="locked"})
         }
         function isLocked(): bool {

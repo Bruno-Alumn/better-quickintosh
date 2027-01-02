@@ -4959,6 +4959,51 @@ const seconds = () => {{ const recordingEnded = root.recordingEnded; return {sec
                                  "[before, seconds()]"), [90, 12])
 
 
+class LockedWithHyprlock(unittest.TestCase):
+    def capture(self, state, then):
+        source = (SERVICES / "CaptureState.qml").read_text(encoding="utf-8")
+        lock = re.search(r"onLockedChanged:(.*)", source)[1]
+        prepared = re.search(r'else if\(event\.type==="prepared"\)(\{.*\})', source)[1]
+        return run_qml(f"""const sent = [], root = Object.assign({{enabled: true, locked: false, opened: false, busy: false, scrolling: false, cameraOpened: false, workerReady: true, recording: false,
+    restartReady: true, pins: [1], frame: {{}}, captured() {{}}, send: d => sent.push(d.action)}}, {state}), worker = {{running: true}}, restart = {{restart: () => sent.push("killed")}}, screen = {{}};
+const prepared = () => {{ const event = {{session: 1}}; {prepared} }};
+with (root) {{ {qml("services/CaptureState.qml", "cancel", "open", "prepare").replace("root.prepare =", "const unused =")}; root.prepare = () => sent.push("prepare");
+    const onLock = () => {{ {lock} }}; {then} }}""", "[sent, root.opened, root.busy, root.pins.length]")
+
+    def test_what_is_chosen_ends_and_what_runs_goes_on(self):
+        lock = "root.locked = true; onLock();"
+        self.assertEqual(self.capture("{opened: true}", lock), [["cancel"], False, False, 1])
+        self.assertEqual(self.capture("{recording: true}", lock), [[], False, False, 1])
+        self.assertEqual(self.capture("{busy: true}", lock), [[], False, True, 1], "a picture on its way is saved")
+        self.assertEqual(self.capture("{}", lock + "root.open('region');"), [[], False, False, 1])
+        self.assertEqual(self.capture("{busy: true, locked: true}", "prepared();"), [["cancel"], False, False, 1])
+        self.assertEqual(self.capture("{busy: true}", "prepared();"), [[], True, False, 1])
+
+    def test_the_lock_leaves_the_capture_service_on(self):
+        source = (REPO / "overlay/capture/CaptureIntegration.qml").read_text(encoding="utf-8")
+        self.assertIn('property:"enabled";value:root.enabled}', source)
+        self.assertIn('property:"locked";value:root.locked}', source)
+
+    def test_hyprlock_counts_as_locked(self):
+        source = (REPO / "overlay/ui/lockscreen/LockScreen.qml").read_text(encoding="utf-8")
+        self.assertIn("locked:_sessionLocked || hyprlocked", source)
+        # That file is the one of the script.
+        self.assertIn('"/quickintosh-lock-active"', source)
+        self.assertIn('touch "$RUNTIME/quickintosh-lock-active"', (REPO / "hypr/lock-screen.sh").read_text(encoding="utf-8"))
+        answer = re.search(r"if \((/.*/)\.test\(text\)\)", source)[1]
+        self.assertEqual(run_qml(f"const said = t => {answer}.test(t);", """['{"locked": false}', '{\\n    "locked": true\\n}', ''].map(said)"""), [True, False, False])
+
+
+class Submenus(unittest.TestCase):
+    def test_without_room_on_the_right_it_opens_on_the_left(self):
+        code = "const root = {{xPos: {x}, parentX: {parent}}};\n" + qml("ui/topbar/menubar/globalmenu/PopupMenu.qml", "placeX").replace("{", "{{").replace("}", "}}")
+        place = lambda x, parent, width=240: run_qml(code.format(x=x, parent=parent), f"root.placeX({width}, 1280)")
+        self.assertEqual(place(300, 60), 300)
+        self.assertEqual(place(1270, 1030), 792, "beside its parent")
+        self.assertEqual(place(1200, -1), 1030, "a menu of the bar moves in")
+        self.assertEqual(place(1100, 100), 1030, "no room on either side")
+
+
 class Restarts(unittest.TestCase):
     """The shell starts a helper program again that has ended."""
 

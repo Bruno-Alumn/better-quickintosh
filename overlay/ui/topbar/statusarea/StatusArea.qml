@@ -38,7 +38,8 @@ RowLayout {
 
     // The panels open on the focused monitor: only the bar there lights its button.
     property bool panelsHere: true
-    readonly property string openPanels: ["volume", "battery", "bluetooth", "wifi", "ethernet", "cc"].filter(name => Panels[name + "Opened"]).join()
+    readonly property string openPanels: ["volume", "battery", "bluetooth", "wifi", "ethernet", "cc"].filter(name => Panels[name + "Opened"])
+        .concat(StatusMenuState.brightnessOpened ? ["brightness"] : []).join()
     onOpenPanelsChanged: {
         if (!openPanels) return
         const focused = Hyprland.focusedMonitor, here = root.hostWindow ? root.hostWindow.screen : null
@@ -128,7 +129,7 @@ RowLayout {
             }
             MouseArea {anchors.fill:parent;onClicked:parent.toggle()}
             BarMenuHighlight {
-                active: StatusMenuState.brightnessOpened
+                active: root.panelsHere && StatusMenuState.brightnessOpened
                 height: 21
                 color: Theme.isLight ? "#31000000" : "#42ffffff"
             }

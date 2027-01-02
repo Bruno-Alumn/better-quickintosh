@@ -240,5 +240,9 @@
  "Syntaxe : /key set <provider> <clé> ou /key remove <provider>": "Sintaxe: /key set <provedor> <chave> ou /key remove <provedor>",
  "Syntaxe : /provider set <id> [key <clé>]": "Sintaxe: /provider set <id> [key <chave>]",
  "set <id> [key <clé>]": "set <id> [key <chave>]",
- "set <provider> <clé> | remove <provider>": "set <provedor> <chave> | remove <provedor>"
+ "set <provider> <clé> | remove <provider>": "set <provedor> <chave> | remove <provedor>",
+ "second.": "segundo.",
+ "Lyrics are unavailable right now": "A letra não está disponível no momento",
+ "No lyrics for this song": "Esta música não tem letra",
+ "<provider>": "<provedor>"
 }

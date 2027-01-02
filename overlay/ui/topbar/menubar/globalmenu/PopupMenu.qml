@@ -49,6 +49,13 @@ Scope {
     property bool subPrepared:false
     Timer{interval:2600;running:true;onTriggered:if(root.menuDepth===0)root.subPrepared=true}
     property int xPos: 0
+    // Where the menu that this one belongs to begins: without room on its right, this one goes to its left.
+    property int parentX: -1
+    function placeX(width,space){
+        const left=root.parentX-width+2
+        return root.xPos+width+10>space && root.parentX>=0 && left>=10 ? left:Math.max(10,Math.min(root.xPos,space-width-10))
+    }
+    property int menuX:0
     property int yPos: MenuBarMetrics.panelTop
     property list<var> items: []
     signal closeRequested()
@@ -282,7 +289,9 @@ anchors.fill:parent;focus:true
 
                 Rectangle {
                     id: menuContainer
-                    x:Math.max(10,Math.min(root.xPos,screen.width-width-10))
+                    x:root.placeX(width,screen.width)
+                    onXChanged:root.menuX=x
+                    Component.onCompleted:root.menuX=x
                     y:Math.max(MenuBarMetrics.panelTop,Math.min(root.yPos,screen.height-height-10))
                     width: Math.min(root.measuredWidth(),Math.max(80,screen.width-20))
                     height:Math.min(itemsColumn.implicitHeight+10,Math.max(80,screen.height-MenuBarMetrics.panelTop-10))
@@ -397,6 +406,7 @@ anchors.fill:parent;focus:true
                                         Layout.fillWidth: true
                                         id: actionLabel
                                         objectName:"menubar-action-label"
+                                        elide: Text.ElideRight
                                         text: menuRow.modelData.label ? menuRow.modelData.label : ""
                                         font.family:"SF Pro Text"
                                         font.pixelSize: 12
@@ -479,6 +489,7 @@ anchors.fill:parent;focus:true
             item.opened = Qt.binding(function() { return root.subIndex !== -1 })
             item.actionTarget = Qt.binding(function(){return root.actionTarget})
             item.xPos = Qt.binding(function() { return root.subX })
+            item.parentX = Qt.binding(function() { return root.menuX })
             item.yPos = Qt.binding(function() { return root.subY })
             item.items = Qt.binding(function() { return root.subItems })
             item.closeRequested.connect(function() {

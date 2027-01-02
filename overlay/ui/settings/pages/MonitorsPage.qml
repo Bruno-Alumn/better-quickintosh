@@ -296,12 +296,18 @@ ColumnLayout {
           font.weight:Font.Medium
          }
         }
-        Caption {
+        Item {
+         id:under
          Layout.fillWidth:true;Layout.preferredWidth:0;Layout.preferredHeight:16
-         horizontalAlignment:Text.AlignHCenter
-         font.pixelSize:11;color:Theme.textSecondary
-         text:preset.hovered || preset.visualFocus ? Math.round(preset.modelData*100)+"%"
-             : [I18n.tr("Larger text"),"",I18n.tr("Default"),"",I18n.tr("More space")][preset.index]
+         // A long one reaches over the next button, which has none, and never past the row.
+         Caption {
+          readonly property real middle:(under.width-implicitWidth)/2
+          x:preset.index===0 ? Math.max(0,middle):preset.index===root.offeredScales.length-1 ? Math.min(under.width-implicitWidth,middle):middle
+          height:parent.height
+          font.pixelSize:11;color:Theme.textSecondary
+          text:preset.hovered || preset.visualFocus ? Math.round(preset.modelData*100)+"%"
+              : [I18n.tr("Larger text"),"",I18n.tr("Default"),"",I18n.tr("More space")][preset.index]
+         }
         }
        }
        onClicked:if(root.chosen)root.update({scale:MonitorState.effectiveScale(root.chosen,modelData)})

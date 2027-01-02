@@ -27,6 +27,11 @@ def locked():
     return subprocess.run([HOME + "/.local/bin/quickintosh-helperd", "--session-locked"], capture_output=True).returncode == 0
 
 
+def told():
+    """What the shell goes by: hyprlock is another program."""
+    return json.loads(ipc("rice", "state"))["locked"]
+
+
 def lit():
     return all(m["dpmsStatus"] for m in ask("monitors"))
 
@@ -94,8 +99,12 @@ start("rig.One")
 check("it is not locked", lambda: not locked())
 
 # --- the shortcut, and passwords
+ipc("rice", "controlCenter")
+check("Control Center is open", lambda: json.loads(ipc("rice", "state"))["controlCenter"])
 hands.combo("ctrl+cmd+q")
 check("Ctrl+Cmd+Q locks", locked, hyprlocks)
+check("the shell knows", told)
+check("and closes what was open", lambda: not json.loads(ipc("rice", "state"))["controlCenter"])
 check("with hyprlock", hyprlocks)
 check("it shows the time", drawn, seconds=15)
 shot("locked")
@@ -104,13 +113,15 @@ time.sleep(3)
 check("a wrong password does not open it", locked)
 shot("wrong")
 opens("the right one does")
+check("the shell knows that too", lambda: not told())
 check("the window has the keyboard back", lambda: focused() == "rig.One", focused)
 
-# --- the clock of the menu bar has 12 hours
+# --- the clock of the menu bar has 12 hours, and the shell speaks Spanish
 settings = Path(HOME) / ".config/quickintosh/shell-config.json"
 before = settings.read_text() if settings.exists() else "{}"
 twelve = json.loads(before)
 twelve.setdefault("topbar", {})["clockFormat"] = "ddd d MMM h:mm AP"
+twelve.setdefault("general", {})["language"] = "es"
 settings.write_text(json.dumps(twelve))
 time.sleep(1)
 hands.combo("ctrl+cmd+q")
@@ -169,6 +180,10 @@ check("as bright as before", lambda: backlight() == "70%", backlight)
 check("and it is locked", locked)
 opens("until the password")
 
+# --- the file of a lock that was killed is left behind
+flag = Path(RUNTIME, "quickintosh-lock-active")
+flag.touch()
+check("the shell takes it for a lock", told)
 # --- held back
 mains(True)
 hands.move(360, 300)
@@ -181,6 +196,8 @@ hands.move(380, 300)
 time.sleep(8)
 check("with Caffeine too", lambda: not locked() and backlight() == "70%", backlight)
 os.remove(caffeine)
+check("and then asks Hyprland", lambda: not told(), seconds=25)
+flag.unlink(missing_ok=True)
 idled.terminate()
 check("the idle service ends when told", lambda: idled.poll() is not None)
 print((OUT / "idled.log").read_text())

@@ -311,7 +311,7 @@ Scope {
         onMessageChanged: {}
         onResponseRequiredChanged: {
             if (!responseRequired) return
-            respond(responseVisible ? root._user : root.currentText)
+            respond(responseVisible ? Quickshell.env("USER") || "" : root.currentText)
         }
 
         onCompleted: result => {

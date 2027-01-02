@@ -1772,6 +1772,10 @@ test("Cmd+Tab from the desktop goes back to the app used last", function()
     tap(); eq(active(), a); eq(wsOf(a), "1"); assert(not MACOS_REVEAL.is_active())
     mock.press("F11")
     tap(function() mock.advance(100); assert(MACOS_SWITCHER.is_visual() and MACOS_REVEAL.is_active()); desktop(false); mock.press("SUPER + Tab"); assert(MACOS_REVEAL.is_active()) end)
+    -- So soon after F11 that the desktop has no keyboard yet.
+    MACOS_REVEAL.exit(); mock.advance(100); mock.focus(b); mock.focus(a); mock.press("F11"); assert(MACOS_REVEAL.is_active())
+    cmdDown(); mock.press("SUPER + Tab"); cmdUp(); mock.advance(20)
+    eq(active(), a); eq(wsOf(b), "1"); assert(not MACOS_REVEAL.is_active())
 end)
 
 test("there is one Mission Control at a time, and Stage Manager's windows are in it", function()
@@ -1791,6 +1795,10 @@ test("there is one Mission Control at a time, and Stage Manager's windows are in
     hl.dispatch(hl.dsp.window.move({ workspace = "1", follow = false, window = "address:" .. b.address }))
     MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
     mock.advance(700); MACOS_EXPOSE.toggle(); assert(MACOS_EXPOSE.is_active())
+    -- Opened, closed and opened: the first wait must not end the second.
+    MACOS_EXPOSE.toggle(); hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_1", follow = false, window = "address:" .. b.address }))
+    MACOS_EXPOSE.toggle(); mock.advance(100); MACOS_EXPOSE.toggle(); mock.advance(400); MACOS_EXPOSE.toggle(); mock.advance(200)
+    mock.state.globals = {}; MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-close")
 end)
 
 test("arrows and Escape belong to the open app switcher", function()

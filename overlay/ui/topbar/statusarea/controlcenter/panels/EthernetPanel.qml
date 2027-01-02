@@ -118,8 +118,10 @@ Item {
         Rectangle { x:12; width:parent.width-24; height:1; color:MenuBarMetrics.menuBorder }
         Item {
             width:parent.width; height:30
+            Rectangle { anchors { fill:parent; leftMargin:6; rightMargin:6 }
+                radius:6; color:settingsHit.containsMouse ? Theme.fillHover:"transparent" }
             PanelText { x:12; anchors.verticalCenter:parent.verticalCenter; font.pixelSize:12; text:I18n.tr("Ethernet Settings…") }
-            MouseArea { anchors.fill:parent; cursorShape:Qt.PointingHandCursor; onClicked: padActivate()
+            MouseArea { id:settingsHit; anchors.fill:parent; hoverEnabled:true; cursorShape:Qt.PointingHandCursor; onClicked: padActivate()
 function padActivate() { SettingsLauncher.open("network"); root.closeRequested() } }
             KeyTarget { name:I18n.tr("Ethernet Settings…"); radius:6; onActivated: { SettingsLauncher.open("network"); root.closeRequested() } }
         }

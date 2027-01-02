@@ -764,7 +764,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             visible: ls.lyrStatus === "loading" || ls.lyrStatus === "none" || ls.lyrStatus === "instrumental" || ls.lyrStatus === "offline"
             text: ls.lyrStatus === "loading" ? I18n.tr("Loading lyrics…") : (ls.lyrStatus === "instrumental" ? I18n.tr("Instrumental")
-                  : (ls.lyrStatus === "offline" ? "Lyrics are unavailable right now" : "No lyrics for this song"))
+                  : (ls.lyrStatus === "offline" ? I18n.tr("Lyrics are unavailable right now") : I18n.tr("No lyrics for this song")))
             color: Qt.rgba(1, 1, 1, 0.55)
             font.family: ls.fam; font.pixelSize: 20 * ls.u; font.weight: Font.DemiBold
         }

@@ -297,6 +297,7 @@ Scope {
                     opacity: root.panelVisibility
                     ControlPrivacy{
                         id:controlPrivacyBadge
+                        onCloseRequested:root.closing()
                         visible:(MediaCaptureState.controlCenterActive || MediaCaptureState.locationShown) && !root.gridCovered;backdrop:ccBackdrop
                         anchors.horizontalCenter:parent.horizontalCenter;y:-(26+MenuBarMetrics.panelGap);width:Math.min(parent.width-16,implicitWidth);height:26
                     }
