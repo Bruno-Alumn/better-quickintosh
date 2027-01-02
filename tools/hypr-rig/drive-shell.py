@@ -594,12 +594,20 @@ for language in ("en", "es"):
               lambda: outside(size, f"widgets-{size}-{language}"))
 found = timer("m", 209, 117)
 check("the cross of the timer widget stops it", lambda: found[:2] == (False, 0), lambda: found, 0)
-ipc("rice", "theme")
+
+
+def look(mode):
+    """The other look, when the shell has also written it down."""
+    ipc("rice", "theme")
+    check(f"the look is {mode}", lambda: json.loads(CONFIG.read_text())["appearance"]["mode"] == mode, lambda: CONFIG.read_text()[:300])
+
+
+look("light")
 time.sleep(1.5)
 for size in EVERY:
     page(size, "light")
     check(f"every widget can be read in the light look ({size})", lambda: not pale(size, f"widgets-{size}-light"), lambda: pale(size, f"widgets-{size}-light"))
-ipc("rice", "theme")
+look("dark")
 CONFIG.write_text(json.dumps(config))
 radio.kill()
 tape.kill()

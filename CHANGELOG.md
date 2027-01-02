@@ -15,6 +15,8 @@ account.
 
 ### Fixed
 
+- **Spotlight and Apps:** choosing an app that is open brings its window to the front. It got the keyboard, but stayed
+  behind the windows that covered it.
 - **First start:** on a new account, what was changed in Settings for widgets, the island, the place of the weather or the
   privacy indicators did nothing until the next login.
 - **Weather without a place:** the widget says that none has been chosen and has a button for it; it said "Weather
