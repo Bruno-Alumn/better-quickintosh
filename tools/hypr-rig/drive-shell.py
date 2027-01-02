@@ -540,7 +540,7 @@ def outside(size, name):
 
 
 def pale(size, name):
-    """The widgets on which next to nothing stands out from the card, and how many dots of a thousand do."""
+    """The widgets on which next to nothing stands out from the card, and how many dots do. The same words have as many on a large card as on a small one."""
     from PIL import Image
     shot(name)
     picture, (w, h, _), found = Image.open(OUT / f"{name}.png").convert("L"), EVERY[size], []
@@ -548,9 +548,9 @@ def pale(size, name):
         if y + h < H - 95:
             dots = picture.crop((x + 8, y + 8, x + w - 8, y + h - 8)).histogram()
             card = max(range(256), key=lambda v: sum(dots[max(0, v - 3):v + 4]))
-            ink = 1000 * sum(n for v, n in enumerate(dots) if abs(v - card) > 70) / sum(dots)
-            if ink < 3: # a list without entries has 4, white on white 1.6 at most
-                found.append((kind, round(ink, 1)))
+            ink = sum(n for v, n in enumerate(dots) if abs(v - card) > 70)
+            if ink < 200: # a list without entries has 263, white on white had 143
+                found.append((kind, ink))
     return found
 
 
