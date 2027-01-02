@@ -35,10 +35,9 @@ def downloads():
     except OSError:matches=[]
     for raw in reversed(matches):
         val=re.sub(r'\\(["\\$])',r'\1',raw)
-        if val.startswith('$HOME/'):rel=val[6:]
-        elif val.startswith('/'):rel=val
+        if val.startswith('$HOME/'):p=home/val[6:].lstrip('/')
+        elif val.startswith('/'):p=Path(val)
         else:continue
-        p=(home/rel) if not rel.startswith('/') else Path(rel)
         if p!=Path('/') and p!=home:return p
     return home/'Downloads'
 

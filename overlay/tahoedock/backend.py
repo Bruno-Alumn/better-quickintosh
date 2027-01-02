@@ -117,10 +117,9 @@ def user_folder(key,name):
  except OSError:matches=[]
  for raw in reversed(matches):
   val=re.sub(r'\\(["\\$])',r'\1',raw)
-  if val.startswith('$HOME/'):rel=val[6:]
-  elif val.startswith('/'):rel=val
+  if val.startswith('$HOME/'):p=HOME/val[6:].lstrip('/')
+  elif val.startswith('/'):p=Path(val)
   else:continue
-  p=(HOME/rel) if not rel.startswith('/') else Path(rel)
   if p!=Path('/') and p!=HOME:return p
  return HOME/name
 def capture_directory():

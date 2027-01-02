@@ -21,23 +21,25 @@ Loader {
 
     property var items: []
     property var player: null
+    function syncLiveApp() {
+        if (!menu.active || !menu.entry || menu.entry.kind !== 'app' || menu.entry.window) return
+        const live = menu.surface.entries.find(e => e.kind === 'app' && !e.window && e.key === menu.entry.key)
+        if (!live) return
+        const windows = Array.from(live.instances || [])
+        menu.controller.menuInstances = windows
+        const open = windows.some(w => Model.native(w) && !Model.hidden(w) && !Model.minimized(w))
+        const next = !open && windows.some(Model.hidden) ? Model.item('show', 'Show') : Model.item('hide', 'Hide', {enabled: open})
+        const idx = menu.items.findIndex(r => r && (r.id === 'hide' || r.id === 'show'))
+        if (idx >= 0 && (menu.items[idx].id !== next.id || menu.items[idx].enabled !== next.enabled)) {
+            const copy = menu.items.slice()
+            copy[idx] = next
+            menu.items = copy
+        }
+    }
     Connections {
         target: menu.controller
-        enabled: menu.active && !!menu.entry && menu.entry.kind === 'app'
-        function onGroupedClientsChanged() {
-            const live = menu.surface.entries.find(e => e.kind === 'app' && e.key === menu.entry.key)
-            if (!live) return
-            const windows = Array.from(live.instances || [])
-            menu.controller.menuInstances = windows
-            const open = windows.some(w => Model.native(w) && !Model.hidden(w) && !Model.minimized(w))
-            const next = !open && windows.some(Model.hidden) ? Model.item('show', 'Show') : Model.item('hide', 'Hide', {enabled: open})
-            const idx = menu.items.findIndex(r => r && (r.id === 'hide' || r.id === 'show'))
-            if (idx >= 0 && (menu.items[idx].id !== next.id || menu.items[idx].enabled !== next.enabled)) {
-                const copy = menu.items.slice()
-                copy[idx] = next
-                menu.items = copy
-            }
-        }
+        enabled: menu.active && !!menu.entry && menu.entry.kind === 'app' && !menu.entry.window
+        function onGroupedClientsChanged() { menu.syncLiveApp() }
     }
     function desktopEntry() {
         return Model.appKind(entry.key) === 'launchpad' ? null : surface.desktopOf(entry)
@@ -122,7 +124,7 @@ Loader {
             // The overview has no place for minimized and hidden windows.
             const open = windows.filter(w => Model.native(w) && !Model.minimized(w) && !Model.hidden(w))
             if (open.length) WorkspaceOverviewState.openApp(open.map(w => w.address))
-            else surface.bring(target)
+            else surface.bring(Object.assign({}, target, {instances: windows}))
             break
         }
         case 'hide': controller.hideWindows(); break

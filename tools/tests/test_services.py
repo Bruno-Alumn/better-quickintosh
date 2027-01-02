@@ -974,10 +974,29 @@ class DockMenuShow(unittest.TestCase):
         code = "const log = [], _fullscreenMenuClose = {stop() { log.push('stop-fs') }}, _eventRefreshTimer = {running: true, stop() { this.running = false; log.push('stop-ev') }};\n" \
             + "const dockRoot = {refreshWindows() { log.push('refresh') }}, root = dockRoot;\n" + qml("ui/dock/Dock.qml", "openContextMenu")
         self.assertEqual(run_qml(code, "(dockRoot.openContextMenu(10, 20, 'Mail', 'mail', [], ''), log)"), ["stop-fs", "stop-ev", "refresh"])
-        # DockMenu updates its Hide/Show item in place when groupedClients catches up after an unhide.
+        # DockMenu updates its Hide/Show item in place for app tiles, and never clobbers a minimized window tile's menuInstances.
+        sync_code = library("tahoedock/DockMenuModel.js", "Model") + "const menu = {active: true, entry: null, items: [], controller: {menuInstances: []}, surface: {entries: []}}, root = menu;\n" \
+            + qml("tahoedock/DockMenu.qml", "syncLiveApp")
+        self.assertEqual(run_qml(sync_code, """(() => {
+            const wOpen = {address: '0xa', wsName: '1', hidden: false}, wMin = {address: '0xb', wsName: 'special:minimized', hidden: false};
+            menu.surface.entries = [
+                {kind: 'app', key: 'mail', instances: [wOpen, wMin]},
+                {kind: 'app', window: true, key: 'mail', instances: [wMin]},
+            ];
+            menu.entry = {kind: 'app', key: 'mail', instances: [{address: '0xa', wsName: 'special:hidden_mail', hidden: true}]};
+            menu.controller.menuInstances = menu.entry.instances;
+            menu.items = [Model.item('overview', 'Show All Windows'), Model.item('show', 'Show'), Model.item('quit', 'Quit')];
+            menu.syncLiveApp();
+            const appRes = [menu.items.map(i => i.id), menu.controller.menuInstances.length];
+            // Minimized window tile with the same key must keep its single-window menuInstances untouched.
+            menu.entry = {kind: 'app', window: true, key: 'mail', instances: [wMin]};
+            menu.controller.menuInstances = [wMin];
+            menu.items = [Model.item('window', 'Inbox', {value: '0xb'}), Model.item('quit', 'Close Window')];
+            menu.syncLiveApp();
+            return [appRes, menu.items.map(i => i.id), menu.controller.menuInstances.map(w => w.address)];
+        })()"""), [[["overview", "hide", "quit"], 2], ["window", "quit"], ["0xb"]])
         src = (REPO / "overlay/tahoedock/DockMenu.qml").read_text(encoding="utf-8")
-        self.assertIn("function onGroupedClientsChanged()", src)
-        self.assertIn("menu.controller.menuInstances = windows", src)
+        self.assertIn("enabled: menu.active && !!menu.entry && menu.entry.kind === 'app' && !menu.entry.window", src)
         self.assertIn("Array.from(controller.menuInstances || target.instances || [])", src)
 
     def test_global_menu_waits_for_workspace_focus_to_settle(self):

@@ -439,6 +439,8 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Downloads")
         cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/"\n')
         self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Downloads")
+        cfg.write_text('XDG_DOWNLOAD_DIR="$HOME//DoubleSlash"\n')
+        self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "DoubleSlash")
         cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/My \\"Downloads\\""\n')
         self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / 'My "Downloads"')
         # Custom absolute XDG_CONFIG_HOME is respected; relative XDG_CONFIG_HOME falls back to $HOME/.config.
