@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Authentic macOS Lock Screen top-right status helpers (Official Apple SF Symbols + SF Pro labels)
-# Usage: lock-status.sh [kb|pct|wifi-icon|bat-icon]
+# Usage: lock-status.sh [kb|date|pct|wifi-icon|bat-icon]
 # hyprlock runs this on a timer for as long as the screen is locked: except for `kb`, use only
 # shell built-ins, so that a tick stays one process.
 ICON_DIR="$HOME/.local/share/quickintosh/apple-icons"
@@ -25,8 +25,28 @@ case "${1:-kb}" in
               elif $name | test("German") then "DE"
               else $name[0:2] | ascii_upcase end
         ' <<< "${devices//: none,/: null,}" 2>/dev/null || true)"
-        case "$kb" in [A-Z][A-Z]) ;; *) kb="ES" ;; esac
+        case "$kb" in [A-Z][A-Z]) ;; *) exit 0 ;; esac # unknown: no name rather than a wrong one
         printf '<span weight="semibold">%s</span>\n' "$kb"
+        ;;
+    date)
+        # Not by LC_TIME: a language of Settings need not be one that the system has a locale for.
+        read_attr "${XDG_RUNTIME_DIR:-/nowhere}/quickintosh-lock-language"
+        LC_ALL=C printf -v today '%(%w %-d %-m %A %B)T' -1 2>/dev/null || today="$(LC_ALL=C date +'%w %-d %-m %A %B')"
+        read -r weekday day month english_day english_month <<< "$today"
+        case "$ATTR" in
+            es)
+                days=(domingo lunes martes miércoles jueves viernes sábado)
+                months=(enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre)
+                text="${days[weekday]}, $day de ${months[month - 1]}"
+                ;;
+            pt)
+                days=(domingo segunda-feira terça-feira quarta-feira quinta-feira sexta-feira sábado)
+                months=(janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro)
+                text="${days[weekday]}, $day de ${months[month - 1]}"
+                ;;
+            *) text="$english_day, $english_month $day" ;;
+        esac
+        printf '<span weight="semibold" letter_spacing="256">%s</span>\n' "$text"
         ;;
     pct)
         find_battery

@@ -295,7 +295,7 @@ Item {
         SpotlightButton {
             visible: nav.host.askMode && !nav.browsing
             symbol: "microphone"; size: 16
-            text: I18n.lang === "pt_BR" ? "Microfone" : "Microphone"
+            text: I18n.tr("Microphone")
             onClicked: nav.ask(true)
         }
         SpotlightButton {

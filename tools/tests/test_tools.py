@@ -1,5 +1,6 @@
 """Unit tests for the Python and CLI helpers. Run by tools/verify-offline.sh."""
 import contextlib
+import datetime
 import importlib.util
 import io
 import glob
@@ -588,7 +589,7 @@ class Cli(unittest.TestCase):
             found = {p.name.removeprefix("quickintosh-lock-"): p.read_text().replace("&apos;", "&#39;") for p in (self.home / "seen").iterdir()}
             for p in (self.home / "seen").iterdir():
                 p.unlink()
-            return {k: v for k, v in found.items() if k not in ("active", "screen.lock")}
+            return {k: v for k, v in found.items() if k not in ("active", "screen.lock", "language")}
         (self.home / "seen").mkdir()
         self.assertEqual(lock({"showOwnerMessage": True, "ownerMessage": "Call <me> & \"Bo\"\n'now'"}, False),
                          {"message": "Call &lt;me&gt; &amp; &quot;Bo&quot; &#39;now&#39;\n", "no-network": ""})
@@ -620,6 +621,43 @@ class Cli(unittest.TestCase):
         # After a crash: the file as it is.
         text, runs = lock({"clockFormat": "h:mm AP"}, end="exit 1")
         self.assertEqual((runs, text.count("args --config"), text.count("args \n")), (3, 1, 2))
+
+    def test_lock_speaks_the_language_of_the_shell(self):
+        own, seen = self.home / ".config/hypr/hyprlock.conf", self.home / "seen"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        stock = (REPO / "hypr/hyprlock.conf").read_text(encoding="utf-8")
+        own.write_text(stock, encoding="utf-8")
+        def lock(language, system="en_US.UTF-8", **topbar):
+            self.env.update(LANG=system, LC_ALL="", LC_MESSAGES="")
+            seen.write_text("")
+            (self.home / ".config/quickintosh/shell-config.json").write_text(json.dumps({"general": {"language": language}, "topbar": topbar}))
+            self.lock(f'[ -z "${{2:-}}" ] || cat "$2" > {seen}; cat {self.home}/quickintosh-touchid-status > {self.home}/hint; exit 0')
+            return seen.read_text(encoding="utf-8"), (self.home / "hint").read_text(encoding="utf-8"), (self.home / "quickintosh-lock-language").read_text().strip()
+        english = '<span weight="medium">Touch ID or Enter Password</span>\n'
+        self.assertEqual(lock("en", "es_ES.UTF-8"), ("", english, "en"))
+        self.assertEqual(lock("", "de_DE.UTF-8"), ("", english, "en"))
+        for language, system, want, password, again in (("es", "en_US.UTF-8", "es", "Introducir contraseña", "Inténtalo de nuevo"),
+                                                        ("", "pt_BR.UTF-8", "pt", "Digite a senha", "Tente novamente")):
+            text, hint, code = lock(language, system)
+            changed = [b for a, b in zip(stock.splitlines(), text.splitlines(), strict=True) if a != b]
+            self.assertEqual((code, len(changed)), (want, 3))
+            self.assertIn(f">{password}</span>", changed[0])
+            self.assertIn(f">{again} ($ATTEMPTS)</span>", changed[1])
+            self.assertIn(hint.strip(), changed[2])
+            self.assertNotEqual(hint, english)
+        # With a 12-hour clock too.
+        text = lock("es", clockFormat="h:mm AP")[0]
+        self.assertEqual(len([a for a, b in zip(stock.splitlines(), text.splitlines(), strict=True) if a != b]), 4)
+
+    def test_lock_ends_for_the_shell_at_once(self):
+        """The shell waits for that file to go: before the steps that may take long."""
+        flag = self.home / "quickintosh-lock-active"
+        ambient = self.home / ".local/bin/quickintosh-ambientd"
+        ambient.parent.mkdir(parents=True, exist_ok=True)
+        ambient.write_text(f"#!/bin/sh\n[ -e {flag} ] && echo still > {self.home}/late || echo gone > {self.home}/late\n")
+        ambient.chmod(0o755)
+        self.assertEqual(self.lock(f"[ -e {flag} ] && echo up > {self.home}/up; exit 0")[0].returncode, 0)
+        self.assertEqual(((self.home / "up").read_text(), (self.home / "late").read_text()), ("up\n", "gone\n"))
 
     def test_lock_wallpaper(self):
         config, link = self.home / ".config/quickintosh/shell-config.json", self.home / ".cache/quickintosh/lock-wallpaper"
@@ -1678,15 +1716,28 @@ esac
         hyprctl = self.home / ".local/share/quickintosh/bin/hyprctl"
         hyprctl.parent.mkdir(parents=True)
         hyprctl.symlink_to(self.stub("fake-hyprctl", 'cat "$HOME/devices"\n'))
+        label = '<span weight="semibold">%s</span>'
         for layout, index, name, want in (("es", 0, "Spanish", "ES"), ("es,us", 1, "English (US)", "US"),
                                           ("gb", 0, "English (UK)", "UK"), ("pt", "none", "Portuguese", "PT"),
-                                          ("", 0, "Spanish", "ES"), ("", 0, "German", "DE"), ("", "none", "", "ES")):
+                                          ("", 0, "Spanish", "ES"), ("", 0, "German", "DE"), ("", "none", "", "")):
             (self.home / "devices").write_text(
                 '{"keyboards": [{"layout": "us", "active_layout_index": none, "active_keymap": "x", "main": false},\n'
                 f'{{"layout": "{layout}", "active_layout_index": {index}, "active_keymap": "{name}", "main": true}}]}}')
-            self.assertEqual(self.status("kb"), f'<span weight="semibold">{want}</span>', (layout, index, name))
+            self.assertEqual(self.status("kb"), want and label % want, (layout, index, name))
         (self.home / "devices").write_text("")
-        self.assertEqual(self.status("kb"), '<span weight="semibold">ES</span>')
+        self.assertEqual(self.status("kb"), "", "no name rather than a wrong one")
+
+    def test_lock_status_says_the_date_in_the_language_of_the_shell(self):
+        today = datetime.date.today()
+        shown = {}
+        for language in ("", "en", "es", "pt"):
+            (self.home / "quickintosh-lock-language").write_text(language + "\n")
+            shown[language] = re.fullmatch(r'<span weight="semibold" letter_spacing="256">(.*)</span>', self.status("date"))[1]
+        self.assertEqual(shown["en"], f"{today:%A}, {today:%B} {today.day}")
+        self.assertEqual(shown[""], shown["en"])
+        days = {"es": "lunes martes miércoles jueves viernes sábado domingo", "pt": "segunda-feira terça-feira quarta-feira quinta-feira sexta-feira sábado domingo"}
+        for language, names in days.items():
+            self.assertRegex(shown[language], rf"^{names.split()[today.weekday()]}, {today.day} de [a-zç]+$")
 
     def test_lock_screen_touch_id_label(self):
         """The command in hyprlock.conf, run the way hyprlock runs it: /bin/sh -c."""

@@ -748,6 +748,7 @@ ShellRoot {
                          || Panels.aiOpened
                          || Panels.notifCenterOpened
                          || Panels.spotlightOpened
+                         || StatusMenuState.brightnessOpened
                 batteryShowing: _batteryOSD.isShowing
             }
         
@@ -796,7 +797,8 @@ ShellRoot {
     Connections {
         target: lockScreen
         function onLockedChanged() {
-            if (!lockScreen.locked && appRoot.startupDecided) appRoot.interfaceShown = true
+            if (lockScreen.locked) appRoot.closePanels()
+            else if (appRoot.startupDecided) appRoot.interfaceShown = true
         }
     }
 

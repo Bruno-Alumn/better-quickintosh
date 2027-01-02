@@ -344,6 +344,14 @@ function padActivate() { _otherHeader._shown = !_otherHeader._shown }
             Layout.fillWidth: true
             height: 30
 
+            Rectangle {
+                anchors.fill: parent
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                radius: 6
+                color: _settingsArea.containsMouse ? Theme.fillHover : "transparent"
+            }
+
             CFText {
                 text:           I18n.tr("Paramètres Wi-Fi…")
                 font.pixelSize: 12
@@ -355,6 +363,7 @@ function padActivate() { _otherHeader._shown = !_otherHeader._shown }
             MouseArea {
                 id: _settingsArea
                 anchors.fill: parent
+                hoverEnabled: true
                 cursorShape:  Qt.PointingHandCursor
                 onClicked: padActivate()
 function padActivate() {
@@ -552,12 +561,13 @@ function padActivate() {
                 id:              _joinBtn
                 anchors.top:     _pwField.top
                 anchors.right:   parent.right
-                width:  72
+                width:  Math.max(72, _joinLabel.implicitWidth + 22)
                 height: 32
                 radius: 8
                 color:  Qt.rgba(0.11, 0.47, 1, 0.85)
 
                 CFText {
+                    id:             _joinLabel
                     anchors.centerIn: parent
                     text:           I18n.tr("Connecter")
                     font.pixelSize: 13

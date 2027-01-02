@@ -2154,7 +2154,32 @@ fn run_fan_curve_loop() {
 // 9. Indestructible Touch ID Lock Watchdog (auto-rearms past 60s Synaptics timeout!)
 // ============================================================================
 fn set_touchid_status(markup: &str) {
-    let _ = std::fs::write(runtime_dir().join("quickintosh-touchid-status"), format!("{}\n", markup));
+    // Written by lock-screen.sh before every lock.
+    let language = std::fs::read_to_string(runtime_dir().join("quickintosh-lock-language")).unwrap_or_default();
+    let _ = std::fs::write(
+        runtime_dir().join("quickintosh-touchid-status"),
+        format!("{}\n", in_language(markup, language.trim())),
+    );
+}
+
+/// What the lock screen says, in English, Spanish and Portuguese.
+const LOCK_TEXTS: [[&str; 3]; 7] = [
+    ["Touch ID or Enter Password", "Touch ID o introducir contraseña", "Touch ID ou digite a senha"],
+    ["Try Touch ID Again", "Vuelve a usar Touch ID", "Use o Touch ID novamente"],
+    ["Unlocked with Touch ID", "Desbloqueado con Touch ID", "Desbloqueado com o Touch ID"],
+    ["Enter Password to Unlock", "Introduce la contraseña para desbloquear", "Digite a senha para desbloquear"],
+    ["Press Finger Firmly &amp; Try Again", "Presiona con firmeza y vuelve a intentarlo", "Pressione com firmeza e tente novamente"],
+    ["Center Finger on Touch ID", "Centra el dedo en Touch ID", "Centralize o dedo no Touch ID"],
+    ["Lift Finger &amp; Touch Again", "Levanta el dedo y vuelve a tocar", "Levante o dedo e toque novamente"],
+];
+
+fn in_language(markup: &str, language: &str) -> String {
+    let column = match language {
+        "es" => 1,
+        "pt" => 2,
+        _ => return markup.to_string(),
+    };
+    LOCK_TEXTS.iter().fold(markup.to_string(), |text, row| text.replace(row[0], row[column]))
 }
 
 fn terminate_child_gracefully(child: &mut std::process::Child) {
@@ -3105,6 +3130,21 @@ mod tests {
         assert_eq!(fold_brightness_steps(240, max, &[-1.0, 1.0]), 240);
         assert_eq!(parse_brightness_datagram(b"+1\n"), Some(1.0));
         assert_eq!(parse_brightness_datagram(b"\xff"), None);
+    }
+
+    #[test]
+    fn the_lock_screen_speaks_the_language_of_the_shell() {
+        for markup in [TOUCHID_READY, TOUCHID_RETRY, TOUCHID_UNLOCKED, TOUCHID_PASSWORD_ONLY] {
+            assert_eq!(in_language(markup, "en"), markup);
+            assert_eq!(in_language(markup, ""), markup);
+            assert_ne!(in_language(markup, "es"), markup);
+        }
+        for word in ["verify-retry-scan", "verify-finger-not-centered", "verify-remove-and-retry"] {
+            let FpEvent::Hint(markup) = classify_fprint_line(word) else { panic!("{word} is no hint") };
+            assert_ne!(in_language(markup, "es"), markup);
+            assert_ne!(in_language(markup, "pt"), in_language(markup, "es"));
+        }
+        assert_eq!(in_language(TOUCHID_READY, "pt"), r#"<span weight="medium">Touch ID ou digite a senha</span>"#);
     }
 
     #[test]

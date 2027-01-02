@@ -12,7 +12,8 @@ Scope {
  property bool enabled:false
  property bool locked:false
  signal captured()
- Binding {target:CaptureState;property:"enabled";value:root.enabled && !root.locked}
+ Binding {target:CaptureState;property:"enabled";value:root.enabled}
+ Binding {target:CaptureState;property:"locked";value:root.locked}
  GlobalShortcut {
   appid:"quickintosh"
   name:"screenshot-region"
@@ -89,11 +90,11 @@ Scope {
 
   visible:CaptureState.recording
   anchors{bottom:true}
-  margins.bottom:30;implicitWidth:260;implicitHeight:46;exclusiveZone:-1;color:'transparent'
+  margins.bottom:30;implicitWidth:Math.max(260,recordedTime.implicitWidth+stopButton.width+40);implicitHeight:46;exclusiveZone:-1;color:'transparent'
   WlrLayershell.namespace:'quickintosh:recording-control';WlrLayershell.layer:WlrLayer.Overlay;WlrLayershell.keyboardFocus:WlrKeyboardFocus.None
   Rectangle {anchors.fill:parent;radius:14;color:'#f01c1c1f';border.color:'#444449';border.width:1
-   Text {anchors.left:parent.left;anchors.leftMargin:15;anchors.verticalCenter:parent.verticalCenter;text:I18n.tr('●  ')+CaptureState.recordTime;color:'#FF453A';font.family:'SF Pro Text';font.weight:Font.Medium;font.pixelSize:14}
-   Rectangle {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:105;height:32;radius:9;color:'#FF453A';opacity:CaptureState.recordingEnded ? .5:1;Text{anchors.centerIn:parent;text:CaptureState.recordingEnded ? I18n.tr('Saving…'):I18n.tr('Stop recording');color:'#ffffff';font.family:'SF Pro Text';font.weight:Font.DemiBold;font.pixelSize:12}MouseArea{anchors.fill:parent;enabled:!CaptureState.recordingEnded;cursorShape:Qt.PointingHandCursor;onClicked:CaptureState.send({action:'stopRecord'})}}
+   Text {id:recordedTime;anchors.left:parent.left;anchors.leftMargin:15;anchors.verticalCenter:parent.verticalCenter;text:I18n.tr('●  ')+CaptureState.recordTime;color:'#FF453A';font.family:'SF Pro Text';font.weight:Font.Medium;font.pixelSize:14}
+   Rectangle {id:stopButton;anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;width:Math.max(105,stopLabel.implicitWidth+24);height:32;radius:9;color:'#FF453A';opacity:CaptureState.recordingEnded ? .5:1;Text{id:stopLabel;anchors.centerIn:parent;text:CaptureState.recordingEnded ? I18n.tr('Saving…'):I18n.tr('Stop recording');color:'#ffffff';font.family:'SF Pro Text';font.weight:Font.DemiBold;font.pixelSize:12}MouseArea{anchors.fill:parent;enabled:!CaptureState.recordingEnded;cursorShape:Qt.PointingHandCursor;onClicked:CaptureState.send({action:'stopRecord'})}}
   }
  }
  PanelWindow {

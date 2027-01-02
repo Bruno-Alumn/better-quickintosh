@@ -6,6 +6,9 @@ import qs.services
 Singleton {
     id:root
     property bool enabled:false
+    // What is being chosen ends with the lock. A recording and the pinned pictures go on.
+    property bool locked:false
+    onLockedChanged:if(locked){if(opened || scrolling)cancel();cameraOpened=false}
     property bool opened:false
     property double quietClipboardUntil:0
     signal screenshotSaved(string path)
@@ -94,7 +97,7 @@ Singleton {
               singleOutput:screens.length===1 ? screens[0].name : ""})
     }
     function open(kind,keeping) {
-        if(!enabled)return
+        if(!enabled || locked)return
         if(opened){cancel();return}
         if(busy || scrolling)return
         flash=false
@@ -104,7 +107,7 @@ Singleton {
         prepare(mode)
     }
     function editFile(path){
-        if(!enabled || busy || scrolling || !path)return
+        if(!enabled || locked || busy || scrolling || !path)return
         opened=false;busy=true;resultText="";resultTitle="";palette=[];mode="annotate";keep="";pendingMode=""
         workerWanted=true
         if(!workerReady || !restartReady){pendingEditPath=path;return}
@@ -145,7 +148,7 @@ Singleton {
                     root.busy=false
                     root.scrolling=true
                 }
-                else if(event.type==="prepared"){root.frame=event;root.busy=false;root.captured();root.opened=true}
+                else if(event.type==="prepared"){if(root.locked){root.busy=false;root.cancel();return}root.frame=event;root.busy=false;root.captured();root.opened=true}
                 else if(event.type==="sample"){root.pixelHex=event.hex;root.pixelRgb=event.rgb;root.pixelX=event.x;root.pixelY=event.y}
                 else if(event.type==="mosaic")root.imagePatch(event.id,event.path,event.box)
                 else if(event.type==="pinned"){root.pins=root.pins.concat([event]);root.busy=false;root.frame=({})}

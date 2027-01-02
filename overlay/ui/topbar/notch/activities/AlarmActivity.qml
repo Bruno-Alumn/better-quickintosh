@@ -38,11 +38,11 @@ Item {
             spacing: 12
 
             Rectangle {
-                Layout.preferredWidth: 100
+                Layout.preferredWidth: Math.max(100, snoozeLabel.implicitWidth + 24)
                 Layout.preferredHeight: 30
                 radius: 15
                 color: "#2A2A2A"
-                Text { anchors.centerIn: parent; text: I18n.tr("Répéter (9 min)"); color: "#FFFFFF"; font.pixelSize: 11; font.family: "SF Pro Text" }
+                Text { id: snoozeLabel; anchors.centerIn: parent; text: I18n.tr("Répéter (9 min)"); color: "#FFFFFF"; font.pixelSize: 11; font.family: "SF Pro Text" }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: AlarmState.snoozeFiringAlarm(9) }
             }
             Rectangle {

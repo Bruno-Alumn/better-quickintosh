@@ -188,7 +188,7 @@ PadUI.ControllerScope {
                                 textFormat:Text.PlainText
                                 elide:Text.ElideRight
                                 font.pixelSize:13
-                                color:!hit.enabled ? Theme.textSecondary : row.selected ? "white":Theme.textPrimary
+                                color:!hit.enabled ? Theme.textSecondary : row.selected ? Theme.onAccent:Theme.textPrimary
                             }
                             GalleryPngIcon {
                                 visible:!row.separator && (row.checked || row.expandable)

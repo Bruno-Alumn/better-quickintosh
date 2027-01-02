@@ -94,6 +94,14 @@ setting() { [ "$(jq -r "$2" "$HOME/.config/quickintosh/$1" 2>/dev/null)" = "$3" 
 flag() { if "${@:2}"; then touch "$RUNTIME/$1"; else rm -f "$RUNTIME/$1"; fi; }
 flag quickintosh-lock-no-player setting shell-config.json .lockscreen.showMediaPlayer false
 flag quickintosh-lock-no-network setting core/settings-preferences.json .profile.showLockNetwork false
+# The language of the shell, for the date, the texts below and the hints of quickintosh-helperd.
+LANGUAGE_SET="$(jq -r '.general.language | strings' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null)"
+case "${LANGUAGE_SET:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in
+    es*) LOCK_LANG=es ;;
+    pt*) LOCK_LANG=pt ;;
+    *) LOCK_LANG=en ;;
+esac
+echo "$LOCK_LANG" > "$RUNTIME/quickintosh-lock-language" 2>/dev/null
 rm -f "$RUNTIME/quickintosh-lock-message"
 if setting shell-config.json .lockscreen.showOwnerMessage true; then
     # As Pango markup, where a bare & or < makes the whole label vanish.
@@ -116,13 +124,26 @@ fi
 if [ -z "${TZ:-}" ] && [ ! -L "${QI_LOCALTIME:-/etc/localtime}" ]; then export TZ=UTC; fi
 
 # $TIME has 24 hours, and $TIME12 is "09:41 PM". With a 12-hour clock in the menu bar, hyprlock gets a
-# copy of its configuration whose clock says 9:41. Without the copy, or after a crash, it uses its own file.
-CLOCK12=()
+# copy of its configuration whose clock says 9:41. The texts of the password field are translated in such a copy
+# too. Without the copy, or after a crash, it uses its own file.
+OWN_CONF=()
+CHANGES=()
 CONF="$HOME/.config/hypr/hyprlock.conf"
 if [ "$(jq -r '.topbar.clockFormat | strings | test("H") | not' "$HOME/.config/quickintosh/shell-config.json" 2>/dev/null)" = true ]; then
-    sed -E "s|^( *text = )(<span [^>]*>)[$]TIME</span>\$|\1cmd[update:2000] LC_ALL=C date +'\2%-I:%M</span>'|" "$CONF" \
-        > "$RUNTIME/quickintosh-hyprlock.conf" 2>/dev/null \
-        && grep -q '%-I:%M</span>' "$RUNTIME/quickintosh-hyprlock.conf" && CLOCK12=(--config "$RUNTIME/quickintosh-hyprlock.conf")
+    CHANGES+=(-e "s|^( *text = )(<span [^>]*>)[$]TIME</span>\$|\1cmd[update:2000] LC_ALL=C date +'\2%-I:%M</span>'|")
+fi
+READY="Touch ID or Enter Password"
+translate() { # READY PASSWORD AGAIN
+    READY="$1"
+    CHANGES+=(-e "s|>Touch ID or Enter Password<|>$1<|" -e "s|>Enter Password<|>$2<|" -e "s|>Try Again \(|>$3 (|")
+}
+case "$LOCK_LANG" in
+    es) translate "Touch ID o introducir contraseña" "Introducir contraseña" "Inténtalo de nuevo" ;;
+    pt) translate "Touch ID ou digite a senha" "Digite a senha" "Tente novamente" ;;
+esac
+if [ "${#CHANGES[@]}" -gt 0 ] && sed -E "${CHANGES[@]}" "$CONF" > "$RUNTIME/quickintosh-hyprlock.conf" 2>/dev/null \
+    && ! cmp -s "$CONF" "$RUNTIME/quickintosh-hyprlock.conf"; then
+    OWN_CONF=(--config "$RUNTIME/quickintosh-hyprlock.conf")
 fi
 
 trap 'rm -f "$RUNTIME/quickintosh-hyprlock.conf" "$RUNTIME/quickintosh-lock-active" "$RUNTIME/quickintosh-touchid-status"' EXIT
@@ -130,12 +151,12 @@ crashes=0
 status=0
 while :; do
     touch "$RUNTIME/quickintosh-lock-active"
-    printf '<span weight="medium">Touch ID or Enter Password</span>\n' > "$RUNTIME/quickintosh-touchid-status"
+    printf '<span weight="medium">%s</span>\n' "$READY" > "$RUNTIME/quickintosh-touchid-status"
     started=$SECONDS
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$HYPRLOCK" ${CLOCK12[@]+"${CLOCK12[@]}"} 9>&-
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD "$HYPRLOCK" ${OWN_CONF[@]+"${OWN_CONF[@]}"} 9>&-
     rc=$?
     [ "$rc" -eq 0 ] && break
-    CLOCK12=()
+    OWN_CONF=()
     # hyprlock died without unlocking. The compositor keeps the session locked with nothing to
     # type into, so start it again (needs misc:allow_session_lock_restore). If it keeps dying
     # (bad config, broken GPU driver), hand over to the shell's lock instead of looping.
@@ -151,6 +172,7 @@ while :; do
     fi
     sleep 0.3
 done
+rm -f "$RUNTIME/quickintosh-lock-active" # the shell waits for this to go on
 # quickintosh-ambientd does not look through the camera while the lock screen is up and tries
 # again only every 30 s: ask now, or the room that changed meanwhile shows that long.
 "$HOME/.local/bin/quickintosh-ambientd" --send sample >/dev/null 2>&1 || true

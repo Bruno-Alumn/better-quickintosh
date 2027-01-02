@@ -15,7 +15,7 @@ Dialog {
  width:Math.min(700,parent ? parent.width-32 : 700)
  height:Math.min(510,parent ? parent.height-32 : 510)
  modal:true;focus:true;title:I18n.tr('Save screenshot');standardButtons:Dialog.Save | Dialog.Cancel
- function folderUrl(value){if(value.startsWith('file:'))return value;if(value.startsWith('~'))value=Quickshell.env('HOME')+value.slice(1);return 'file://'+value}
+ function folderUrl(value){if(value.startsWith('file:'))return value;if(value.startsWith('~'))value=Quickshell.env('HOME')+value.slice(1);return 'file://'+value.split('/').map(encodeURIComponent).join('/')}
  onOpened:{folders.folder=folderUrl(ShellConfig.options.capture.lastSaveDirectory || ShellConfig.options.capture.directory);filename.text=suggestedName;Qt.callLater(()=>{filename.forceActiveFocus();filename.selectAll()})}
  onAccepted:{if(!filename.text.trim())return;const directory=folders.folder.toString().replace(/\/$/,'');ShellConfig.options.capture.lastSaveDirectory=directory;saveRequested(directory+'/'+encodeURIComponent(filename.text.trim()))}
  FolderListModel {id:folders;showDirs:true;showFiles:true;showDotAndDotDot:false;showDirsFirst:true;nameFilters:['*.png'];showHidden:false}
