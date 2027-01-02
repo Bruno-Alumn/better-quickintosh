@@ -11,7 +11,7 @@ import time
 
 from gi.repository import Gio, GLib
 
-from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
+from person import (HERE, OUT, Hands, ask, check, clicks_of, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
                     space, start, still, wait, window)
 
 SHELL = os.environ["RIG"] + "/newours/shell.qml"
@@ -549,7 +549,7 @@ def pale(size, name):
             dots = picture.crop((x + 8, y + 8, x + w - 8, y + h - 8)).histogram()
             card = max(range(256), key=lambda v: sum(dots[max(0, v - 3):v + 4]))
             ink = 1000 * sum(n for v, n in enumerate(dots) if abs(v - card) > 70) / sum(dots)
-            if ink < 10:
+            if ink < 3: # a list without entries has 4, white on white 1.6 at most
                 found.append((kind, round(ink, 1)))
     return found
 
@@ -902,6 +902,18 @@ for turn in range(4):  # once is not enough: the panel gives the keyboard back a
     hands.combo("enter")
     time.sleep(1)
     check(f"the app is brought forward ({turn + 1})", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
+for name, x, y in (("First", 500, 300), ("Painter", 600, 380)):
+    lua(f"hl.dispatch(hl.dsp.window.move({{ x = {x}, y = {y}, exact = true, window = 'class:rig.{name}' }}))")
+time.sleep(0.6)
+hands.click(540, 560)
+check("a click brings the first window to the front", lambda: focused() == "rig.First", lambda: (focused(), frames_now()))
+spotlight("blue")
+time.sleep(1)
+hands.combo("enter")
+time.sleep(1)
+before = len(clicks_of("rig.Painter"))
+hands.click(760, 520)
+check("the app comes out from behind the window that covers it", lambda: len(clicks_of("rig.Painter")) > before, lambda: (focused(), frames_now()))
 check("and not started twice", lambda: [c["class"] for c in ask("clients")].count("rig.Painter") == 1, frames_now)
 spotlight("zebra")
 time.sleep(1.5)

@@ -4,6 +4,42 @@ Versions follow `VERSION`. Until 1.0.0 every release is a pre-release: it passed
 the offline checks but may not have run on the laptop yet. Each entry says so
 under **Not tested**.
 
+## 0.7.33 - 2027-01-02
+
+A twenty-seventh pass: every widget in every size, in three languages and both looks, and the first start on a new
+account.
+
+### Added
+
+- **Weather in Fahrenheit:** Settings > Weather, or Language & Region. It stays Celsius until you change it.
+
+### Fixed
+
+- **First start:** on a new account, what was changed in Settings for widgets, the island, the place of the weather or the
+  privacy indicators did nothing until the next login.
+- **Weather without a place:** the widget says that none has been chosen and has a button for it; it said "Weather
+  Unavailable". In Settings the field is there at once, and it tells which place was found, such as "Porto, Portugal", or
+  that there is none with this name.
+- **Widgets, medium:** the lowest part of Timer, Display and Activity could be outside the card.
+- **Widgets, small:** the text of World Clock is large enough to read, and the buttons of the timer are below its ring, not
+  on it.
+- **Widgets in the light look:** Accessory Batteries was white on white, also in the gallery. The weather is dark on pale
+  glass, and the knobs of Display and Volume have an edge.
+- **Notes widget:** lines break between words. **Lyrics widget:** a new one was an empty card when there were no lyrics.
+- **Times of an hour and more:** the music widget, the Focus widget and the Pomodoro of the island write 1:15:12 too, not
+  75:12. That was missing in 0.7.32.
+- **Live streams** have no length: that shows as "--:--", not as 0:00, the time so far or an absurd number.
+- **Spanish and Portuguese:** Focus is "Concentración" and "Foco" everywhere, not the verb. Dates in Settings, on the lock
+  screen and in the clock widgets, the cities of World Clock and "1 conectado" follow the language.
+- **Spotlight, sums:** in Spanish and Portuguese "max(1.500, 2)" takes 1.500 as 1500.
+- **Island:** after the volume no notification comes back when Settings has them off for the island.
+- **Mission Control:** a window that goes to another Space just as it opens is left alone.
+- **Stopwatch:** a damaged file of it is ignored, and does not show "NaN".
+
+### Not tested
+
+- On the laptop: it was off. Live streams were tried with a made-up player that says what Firefox and Chromium say.
+
 ## 0.7.32 - 2027-01-01
 
 A twenty-sixth pass: the apps of the desktop itself behave like all others.

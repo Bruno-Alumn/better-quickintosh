@@ -495,9 +495,11 @@ Scope {
   if(!entry)return
   // Here on the desktop: without the worker, which asks Hyprland three things first and can be a second late.
   const here=entry.instances.filter(w=>w.ws>=0).sort((a,b)=>a.focusOrder-b.focusOrder)[0]
-  if(here && here.ws>0 && here.ws===Hyprland.focusedWorkspace?.id && !raising.special && !WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(here.address))
+  if(here && here.ws>0 && here.ws===Hyprland.focusedWorkspace?.id && !raising.special && !WorkspaceOverviewState.opened && /^0x[0-9a-f]+$/i.test(here.address)){
    Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.focus({window="address:'+here.address+'"})':'focuswindow address:'+here.address)
-  else bring(entry)
+   // The keyboard alone leaves it behind the windows that cover it.
+   Hyprland.dispatch(Hyprland.usingLua ? 'hl.dsp.window.alter_zorder({mode="top",window="address:'+here.address+'"})':'alterzorder top,address:'+here.address)
+  }else bring(entry)
  }
  Connections{target:Hyprland;function onRawEvent(event){root.panelEvent(event.name,event.data)}}
  // Should the panel never say that it is gone.

@@ -1285,11 +1285,12 @@ class DesktopIcons(unittest.TestCase):
             const app = ws => ({instances: [{address: '0xb', ws: ws, focusOrder: 2}, {address: '0xa', ws: ws, focusOrder: 1}]});
         """ + qml("tahoedock/TahoeDockSurface.qml", "panelEvent", "bringNow")
         panel = "root.panelEvent('openlayer', 'quickshell:spotlight'), raising.entry = app(%s), root.panelEvent('closelayer', 'quickshell:dock'), asked.push('gone'), root.panelEvent('closelayer', 'quickshell:spotlight'), root.panelEvent('closelayer', 'quickshell:spotlight')"
-        focus = 'hl.dsp.focus({window="address:0xa"})'
-        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", focus])
+        # The focus alone leaves a window behind those that cover it.
+        front = ['hl.dsp.focus({window="address:0xa"})', 'hl.dsp.window.alter_zorder({mode="top",window="address:0xa"})']
+        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", *front])
         self.assertEqual(run_qml(code, f"({panel % 2}, asked)"), ["gone", "worker"], "on another Space")
         self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), {panel % 1}, asked)"), ["gone", "worker"])
-        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", focus])
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", *front])
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
