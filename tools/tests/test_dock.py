@@ -289,7 +289,7 @@ class Worker(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        patch = mock.patch.dict(os.environ, HOME=temp.name, XDG_DATA_HOME=temp.name + "/.local/share")
+        patch = mock.patch.dict(os.environ, HOME=temp.name, XDG_CONFIG_HOME=temp.name + "/.config", XDG_DATA_HOME=temp.name + "/.local/share")
         patch.start()
         self.addCleanup(patch.stop)
         pil = types.ModuleType("PIL")
@@ -441,6 +441,14 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "Downloads")
         cfg.write_text('XDG_DOWNLOAD_DIR="$HOME/My \\"Downloads\\""\n')
         self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / 'My "Downloads"')
+        # Custom absolute XDG_CONFIG_HOME is respected; relative XDG_CONFIG_HOME falls back to $HOME/.config.
+        alt = self.home / "alt-cfg"
+        alt.mkdir()
+        (alt / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/CustomDL"\n')
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(alt)):
+            self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / "CustomDL")
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME="relative/cfg"):
+            self.assertEqual(self.backend.user_folder("DOWNLOAD", "Downloads"), self.home / 'My "Downloads"')
         # BY_KIND sorts extensions case-insensitively.
         items = [{"name": n, "directory": False} for n in ("b.PNG", "a.jpg", "c.png")]
         self.assertEqual([i["name"] for i in sorted(items, key=self.backend.BY_KIND)], ["a.jpg", "b.PNG", "c.png"])

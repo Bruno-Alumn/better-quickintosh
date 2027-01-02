@@ -3435,7 +3435,7 @@ class TrayFiles(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.home, True)
-        home = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        home = mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config")})
         home.start()
         self.addCleanup(home.stop)
         media = load(REPO / "overlay/island-shelf/media_ops.py", "media_ops")

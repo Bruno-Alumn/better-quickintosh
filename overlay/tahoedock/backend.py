@@ -111,7 +111,8 @@ def fileitem(path,info=None,generate=True,name_hint=None):
 
 def user_folder(key,name):
  """The person's folder: "Descargas" for DOWNLOAD on a system that was set up in Spanish."""
- config=Path(os.environ.get('XDG_CONFIG_HOME') or HOME/'.config')/'user-dirs.dirs'
+ xdg=os.environ.get('XDG_CONFIG_HOME','')
+ config=(Path(xdg) if xdg.startswith('/') else HOME/'.config')/'user-dirs.dirs'
  try:matches=re.findall(r'^\s*XDG_'+key+r'_DIR="((?:\\.|[^"\\\n])*)"',config.read_text(errors='surrogateescape'),re.M)
  except OSError:matches=[]
  for raw in reversed(matches):

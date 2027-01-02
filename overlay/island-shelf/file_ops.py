@@ -29,7 +29,8 @@ def eight(image):
 def downloads():
     """Where downloads arrive: "Descargas" on a system that was set up in Spanish."""
     home=Path.home()
-    config=Path(os.environ.get('XDG_CONFIG_HOME') or home/'.config')/'user-dirs.dirs'
+    xdg=os.environ.get('XDG_CONFIG_HOME','')
+    config=(Path(xdg) if xdg.startswith('/') else home/'.config')/'user-dirs.dirs'
     try:matches=re.findall(r'^\s*XDG_DOWNLOAD_DIR="((?:\\.|[^"\\\n])*)"',config.read_text(errors='surrogateescape'),re.M)
     except OSError:matches=[]
     for raw in reversed(matches):
