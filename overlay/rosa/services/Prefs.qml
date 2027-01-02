@@ -17,6 +17,7 @@ Singleton {
     readonly property string design: adapter.design === undefined ? "native" : adapter.design
     readonly property bool apple: root.design === "apple"
     readonly property string weatherPlace: adapter.weatherPlace
+    readonly property bool weatherFahrenheit: adapter.weatherFahrenheit
     readonly property bool weatherEnabled:
         adapter.weatherEnabled === undefined ? true : adapter.weatherEnabled
     readonly property int weatherEveryMin:
@@ -81,10 +82,14 @@ Singleton {
         onLoaded: { Native.DamagedFile.keep(view); view.loaded = true }
         onLoadFailed: (error) => {
             if (error === FileViewError.FileNotFound) {
-                view.writeAdapter();
+                view.created = true;
+                Qt.callLater(() => view.writeAdapter()); // Quickshell never says "saved" for a write that begins in here
                 view.loaded = true;
             }
         }
+        // There was no folder to watch either: start again, or Settings is not heard until a restart.
+        property bool created: false
+        onSaved: if (created) { created = false; watchChanges = false; watchChanges = true }
 
         JsonAdapter {
             id: adapter
@@ -96,6 +101,7 @@ Singleton {
             property string fontDisplay: "SF Pro Display"
             property string design: "apple"
             property string weatherPlace: ""
+            property bool weatherFahrenheit: false
             property bool weatherEnabled: false
             property int weatherEveryMin: 60
             property string barPosition: "top"

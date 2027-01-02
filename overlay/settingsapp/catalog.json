@@ -1157,7 +1157,8 @@
   "terms": [
    "Holiday region",
    "Shell Language",
-   "System Locale"
+   "System Locale",
+   "Temperature"
   ]
  },
  {
@@ -1241,9 +1242,10 @@
   "icon": "../settings-png/weather.png",
   "parent": "widgets",
   "group": 2,
-  "keywords": "weather location city forecast alerts ",
+  "keywords": "weather location city forecast alerts celsius fahrenheit degrees units ",
   "terms": [
    "Location",
+   "Temperature",
    "Weather alerts"
   ]
  },

@@ -772,7 +772,7 @@ local function enterExpose(onlyAddrs)
             local now = hl.get_window("address:" .. w.address)
             local x, y = vecXY(now and now.at)
             local aw, ah = vecXY(now and now.size)
-            if x and aw and sameWorkspace(now.workspace, ws) and (aw > cellW or ah > cellH) then
+            if x and aw and now.workspace and now.workspace.name == expose.workspaceName and (aw > cellW or ah > cellH) then
                 local nx = math.max(wx, math.min(x, wx + ww - aw))
                 local ny = math.max(wy, math.min(y, wy + wh - ah))
                 if nx ~= x or ny ~= y then

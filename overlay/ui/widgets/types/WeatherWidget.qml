@@ -1,6 +1,7 @@
 import QtQuick
 import qs.components
 import qs.services
+import qs.ui.widgets
 
 WidgetBase {
     id: w
@@ -22,8 +23,10 @@ WidgetBase {
     readonly property bool isMedium: w.size === "m"
     readonly property bool isLarge: w.size === "l"
 
-    readonly property bool whiteCard: !!w.look && w.look.light && w.widgetData?.material === "solid" && w.widgetData?.weatherBackground !== "atmosphere"
-    readonly property bool dark: !w.whiteCard && (w.hasData || (w.look ? !w.look.light : true))
+    // Glass is pale in the light look of the desktop, whatever the look of this one widget. The sky is not, nor is no card at all.
+    readonly property bool paleCard: w.widgetData?.weatherBackground !== "atmosphere" && w.widgetData?.material !== "transparent"
+        && (w.widgetData?.material === "solid" ? !!w.look?.light : Theme.isLight && Theme.themed(w))
+    readonly property bool dark: !w.paleCard && (w.hasData || (w.look ? !w.look.light : true))
     readonly property string fam: "SF Pro Text"
     readonly property real s: w.isLarge ? Math.min(w.width, w.height) / 358 : Math.min(w.height / 158,w.width / (w.isMedium ? 338:158))
     readonly property real pad: 15 * w.s
@@ -37,6 +40,8 @@ WidgetBase {
     readonly property color barFill: w.fa(w.dark ? 0.85 : 0.62)
 
     readonly property bool hasData: WeatherState.available
+    // Nobody has said for which place yet: that is no fault of the weather service.
+    readonly property bool placeless: WeatherState.configuredPlace === ""
     readonly property var today: WeatherState.forecast.length > 0 ? WeatherState.forecast[0] : null
     readonly property string kind: WeatherState.kind
     readonly property int temp: Math.round(WeatherState.tempC)
@@ -186,7 +191,35 @@ WidgetBase {
     }
 
     Column {
+        visible: !w.hasData
+        x: w.pad
+        width: w.width - 2 * w.pad
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: w.pad
+        spacing: 10 * w.s
+
+        Text {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: w.placeless ? I18n.tr("No location has been chosen.") : I18n.tr("Weather Unavailable")
+            color: w.fg
+            font.family:w.widgetData?.widgetFont || w.fam
+            font.pixelSize: Math.round(14 * w.s)
+            font.weight: Font.DemiBold
+            renderType: Text.CurveRendering
+        }
+
+        WidgetButton {
+            visible: w.placeless
+            look: w.look
+            text: I18n.tr("Choose…")
+            onClicked: SettingsLauncher.open("weather")
+        }
+    }
+
+    Column {
         id: condCol
+        visible: w.hasData
         width: w.isLarge ? 150 * w.s : 158 * w.s - 2 * w.pad
         x: w.isLarge ? w.width - w.pad - width : w.pad
         y: w.isLarge ? 36 * w.s : w.height - w.pad + 1 * w.s - implicitHeight
@@ -210,7 +243,7 @@ WidgetBase {
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Math.round(10 * w.s)
             horizontalAlignment: w.isLarge ? Text.AlignRight : Text.AlignLeft
-            text: w.hasData ? WeatherState.description : I18n.tr("Weather Unavailable")
+            text: WeatherState.description
             elide: Text.ElideRight
             color: w.fg
             font.family:w.widgetData?.widgetFont || w.fam
@@ -258,7 +291,7 @@ WidgetBase {
     }
 
     Rectangle {
-        visible: w.isLarge
+        visible: w.isLarge && w.hasData
         x: w.pad
         y: 134 * w.s
         width: w.width - 2 * w.pad
@@ -283,7 +316,7 @@ WidgetBase {
     }
 
     Rectangle {
-        visible: w.isLarge
+        visible: w.isLarge && w.hasData
         x: w.pad
         y: 206 * w.s
         width: w.width - 2 * w.pad

@@ -137,7 +137,8 @@ WidgetBase {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: root.timeText !== "—" ? root.stateText + " · " + root.timeText : root.stateText
-        elide: Text.ElideRight
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 8
         color: root.fg2
         font.family:root.widgetData?.widgetFont || root.fam
         font.pixelSize: Math.max(1, Math.round(16 * root.k))
@@ -167,7 +168,8 @@ WidgetBase {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 104 * root.k
                     text: row.modelData.name
-                    elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 8
                     color: root.fg
                     font.family:root.widgetData?.widgetFont || root.fam
                     font.pixelSize: Math.max(1, Math.round(16 * root.k))

@@ -119,7 +119,8 @@ property bool padRequested:false
     QtObject{Component.onCompleted:win.syncPrivacyHandoff();Component.onDestruction:NativeSettings.PrivacyPresentation.setCorner(win.modelData.name,false)}
     readonly property bool sideActivitiesVisible:!hiddenEventReveal.active && win.mine && win.wanted && !win.blocked
         && !idleVisibility.hideRequested && !IslandBus.locked && IslandConfig.s("enabled")
-    onSideActivitiesVisibleChanged:Qt.callLater(function(){goo.requestSync()})
+    // Its display may be gone by then.
+    onSideActivitiesVisibleChanged:Qt.callLater(function(){goo?.requestSync()})
     readonly property bool privacyHandoff:win.mine && !IslandBus.locked &&
         (!IslandConfig.s("enabled") || win.blocked || !win.wanted || idleVisibility.hideRequested)
     function syncPrivacyHandoff(){NativeSettings.PrivacyPresentation.setCorner(win.modelData.name,win.privacyCornerRequested)}

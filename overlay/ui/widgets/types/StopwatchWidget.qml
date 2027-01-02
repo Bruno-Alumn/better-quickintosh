@@ -49,7 +49,7 @@ WidgetBase {
             minimumPixelSize: 14
             text: StopwatchState.formatElapsed(StopwatchState.elapsedMs)
             color: root.fg
-            font.pixelSize: (root.isSmall ? 32 : 50) * root.k
+            font.pixelSize: (root.isSmall ? 32 : 42) * root.k
             font.weight: Font.Light
             font.family:root.widgetData?.widgetFont || "SF Pro Text"
             font.features: { "tnum": 1 }
@@ -73,7 +73,7 @@ WidgetBase {
             spacing: 10 * root.k
 
             ExtraBRoundBtn {
-                width: (root.isSmall ? 34 : 38) * root.k
+                width: 34 * root.k
                 kind: StopwatchState.running ? "pause" : "play"
                 tint: StopwatchState.running ? "#ff453a" : "#30d158"
                 ink: "#ffffff"
@@ -82,7 +82,7 @@ WidgetBase {
 
             ExtraBRoundBtn {
                 visible: root.canReset
-                width: (root.isSmall ? 34 : 38) * root.k
+                width: 34 * root.k
                 kind: "reset"
                 tint: root.btnTint
                 ink: root.btnInk

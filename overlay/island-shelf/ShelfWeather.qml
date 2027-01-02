@@ -30,7 +30,7 @@ Rectangle {
    Text{text:WeatherState.available ? Math.round(WeatherState.tempC)+'°':'—°';font.family:ShelfStyle.displayFamily;font.pixelSize:root.tight ? 30:root.compact ? 36:42;font.weight:Font.Light;color:'white'}
    ColumnLayout{Layout.fillWidth:true;spacing:2
     ShelfWeatherIcon{Layout.alignment:Qt.AlignRight;size:21;Layout.preferredWidth:21;Layout.preferredHeight:21;visible:WeatherState.available;code:WeatherState.weatherCode;daylight:WeatherState.isDay}
-    Text{Layout.fillWidth:true;text:WeatherState.available ? WeatherState.description:(Core.I18n.lang.toLowerCase().startsWith('pt') ? 'Indisponível':I18n.tr('Unavailable'));horizontalAlignment:Text.AlignRight;elide:Text.ElideRight;font.family:ShelfStyle.textFamily;font.pixelSize:12;color:'#ededf1';textFormat:Text.PlainText}
+    Text{Layout.fillWidth:true;text:WeatherState.available ? WeatherState.description:!WeatherState.configuredPlace ? I18n.tr('No location'):(Core.I18n.lang.toLowerCase().startsWith('pt') ? 'Indisponível':I18n.tr('Unavailable'));horizontalAlignment:Text.AlignRight;elide:Text.ElideRight;font.family:ShelfStyle.textFamily;font.pixelSize:12;color:'#ededf1';textFormat:Text.PlainText}
     Text{Layout.alignment:Qt.AlignRight;visible:WeatherState.available && WeatherState.forecast.length>0;text:WeatherState.forecast.length ? I18n.tr('H:%1° L:%2°').arg(WeatherState.forecast[0].tempMax).arg(WeatherState.forecast[0].tempMin):'';font.family:ShelfStyle.textFamily;font.pixelSize:root.compact ? 10:11;color:'#edf2fa'}
    }
   }
@@ -46,5 +46,5 @@ Rectangle {
   }
  }
  }
- TapHandler{onTapped:root.activated()}
+ TapHandler{onTapped:if(WeatherState.configuredPlace)root.activated();else SettingsLauncher.open('weather')}
 }

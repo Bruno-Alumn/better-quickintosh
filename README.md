@@ -11,7 +11,7 @@ over Tailscale.
 It is built for and tested on one machine: an **HP ENVY 13-aq1xxx**
 (i7-10510U, Intel UHD + MX250, Synaptics 06cb:00c9 fingerprint reader).
 Hardware parts (fan curves, RAPL limits, the webcam light sensor) are specific
-to that laptop. Many paths still assume the user `hotpe`.
+to that laptop.
 
 ## What's in here
 

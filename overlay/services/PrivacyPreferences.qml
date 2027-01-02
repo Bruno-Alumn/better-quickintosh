@@ -24,7 +24,8 @@ Singleton{
  FileView{id:file;path:Quickshell.env('HOME')+'/.config/quickintosh/core/privacy-indicators.json';watchChanges:true
   onFileChanged:reload.restart()
   onLoaded:{DamagedFile.keep(file);root.ready=true}
-  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;created=true;file.writeAdapter()}}
+  // Not at once: Quickshell never says "saved" for a write that begins in here.
+  onLoadFailed:error=>{if(error===FileViewError.FileNotFound){root.ready=true;created=true;save.restart()}}
   // There was no folder to watch either: start again, or the other process is not heard until a restart.
   property bool created:false
   onSaved:if(created){created=false;watchChanges=false;watchChanges=true}

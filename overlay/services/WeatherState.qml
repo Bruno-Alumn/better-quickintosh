@@ -18,6 +18,9 @@ Singleton {
     property string city: ""
     property string loc: ""
 
+    // Fahrenheit, whatever their names say, if Settings says so; like every temperature below.
+    readonly property bool fahrenheit: Rosa.Prefs.weatherFahrenheit
+    onFahrenheitChanged: if (root._answer && root.resolvedPlace === root.configuredPlace) root._show(root._answer, root._answerAt)
     property real tempC: 0
     property real feelsLikeC: 0
     property string description: I18n.tr("")
@@ -122,8 +125,7 @@ Singleton {
         const token=++root.requestGeneration,query=WeatherPlace.parse(root.configuredPlace)
         if(query.error || (!query.coordinates && !query.name)){root.available=false;return}
         if(query.coordinates){root.loc=query.coordinates;root.resolvedPlace=root.configuredPlace;root.city='';root._fetchWeather();return}
-        const country=query.country && !query.state && !query.brazil ? '&countryCode='+encodeURIComponent(query.country):''
-        root._get('https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(query.name)+'&count='+(query.state || query.brazil ? 100:20)+'&language=en'+country,function(text){
+        root._get(WeatherPlace.search(query),function(text){
             if(token!==root.requestGeneration)return
             let response;try{response=JSON.parse(text)}catch(error){root.available=false;return}
             const found=WeatherPlace.pick(response.results || [],query)
@@ -160,7 +162,7 @@ Singleton {
     }
 
     function _show(json, at) {
-        const w = WeatherCache.view(json, at, Date.now())
+        const w = WeatherCache.view(json, at, Date.now(), root.fahrenheit)
         if (!w) return false
         root.tempC       = w.temp
         root.feelsLikeC  = w.feelsLike

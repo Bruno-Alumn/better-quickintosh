@@ -336,15 +336,39 @@ const root = {{seq: 1, localItems: [], restoredAt: 0, human: s => s, left: t => 
 
 
 class FirstStart(unittest.TestCase):
+    """Settings files that are not there yet, nor their folder: nothing can watch them before the shell has written them."""
+    # Quickshell forgets an operation when the handler of its end has run, also one that began in there: it never says "saved" for that.
+    VIEW = """const FileViewError = {FileNotFound: 1}, log = [], later = [];
+let inside = false;
+const write = () => { if (BLOCKS) saved(); else if (!inside) later.push(() => saved()) };
+const soon = {restart() { later.push(write) }}, Qt = {callLater(what) { later.push(what) }};
+const scope = {created: false, writeAdapter: write, get watchChanges() { return true }, set watchChanges(on) { log.push(on) },
+  save: soon, writeTimer: soon, root: {folderMade() {}, save: soon.restart}};
+scope.file = scope.view = scope;
+with (scope) { var failed = FAILED, saved = () => { SAVED } }
+const start = error => { inside = true; failed(error); inside = false; while (later.length) later.shift()(); return log.length };"""
+
     def test_settings_are_watched_once_their_file_exists(self):
-        for name in ("Settings", "Privacy"):
-            source = (REPO / f"overlay/services/{name}Preferences.qml").read_text(encoding="utf-8")
-            failed = re.search(r"onLoadFailed:(error=>{.*})", source)[1]
-            saved = re.search(r"onSaved:(if\(created\).*)", source)[1]
-            code = "const FileViewError = {FileNotFound: 1}, root = {folderMade() {}}, file = {writeAdapter() {}}, log = []; let created = false;\n" \
-                   "const scope = {get watchChanges() { return true }, set watchChanges(on) { log.push(on) }};\n" \
-                   f"with (scope) {{ var failed = {failed}, saved = () => {{ {saved} }} }}"
-            self.assertEqual(run_qml(code, "(() => { saved(); failed(1); saved(); saved(); return log })()"), [False, True], name)
+        for name in ("services/SettingsPreferences", "services/PrivacyPreferences", "services/WidgetState", "rosa/services/IslandConfig", "rosa/services/Prefs"):
+            source = (REPO / f"overlay/{name}.qml").read_text(encoding="utf-8")
+            start = re.search(r"onLoadFailed: *(?=(?:function *\(error\)|\(?error\)? *=>) *{)", source).end()
+            depth, end = 1, source.index("{", start) + 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(source[end], 0)
+                end += 1
+            code = self.VIEW.replace("BLOCKS", "true" if re.search(r"blockWrites: *true", source) else "false") \
+                .replace("FAILED", source[start:end]).replace("SAVED", re.search(r"onSaved: *(if ?\(created\).*)", source)[1])
+            self.assertEqual(run_qml(code, "[start(2), start(1), start(2), log]"), [0, 2, 2, [False, True]], name)
+
+
+class NewWidgets(unittest.TestCase):
+    def test_live_lyrics_tell_what_they_wait_for(self):
+        code = """let saved = []; const root = {areaWidth: 1920, areaHeight: 1000, hasWidget: () => false, listOf: () => [], setList: (zone, list) => saved = list, recordOrigin() {},
+  freeSlot: () => ({x: 7, y: 0}), snap: () => ({x: 7, y: 0}), desktopSize: () => ({w: 320, h: 153}), collides: () => false};
+""" + qml("services/WidgetState.qml", "fresh", "addWidget", "addWidgetAt")
+        for call in ("addWidget('desktop', 'KIND', 'm')", "addWidget('notifCenter', 'KIND', 'm')", "addWidgetAt('desktop', 'KIND', 'm', 'line', 7, 0)"):
+            added = [run_qml(code, f"(root.{call.replace('KIND', kind)}, saved.map(w => [w.type, w.lyricsHideUnavailable]))") for kind in ("lyricssticker", "timer")]
+            self.assertEqual(added, [[["lyricssticker", False]], [["timer", None]]], call)
 
 
 class FocusProfiles(unittest.TestCase):
@@ -573,7 +597,7 @@ class TakenPictures(unittest.TestCase):
 class SpotlightNumbers(unittest.TestCase):
     def test_as_the_language_writes_them(self):
         folder = REPO / "overlay/ui/topbar/statusarea/spotlight"
-        sums = {",": {"1.500+500": 2000, "10.000/2": 5000, "1,125*2": 2.25, "1.234,5": 1234.5, "1.5*2": 3, "0.125*8": 1, "1.000.000": 1000000, "max(1.5,2)": 2, "3,14": 3.14},
+        sums = {",": {"1.500+500": 2000, "10.000/2": 5000, "1,125*2": 2.25, "1.234,5": 1234.5, "1.5*2": 3, "0.125*8": 1, "1.000.000": 1000000, "max(1.5,2)": 2, "max(1.500, 2)": 1500, "3,14": 3.14},
                 ".": {"1,500+500": 2000, "1.125*2": 2.25, "1,234.5": 1234.5, "1.500+500": 501.5, "3,14": 3.14, "max(1,500)": 500}}
         for mark, wanted in sums.items():
             self.assertEqual(js("SpotlightCalc.js", f"{json.dumps(list(wanted))}.map(t => evaluate(t, '{mark}').value)", folder=folder), list(wanted.values()))
@@ -597,9 +621,10 @@ class IslandNotifications(unittest.TestCase):
         source = (REPO / "overlay/rosa/overlays/Island.qml").read_text(encoding="utf-8")
         body = re.search(r"id: flashLife\n.*?onTriggered: \{(.*?)\n        \}\n    \}", source, re.S)[1]
         for state, wanted in (({"flashKind": "notif"}, ["", 0]), ({"flashKind": "notif", "notifHold": True}, ["notif", 1]), ({"flashKind": "osd", "notifHold": True}, ["notif", 1]),
-                              ({"flashKind": "osd"}, ["notif", 1]), ({"flashKind": "osd", "stack": 0, "notifHold": True}, ["", 0]), ({"flashKind": "osd", "stack": 0, "hoverHold": True}, ["osd", 1])):
-            s = {"stack": 1, "hoverHold": False, "notifHold": False, **state}
-            code = f"""const root = {json.dumps(s)}, notices = {{replyOn: '', notifSummary: 'x', notifStack: Array(root.stack).fill(0)}}, demos = {{showing: false}}; let again = 0;
+                              ({"flashKind": "osd"}, ["notif", 1]), ({"flashKind": "osd", "stack": 0, "notifHold": True}, ["", 0]), ({"flashKind": "osd", "stack": 0, "hoverHold": True}, ["osd", 1]),
+                              ({"flashKind": "osd", "off": True}, ["", 0])):  # its own switch in Settings > Dynamic Island
+            s = {"stack": 1, "hoverHold": False, "notifHold": False, "off": False, **state}
+            code = f"""const root = {json.dumps(s)}, notices = {{replyOn: '', notifSummary: 'x', notifStack: Array(root.stack).fill(0)}}, demos = {{showing: false}}, IslandConfig = {{on: kind => kind !== 'notif' || !root.off}}; let again = 0;
                 const flashLife = {{restart: () => again++}}; (() => {{{body}}})();"""
             self.assertEqual(run_qml(code, "[root.flashKind, again]"), wanted, state)
         self.assertIn('onFlashKindChanged: if (root.flashKind === "" &&', source)
@@ -615,6 +640,11 @@ class MediaKeys(unittest.TestCase):
     def test_times_of_an_hour_and_more(self):
         self.assertEqual(run_qml("const root = {};\n" + qml("services/MprisState.qml", "timeText"), "[0, 65.9, 3599, 3600, 4512, 36000, -3, undefined].map(root.timeText)"),
                          ["0:00", "1:05", "59:59", "1:00:00", "1:15:12", "10:00:00", "0:00", "0:00"])
+
+    def test_a_live_stream_has_no_length(self):
+        # What Firefox, Chromium (2^63 - 1 microseconds), a tape and a player that does not know say about it.
+        players = "[null, {lengthSupported: false, length: 12.5}, {lengthSupported: true, length: 9223372036854.775}, {lengthSupported: true, length: 4512.3}, {lengthSupported: true, length: -1}]"
+        self.assertEqual(run_qml("const root = {};\n" + qml("services/MprisState.qml", "lengthOf"), players + ".map(root.lengthOf)"), [0, 0, 0, 4512.3, 0])
 
 
 class Translations(unittest.TestCase):
@@ -671,6 +701,11 @@ const shown = () => [root.workMinutes, root.breakMinutes, root.remainingAtPauseM
         self.assertEqual(run_qml(code, """(root.remainingAtPauseMs = 60000, root._restore('{"work": 50, "rest": 10}'), shown())"""), [50, 10, 1])  # one that has begun goes on
         self.assertEqual(run_qml(code, """(root.workMinutes = 40, root._early = true, root._restore('{"work": 50, "rest": 10}'), [root.workMinutes, root.breakMinutes, root.saved])"""), [40, 10, True])
 
+    def test_an_hour_and_more(self):
+        for file, name in (("island-shelf/ShelfFocus.qml", "time"), ("ui/topbar/notch/dashboard/FocusModule.qml", "format")):
+            code = "const root = {}, TimerState = root;\n" + qml("services/TimerState.qml", "formatRemaining") + "\n" + qml(file, name)
+            self.assertEqual(run_qml(code, f"[0, 59000, 300000, 1500000, 3599001, 5400000, 28800000].map(root.{name})"), ["00:00", "00:59", "05:00", "25:00", "1:00:00", "1:30:00", "8:00:00"], file)
+
 
 class CalculatorNumbers(unittest.TestCase):
     def test_as_the_language_writes_them(self):
@@ -720,7 +755,7 @@ class StopwatchAfterARestart(unittest.TestCase):
 
     def test_it_goes_on(self):
         for was, wanted in (('{"running":true,"started":50000,"elapsed":1000}', [True, 50000, 1000]), ('{"running":false,"started":5,"elapsed":7}', [False, 5, 7]),
-                            ("", [False, 0, 0]), ("null", [False, 0, 0]), ('{"running":true,"started":90001,"elapsed":0}', [False, 0, 0]), ('{"running":true,"elapsed":1}', [False, 0, 0])):
+                            ("", [False, 0, 0]), ("null", [False, 0, 0]), ('{"running":true,"started":"5","elapsed":"7"}', [False, 0, 0]), ('{"running":true,"started":90001,"elapsed":0}', [False, 0, 0]), ('{"running":true,"elapsed":1}', [False, 0, 0])):
             self.assertEqual(run_qml(self.CODE, f"(root._restore({json.dumps(was)}), [root.running, root.startedAtMs, root.accumulatedMs])"), wanted, was)
 
     def test_each_press_is_written(self):
@@ -1165,6 +1200,24 @@ class WeatherPlaces(unittest.TestCase):
         self.PLACES = [row for row in self.PLACES if row[0] == "Cologne"]
         self.assertEqual(self.found("Köln, DE", "Köln, Alemania"), ["DE North Rhine-Westphalia"] * 2)
 
+    def test_what_the_service_is_asked(self):
+        urls = js("WeatherPlace.js", "['Madrid, Spain', 'Salem, SC', 'München'].map(t => search(parse(t)))")
+        self.assertEqual([url.split("?name=")[1] for url in urls], ["Madrid&count=20&language=en&countryCode=ES", "Salem&count=100&language=en", "M%C3%BCnchen&count=20&language=en"])
+
+    def test_settings_tells_which_place_it_is(self):
+        place = (REPO / "overlay/services/WeatherPlace.js").read_text(encoding="utf-8").replace(".pragma library", "")
+        code = f"const WeatherPlace = (() => {{ {place}\nreturn {{parse, pick, search}} }})();" + """
+const asked = [], kept = [], I18n = {tr: text => text}, root = {place: '', asked: 0}, Rosa = {Prefs: {set(key, value) { kept.push(value); root.place = value }}};
+function XMLHttpRequest() { this.open = () => {}; this.send = () => asked.push(this) }
+XMLHttpRequest.DONE = 4;
+const answer = (request, ...results) => { Object.assign(request, {readyState: 4, status: 200, responseText: JSON.stringify({results})}); request.onreadystatechange() };
+""" + qml("settingsapp/WeatherPage.qml", "choose")
+        self.assertEqual(run_qml(code, """(() => { root.choose('Madrit'); answer(asked[0]); const wrong = [root.wrong, root.verdict];
+  root.choose('Madrid, Spain'); const waiting = root.verdict; root.choose('Porto'); answer(asked[2], {name: 'Porto', admin1: 'Porto', country: 'Portugal', country_code: 'PT'});
+  const right = root.verdict; answer(asked[1]); const late = [root.wrong, root.verdict]; root.choose('40.4,-3.7'); root.choose('40.4,-3.7');
+  return [wrong, waiting, right, late, root.verdict, asked.length, kept] })()"""),
+                         [[True, "No place with this name was found."], "", "Porto, Portugal", [False, "Porto, Portugal"], "", 3, ["Madrit", "Madrid, Spain", "Porto", "40.4,-3.7"]])
+
 
 class Wakeups(unittest.TestCase):
     def test_reminders_wake_the_shell_only_when_there_is_something(self):
@@ -1232,11 +1285,12 @@ class DesktopIcons(unittest.TestCase):
             const app = ws => ({instances: [{address: '0xb', ws: ws, focusOrder: 2}, {address: '0xa', ws: ws, focusOrder: 1}]});
         """ + qml("tahoedock/TahoeDockSurface.qml", "panelEvent", "bringNow")
         panel = "root.panelEvent('openlayer', 'quickshell:spotlight'), raising.entry = app(%s), root.panelEvent('closelayer', 'quickshell:dock'), asked.push('gone'), root.panelEvent('closelayer', 'quickshell:spotlight'), root.panelEvent('closelayer', 'quickshell:spotlight')"
-        focus = 'hl.dsp.focus({window="address:0xa"})'
-        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", focus])
+        # The focus alone leaves a window behind those that cover it.
+        front = ['hl.dsp.focus({window="address:0xa"})', 'hl.dsp.window.alter_zorder({mode="top",window="address:0xa"})']
+        self.assertEqual(run_qml(code, f"({panel % 1}, asked)"), ["gone", *front])
         self.assertEqual(run_qml(code, f"({panel % 2}, asked)"), ["gone", "worker"], "on another Space")
         self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), {panel % 1}, asked)"), ["gone", "worker"])
-        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", focus])
+        self.assertEqual(run_qml(code, f"(root.panelEvent('activespecial', 'special:notes,DP-1'), root.panelEvent('activespecial', ',DP-1'), {panel % 1}, asked)"), ["gone", *front])
 
     def test_the_keyboard_waits_for_the_button(self):
         # Hyprland releases the buttons for a layer that takes the keyboard: no drag ever began.
@@ -1380,14 +1434,14 @@ class ResourceParse(unittest.TestCase):
 
 
 class WeatherCache(unittest.TestCase):
-    def view(self, age_hours):
+    def view(self, age_hours, fahrenheit="false"):
         return js("WeatherCache.js", f"""(()=>{{const at=Date.UTC(2026,11,23,9,10);const time=[],temps=[];
             for(let d=23;d<30;d++)for(let h=0;h<24;h++){{time.push('2026-12-'+d+'T'+String(h).padStart(2,'0')+':00');temps.push((d-23)*100+h)}}
             const days=[23,24,25,26,27,28,29].map(d=>'2026-12-'+d);
             const json={{utc_offset_seconds:3600,current:{{time:'2026-12-23T10:00',temperature_2m:5.5,apparent_temperature:4,relative_humidity_2m:70,wind_speed_10m:3,weather_code:2,is_day:1}},
               hourly:{{time:time,temperature_2m:temps,weather_code:temps.map(()=>3),is_day:temps.map(()=>0)}},
               daily:{{time:days,weather_code:days.map(()=>1),temperature_2m_max:days.map((_,i)=>i),temperature_2m_min:days.map(()=>0),sunrise:days.map(d=>d+'T08:3'+d.slice(-1)),sunset:days.map(d=>d+'T17:50')}}}};
-            return view(json,at,at+{age_hours}*3600000)}})()""")
+            return view(json,at,at+{age_hours}*3600000,{fahrenheit})}})()""")
 
     def test_a_fresh_answer_shows_the_measured_values(self):
         fresh = self.view(0)
@@ -1400,6 +1454,13 @@ class WeatherCache(unittest.TestCase):
         self.assertEqual((old["temp"], old["code"], old["isDay"]), (106, 3, False))
         self.assertEqual(old["hourly"][0]["time"], "2026-12-24T06:00")
         self.assertEqual((old["forecast"][0]["date"], old["sunrise"]), ("2026-12-24", "08:34"))
+
+    def test_fahrenheit(self):
+        fresh, old = self.view(0, "true"), self.view(20, "true")
+        self.assertEqual((round(fresh["temp"], 2), round(fresh["feelsLike"], 2), fresh["humidity"], fresh["wind"]), (41.9, 39.2, 70, 3))
+        self.assertEqual([h["temp"] for h in fresh["hourly"]], [50, 52, 54, 55, 57, 59])  # rounded once, from 10 to 15 degrees
+        self.assertEqual([(d["tempMax"], d["tempMin"]) for d in fresh["forecast"]][:3], [(32, 32), (34, 32), (36, 32)])
+        self.assertEqual(round(old["temp"], 1), 222.8)  # of 106
 
     def test_after_midnight_today_is_the_new_day(self):
         code = '''(()=>{const day=d=>'2026-12-'+d,time=[];for(const d of [30,31])for(let h=0;h<24;h++)time.push(day(d)+'T'+String(h).padStart(2,'0')+':00');

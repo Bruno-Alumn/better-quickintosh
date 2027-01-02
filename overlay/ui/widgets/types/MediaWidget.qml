@@ -25,7 +25,8 @@ WidgetBase {
         if (p.indexOf("/") === 0) return "file://" + encodeURI(p).replace(/#/g, "%23").replace(/\?/g, "%3F")
         return p
     }
-    readonly property url artSrc: w.fileUrl(MprisState.artUrl)
+    // The white note MprisState falls back on cannot be seen on a light card: PlayerArt has a tile of its own.
+    readonly property url artSrc: String(MprisState.artUrl).endsWith("/control-gallery/music.png") ? "" : w.fileUrl(MprisState.artUrl)
 
     function fa(a) { return w.dark ? Qt.rgba(1, 1, 1, a) : Qt.rgba(0, 0, 0, a) }
     readonly property color fg: w.fa(w.dark ? 0.90 : 0.86)
@@ -158,11 +159,6 @@ WidgetBase {
                 Behavior on color { ColorAnimation { duration:RenderPolicy.ShellMotion.duration(400) } }
             }
         }
-    }
-
-    function fmt(sec) {
-        var s = Math.max(0, Math.floor(sec)), m = Math.floor(s / 60)
-        return m + ":" + ("0" + (s % 60)).slice(-2)
     }
 
     readonly property real length: MprisState.length
@@ -396,7 +392,7 @@ function padActivate() { MprisState.seek(ln.modelData.t) }
         y: w.timeCY * w.k - height / 2
         height: 18 * w.k
         verticalAlignment: Text.AlignVCenter
-        text: w.hasPlayer ? w.fmt(w.shownPos) : ""
+        text: w.hasPlayer ? MprisState.timeText(w.shownPos) : ""
         color: w.fg2
         font.family:w.widgetData?.widgetFont || w.fam
         font.pixelSize: 13 * w.k
@@ -411,7 +407,7 @@ function padActivate() { MprisState.seek(ln.modelData.t) }
         y: w.timeCY * w.k - height / 2
         height: 18 * w.k
         verticalAlignment: Text.AlignVCenter
-        text: I18n.tr("−") + w.fmt(Math.max(0, w.length - w.shownPos))
+        text: I18n.tr("−") + MprisState.timeText(w.length - w.shownPos)
         color: w.fg2
         font.family:w.widgetData?.widgetFont || w.fam
         font.pixelSize: 13 * w.k

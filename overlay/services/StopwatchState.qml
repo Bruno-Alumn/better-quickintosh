@@ -25,7 +25,7 @@ Singleton {
         root._restored = true
         let was = null
         try { was = JSON.parse(text) } catch (error) {}
-        if (!(was?.elapsed >= 0) || !(was.started >= 0) || was.started > Date.now()) return
+        if (!(Number.isFinite(was?.elapsed) && was.elapsed >= 0 && Number.isFinite(was.started) && was.started >= 0 && was.started <= Date.now())) return
         root.accumulatedMs = was.elapsed
         root.startedAtMs = was.started
         root.running = was.running === true

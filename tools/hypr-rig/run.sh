@@ -84,6 +84,8 @@ if [ -n "$sig" ] && kill -0 "$hypr" 2>/dev/null; then
             printf '#!/bin/sh\nexec qs -p "%s/newours/shell.qml" "$@"\n' "$RIG" > "$out/quickintosh"
             chmod +x "$out/quickintosh"
             export QUICKINTOSH_CLI="$out/quickintosh"
+            mkdir -p "$HOME/.local/share/quickintosh/bin" # where hypr/ looks for it
+            ln -sf "$out/quickintosh" "$HOME/.local/share/quickintosh/bin/"
             # Its own bus: nothing here may reach the services of the host.
             export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system"
             python3 "$here/machine.py" > "$out/machine.out" 2> "$out/machine.err" & pids+=("$!")

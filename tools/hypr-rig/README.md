@@ -21,8 +21,8 @@ Needs an x86_64 Linux: Hyprland cannot hook functions on others. **Not on a comp
 virtual keyboard and mouse type into that session as well.
 
 - `run.sh` builds and starts everything, `drive-*.py` do the checks with the
-  hands and eyes of `person.py`, `window.py` and `bar.py` are the windows and the stand-in, `capture.py` asks
-  for a picture of a window that is gone. Logs, pictures and Hyprland's crash report are in `$OUT`.
+  hands and eyes of `person.py`, `window.py` and `bar.py` are the windows and the stand-in, `player.py` is an app
+  that plays music, `capture.py` asks for a picture of a window that is gone. Logs, pictures and Hyprland's crash report are in `$OUT`.
 - `machine.py` stands in for the laptop in the `shell` round, on a system bus of its own: Wi-Fi with four networks
   (`nm_mock.py`, which knows the password; as root, because `nmcli` gives a password to nobody else),
   Bluetooth headphones and a mouse, a battery at 62 % (python-dbusmock), and the real PipeWire with outputs that lead nowhere.

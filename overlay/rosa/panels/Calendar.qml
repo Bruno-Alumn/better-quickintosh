@@ -145,12 +145,13 @@ Scope {
             return null;
         const key = I18n.date(root.sel, "yyyy-MM-dd");
         const f = (Weather.forecast || []).find(d => d.date === key);
+        const degrees = celsius => Math.round(Prefs.weatherFahrenheit ? celsius * 9 / 5 + 32 : celsius);
         if (root.sameDay(root.sel, root.today))
-            return { code: Weather.code, temp: Math.round(Weather.temp),
-                     min: f ? f.min : NaN, max: f ? f.max : NaN, day: Weather.day };
+            return { code: Weather.code, temp: degrees(Weather.temp),
+                     min: f ? degrees(f.min) : NaN, max: f ? degrees(f.max) : NaN, day: Weather.day };
         if (!f)
             return null;
-        return { code: f.code, temp: f.max, min: f.min, max: f.max, day: true };
+        return { code: f.code, temp: degrees(f.max), min: degrees(f.min), max: degrees(f.max), day: true };
     }
 
     readonly property color skyHue: {

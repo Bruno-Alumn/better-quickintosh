@@ -20,7 +20,7 @@ Item {
     function refresh() {
         const player = MprisState.activePlayer
         root.position = player && player.positionSupported ? Math.max(0, player.position) : 0
-        root.length = player && player.lengthSupported ? Math.max(0, player.length) : 0
+        root.length = MprisState.length
     }
     Timer {
         interval: 1000
@@ -190,7 +190,7 @@ Item {
                 }
                 CFText {
                     anchors.right: parent.right
-                    text: MprisState.timeText(root.length)
+                    text: root.length > 0 ? MprisState.timeText(root.length) : "--:--"
                     font.pixelSize: 10
                     gray: true
                 }

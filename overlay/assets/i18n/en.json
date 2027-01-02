@@ -5839,6 +5839,8 @@
  "Teleprompter": "Teleprompter",
  "Temp": "Temp",
  "Temperature": "Temperature",
+ "Celsius (°C)": "Celsius (°C)",
+ "Fahrenheit (°F)": "Fahrenheit (°F)",
  "Terminal": "Terminal",
  "Terminal commands": "Terminal commands",
  "Terminate Task...": "Terminate Task...",
@@ -9543,5 +9545,15 @@
  "Something went wrong: see the output below.": "Something went wrong: see the output below.",
  "Degraded": "Degraded",
  "Service Recommended": "Service Recommended",
- "Searching for devices…": "Searching for devices…"
+ "Searching for devices…": "Searching for devices…",
+ "1 connected": "1 connected",
+ "New York": "New York",
+ "London": "London",
+ "Paris": "Paris",
+ "Dubai": "Dubai",
+ "Tokyo": "Tokyo",
+ "d MMMM yyyy": "MMMM d, yyyy",
+ "No location has been chosen.": "No location has been chosen.",
+ "No location": "No location",
+ "No place with this name was found.": "No place with this name was found."
 }

@@ -95,7 +95,10 @@ Singleton {
     readonly property string identity:    root.activePlayer ? (root.activePlayer.identity     || "") : ""
 
     readonly property real position: root.activePlayer ? root.activePlayer.position : 0
-    readonly property real length:   root.activePlayer ? root.activePlayer.length   : 0
+    readonly property real length:   root.lengthOf(root.activePlayer)
+    // 0 when it has no end, like a live stream. Firefox says nothing then, and Quickshell gives the position instead;
+    // Chromium says the largest number there is.
+    function lengthOf(player) { return player && player.lengthSupported && player.length < 1e8 ? Math.max(0, player.length) : 0 }
 
     readonly property bool canGoNext:       root.activePlayer ? root.activePlayer.canGoNext       : false
     readonly property bool canGoPrevious:   root.activePlayer ? root.activePlayer.canGoPrevious   : false

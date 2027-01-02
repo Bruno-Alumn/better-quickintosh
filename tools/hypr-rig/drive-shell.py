@@ -2,14 +2,16 @@
 """drive-shell.py OUT: our shell in our Hyprland. What each asks of the other has to arrive."""
 import json
 import os
+import pathlib
 import re
 import signal
 import subprocess
+import sys
 import time
 
 from gi.repository import Gio, GLib
 
-from person import (HERE, OUT, Hands, ask, check, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
+from person import (HERE, OUT, Hands, ask, check, clicks_of, config_loads, ctl, finish, focused, frame, frames_now, holds, keys_of, lua, near, shot,
                     space, start, still, wait, window)
 
 SHELL = os.environ["RIG"] + "/newours/shell.qml"
@@ -457,6 +459,161 @@ check("and not the shell", lambda: ipc("rice", "status") == "ready", lambda: ipc
 over.kill()
 check("the desktop is empty", lambda: not ask("clients"), frames_now)
 
+# --- music: two apps have some, and the shell follows the one that plays. Its track is longer than an hour.
+def player(name, *track):
+    return subprocess.Popen([sys.executable, str(HERE / "player.py"), name, *map(str, track)],
+                            stdout=(OUT / f"{name}.told").open("w"), stderr=(OUT / f"{name}.err").open("w"))
+
+
+def told():
+    return [(OUT / f"{name}.told").read_text().split() for name in ("radio", "tape")]
+
+
+def on_the_desktop():
+    """What the shell tells our config about its widgets and desktop icons, for the clicks on them."""
+    return (pathlib.Path(os.environ["XDG_RUNTIME_DIR"]) / "quickintosh-desktop-hitboxes.tsv").read_text().splitlines()
+
+
+# This is a first start: the shell made these files, and their folders, itself. Settings is another program and writes them too.
+ISLAND, WIDGETS = (OUT / "home/.config/quickintosh" / name for name in ("rosa/island.json", "core/widgets.json"))
+island, widgets = (json.loads(f.read_text()) for f in (ISLAND, WIDGETS))
+ISLAND.write_text(json.dumps({"style": {**island["style"], "enabled": False}}))
+check("on a first start too, Settings turns the island off", lambda: "qs-island" not in layers(), layers)
+ISLAND.write_text(json.dumps(island))
+check("and on", lambda: "qs-island" in layers(), layers)
+radio, tape = player("radio", "News at Nine", 1800, 60, "Paused"), player("tape", "The Long Evening", 7500, 4512, "Playing")
+WIDGETS.write_text(json.dumps(widgets | {"desktop": [{"id": f"w_{size}", "type": "media", "variant": "", "size": size, "theme": "auto", "x": x, "y": 120}
+                                                     for size, x in (("l", 260), ("m", 700), ("s", 1140))]}))
+check("and the desktop has the widgets that it writes", lambda: {"256\t156\t336\t336", "696\t156\t336\t169", "1136\t156\t169\t169"} <= set(on_the_desktop()),
+      on_the_desktop)
+time.sleep(2)
+shot("music-widgets")
+ipc("rice", "controlCenter")
+time.sleep(1.2)
+hands.click(1792, 80)
+time.sleep(1.5)
+shot("music-player")
+ipc("rice", "closePanels")
+time.sleep(0.5)
+ipc("shelf", "open", "3")
+time.sleep(1.5)
+shot("music-island")
+ipc("shelf", "close")
+hands.combo("nextsong")
+check("the key for the next song goes to the app that plays", lambda: told() == [[], ["Next"]], told)
+hands.combo("playpause")
+check("the one for a pause too", lambda: told() == [[], ["Next", "Pause"]], told)
+time.sleep(1)
+hands.combo("playpause")
+check("and after it that app goes on, not the other", lambda: told() == [[], ["Next", "Pause", "Play"]], told)
+
+# --- every widget in every size, in English and in a language with longer words. What one draws beside its frame is on the wallpaper.
+CONFIG = OUT / "home/.config/quickintosh/shell-config.json"
+EVERY = {
+    "l": (320, 320, """gamepads musicsticker:card musicsticker:disc lyricssticker:stacked personalclock:stacked calendar weather tasks notes battery media quote bluetooth
+        worldclock image"""),
+    "s": (153, 153, """gamepads personalclock:classic personalclock:stacked personalclock:minimal display storageinfo systeminfo microphone shortcuts clock:analog clock:digital
+        clock:numbered clock:indices clock:quarter calendar weather tasks notes battery media timer stopwatch focus volume bluetooth worldclock worldclock:cityNumbers
+        worldclock:cityIndices worldclock:cityQuarter worldclock:cityDigital image"""),
+    "m": (320, 153, """gamepads personalclock:classic personalclock:glass personalclock:minimal display storageinfo systeminfo microphone shortcuts clock:digital calendar weather
+        tasks notes battery media timer stopwatch focus quote volume bluetooth worldclock worldclock:cityNumbers worldclock:cityIndices textsticker:modern
+        textsticker:typewriter textsticker:neon lyricssticker:line image"""),
+}
+
+
+def places(size):
+    """Each widget, and its left and upper end on the display. The files are on the right."""
+    w, h, kinds = EVERY[size]
+    columns = (W - 250) // (w + 14)
+    return [(kind, 11 + k % columns * (w + 14), 44 + k // columns * (h + 14)) for k, kind in enumerate(kinds.split())]
+
+
+def outside(size, name):
+    """The widgets with something in the gap below or to the right of them, and how far it is from the wallpaper."""
+    from PIL import Image, ImageChops
+    shot(name)
+    before, after = (Image.open(OUT / f"{n}.png").convert("RGB") for n in ("no-widgets", name))
+    other, (w, h, _) = ImageChops.difference(before, after).convert("L"), EVERY[size]
+    return [(kind, side, far) for kind, x, y in places(size)
+            for side, box in (("below", (x, y + h + 2, x + w, y + h + 12)), ("right", (x + w + 2, y, x + w + 12, y + h)))
+            if box[3] < H - 95 and (far := other.crop(tuple(map(int, box))).getextrema()[1]) > 12]
+
+
+def pale(size, name):
+    """The widgets on which next to nothing stands out from the card, and how many dots do. The same words have as many on a large card as on a small one."""
+    from PIL import Image
+    shot(name)
+    picture, (w, h, _), found = Image.open(OUT / f"{name}.png").convert("L"), EVERY[size], []
+    for kind, x, y in places(size):
+        if y + h < H - 95:
+            dots = picture.crop((x + 8, y + 8, x + w - 8, y + h - 8)).histogram()
+            card = max(range(256), key=lambda v: sum(dots[max(0, v - 3):v + 4]))
+            ink = sum(n for v, n in enumerate(dots) if abs(v - card) > 70)
+            if ink < 200: # a list without entries has 263, white on white had 143
+                found.append((kind, ink))
+    return found
+
+
+def page(size, language):
+    """All of this size on the desktop."""
+    WIDGETS.write_text(json.dumps(widgets | {"desktop": [
+        {"id": f"w_{size}_{kind}", "type": kind.partition(":")[0], "variant": kind.partition(":")[2], "size": size, "theme": "auto", "x": x - 4, "y": y - 44,
+         "lyricsHideUnavailable": False} for kind, x, y in places(size)]}))
+    check(f"all widgets are there ({size}, {language})", lambda: len(on_the_desktop()) == icons + len(places(size)), on_the_desktop, 10)
+    time.sleep(3)
+
+
+def timer(size, x, y):
+    """A click on the timer widget of this page, and what the shell has written about its timer then."""
+    left, top = next((a, b) for kind, a, b in places(size) if kind == "timer")
+    hands.click(left + x, top + y)
+    hands.move(W - 120, H - 200)
+    time.sleep(0.8)
+    told = json.loads((OUT / "home/.local/state/quickintosh/timer.json").read_text())
+    return told["running"], round(told["total"] / 60000), told["left"] < told["total"]
+
+
+config = json.loads(CONFIG.read_text())
+WIDGETS.write_text(json.dumps(widgets))
+hands.move(W - 120, H - 200)
+time.sleep(2)
+icons = len(on_the_desktop())
+shot("no-widgets")
+for language in ("en", "es"):
+    CONFIG.write_text(json.dumps(config | {"general": {**config.get("general", {}), "language": language}}))
+    for size in EVERY:
+        page(size, language)
+        if size != "l":
+            clicks = {("en", "s"): [], ("en", "m"): [((231, 125), (True, 25, False))], # 25 min
+                      ("es", "s"): [((56, 125), (False, 25, True)), ((56, 125), (True, 25, True))], # pause, and on
+                      ("es", "m"): []}[language, size]
+            for (x, y), wanted in clicks:
+                found = timer(size, x, y)
+                check(f"the timer widget does as it is told ({size}, {language})", lambda: found == wanted, lambda: (found, wanted), 0)
+        check(f"no widget draws outside its frame ({size}, {language})", lambda: not outside(size, f"widgets-{size}-{language}"),
+              lambda: outside(size, f"widgets-{size}-{language}"))
+found = timer("m", 209, 117)
+check("the cross of the timer widget stops it", lambda: found[:2] == (False, 0), lambda: found, 0)
+
+
+def look(mode):
+    """The other look, when the shell has also written it down."""
+    ipc("rice", "theme")
+    check(f"the look is {mode}", lambda: json.loads(CONFIG.read_text())["appearance"]["mode"] == mode, lambda: CONFIG.read_text()[:300])
+
+
+look("light")
+time.sleep(1.5)
+for size in EVERY:
+    page(size, "light")
+    check(f"every widget can be read in the light look ({size})", lambda: not pale(size, f"widgets-{size}-light"), lambda: pale(size, f"widgets-{size}-light"))
+look("dark")
+CONFIG.write_text(json.dumps(config))
+radio.kill()
+tape.kill()
+WIDGETS.write_text(json.dumps(widgets))
+time.sleep(1)
+
 # --- the keyboard, the pointer and the desktop. A layer that takes keys takes them when the pointer comes by.
 def typed(name, key):
     """Press a key; did it arrive in the window?"""
@@ -753,6 +910,18 @@ for turn in range(4):  # once is not enough: the panel gives the keyboard back a
     hands.combo("enter")
     time.sleep(1)
     check(f"the app is brought forward ({turn + 1})", lambda: focused() == "rig.Painter", lambda: (focused(), frames_now()))
+for name, x, y in (("First", 500, 300), ("Painter", 600, 380)):
+    lua(f"hl.dispatch(hl.dsp.window.move({{ x = {x}, y = {y}, exact = true, window = 'class:rig.{name}' }}))")
+time.sleep(0.6)
+hands.click(540, 560)
+check("a click brings the first window to the front", lambda: focused() == "rig.First", lambda: (focused(), frames_now()))
+spotlight("blue")
+time.sleep(1)
+hands.combo("enter")
+time.sleep(1)
+before = len(clicks_of("rig.Painter"))
+hands.click(760, 520)
+check("the app comes out from behind the window that covers it", lambda: len(clicks_of("rig.Painter")) > before, lambda: (focused(), frames_now()))
 check("and not started twice", lambda: [c["class"] for c in ask("clients")].count("rig.Painter") == 1, frames_now)
 spotlight("zebra")
 time.sleep(1.5)

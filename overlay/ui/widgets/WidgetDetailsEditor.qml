@@ -13,7 +13,7 @@ ColumnLayout{
  EditorGroup{visible:root.entry.type==='worldclock';title:I18n.tr('Cities')
   Text{Layout.fillWidth:true;text:I18n.tr('City name and IANA time zone, separated by a vertical bar');color:Theme.textSecondary;font.pixelSize:12;wrapMode:Text.WordWrap}
   ScrollView{Layout.fillWidth:true;Layout.preferredHeight:180;clip:true
-   TextArea{wrapMode:TextEdit.Wrap;selectByMouse:true;color:Theme.textPrimary;text:(root.entry.worldCities || [{name:'Cupertino',tz:'America/Los_Angeles'},{name:'New York',tz:'America/New_York'},{name:'London',tz:'Europe/London'},{name:'Paris',tz:'Europe/Paris'},{name:'Dubai',tz:'Asia/Dubai'},{name:'Tokyo',tz:'Asia/Tokyo'}]).map(c=>c.name+' | '+c.tz).join('\n');onActiveFocusChanged:if(!activeFocus){const cities=text.split('\n').map(line=>{const parts=line.split('|');return {name:(parts[0] || '').trim(),tz:(parts[1] || '').trim()}}).filter(c=>c.name && c.tz).slice(0,8);if(cities.length)root.set('worldCities',cities)}
+   TextArea{wrapMode:TextEdit.Wrap;selectByMouse:true;color:Theme.textPrimary;text:(root.entry.worldCities || [{name:'Cupertino',tz:'America/Los_Angeles'},{name:I18n.tr('New York'),tz:'America/New_York'},{name:I18n.tr('London'),tz:'Europe/London'},{name:I18n.tr('Paris'),tz:'Europe/Paris'},{name:I18n.tr('Dubai'),tz:'Asia/Dubai'},{name:I18n.tr('Tokyo'),tz:'Asia/Tokyo'}]).map(c=>c.name+' | '+c.tz).join('\n');onActiveFocusChanged:if(!activeFocus){const cities=text.split('\n').map(line=>{const parts=line.split('|');return {name:(parts[0] || '').trim(),tz:(parts[1] || '').trim()}}).filter(c=>c.name && c.tz).slice(0,8);if(cities.length)root.set('worldCities',cities)}
     background:Rectangle{radius:10;color:Theme.fillControl}
    }
   }

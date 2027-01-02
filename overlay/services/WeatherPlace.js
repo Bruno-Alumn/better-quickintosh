@@ -44,6 +44,11 @@ function parse(value) {
     if(parts.length>1 && !region)region=parts.length===2 ? parts[1]:'';
     return Object.assign({name:parts[0] || '',country:country,region:region},state ? {state:state}:{});
 }
+// Names come back in English, as the ones above.
+function search(query) {
+    var country=query.country && !query.state && !query.brazil ? '&countryCode='+encodeURIComponent(query.country):'';
+    return 'https://geocoding-api.open-meteo.com/v1/search?name='+encodeURIComponent(query.name)+'&count='+(query.state || query.brazil ? 100:20)+'&language=en'+country;
+}
 function pick(results,query) {
     if(query.brazil) {
         var same=(results || []).filter(function(item){return normalized(item.name)===normalized(query.name)});
