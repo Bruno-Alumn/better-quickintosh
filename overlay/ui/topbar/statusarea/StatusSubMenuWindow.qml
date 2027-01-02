@@ -49,6 +49,7 @@ Scope {
     signal closeRequested()
 
     Presence { id: presence; wanted: root.opened || root.closingAnimation; exitDuration:0 }
+    FocusedScreen { id: panelScreen; held: presence.present }
 
     Loader {
         id: loader
@@ -76,6 +77,8 @@ Scope {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
                 id: panel
+                screen: panelScreen.screen
+                onClosed: if (root.opened) root.closeRequested()
                 visible: presence.present
                 mask: Region {x:0;y:32;width:panel.width;height:root.opened ? Math.max(0,panel.height-32):0}
                 property bool entered: false
@@ -86,7 +89,7 @@ Scope {
                     left:  true
                     right: true
                 }
-                implicitHeight: screen.height
+                implicitHeight: screen ? screen.height : 0
                 color:          "transparent"
                 exclusiveZone:  -1
 
@@ -127,8 +130,8 @@ PadUI.ControllerScope {
         
     }
                     Component.onCompleted: root.surface=menuContainer
-                    readonly property real targetWidth:Math.min(screen.width-20,loader.item?.panelWidth || 252)
-                    readonly property real targetX:Math.min(Math.max(root.xPos-targetWidth/2,10),screen.width-targetWidth-10)
+                    readonly property real targetWidth:Math.min((screen?.width || 1920)-20,loader.item?.panelWidth || 252)
+                    readonly property real targetX:Math.min(Math.max(root.xPos-targetWidth/2,10),(screen?.width || 1920)-targetWidth-10)
                     readonly property real targetHeight:loader.item ? loader.item.implicitHeight : 0
                     function mix(start,end){return start+(end-start)*root.progress}
                     // A departing menu carries only its content. Follow the

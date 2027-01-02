@@ -1,6 +1,11 @@
 .pragma library
 .import "../island-shelf/WorkspacePolicy.js" as Policy
 
+// -1 is a window that never had the keyboard: after the others, not before them.
+function focusRank(client) {
+    return client.focusHistoryID >= 0 ? client.focusHistoryID : Number.MAX_SAFE_INTEGER
+}
+
 // Which workspaces exist is decided by the island indicators' policy, so the
 // dots, the Control Center number and the overview can never disagree.
 function desktops(clients, current, reserved = []) {
@@ -8,7 +13,7 @@ function desktops(clients, current, reserved = []) {
     for (const row of rows) {
         row.windows = (clients || []).filter(client => !client.hidden && client.mapped !== false
                 && client.workspace && Policy.same(client.workspace, row))
-            .sort((a, b) => a.focusHistoryID - b.focusHistoryID)
+            .sort((a, b) => focusRank(a) - focusRank(b))
     }
     return rows
 }
@@ -112,14 +117,15 @@ function spaces(clients, current, reserved, order) {
     for (const row of desktops(clients, current, reserved)) {
         rows.push(row)
         if (!(row.id > 0)) continue
+        const front = row.windows[0] // the window with the keyboard may be on another display
         const full = row.windows.filter(c => c.fullscreen === true || (c.fullscreen & 2))
         row.hasFull = full.length > 0
         row.windows = row.windows.filter(c => !full.includes(c))
         for (const c of full) {
             rows.push(Object.assign({}, row, {key: 'full:' + c.address, owner: row.key, full: c.address,
-                name: c.class || c.title, windows: [c], active: row.active && c.focusHistoryID === 0}))
+                name: c.class || c.title, windows: [c], active: row.active && c === front}))
         }
-        if (full.some(c => c.focusHistoryID === 0)) row.active = false
+        if (full.includes(front)) row.active = false
     }
     return Policy.ordered(rows, order)
 }

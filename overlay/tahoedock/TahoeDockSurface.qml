@@ -532,6 +532,7 @@ Scope {
    }
    if(hidden.length){controller.cycleWindow(entry.key,hidden);return}
    const latest=entry.instances.slice().sort((a,b)=>(WindowManager.rank(b.wsName)-WindowManager.rank(a.wsName)) || (a.focusOrder-b.focusOrder))[0]
+   if(!latest)return
    WindowManager.request(latest.address,true)
  }
  // For Spotlight (RunningApps.qml), with the application's desktop entry. False: it has to be started.

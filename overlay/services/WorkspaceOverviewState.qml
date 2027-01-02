@@ -102,9 +102,22 @@ Singleton {
         if (addresses?.length) filterAddresses = addresses
         else filterClass = app
     }
+    // The inventory is empty or old while nothing on the screen follows the windows.
+    function windowsNow() {
+        if (GlassTracker.inventoryUsers > 0 && GlassTracker.snapshotSerial > 0) return GlassTracker.workspaceInventory.clients
+        return Hyprland.toplevels.values.filter(t => t.workspace).map(t => {
+            const ipc = t.lastIpcObject || {}, rank = ipc.focusHistoryID ?? -1
+            return {
+                address: "0x" + String(t.address).replace(/^0x/, ""), class: t.wayland?.appId || ipc.class || "", title: t.title || "",
+                workspace: {id: t.workspace.id, name: t.workspace.name},
+                fullscreen: t.wayland?.fullscreen ? 2 : 0,
+                focusHistoryID: t.activated ? 0 : rank < 0 ? -1 : rank + 1
+            }
+        })
+    }
     function step(delta) {
         if (SettingsPreferences.locked) return
-        const rows = Model.spaces(GlassTracker.workspaceInventory.clients, current, [], order).filter(r => !r.gaming && (r.active || r.windows.length))
+        const rows = Model.spaces(windowsNow(), current, [], order).filter(r => !r.gaming && (r.active || r.windows.length))
         const index = rows.findIndex(r => r.active)
         if (index < 0 || rows.length < 2) return
         const row = rows[(index + delta + rows.length) % rows.length]
@@ -113,7 +126,7 @@ Singleton {
     }
     function selectDesktop(row) {
         if (row.full) { showWindow(row.full); return }
-        const full = GlassTracker.workspaceInventory.clients.find(c => c.workspace?.id === row.id && (c.fullscreen & 2))
+        const full = windowsNow().find(c => c.workspace?.id === row.id && (c.fullscreen & 2))
         if (full) exitFull(full.address)
         showWorkspace(row.target)
     }
@@ -157,14 +170,16 @@ Singleton {
         filterClass = ""
         filterAddresses = []
         closedHere = false
+        output = Hyprland.focusedMonitor.name
+        // Before the picture is taken: Stage Manager puts its windows back first. Before the timer
+        // stops, too: `opened || leaving` stays true when this is opened again while it closes.
+        opened = true
         leave.stop()
         pending = null
-        output = Hyprland.focusedMonitor.name
         Hyprland.refreshToplevels()
         // The button may already be tracking; never start from its last poll.
         GlassTracker.clientsUpdated = 0
         requestedSnapshot = GlassTracker.captureSnapshot()
-        opened = true
     }
     function targetOn(name) { return Model.desktops([], currentOn(name))[0]?.target }
     function close() {
@@ -190,6 +205,7 @@ Singleton {
     // Closing a layer returns keyboard focus to the previous window, which would
     // undo a switch made too early. Leave first, then change workspace or window.
     property var pending: null
+    readonly property bool leaving: leave.running
     Timer {
         id: leave
         interval: root.transitionMs + 30
@@ -200,9 +216,10 @@ Singleton {
         }
     }
     function leaveThen(action) {
+        if (!opened && !leave.running) { action(); return }
         pending = action
-        opened = false
         leave.restart()
+        opened = false
     }
     function focusWorkspace(target) {
         dispatch('hl.dsp.focus({workspace=' + JSON.stringify(target) + '})', 'workspace ' + target)

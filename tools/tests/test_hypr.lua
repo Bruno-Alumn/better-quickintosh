@@ -1727,6 +1727,72 @@ test("Cmd+Tab out of the Dock goes to the app before, not to the window under th
     eq(active(), b, "without the Dock as ever")
 end)
 
+test("Stage Manager's side windows are open windows on their own Space", function()
+    local function stage(w, n) hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_" .. n, follow = false, window = "address:" .. w.address })) end
+    local function tap(mods) cmdDown(); mock.press(mods .. " + Tab"); cmdUp(); mock.advance(30) end
+    -- Cmd+Tab brings the window back to its Space, and goes there.
+    local side = mock.open({ class = "code", workspace = "2" })
+    local front = mock.open({ class = "kitty" })
+    mock.advance(200); stage(side, 2); mock.focus(front)
+    tap("SUPER")
+    eq(active(), side); eq(wsOf(side), "2"); eq(laptop.active_workspace.name, "2"); eq(wsOf(front), "1")
+    -- The window used last stands for its application, also from the side.
+    local old = mock.open({ class = "mail", workspace = "1" })
+    local new = mock.open({ class = "mail", workspace = "1" })
+    mock.advance(200); mock.focus(old); mock.focus(new); stage(new, 1); mock.focus(front)
+    tap("SUPER"); eq(active(), new); eq(wsOf(new), "1")
+    -- But not a minimized one, while another is beside the stage.
+    stage(old, 1); mock.focus(new); mock.focus(front)
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. new.address }))
+    tap("SUPER"); eq(active(), old); eq(wsOf(new), "special:minimized")
+    -- Cmd+` goes through the side windows too, but not through minimized ones.
+    local a, b = mock.open({ class = "term", workspace = "1" }), mock.open({ class = "term", workspace = "1" })
+    local put = mock.open({ class = "term", workspace = "1" })
+    mock.advance(200); mock.focus(put); mock.focus(b); mock.focus(a); stage(b, 1)
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized", follow = false, window = "address:" .. put.address }))
+    mock.focus(a)
+    cmdDown(); mock.press("SUPER + masculine")
+    eq(active(), b); eq(wsOf(b), "1")
+    mock.press("SUPER + masculine"); cmdUp()
+    eq(active(), a); eq(wsOf(put), "special:minimized")
+    -- Cmd+H hides them with their application, or Stage Manager would show the next one.
+    stage(b, 1); mock.focus(a); mock.press("SUPER + H"); mock.advance(50)
+    eq(wsOf(a), "special:minimized"); eq(wsOf(b), "special:minimized")
+end)
+
+test("Cmd+Tab from the desktop goes back to the app used last", function()
+    local b, a = mock.open({ class = "b" }), mock.open({ class = "a" })
+    mock.advance(200)
+    local function desktop(on) mock.state.layers = on and { { namespace = "quickshell:desktop", mapped = true, keyboard_interactivity = 2 } } or {} end
+    local function tap(down) mock.focus(nil); desktop(true); cmdDown(); mock.press("SUPER + Tab"); if down then down() end; desktop(false); cmdUp(); mock.advance(20) end
+    mock.focus(b); mock.focus(a); tap(); eq(active(), a)
+    mock.focus(b); tap(); eq(active(), b)
+    -- With Show Desktop the windows come back for it. While the panel is there they stay aside.
+    mock.focus(a); mock.press("F11"); eq(wsOf(a), "special:desktop_reveal")
+    tap(); eq(active(), a); eq(wsOf(a), "1"); assert(not MACOS_REVEAL.is_active())
+    mock.press("F11")
+    tap(function() mock.advance(100); assert(MACOS_SWITCHER.is_visual() and MACOS_REVEAL.is_active()); desktop(false); mock.press("SUPER + Tab"); assert(MACOS_REVEAL.is_active()) end)
+end)
+
+test("there is one Mission Control at a time, and Stage Manager's windows are in it", function()
+    local function sent() local n = mock.state.globals[#mock.state.globals]; mock.state.globals = {}; return n end
+    local a, b = openAt({ class = "a" }, 100, 100), openAt({ class = "b" }, 300, 300)
+    mock.state.globals = {}
+    mock.state.layers = { { namespace = "quickintosh:workspace-overview", mapped = true, keyboard_interactivity = 1 } }
+    mock.press("CTRL + up"); eq(sent(), nil, "from within the shortcut"); mock.advance(20); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
+    MACOS_EXPOSE.enter(); eq(sent(), nil); assert(not MACOS_EXPOSE.is_active())
+    mock.state.layers = {}
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_2", follow = false, window = "address:" .. b.address }))
+    MACOS_EXPOSE.toggle(); assert(MACOS_EXPOSE.is_active(), "those of another Space do not matter"); MACOS_EXPOSE.toggle()
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:qistage_1", follow = false, window = "address:" .. b.address }))
+    mock.state.globals = {}
+    MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-open"); assert(not MACOS_EXPOSE.is_active())
+    -- Again before it is there, with the windows back already.
+    hl.dispatch(hl.dsp.window.move({ workspace = "1", follow = false, window = "address:" .. b.address }))
+    MACOS_EXPOSE.toggle(); mock.advance(20); eq(sent(), "quickintosh:mission-close"); assert(not MACOS_EXPOSE.is_active())
+    mock.advance(700); MACOS_EXPOSE.toggle(); assert(MACOS_EXPOSE.is_active())
+end)
+
 test("arrows and Escape belong to the open app switcher", function()
     mock.open({ class = "a" }); mock.open({ class = "b" })
     local function sent() local n = {}; for _, g in ipairs(mock.state.globals) do n[#n + 1] = g:match("[^:]+$") end; mock.state.globals = {}; return table.concat(n, " ") end

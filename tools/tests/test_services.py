@@ -693,6 +693,33 @@ class Translations(unittest.TestCase):
             (Path(folder) / "a.qml").write_text("""Text { text: I18n.tr("Say \\"hi\\"") + I18n.tr('It\\'s', 'x') + I18n.tr("a" + b) + I18n.tr(c) + I18n.tr("·") }""")
             self.assertEqual(check.asked(Path(folder)), {'Say "hi"': "a.qml", "It's": "a.qml"})
 
+    def test_texts_of_the_rows_in_settings(self):
+        check = load(REPO / "tools/check-translations.py", "check_translations")
+        page = """function card(title, rows, footer) {} function row(label, kind, extra) {}
+            // toggle('Not this one', true)
+            card(page === 'vpn' ? 'A network' : other ? 'B' + x : 'Other', [info('Shown', 'a value'), toggle(item.name, item.on, 'act')], 'Some words.')
+            choice('Pick One', ['First', I18n.tr('Clear', 'material'), '10 Mbps', 'VA-API', a ? 'Second' : name], 0, 'act', {key: 'none', description: 'A note, too'})
+            button(data?.mode ?? x ? 'Go' : 'Don\\'t', busy ? 'Wait' : 'Start', 'reset'); this.row('no')"""
+        self.assertEqual(sorted(check.rows(page)), sorted(["A network", "Other", "Some words.", "Shown", "Pick One", "First", "Second", "A note, too", "Go", "Don't", "Wait", "Start"]))
+        self.assertEqual(check.rows("function toggle(name) {} toggle('inside')"), [], "another toggle()")
+
+    def test_a_name_in_settings_is_not_translated(self):
+        row = (REPO / "overlay/settingsapp/SettingsRow.qml").read_text(encoding="utf-8")
+        self.assertEqual(row.count("I18n.tr(root.label)"), 0)
+        shown = re.search(r"readonly property string shownLabel:(.*)", row)[1]
+        self.assertEqual([run_qml(f"const label = 'Home', literal = {own}, I18n = {{tr: t => 'Inicio'}};", shown) for own in ("true", "false")], ["Home", "Inicio"])
+        page = (REPO / "overlay/settingsapp/SettingsContent.qml").read_text(encoding="utf-8")
+        for name in ("p.name", "user.fullName || user.name", "item.name", "server.name"):
+            self.assertRegex(page, r"named\((?:toggle|row)\(" + re.escape(name) + ",")
+        self.assertNotRegex(page, r"NixOS|this rice|another rice")
+
+    def test_a_menu_is_as_wide_as_its_longest_option(self):
+        code = "const root = {}, optionFont = {advanceWidth: t => t.length * 7}, I18n = {tr: t => t === 'Long' ? 'Predeterminado para la pantalla' : t}, control = {count: 2, textAt: i => ['Short', 'Long'][i], iconSources: [], width: 110, Window: {window: {width: 715}}};\n" \
+            + qml("components/TahoeCombo.qml", "popupWidth")
+        wide = len("Predeterminado para la pantalla") * 7 + 56
+        self.assertEqual(run_qml(code, "[root.popupWidth(), (control.iconSources = ['', 'a.png'], root.popupWidth()), (control.Window.window.width = 240, root.popupWidth()), (control.literalChoices = true, root.popupWidth()), (control.width = 400, root.popupWidth())]"),
+                         [wide, wide + 24, 224, 180, 400])
+
 
 class Pomodoro(unittest.TestCase):
     CODE = """const root = {workMinutes: 25, breakMinutes: 5, longBreakMinutes: 15, phase: 'work', running: false, remainingAtPauseMs: 25 * 60000, _restored: false, _early: false, _save() { root.saved = true }};
@@ -1084,6 +1111,23 @@ class PluginMenu(unittest.TestCase):
         self.assertEqual(run_qml(code, "(() => { root.takeItems([{label: 'new', command: 'b'}, null, {label: 'one', command: 'a'}]); const moved = scope.keyboardIndex; root.takeItems([{label: 'new'}]); return [moved, scope.keyboardIndex, scope.activeMenuItems.length] })()"), [2, -1, 1])
 
 
+class AppSwitcher(unittest.TestCase):
+    def test_a_held_shortcut_chooses_what_a_tap_does(self):
+        code = "const none = {restart() {}}, revealTimer = none, idleTimer = none, Hyprland = {refreshToplevels() {}}, ToplevelManager = {activeToplevel: 1}, WindowManager = {keysFrom: ''}, root = {};\n" \
+            + qml("ui/switcher/WindowSwitcher.qml", "normalize", "step") + "\nconst at = (classes, by, pad) => { root.opened = false; root.fromController = pad; root.build = () => [...classes].map((cls, n) => ({handle: n + 1, cls, addr: ''})); by.forEach(root.step); return root.index };"
+        self.assertEqual(run_qml(code, "[at('aab', [1]), at('aab', [1, 1]), at('aaa', [1]), at('abc', [1]), at('aab', [-1]), at('aab', [1], true), at('a', [1])]"), [2, 0, 1, 1, 2, 1, 0])
+
+    def test_hiding_in_the_panel_is_the_same_as_cmd_h(self):
+        code = "const log = [], Quickshell = {execDetached: c => log.push(c)}, root = {opened: true, index: 0, apps: [{addr: '0xa1'}], removeApplication: t => log.push('removed'), windowsOf: () => [{address: 'a1', ws: '1'}, {address: 'b2', ws: 'special:minimized'}], workspaceName: w => w.ws};\n" \
+            + qml("ui/switcher/WindowSwitcher.qml", "normalize", "hideSelected")
+        command, removed = run_qml(code, "(root.hideSelected(), log)")
+        self.assertEqual((command[:2], removed), (["hyprctl", "eval"], "removed"))
+        self.assertRegex(command[2], r'^if MACOS_APP and MACOS_APP.hide then MACOS_APP.hide\("0xa1"\) else .*address:0xa1.* end$')
+        self.assertNotIn("b2", command[2])
+        command, _ = run_qml(code, "(root.apps = [{addr: ''}], root.hideSelected(), log)")
+        self.assertTrue(command[2].startswith("hl.dispatch("))
+
+
 class SwitcherFromTheDock(unittest.TestCase):
     def test_the_first_step_leaves_the_window_in_use(self):
         code = "const none = {restart() {}}, revealTimer = none, idleTimer = none, Hyprland = {refreshToplevels() {}}, one = {}, two = {}, ToplevelManager = {activeToplevel: null}, WindowManager = {keysFrom: ''}, root = {};\n" \
@@ -1111,6 +1155,65 @@ class MissionControl(unittest.TestCase):
         code = "const asked = [], root = {opened: true, output: 'DP-1', leaveThen: then => root.then = then, targetOn: () => root.space, focusWorkspace: id => asked.push(id)};" \
             " const opened = true, output = 'DP-1', targetOn = root.targetOn, leaveThen = root.leaveThen, focusWorkspace = root.focusWorkspace; let closedHere = %s; root.space = 1;\n" + qml("services/WorkspaceOverviewState.qml", "close")
         self.assertEqual([run_qml(code % closed, "(root.close(), root.space = 2, root.then(), asked)") for closed in ("false", "true")], [[], [1]])
+
+
+    def model(self, expression):
+        """OverviewModel.js; the list of Spaces itself is made by a file of Quickintosh."""
+        source = "\n".join(line for line in (REPO / "overlay/workspaceoverview/OverviewModel.js").read_text(encoding="utf-8").splitlines() if not line.startswith("."))
+        policy = "const Policy = {occupied: all => all, same: (a, b) => a.id === b.id, ordered: rows => rows, model: (all, now) => " \
+            "[...new Set(all.map(c => c.workspace.id))].map(id => ({id, key: String(id), name: String(id), active: id === now.id}))};\n"
+        return run_qml(policy + source, expression)
+
+    def test_a_full_screen_window_while_another_display_is_in_use(self):
+        window = lambda address, space, full, rank: {"address": address, "class": address, "title": "", "workspace": {"id": space, "name": str(space)}, "fullscreen": full, "focusHistoryID": rank}
+        shown = lambda *windows: self.model(f"spaces({json.dumps(windows)}, {{id: 1, name: '1'}}, [], []).filter(r => r.active).map(r => r.key)")
+        other, never = window("other", 5, 0, 0), window("never", 1, 0, -1)
+        plain = shown(window("w", 1, 0, 1), window("f", 1, 2, 2), other, never)
+        self.assertEqual(shown(window("w", 1, 0, 2), window("f", 1, 2, 1), other, never), ["full:f"])
+        self.assertEqual(len(plain), 1)
+        self.assertNotIn("full:", plain[0])
+        self.assertEqual(shown(window("g", 1, 2, 3), window("f", 1, 2, 1), other), ["full:f"])
+
+    OVERVIEW = "const log = [], SettingsPreferences = {locked: false}, GlassTracker = {inventoryUsers: 0, snapshotSerial: 0, workspaceInventory: {clients: []}, captureSnapshot: () => 7};" \
+        "const root = {opened: false, pending: null, closedHere: false}, leave = {running: false, restart() { this.running = true; log.push('wait ' + root.opened) }, stop() { this.running = false; log.push('stop ' + root.opened) }};\n"
+
+    def test_an_action_waits_only_for_a_picture_that_is_there(self):
+        code = self.OVERVIEW + "with (root) { " + qml("services/WorkspaceOverviewState.qml", "leaveThen") + " }"
+        self.assertEqual(run_qml(code, "(root.leaveThen(() => log.push('done')), log)"), ["done"])
+        # Stage Manager follows `opened || leaving`: it may not be false in between.
+        self.assertEqual(run_qml(code, "(root.opened = true, root.leaveThen(() => log.push('done')), root.leaveThen(() => log.push('late')), [log, root.opened, typeof root.pending])"), [["wait true", "wait false"], False, "function"])
+        source = (REPO / "overlay/services/WorkspaceOverviewState.qml").read_text(encoding="utf-8")
+        opening = re.search(r"\n    function open\(.*?\n    \}", source, re.S)[0]
+        self.assertLess(opening.index("opened = true"), opening.index("leave.stop()"))
+        self.assertLess(opening.index("opened = true"), opening.index("captureSnapshot()"))
+
+    def test_the_windows_while_nothing_follows_them(self):
+        code = self.OVERVIEW + "const window = (address, id, rank, more) => Object.assign({address, title: address, workspace: {id, name: String(id)}, wayland: {appId: 'app', fullscreen: false}, lastIpcObject: {focusHistoryID: rank}}, more);" \
+            "const Hyprland = {toplevels: {values: [window('a1', 1, 0), window('0xb2', 2, 1, {activated: true}), window('c3', 3, -1, {wayland: {appId: 'tv', fullscreen: true}}), {address: 'd4'}]}};\n" + qml("services/WorkspaceOverviewState.qml", "windowsNow")
+        self.assertEqual(run_qml(code, "root.windowsNow().map(w => [w.address, w.class, w.workspace.id, w.fullscreen, w.focusHistoryID])"),
+                         [["0xa1", "app", 1, 0, 1], ["0xb2", "app", 2, 0, 0], ["0xc3", "tv", 3, 2, -1]])
+        self.assertEqual(run_qml(code, "(GlassTracker.inventoryUsers = 1, GlassTracker.snapshotSerial = 2, root.windowsNow())"), [])
+
+    def test_stage_manager_waits_until_it_is_gone(self):
+        self.assertIn("value: WorkspaceOverviewState.opened || WorkspaceOverviewState.leaving", (REPO / "overlay/workspaceoverview/StageManager.qml").read_text(encoding="utf-8"))
+        handler = re.search(r"onOverviewChanged: (\{.*?\n    \})", (REPO / "overlay/services/StageManagerState.qml").read_text(encoding="utf-8"), re.S)[1]
+        code = "const log = [], cancelStart = () => log.push('cancel'), restore = () => log.push('restore'), overlay = {stop: () => log.push('no overlay')}, settle = {restart: () => log.push('settle')}; let overview = true;"
+        self.assertEqual(run_qml(code, f"(() => {{ {handler}; overview = false; {handler}; return log }})()"), ["cancel", "no overlay", "restore", "settle", "cancel", "settle"])
+
+
+class OnTheDisplayInUse(unittest.TestCase):
+    def test_an_open_panel_stays_where_it_is(self):
+        for path in ("topbar/menubar/applemenu/AppleMenuWindow", "topbar/statusarea/StatusSubMenuWindow", "topbar/statusarea/controlcenter/ControlGallery",
+                     "topbar/statusarea/ai/AiWindow", "switcher/WindowSwitcher", "osd/OSD", "osd/BatteryOSD", "osd/BTBatteryPopup"):
+            source = (REPO / f"overlay/ui/{path}.qml").read_text(encoding="utf-8")
+            self.assertRegex(source, r"FocusedScreen \{ id: panelScreen; held: \S", path)
+            self.assertRegex(source, r"\n +screen: .*panelScreen\.screen\n +onClosed: ", path)
+            self.assertNotIn("Hyprland.focusedMonitor", source, path)
+
+    def test_no_looking_for_networks_while_locked(self):
+        eligible = re.search(r"readonly property bool eligible: (.*?)\n    \S", (SERVICES / "WifiJoinPolicy.qml").read_text(encoding="utf-8"), re.S)[1]
+        code = "const ShellConfig = {ready: true}, SettingsPreferences = {locked: %s}, NetworkManager = {wifiAvailable: true, wifiEnabled: true}, Hotspot = {}, prefs = {notify: true};"
+        self.assertEqual([run_qml(code % locked, f"!!({eligible})") for locked in ("false", "true")], [True, False])
 
 
 class AssignedSpaces(unittest.TestCase):
@@ -3986,6 +4089,8 @@ class TrayFiles(unittest.TestCase):
         self.copy(self.shelf(), [self.file("in/good")])
         self.assertEqual(len(list((self.home / "Descargas").iterdir())), 1)
         self.assertFalse((self.home / "Downloads").exists())
+        (self.home / ".config/user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME//Bajadas/"\n')
+        self.assertEqual(self.ops.downloads(), self.home / "Bajadas")
 
     def test_a_note_keeps_its_line_endings_and_permissions(self):
         vault = load(REPO / "overlay/island-shelf/vault_ops.py", "vault_ops").VaultOperations()

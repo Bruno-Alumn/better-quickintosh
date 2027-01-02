@@ -13,7 +13,7 @@ import qs.tahoedock as Dock
 Scope {
     id: manager
     readonly property var state: StageManagerState
-    Binding { target: manager.state; property: "overview"; value: WorkspaceOverviewState.opened }
+    Binding { target: manager.state; property: "overview"; value: WorkspaceOverviewState.opened || WorkspaceOverviewState.leaving }
     GlobalShortcut {
         appid: "quickintosh"
         name: "stage-manager"

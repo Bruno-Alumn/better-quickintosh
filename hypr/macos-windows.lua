@@ -726,8 +726,33 @@ exitExpose = function(focusAddr)
     return true
 end
 
+-- The shell's own overview (Show All Windows, the Spaces tile) is another kind of Mission Control.
+local missionAsked = false -- it takes the shell a moment to show it
+local function askMission(name)
+    missionAsked = name == "mission-open"
+    -- Not from the shortcut itself: Hyprland runs one that sent a global again when its key is let go.
+    hl.timer(function() hl.dispatch(hl.dsp.global("quickintosh:" .. name)) end, { timeout = 1, type = "oneshot" })
+    hl.timer(function() missionAsked = false end, { timeout = 600, type = "oneshot" })
+end
+
+local function overviewOpen()
+    if missionAsked then return true end
+    for _, l in ipairs(hl.get_layers()) do
+        if l.mapped and l.namespace == "quickintosh:workspace-overview" then return true end
+    end
+    return false
+end
+
+-- Whether Stage Manager keeps windows of a Space beside the stage. Only the shell can show those.
+local function hasStaged(ws)
+    for _, w in ipairs(ws.id and hl.get_windows() or {}) do
+        if w.workspace and w.workspace.name == "special:qistage_" .. ws.id then return true end
+    end
+    return false
+end
+
 local function enterExpose(onlyAddrs)
-    if expose.active then return true end
+    if expose.active or overviewOpen() then return true end
     if reveal.active then exitRevealDesktop(nil) end
     local wanted = nil
     if type(onlyAddrs) == "table" and #onlyAddrs > 0 then
@@ -741,6 +766,10 @@ local function enterExpose(onlyAddrs)
 
     local ws = hl.get_active_workspace()
     if not ws or ws.special then return false end
+    if not wanted and hasStaged(ws) then
+        askMission("mission-open")
+        return true
+    end
 
     -- For App Exposé (filtered by addresses), if none of the app's windows are on the
     -- active workspace, jump to the regular workspace holding its first window first.
@@ -849,7 +878,9 @@ local function enterExpose(onlyAddrs)
 end
 
 local function toggleExpose()
-    if expose.active then
+    if overviewOpen() then
+        askMission("mission-close")
+    elseif expose.active then
         exitExpose(nil)
     else
         enterExpose()

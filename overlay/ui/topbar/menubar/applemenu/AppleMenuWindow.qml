@@ -7,6 +7,7 @@ import QtQuick
 import qs.components.glass
 import qs.components
 import qs.services
+import qs.ui.topbar.statusarea
 
 Scope {
     id: root
@@ -27,6 +28,7 @@ Scope {
     signal powerRequested(string action)
 
     Presence { id: presence; wanted: root.opened || root.closingAnimation; exitDuration:0 }
+    FocusedScreen { id: panelScreen; held: presence.present }
 
     Loader {
         active: !Startup.Gate.pending && (root.warmed || presence.present)
@@ -36,6 +38,8 @@ Scope {
     Binding on visible { when: Startup.Gate.pending; value: false }
 
                 id: panel
+                screen: panelScreen.screen
+                onClosed: if (root.opened) root.closeRequested()
                 BackgroundEffect.blurRegion:Region{item:MenuBarMetrics.blurMenus ? appleMenu:null;radius:12}
                 visible: presence.present
                 mask: Region {x:0;y:32;width:panel.width;height:root.opened ? Math.max(0,panel.height-32):0}
@@ -47,7 +51,7 @@ Scope {
                     left: true
                     right: true
                 }
-                implicitHeight: screen.height
+                implicitHeight: screen ? screen.height : 0
                 color: "transparent"
                 exclusiveZone: -1
                 WlrLayershell.layer: WlrLayer.Overlay

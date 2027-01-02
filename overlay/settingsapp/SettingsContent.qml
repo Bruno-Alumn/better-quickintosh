@@ -86,6 +86,8 @@ ScrollView{
  ScrollBar.vertical:SettingsScrollBar{parent:root;x:root.width-width;y:0;height:root.height;z:20}
 
  function row(label,kind,extra){return Object.assign({id:label,label:label,kind:kind || 'info'},extra || {})}
+ // The label is a name, not a text of ours.
+ function named(row){row.literal=true;return row}
  function card(title,rows,footer){return {id:title || pageId,title:title,rows:rows || [],footer:I18n.tr(footer || '')}}
  function nav(id){const page=SettingsCatalog.rawPages.find(p=>p.id===id);return row(page?.title || id,'navigate',{action:'navigate',target:id})}
  function info(label,value){return row(label,'info',{value:value===undefined || value===null || value==='' ? I18n.tr('Not available'):String(value)})}
@@ -150,7 +152,7 @@ ScrollView{
   ],'Share your screen and audio with paired Moonlight devices. Starts after graphical login.')]
   if(r.active){
    const devices=[info('Computer',r.address),row('Moonlight PIN','field',{action:'remotePin',maximumLength:4,description:I18n.tr('Enter the four digits and press Return.'),available:!busy})]
-   for(const device of r.devices || [])devices.push(button(device.name || 'Moonlight','Remove','remoteRemove',{uuid:device.uuid,id:device.uuid,available:!busy}))
+   for(const device of r.devices || [])devices.push(named(button(device.name || 'Moonlight','Remove','remoteRemove',{uuid:device.uuid,id:device.uuid,available:!busy})))
    cards.push(card('Paired Devices',devices,'In Moonlight, add this computer by address and choose Desktop or QuickGaming.'))
   }
   if(r.firewall && (r.active || r.lan)){
@@ -225,7 +227,7 @@ ScrollView{
     ...(!pending && update.supported!==false ? [button('Prepare for Next Login','Download in Background','quickintosh-update-download',{available:!busy && !!update.available})]:[]),
     ...((update.localBuild || update.pending?.localBuild) ? [info('Local build',I18n.tr('Choose an update manually to return to public releases.'))]:[]),
     ...(update.supported===false ? []:[toggle('Download Updates Automatically',!!update.autoDownload,'quickintosh-update-auto',{available:update.supported})])
-   ],pending && update.pending.rebootRequired ? 'System integration prepared. Restart the computer to apply Quickintosh.':pending && update.pending.systemSetup ? 'The download is complete. Prepare the required NixOS system integration, then restart when convenient.':pending?'Update prepared. Sign out and back in when convenient. Applications can stay open while the download runs.':'Updates the complete Quickintosh desktop and its bundled components. Compatible updates restart the shell automatically. Compositor changes are applied at the next login.'))
+   ],pending && update.pending.rebootRequired ? 'System integration prepared. Restart the computer to apply Quickintosh.':pending && update.pending.systemSetup ? 'The download is complete. Prepare the required system integration, then restart when convenient.':pending?'Update prepared. Sign out and back in when convenient. Applications can stay open while the download runs.':'Updates the complete Quickintosh desktop and its bundled components. Compatible updates restart the shell automatically. Compositor changes are applied at the next login.'))
    if(pending && update.pending.reasons?.length)result.push(card('Next Login',update.pending.reasons.map(reason=>info(reason,I18n.tr('Update prepared')))))
   }else if(pageId==='storage'){
    // StoragePanel owns a cancellable worker independent of SettingsState.
@@ -233,10 +235,10 @@ ScrollView{
    const labels={'x-scheme-handler/http':'Web browser','x-scheme-handler/mailto':'Email','text/plain':'Text documents','application/pdf':'PDF documents','image/png':'PNG images','video/mp4':'MP4 videos','audio/mpeg':'MP3 audio'}
    result.push(card('Default Applications',Object.keys(labels).map(mime=>choice(labels[mime],handlers(mime).map(a=>a.name),handlers(mime).findIndex(a=>a.id===stateData.apps?.defaults?.[mime]),'default-app',{mime:mime,available:handlers(mime).length>0})), 'These application associations belong to the Quickintosh desktop profile.'))
   }else if(pageId==='login'){
-   result.push(card('Open at Login',(stateData.login?.items || []).map(item=>toggle(item.name,item.enabled,'login-toggle',{target:item.id,description:item.description})), 'Choose which applications start when you sign in. The original login-item preferences are restored when leaving this rice.'))
-   if(!stateData.login?.items?.length)result.push(card('Login Items',[info('Applications','None')]))
+   result.push(card('Open at Login',(stateData.login?.items || []).map(item=>named(toggle(item.name,item.enabled,'login-toggle',{target:item.id,description:item.description}))), 'Choose which applications open automatically when you log in.'))
+   if(!stateData.login?.items?.length)result.push(card('Login Items',[info('Applications',I18n.tr('None','applications'))]))
   }else if(pageId==='datetime'){
-   result.push(card('Date & Time',[row('Current Date','info',{clock:true}),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? 'On':'Off'),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? 'Synchronized':'Not synchronized')],'The system clock is managed by NixOS. Display formatting is configured separately for this shell.'))
+   result.push(card('Date & Time',[row('Current Date','info',{clock:true}),info('Time Zone',stateData.datetime?.Timezone),info('Automatic Time',stateData.datetime?.NTP===undefined ? undefined:stateData.datetime.NTP==='yes' ? I18n.tr('On'):I18n.tr('Off')),info('Clock Synchronization',stateData.datetime?.NTPSynchronized===undefined ? undefined:stateData.datetime.NTPSynchronized==='yes' ? I18n.tr('Synchronized'):I18n.tr('Not synchronized'))],'The clock itself is managed by the operating system. How the menu bar shows it is set below.'))
    result.push(card('Clock Display',[choice('Date & Time Format',['Date and 24-hour time','Date and 12-hour time','24-hour time','12-hour time','Custom'],customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? 4:clockFormats.indexOf(ShellConfig.options.topbar.clockFormat),'clock-format-preset'),...(customClockFormat || !clockFormats.includes(ShellConfig.options.topbar.clockFormat) ? [row('Custom Format','field',{value:ShellConfig.options.topbar.clockFormat,action:'clock-format',description:I18n.tr('Example: ddd d MMM HH:mm')})]:[]),nav('menubar')]))
   }else if(pageId==='language'){
    result.push(card('Calendar',[choice('Holiday region',['Automatic','Brasil','United States','España','Portugal','México','United Kingdom','Canada'],['auto','BR','US','ES','PT','MX','GB','CA'].indexOf(SettingsPreferences.holidayRegion),'holiday-region')]))
@@ -252,7 +254,7 @@ ScrollView{
    }
    if(pageId==='sharing')result.push(...sharingCards(),card('Sharing',[info('Computer Name',network.hostname),button('Network Folders','Open Finder…','folder',{target:'network:///'})]))
    else if(pageId==='network')result.push(card('Network Services',(network.devices || []).filter(d=>d.type!=='loopback').map(d=>info(d.device,[I18n.tr(networkStates[d.state.replace(/ \(.*/,'')] || d.state),d.connection==='--' ? '':d.connection].filter(Boolean).join(' · ')))))
-   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard','loopback'].includes(p.type))).map(p=>toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type})), 'Network connections are shared by this computer.'))
+   if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN Configurations':'Saved Connections',(pageId==='vpn' ? vpn:profiles.filter(p=>!['vpn','wireguard','loopback'].includes(p.type))).map(p=>named(toggle(p.name,!!p.device && p.device!=='--','network-profile',{target:p.uuid,description:networkTypes[p.type] || p.type}))), 'Network connections are shared by this computer.'))
    if(pageId==='vpn' && !vpn.length)result.push(card('VPN',[info('Configurations',I18n.tr('No VPN profile configured'))]))
    if(pageId!=='sharing')result.push(card(pageId==='vpn' ? 'VPN':'Configuration',[button('Connections','Edit Connections…','network-editor',needs('nm-connection-editor',cap.networkEditor))]))
   }else if(pageId==='hotspot'){
@@ -358,19 +360,19 @@ ScrollView{
     button('Activity History','Clear History…','usage-clear',{available:SettingsPreferences.activity.enabled || Object.keys(stateData.usage || {}).length>0})
    ],'Only application identifiers and durations are stored locally. Window titles and browsing history are not recorded.'))
    const today=I18n.date(new Date(),'yyyy-MM-dd'),usage=stateData.usage?.[today] || {}
-   result.push(card('Today',Object.keys(usage).sort((a,b)=>usage[b]-usage[a]).map(app=>info(app,Math.round(usage[app]/60)+' min'))))
+   result.push(card('Today',Object.keys(usage).sort((a,b)=>usage[b]-usage[a]).map(app=>named(info(app,Math.round(usage[app]/60)+' min')))))
    if(!Object.keys(usage).length)result.push(card('Activity',[info('Today',SettingsPreferences.activity.enabled ? I18n.tr('No activity recorded yet'):I18n.tr('App Activity is turned off'))]))
   }else if(pageId==='users'){
-   result.push(card('Users',(stateData.users?.users || []).map(user=>row(user.fullName || user.name,'info',{value:user.current ? I18n.tr('Current User'):user.name,description:user.name+' · '+user.home})), 'System accounts and administrator membership are managed by NixOS.'))
+   result.push(card('Users',(stateData.users?.users || []).map(user=>named(row(user.fullName || user.name,'info',{value:user.current ? I18n.tr('Current User'):user.name,description:user.name+' · '+user.home}))), 'User accounts and administrator rights are managed by the operating system.'))
    result.push(card('Your Account',[nav('account'),button('Login Password','Change Password…','password')]))
   }else if(pageId==='privacy'){
    result.push(card('Privacy',[nav('privacy-indicators'),nav('app-permissions'),nav('passwords'),info('Camera Devices',(stateData.privacy?.cameras || []).join(', ') || I18n.tr('No camera detected'))]))
-   result.push(card('Active Media Access',mediaUses(stateData.privacy?.streams || []).map(use=>info(use.name,I18n.tr(use.what))), 'Audio and screen permissions are provided by PipeWire, portals and each application.'))
+   result.push(card('Active Media Access',mediaUses(stateData.privacy?.streams || []).map(use=>named(info(use.name,I18n.tr(use.what)))), 'Audio and screen permissions are provided by PipeWire, portals and each application.'))
    result.push(card('Security',[nav('auto-lock'),nav('updates')]))
   }else if(pageId==='app-permissions'){
    const flatpaks=stateData.privacy?.flatpaks || [],id=selectedPermissionApp || flatpaks[0]?.id || '',permissions=stateData.permissions?.app===id ? stateData.permissions.context || {}:{}
    const shares=String(permissions.shared || '').split(';'),files=String(permissions.filesystems || '').split(';')
-   if(id)result.push(card('Sandboxed Applications',[choice('Application',flatpaks.map(a=>a.name),flatpaks.findIndex(a=>a.id===id),'permission-app')], 'User overrides are isolated to the Quickintosh rice and restored when leaving it.'))
+   if(id)result.push(card('Sandboxed Applications',[choice('Application',flatpaks.map(a=>a.name),flatpaks.findIndex(a=>a.id===id),'permission-app')], 'Changes apply to your user account only.'))
    if(id)result.push(card('Access',[
     toggle('Network',!!stateData.permissions?.grants?.network,'permission',{permission:'network',target:id}),
     toggle('Home Folder',!!stateData.permissions?.grants?.home,'permission',{permission:'home',target:id}),
@@ -380,7 +382,7 @@ ScrollView{
   }else if(pageId==='passwords'){
    result.push(card('Passwords',[button('Your Keyring','Open Passwords…','passwords',needs('Seahorse',cap.passwords)),button('Login Password','Change Password…','password')], 'Credentials remain in the system keyring. Quickintosh does not copy or display saved passwords.'))
   }else if(pageId==='accounts'){
-   result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url}),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
+   result.push(card('Connected Servers',Array.from(SettingsPreferences.servers).reduce((rows,server,index)=>rows.concat([named(row(server.name,'navigate',{action:'server-open',target:server.url,value:server.url})),button(I18n.tr('Remove %1').arg(server.name),'Remove','server-remove',{target:index})]),[]), 'Connect to SFTP, SMB or WebDAV servers through Finder. Authentication is handled by the file manager.'))
    result.push(card('Add a Server',[
     row('Name','field',{value:serverName,action:'server-name'}),row('Server Address','field',{value:serverAddress,action:'server-address',description:I18n.tr('sftp://host, smb://host/share or davs://host/folder')}),
     button('Connect','Connect…','server-add',{available:!!serverAddress})
@@ -434,7 +436,7 @@ ScrollView{
     ]))
    }
    if(Object.keys(SettingsPreferences.inputOverrides).some(key=>pageId==='trackpad' ? key.startsWith('input:touchpad:'):pageId==='keyboard' ? key.startsWith('input:kb_') || key.startsWith('input:repeat_'):(key.startsWith('cursor:') || key.startsWith('qi-cursor:')) || ['input:sensitivity','input:accel_profile','input:natural_scroll','input:scroll_factor'].includes(key)))
-    result.push(card('',[button(pageId==='keyboard' ? 'Restore Keyboard Settings':pageId==='trackpad' ? 'Restore Trackpad Settings':'Restore Mouse Settings','Restore','input-reset')],'Input overrides are active only in Quickintosh and are restored when switching to another rice.'))
+    result.push(card('',[button(pageId==='keyboard' ? 'Restore Keyboard Settings':pageId==='trackpad' ? 'Restore Trackpad Settings':'Restore Mouse Settings','Restore','input-reset')],'These settings apply only while Quickintosh is running.'))
   }else if(pageId==='shortcuts'){
    // A dedicated viewport owns the search field and recycled delegates.
   }else if(pageId==='printers'){
@@ -462,13 +464,13 @@ ScrollView{
    const scanRows=[button('Find Scanners','Search','scanner-search',ready ? needs('SANE',devices.canScan):{available:false})]
    if(scanners!==null){
     if(!scanners.length)scanRows.push(info('Scanners',I18n.tr('No scanners found')))
-    scanners.forEach((device,i)=>scanRows.push(info('Scanner '+(i+1),device)))
+    scanners.forEach((device,i)=>scanRows.push(info(I18n.tr('Scanner %1').arg(i+1),device)))
    }
    scanRows.push(button('Scan Documents','Open Scanner…','scanner',needs('Simple Scan',devices.scanner)))
    result.push(card('Scanners',scanRows))
   }else if(pageId==='backups'){
    result.push(card('Backups',[button('File Backups','Set Up Backup…','backups',needs('Pika Backup',cap.backups))], 'Use the backup manager to choose folders, an archive location and a backup schedule.'))
-   result.push(card('System Generations',(stateData.updates?.generations || []).map(generation=>info(generation.name,generation.date)), 'NixOS generations restore system configuration. They are separate from backups of your personal files.'))
+   result.push(card('System Generations',(stateData.updates?.generations || []).map(generation=>named(info(generation.name,generation.date))), 'Generations bring back an earlier system configuration. They are not backups of your personal files.'))
   }else if(pageId==='auto-lock'){
    result.push(card('On Battery',[
     idleTime('Dim the display','batteryDim',1800),
@@ -773,7 +775,7 @@ ScrollView{
       }
       MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.apply({action:'appearance'},index)}
      }
-     Text{Layout.alignment:Qt.AlignHCenter;text:modelData;color:Theme.textPrimary;font.pixelSize:12}
+     Text{Layout.alignment:Qt.AlignHCenter;text:I18n.tr(modelData);color:Theme.textPrimary;font.pixelSize:12}
     }}
    }
   }
@@ -788,7 +790,7 @@ ScrollView{
       Layout.preferredHeight:72
      }
      Image{visible:root.pageId!=='account';Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:72;Layout.preferredHeight:72;source:visible ? IconResolver.byName('computer'):'';sourceSize:Qt.size(144,144);fillMode:Image.PreserveAspectFit;asynchronous:true}
-     Text{Layout.alignment:Qt.AlignHCenter;text:root.pageId==='storage' ? SettingsState.bytes((root.stateData['storage-details'] || root.stateData.storage)?.total):root.pageId==='account' ? ProfileState.displayName || 'Your Account':root.stateData.system?.hostname || 'This Computer';font.family:'SF Pro Display';font.pixelSize:22;font.weight:Font.DemiBold;color:Theme.textPrimary}
+     Text{Layout.alignment:Qt.AlignHCenter;text:root.pageId==='storage' ? SettingsState.bytes((root.stateData['storage-details'] || root.stateData.storage)?.total):root.pageId==='account' ? ProfileState.displayName || I18n.tr('Your Account'):root.stateData.system?.hostname || I18n.tr('This Computer');font.family:'SF Pro Display';font.pixelSize:22;font.weight:Font.DemiBold;color:Theme.textPrimary}
      Text{Layout.alignment:Qt.AlignHCenter;text:root.pageId==='storage' ? SettingsState.bytes((root.stateData['storage-details'] || root.stateData.storage)?.free)+' '+I18n.tr('available'):root.pageId==='account' ? I18n.tr('Local Account'):root.stateData.system?.os || '';font.pixelSize:12;color:Theme.textSecondary}
     }
    }
@@ -814,7 +816,7 @@ ScrollView{
       liveVolume:modelData.action==='audio-volume'
       livePercentage:liveVolume || (modelData.action==='pref' && modelData.group==='notifications' && modelData.key==='soundVolume')
       valueIdentity:modelData.action==='audio-volume' ? String(modelData.target==='output' ? liveAudio.snapshot.output.id:liveAudio.snapshot.input.id):modelData.id
-      label:modelData.label;description:modelData.description || '';kind:modelData.kind;value:modelData.clock ? root.nowText:modelData.value || '';checked:!!modelData.checked
+      label:modelData.label;literal:!!modelData.literal;description:modelData.description || '';kind:modelData.kind;value:modelData.clock ? root.nowText:modelData.value || '';checked:!!modelData.checked
       maximumLength:modelData.maximumLength===undefined ? 32767:modelData.maximumLength
       choices:modelData.choices || [];selection:modelData.selection===undefined ? -1:modelData.selection;number:modelData.number || 0;minimum:modelData.minimum || 0;maximum:modelData.maximum===undefined ? 1:modelData.maximum;step:modelData.step || .01
       secondaryButtonText:modelData.action==='account-photo' && ProfileState.avatarPath ? I18n.tr('Remove Photo') : ''

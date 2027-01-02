@@ -1721,6 +1721,12 @@ fn hp_wmi_curve_target(pct: u8, last: Option<PwmState>) -> PwmState {
     }
 }
 
+/// Some HP firmware drops Max by itself after about 2 minutes: it is written again every
+/// 60 s. Not every cycle, each write is a call into the firmware.
+fn pwm_write_due(target: PwmState, last: Option<PwmState>, since: Duration) -> bool {
+    last != Some(target) || (target == PwmState::Max && since >= Duration::from_secs(60))
+}
+
 /// The fan loop holds this lock while it writes, so a shutdown can neither
 /// interleave with a cycle nor be overwritten by one that starts later.
 #[derive(Default)]
@@ -1977,6 +1983,7 @@ fn run_fan_curve_loop() {
 
         let mode = cfg.mode.to_lowercase();
         let mode_changed = mode != last_mode;
+        let was_failsafe = failsafe_active;
         last_mode = mode.clone();
 
         // Debounced hard thermal safety override: require 3 consecutive polls (~6-9s sustained heat)
@@ -2055,7 +2062,9 @@ fn run_fan_curve_loop() {
         let ec_reg = cfg.ec.write_reg.filter(|_| cfg.ec.enabled);
         let (target_pct, backend): (Option<u8>, &'static str) = if failsafe_active || mode == "max" {
             // Maximum cooling via hp-wmi AND EC if enabled
-            if fan.write(PWM_MAX) {
+            if (mode_changed || failsafe_active != was_failsafe || pwm_write_due(PwmState::Max, last_pwm_state, last_pwm_write.elapsed()))
+                && fan.write(PWM_MAX)
+            {
                 last_pwm_state = Some(PwmState::Max);
                 last_pwm_write = Instant::now();
             }
@@ -2097,9 +2106,7 @@ fn run_fan_curve_loop() {
                     "manual" => PwmState::Auto,
                     _ => hp_wmi_curve_target(pct, last_pwm_state),
                 };
-                // Some HP firmware drops Max by itself after ~2 minutes: renew it.
-                let renew = target == PwmState::Max && last_pwm_write.elapsed() >= Duration::from_secs(60);
-                if (last_pwm_state != Some(target) || renew)
+                if pwm_write_due(target, last_pwm_state, last_pwm_write.elapsed())
                     && fan.write(target.sysfs())
                 {
                     last_pwm_state = Some(target);
@@ -3333,6 +3340,15 @@ mod tests {
         assert!(!r.step(false, at(100)) && !r.step(false, at(110)));
         assert!(!r.step(true, at(111)));
         assert!(!r.step(false, at(200)) && r.step(false, at(215)));
+    }
+
+    #[test]
+    fn the_fastest_fan_is_renewed_but_not_every_cycle() {
+        use PwmState::{Auto, Max};
+        let due = |target, last, secs| pwm_write_due(target, last, Duration::from_secs(secs));
+        assert!(due(Max, None, 0) && due(Max, Some(Auto), 0) && due(Auto, Some(Max), 0));
+        assert!(!due(Max, Some(Max), 2) && !due(Max, Some(Max), 59) && due(Max, Some(Max), 60));
+        assert!(!due(Auto, Some(Auto), 600));
     }
 
     #[test]
